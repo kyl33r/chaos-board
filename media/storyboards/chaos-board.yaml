@@ -68,7 +68,7 @@ scenes:
       url: /
       steps:
         - wait: 500
-        - click: ".schip.st-needs"
+        - click: ".fchip.st-needs"
           zoom: 1.5
         - wait: 1200
         - zoom: reset
@@ -139,11 +139,13 @@ scenes:
       url: /needs
       steps:
         - wait: 700
-        - zoom: ".dcmd:has-text('git push origin main')"
-          scale: 1.45
+        - zoom: ".drow:has-text('cache/flush')"
+          scale: 1.4
           ms: 900
-        - spotlight: ".dcmd:has-text('git push origin main')"
-        - wait: 2000
+        - spotlight: ".drow:has-text('cache/flush')"
+        - wait: 1200
+        - caption: "Open its pane, Send, Approve & continue, Copy or Dismiss"
+        - wait: 1600
         - spotlight: "off"
         - zoom: reset
           ms: 700
