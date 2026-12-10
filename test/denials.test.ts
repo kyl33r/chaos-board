@@ -263,7 +263,7 @@ describe("human only", () => {
     db.run("INSERT INTO panes (name, state, surface, session_id) VALUES ('builder', 'idle', 'surf-9', 's4'), ('shipper', 'idle', 'surf-8', 's5')");
     const pasted: [string, string][] = [];
     const orig = deps.paste;
-    deps.paste = async (s, t) => { pasted.push([s, t]); return true; };
+    deps.paste = async (s, t) => { pasted.push([s, t]); return { sent: true, focused: "surface in workspace" }; };
     try {
       await sendToPane(db, BROWSER, byCmd("git status --short").id, undefined);
       expect(pasted).toEqual([["surf-9", "Approved by the owner: git status --short"]]);

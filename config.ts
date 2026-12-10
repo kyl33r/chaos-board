@@ -27,7 +27,7 @@ export const LEGACY_CONFIG = env("CONFIG") ?? DEFAULTS.legacyConfig.find((f) => 
 
 let current: Database | null = null;
 /** store.open() registers the database it opened; settings are read from it. */
-export function useDatabase(db: Database) { current = db; }
+export function useDatabase(db: Database | null) { current = db; }
 /** The database this process opened last (null before any open). */
 export const currentDb = () => current;
 

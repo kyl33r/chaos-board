@@ -2,14 +2,14 @@
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { open, derivePaneStates, type Ctx } from "../store";
+import { closeDb, open, derivePaneStates, type Ctx } from "../store";
 import { call } from "../api";
 import "../public/search-core.js";
 
 const B = (globalThis as any).BoardSearch;
 const dir = mkdtempSync(`${tmpdir()}/chaos-pstate-`);
 const db = open(`${dir}/t.db`);
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => { closeDb(db); rmSync(dir, { recursive: true, force: true }); });
 const owner: Ctx = { actor: "ui", role: "owner" };
 const pane = (name: string, state: string, sid: string | null = null, table: string | null = null) =>
   db.run("INSERT INTO panes (name, state, surface, seen_at, session_id, table_id) VALUES (?, ?, ?, unixepoch(), ?, (SELECT id FROM tables WHERE name = ?))", [name, state, `s-${name}`, sid, table]);

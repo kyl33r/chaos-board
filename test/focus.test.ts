@@ -46,7 +46,7 @@ test("an unknown pane reports no focus", async () => {
 test("Send to pane on a denial pastes, focuses, and falls back to the clipboard when refused", async () => {
   const dir = mkdtempSync(`${tmpdir()}/chaos-focus-`);
   try {
-    const { open } = await import("../store");
+    const { open, closeDb } = await import("../store");
     const den = await import("../denials");
     const db = open(`${dir}/t.db`);
     den.ensureSchema(db);
@@ -63,6 +63,7 @@ test("Send to pane on a denial pastes, focuses, and falls back to the clipboard 
     const busy = await den.sendToPane(db, { actor: "ui", role: "owner" }, id);
     expect(busy).toMatchObject({ sent: false, copied: true, focused: "surface:42 in workspace:7" });
     expect(seen).toEqual(["paste surface:42", "focus", "paste surface:42", "focus", "copy"]);
+    closeDb(db);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

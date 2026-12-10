@@ -29,6 +29,7 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/import": [], // `chaos import`, a CLI built-in
   "/api/ops": ["ops.list"],
   "/api/events": ["events"],
+  "/api/needs": ["needs"],
   "/api/denials": ["denials.list", "denials.show"],
   // Human-only (docs/permissions.md): no registry op on purpose; agents get 403. See HUMAN_ONLY below.
   "/api/denials/send": [],

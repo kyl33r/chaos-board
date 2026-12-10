@@ -2,14 +2,14 @@
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { open, type Ctx } from "../store";
+import { closeDb, open, type Ctx } from "../store";
 import { call } from "../api";
 import "../public/search-core.js";
 
 const B = (globalThis as any).BoardSearch;
 const dir = mkdtempSync(`${tmpdir()}/chaos-sort-`);
 const db = open(`${dir}/t.db`);
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => { closeDb(db); rmSync(dir, { recursive: true, force: true }); });
 const owner: Ctx = { actor: "ui", role: "owner" };
 const ids: number[] = [];
 

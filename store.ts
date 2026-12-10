@@ -692,3 +692,9 @@ export function cacheGet<T>(key: string, maxAgeS: number): T | null {
 export function cachePut(key: string, value: unknown) {
   currentDb()?.run("INSERT INTO cache (key, at, value) VALUES (?, unixepoch(), ?) ON CONFLICT(key) DO UPDATE SET at = excluded.at, value = excluded.value", [key, JSON.stringify(value)]);
 }
+
+/** Close a database; if it is the one settings read from, stop reading from it (tests that delete theirs). */
+export function closeDb(db: Database) {
+  if (currentDb() === db) useDatabase(null);
+  db.close();
+}

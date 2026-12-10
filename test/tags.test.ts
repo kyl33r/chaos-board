@@ -2,7 +2,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { open, tagName, auditTags, type Ctx } from "../store";
+import { closeDb, open, tagName, auditTags, type Ctx } from "../store";
 import { call } from "../api";
 
 const REJECT: [string, string, RegExp][] = [
@@ -47,7 +47,7 @@ for (const [input, want] of ACCEPT) test(`accepts ${JSON.stringify(input)} as ${
 const dir = mkdtempSync(`${tmpdir()}/chaos-tags-`);
 const db = open(`${dir}/t.db`);
 const ctx: Ctx = { actor: "test", role: "owner" };
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => { closeDb(db); rmSync(dir, { recursive: true, force: true }); });
 
 test("every write path refuses a bad tag", async () => {
   await call(db, "table.new", { name: "Roadmap" }, ctx);

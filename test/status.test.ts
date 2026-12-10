@@ -2,12 +2,12 @@
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { open, deriveRunStates, type Ctx } from "../store";
+import { closeDb, open, deriveRunStates, type Ctx } from "../store";
 import { call } from "../api";
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-status-`);
 const db = open(`${dir}/t.db`);
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => { closeDb(db); rmSync(dir, { recursive: true, force: true }); });
 const owner: Ctx = { actor: "ui", role: "owner" };
 const add = async (title: string, f: object = {}) => ((await call(db, "item.add", { table: "Work", title, ...f }, owner)) as any).item.id as number;
 const pane = (name: string, state: string) =>
