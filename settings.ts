@@ -67,6 +67,7 @@ export const SCHEMA: Record<string, Spec> = {
   "denials.keep_days": { kind: "int", default: 14, min: 1, max: 90, group: "agents", help: "days a denied tool call stays on the Denied page" },
   "filter.tags": { kind: "string[]", default: [], group: "board", help: "the tag filter every page starts with (shared by Board, Needs You, Stats and Compute; the URL's ?tags= wins)" },
   "filter.tag_mode": { kind: "enum", values: ["all", "any"], default: "all", group: "board", help: "the starting tag filter matches all of its tags, or any of them" },
+  "approvals.submit_text": { kind: "string", default: "approve, go with recommended", group: "agents", help: "what every approval submits to a work pane: Approve & continue on denied rows, Approve on items and choices (and the a key). Brief on purpose: it answers whatever the pane is asking now, never a stale command" },
   "needs.quick_replies": { kind: "string[]", default: ["Continue=Continue", "Yes=Yes", "No=No"], group: "agents", help: "Needs You quick-reply buttons as Label=text; each submits its text (paste + Enter) into a pane idle at its prompt" },
   "needs.focus_after_submit": { kind: "bool", default: false, group: "agents", help: "after a quick reply, also focus the pane (off: stay on the board to click through a list)" },
   "needs.sort": { kind: "enum", values: ["created", "updated"], default: "created", group: "agents", help: "Needs You page: the default sort of Your choice (newest first; the page's dropdown can flip it)" },

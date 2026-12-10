@@ -69,7 +69,7 @@
           r.table ? h("span", { class: "muted small" }, r.table) : null,
           ...(r.tags ?? []).slice(0, 4).map((t) => h("span", { class: "tag" }, `#${t}`)),
         ],
-        cta: Actions.buttons(ref, r.actions, declared, { quick: QR, pane: r.pane, reason: true, labels: { open: r.pane ? `Open ${r.pane}` : "Open" }, after: load }),
+        cta: Actions.buttons(ref, r.actions, declared, { quick: QR, pane: r.pane, reason: true, queued: r.queued, labels: { open: r.pane ? `Open ${r.pane}` : "Open" }, after: load }),
       });
       return el;
     })

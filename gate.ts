@@ -1,6 +1,6 @@
 // The browser gate: is this HTTP request from the board's own page in a person's browser?
 // The page carries a token (a meta tag the server writes into index.html, refreshed through
-// GET /api/ui-token) and the browser adds Sec-Fetch-Site itself. The CLI, MCP and agents have no
+// GET /api/ui-nonce) and the browser adds Sec-Fetch-Site itself. The CLI, MCP and agents have no
 // path here: they call the registry, which has no owner-only ops. A request naming any actor other
 // than "ui" is refused outright.
 //

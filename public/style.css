@@ -463,3 +463,7 @@ button.spill.handoff { cursor: pointer; background: none; color: var(--accent); 
 
 /* a refused action: looks disabled, still clickable so a click toasts why */
 button.off { opacity: 0.45; cursor: not-allowed; }
+
+/* ⏳ queued for <pane>: what the board will submit once the pane is at its prompt */
+.spill.queued { color: var(--accent); border-color: var(--accent); display: inline-flex; align-items: center; gap: 0.25rem; }
+.spill.queued .xq { background: none; border: 0; color: inherit; cursor: pointer; padding: 0 0.125rem; }

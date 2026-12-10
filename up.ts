@@ -13,7 +13,8 @@ import { DEFAULTS } from "./defaults";
 import { codeVersion } from "./version";
 import { CONFIG, DB_PATH } from "./config";
 
-const sh = (cmd: string[]) => { const p = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "ignore" }); return p.exitCode === 0 ? p.stdout.toString() : ""; };
+const SH_TIMEOUT_MS = 5_000;
+const sh = (cmd: string[]) => { const p = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "ignore", timeout: SH_TIMEOUT_MS }); return p.exitCode === 0 ? p.stdout.toString() : ""; };
 const host = () => (CONFIG.bind === "0.0.0.0" ? DEFAULTS.bind : CONFIG.bind); // a wildcard bind is reached on the loopback
 export const urlOf = (port: number) => `http://${host()}:${port}/`;
 // The log sits next to the database (CHAOS_DB), whatever the data folder is.
@@ -38,7 +39,7 @@ export function boardServersOn(port: number): number[] {
 
 export async function down(port: number) {
   const pids = boardServersOn(port);
-  for (const pid of pids) try { process.kill(pid, "SIGTERM"); } catch {}
+  for (const pid of pids) try { process.kill(pid, "SIGCONT"); process.kill(pid, "SIGTERM"); } catch {} // a stopped server can't take SIGTERM
   for (let i = 0; i < 30 && boardServersOn(port).length; i++) await Bun.sleep(100);
   for (const pid of boardServersOn(port)) try { process.kill(pid, "SIGKILL"); } catch {}
   return pids;

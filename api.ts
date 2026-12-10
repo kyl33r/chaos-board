@@ -102,6 +102,7 @@ export function boardState(db: Database) {
       (i as any).actions = actionsPage.availability(db, { kind: "item", id: i.id }, actionsPage.ROW_ACTIONS.item);
       (i as any).ask = askFor(i);
       (i as any).approval = approvalOf(db, i);
+      (i as any).queued = actionsPage.queuedOf(db, { kind: "item", id: i.id });
     }
   // The board's display defaults from settings (the UI's starting sort, grouping and filter).
   (s as any).prefs = {

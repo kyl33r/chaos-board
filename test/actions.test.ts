@@ -47,14 +47,16 @@ describe("one target resolver: row → session → surface", () => {
 });
 
 describe("guards", () => {
-  test("submit: only idle at its prompt; a dialog, a turn or a command refuse, each with its reason", () => {
-    for (const [s, why] of [["waiting", /a dialog is open in api: answer it there/], ["busy", /busy \(mid-turn\)/], ["shell", /running a command/]] as const) {
+  test("submit: waiting on the owner locks it; busy or running a command sends (queued in the pane); idle sends", () => {
+    status[101] = "waiting";
+    expect(availability(db, { kind: "pane", pane: "api" }, ["submit"]).submit).toEqual({ ok: false, lock: true, why: "api is waiting on you: answer it there" });
+    for (const s of ["busy", "shell"]) {
       status[101] = s;
-      expect(availability(db, { kind: "pane", pane: "api" }, ["submit"]).submit).toMatchObject({ ok: false, why: expect.stringMatching(why) });
+      expect(availability(db, { kind: "pane", pane: "api" }, ["submit"]).submit).toMatchObject({ ok: true, note: expect.stringMatching(/queued in api/) });
     }
     status[101] = "idle";
     expect(availability(db, { kind: "pane", pane: "api" }, ["submit"]).submit).toEqual({ ok: true });
-    expect(replyCheck(db, { pane: "ops", session_id: null })).toEqual({ ok: false, why: "a dialog is open in ops: answer it there" });
+    expect(replyCheck(db, { pane: "ops", session_id: null })).toEqual({ ok: false, lock: true, why: "ops is waiting on you: answer it there" });
   });
   test("open needs a surface; paste a live session; ask-master a master; done an open item; dismiss a live row", async () => {
     expect(availability(db, { kind: "pane", pane: "gone-pane" }, ["open"]).open).toMatchObject({ ok: false });
@@ -76,11 +78,48 @@ describe("submit = paste, then Enter, into the exact session", () => {
     expect(calls).toEqual(["paste surface:1 Continue", "enter surface:1"]);
     expect(db.query<{ what: string; actor: string }, []>("SELECT what, actor FROM events WHERE what LIKE 'reply submitted%'").get()).toEqual({ what: "reply submitted to api: Continue", actor: "ui" });
   });
-  test("a draft in the composer (cmux refuses the paste): no Enter", async () => {
+  test("idle with a draft in the composer (cmux refuses the paste): nothing sent, no Enter, no queue", async () => {
     status[101] = "idle";
     pasteOk = false;
-    expect((await post({ action: "submit", pane: "api", text: "Yes" }))!.status).toBe(409);
+    const r = await post({ action: "submit", pane: "api", text: "Yes" });
+    expect(r!.status).toBe(409);
+    expect((await r!.json()).error).toMatch(/a draft is in api's composer/);
     expect(calls).toEqual(["paste surface:1 Yes"]);
+  });
+  test("busy: sent now and queued in the pane; cmux refusing while busy queues it on the board, delivered FIFO once idle", async () => {
+    const { deliverQueued, queuedFor } = await import("../submit");
+    status[101] = "busy";
+    const r = await (await post({ action: "submit", pane: "api", text: "first" }))!.json();
+    expect(r).toMatchObject({ ok: true, submitted: true, queued: "pane", message: expect.stringMatching(/queued in api/) });
+    expect(calls).toEqual(["paste surface:1 first", "enter surface:1"]);
+    calls = [];
+    pasteOk = false;
+    expect(await (await post({ action: "submit", pane: "api", text: "second" }))!.json()).toMatchObject({ ok: true, queued: "board" });
+    expect(await (await post({ action: "submit", pane: "api", text: "third" }))!.json()).toMatchObject({ ok: true, queued: "board" });
+    expect(queuedFor(db, "pane:api").map((q) => q.text)).toEqual(["second", "third"]);
+    pasteOk = true; calls = [];
+    await deliverQueued(db); // still busy: nothing
+    expect(calls).toEqual([]);
+    status[101] = "idle";
+    await deliverQueued(db); // one per tick, oldest first
+    expect(calls).toEqual(["paste surface:1 second", "enter surface:1"]);
+    await deliverQueued(db);
+    expect(calls.slice(2)).toEqual(["paste surface:1 third", "enter surface:1"]);
+    expect(queuedFor(db, "pane:api")).toEqual([]);
+  });
+  test("cancel a queued submission; one whose session ended is dropped with a note", async () => {
+    const { deliverQueued, queuedFor } = await import("../submit");
+    status[101] = "busy"; pasteOk = false;
+    await post({ action: "submit", pane: "api", text: "cancel me" });
+    expect(availability(db, { kind: "pane", pane: "api" }, ["unqueue"]).unqueue).toEqual({ ok: true });
+    expect((await post({ action: "unqueue", pane: "api" }))!.status).toBe(200);
+    expect(queuedFor(db, "pane:api")).toEqual([]);
+    await post({ action: "submit", pane: "api", text: "orphan" });
+    db.run("UPDATE panes SET state = 'gone' WHERE name = 'api'");
+    await deliverQueued(db);
+    expect(db.query<{ note: string }, []>("SELECT note FROM queued_submissions WHERE text = 'orphan'").get()!.note).toMatch(/session ended/);
+    db.run("UPDATE panes SET state = 'idle' WHERE name = 'api'");
+    pasteOk = true;
   });
   test("a dialog: refused before any paste", async () => {
     status[101] = "waiting";
@@ -92,7 +131,7 @@ describe("submit = paste, then Enter, into the exact session", () => {
     db.run("INSERT INTO denials (session_id, tool, kind, command, hash, first_at, last_at) VALUES ('s1', 'Bash', 'classifier', 'git status', 'h1', unixepoch(), unixepoch())");
     const id = db.query<{ id: number }, []>("SELECT id FROM denials WHERE hash = 'h1'").get()!.id;
     expect((await post({ action: "submit", denial: id }))!.status).toBe(200);
-    expect(calls).toEqual(["paste surface:1 Approved by the owner: git status. Go ahead.", "enter surface:1"]);
+    expect(calls).toEqual(["paste surface:1 approve, go with recommended", "enter surface:1"]); // approvals.submit_text, never the stale command
   });
   test("focus after submit is a setting (off by default); quick replies come from settings", async () => {
     status[101] = "idle";

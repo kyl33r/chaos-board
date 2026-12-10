@@ -49,7 +49,7 @@ export function serve(port: number) {
     async fetch(req) {
       const url = new URL(req.url);
       // The page's token, again (after a restart or a daily rotation): same-origin pages only.
-      if (url.pathname === "/api/ui-token") return req.headers.get("sec-fetch-site") === "same-origin" ? Response.json({ token: uiToken() }, { headers: NO_CACHE }) : Response.json({ error: "not found" }, { status: 404 });
+      if (url.pathname === "/api/ui-nonce") return req.headers.get("sec-fetch-site") === "same-origin" ? Response.json({ nonce: uiToken() }, { headers: NO_CACHE }) : Response.json({ error: "not found" }, { status: 404 });
       // chaos up / status: is this the board, and is it well?
       if (url.pathname === "/api/health") return Response.json({ ok: true, product: PRODUCT.name, pid: process.pid, port, db: DB_PATH, started_at: startedAt, build: BUILD, version, cmux: cmuxOk }, { headers: NO_CACHE });
       if (url.pathname.startsWith("/api/")) {

@@ -391,7 +391,8 @@ export function sweep(db: Database, now = Math.floor(Date.now() / 1000)) {
   statsSchema(db);
   const mins = Number(getSetting(db, "denials.resolve_after_minutes")) || 30;
   const ids = (sql: string, ...args: number[]) => db.query<{ id: number }, number[]>(sql).all(...args).map((r) => r.id);
-  const resolved = ids(`SELECT id FROM denials d WHERE state = 'new' AND succeeded_later = 1 AND last_at <= ?`, now - mins * 60);
+  // Every open state: a sent or copied row whose call later went through (any form) is done with too.
+  const resolved = ids(`SELECT id FROM denials d WHERE state IN ('new', 'sent', 'copied') AND succeeded_later = 1 AND last_at <= ?`, now - mins * 60);
   // Every open state (new, sent, copied): an approval nobody could act on is no longer open.
   const closed = ids(`SELECT id FROM denials d WHERE state IN ('new', 'sent', 'copied') AND NOT ${LIVE} AND last_at <= ?`, now - 600);
   // Stale: open and older than denials.stale_after_hours, handled another way by now.
@@ -473,14 +474,14 @@ export const deps = {
 };
 
 /** One click from the page, no confirmation (the person still presses Enter in the pane). */
-export async function sendToPane(db: Database, ctx: Ctx, id: number) {
+/** Send to pane: paste the approval (approvals.submit_text, never the command) into the denied session's pane. */
+export async function sendToPane(db: Database, ctx: Ctx, id: number, text = String(getSetting(db, "approvals.submit_text") || "approve, go with recommended")) {
   const r = getRow(db, id);
   if (r.redacted) throw new BoardError("this call holds a credential the board never stores, so it can't be pasted as it was", "forbidden", "run it by hand");
   if (!r.pane) throw new BoardError("no pane is known for this session", "not_found", "copy it instead");
   // Only the pane running this very session: a pane reusing the name runs another session.
   const surface = db.query<{ surface: string }, [string, string]>("SELECT surface FROM panes WHERE name = ? AND session_id = ? AND state != 'gone'").get(r.pane, r.session_id)?.surface;
   if (!surface) throw new BoardError(`the session that was denied has ended${db.query("SELECT 1 FROM panes WHERE name = ? AND state != 'gone'").get(r.pane) ? `; pane ${r.pane} now runs another session` : ""}`, "not_found", "copy it instead");
-  const text = `Approved by the owner: ${approveText(r)}`;
   // Paste first, then focus the pane (even when the paste is refused), so the person lands there.
   const { sent, focused, why } = await deps.paste(surface, text);
   if (!sent) {

@@ -68,7 +68,7 @@ function row(d) {
       d.subagent ? h("span", { class: "muted small" }, "subagent") : null,
     ],
     cta: Actions.buttons(ref(d), d.actions, d.state === "dismissed" ? ["open", "paste", "submit", "copy"] : ["open", "paste", "submit", "copy", "dismiss"],
-      { labels: { paste: "Send to pane", submit: "Approve & continue" }, reason: true, after: load }),
+      { labels: { paste: "Send to pane", submit: "Approve & continue" }, reason: true, queued: d.queued, after: load }),
   });
 }
 

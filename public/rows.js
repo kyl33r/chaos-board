@@ -63,6 +63,7 @@
     const out = [];
     const after = () => o.after?.();
     for (const id of declared) {
+      if (id === "unqueue") continue; // shown as the ⏳ queued chip's ✗
       const a = avail?.[id] ?? { ok: false, why: "not available" };
       const label = o.labels?.[id] ?? LABEL[id];
       if (id === "submit" && o.quick) {
@@ -79,8 +80,12 @@
         onclick: (e) => { e.stopPropagation(); if (!a.ok) return toast(`${label}: ${a.why ?? "not possible now"}`); run(id, ref).then((x) => { if (x && a.note && id === "open") toast(a.note); if (x) after(); }); },
       }, o.compact ? h("span", { class: "ic" }, ICON[id]) : null, h("span", { class: "lbl" }, o.compact ? ` ${label}` : label)));
     }
-    const why = declared.map((id) => avail?.[id]).find((a) => a && !a.ok && a.why);
-    if (o.reason !== false && why) out.push(h("span", { class: "muted small rwhy" }, why.why));
+    // What the board queued for this row: ⏳ queued for <pane>, with ✗ to cancel.
+    if (o.queued?.length) out.unshift(h("span", { class: "spill queued", title: o.queued.map((q) => q.text).join("\n") },
+      `⏳ queued for ${o.queued[0].pane}${o.queued.length > 1 ? ` (${o.queued.length})` : ""} `,
+      h("button", { "data-op": "ui:act", "data-act": "unqueue", class: "xq", title: "cancel the queued submission", "aria-label": "Cancel queued", onclick: (e) => { e.stopPropagation(); run("unqueue", ref).then((x) => x && after()); } }, "✗")));
+    const why = declared.filter((id) => id !== "unqueue").map((id) => avail?.[id]).find((a) => a && !a.ok && a.why);
+    if (o.reason !== false && why) out.push(h("span", { class: "muted small rwhy" }, `${why.lock ? "🔒 " : ""}${why.why}`));
     return out;
   }
 

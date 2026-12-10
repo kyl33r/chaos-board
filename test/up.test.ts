@@ -8,7 +8,7 @@ const dir = mkdtempSync(`${tmpdir()}/chaos-up-`);
 const port = (() => { const s = Bun.serve({ port: 0, fetch: () => new Response() }); const p = s.port; s.stop(true); return p; })();
 const env = { ...process.env, CHAOS_DB: `${dir}/b.db`, CHAOS_CONFIG: "/nonexistent", CHAOS_DATA_DIR: dir, CHAOS_CLAUDE_DIR: dir };
 for (const k of Object.keys(env)) if (/^(CMUX_|OM_PANE$|CHAOS_PARENT_PID$)/.test(k)) delete (env as Record<string, unknown>)[k];
-const cli = (...a: string[]) => { const p = Bun.spawnSync(["bun", `${ROOT}/cli.ts`, ...a, "--port", String(port)], { env }); return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() }; };
+const cli = (...a: string[]) => { const p = Bun.spawnSync(["bun", `${ROOT}/cli.ts`, ...a, "--port", String(port)], { env, timeout: 30_000 }); return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() }; };
 // Async: a server running inside this test process must keep answering while the CLI runs.
 const cliAsync = async (...a: string[]) => { const p = Bun.spawn(["bun", `${ROOT}/cli.ts`, ...a, "--port", String(port)], { env, stdout: "pipe" }); const out = await new Response(p.stdout).text(); await p.exited; return out; };
 afterAll(() => { cli("down"); rmSync(dir, { recursive: true, force: true }); });

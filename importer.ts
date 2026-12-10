@@ -237,6 +237,7 @@ export async function syncPanes(db: Database) {
     deriveRunStates(db);
     migrateMaster(db, live);
   })();
+  await (await import("./submit")).deliverQueued(db).catch(() => {}); // the board's queue: deliver to panes now idle
   return { panes: live.length };
 }
 

@@ -137,7 +137,7 @@ async function uiFetch(url, init = {}) {
   const send = () => fetch(url, { ...init, headers: { ...(init.headers ?? {}), "x-chaos-ui": UI_TOKEN } });
   let r = await send();
   if (r.status !== 403) return r;
-  try { const t = await (await fetch("/api/ui-token")).json(); if (t.token) UI_TOKEN = t.token; } catch {}
+  try { const n = await (await fetch("/api/ui-nonce")).json(); if (n.nonce) UI_TOKEN = n.nonce; } catch {}
   r = await send();
   if (r.status === 403) r.gone = true;
   return r;
@@ -316,7 +316,7 @@ function itemRow(i, tableName, hideTag) {
     ],
     brief: i.kind === "pr" ? "" : i.meta,
     pills: [h("span", { class: "tagpills" }, orderTags(i.tags ?? []).filter((t) => t !== hideTag).map((t) => tagLink(t))), ...statePills(i)],
-    cta: Actions.buttons(ref, i.actions, ["open", "paste", "submit", "copy", "ask-master"], { compact: true, reason: false, labels: { open: i.open ?? "Open" } }), // Board rows: reasons on hover and click (inline on Needs You)
+    cta: Actions.buttons(ref, i.actions, ["open", "paste", "submit", "copy", "ask-master"], { compact: true, reason: false, queued: i.queued, labels: { open: i.open ?? "Open" } }), // Board rows: reasons on hover and click (inline on Needs You)
   });
   return row;
 }

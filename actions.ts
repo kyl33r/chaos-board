@@ -20,13 +20,20 @@ import { fromBrowserUi } from "./gate";
 import { askMaster, masterSurface, pasteAndFocus, perform, resolveItem, focusSurface } from "./jump";
 import { itemPrompt } from "./prompt";
 import { approveText, copyDenial, denialRow, dismiss, rowHooks, sendToPane } from "./denials";
-import { replyCheck, submitReply } from "./submit";
+import { cancelQueued, queuedFor, replyCheck, submitReply } from "./submit";
 import { decide, decideCheck } from "./approvals";
+import { getSetting } from "./settings";
+
+/** What an approval submits to a work pane (approvals.submit_text). */
+const approvalText = (db: Database) => String(getSetting(db, "approvals.submit_text") || "approve, go with recommended");
 import type { Command } from "./api";
 
-export type ActionId = "open" | "paste" | "submit" | "copy" | "ask-master" | "done" | "dismiss" | "approve" | "decline";
+export type ActionId = "open" | "paste" | "submit" | "copy" | "ask-master" | "done" | "dismiss" | "approve" | "decline" | "unqueue";
 export type RowRef = { kind: "item"; id: number } | { kind: "denial"; id: number } | { kind: "pane"; pane: string };
-export interface Avail { ok: boolean; why?: string; note?: string }
+export interface Avail { ok: boolean; why?: string; note?: string; lock?: boolean }
+
+/** A row as a queue source: "item:12", "denial:5", "pane:x". */
+export const sourceOf = (ref: RowRef) => (ref.kind === "pane" ? `pane:${ref.pane}` : `${ref.kind}:${ref.id}`);
 
 /** The one target resolver: a row → its pane, the session it is about, and that pane's surface. */
 export interface Target { pane: string | null; session_id: string | null; surface: string | null; live: boolean; why?: string; note?: string }
@@ -57,7 +64,9 @@ export function resolveTarget(db: Database, ref: RowRef): Target {
 /** The text a row hands to paste / submit / copy. */
 function textOf(db: Database, ref: RowRef, action: ActionId): string | null {
   if (ref.kind === "item") return itemPrompt(db, item(db, ref.id));
-  if (ref.kind === "denial") { const t = approveText(denialRow(db, ref.id)); return action === "submit" ? `Approved by the owner: ${t}. Go ahead.` : action === "paste" ? `Approved by the owner: ${t}` : t; }
+  // An approval submits the brief approvals.submit_text (it answers whatever the pane asks now; a
+  // stale command could be the wrong one). Paste and Copy still carry the exact command.
+  if (ref.kind === "denial") return action === "copy" ? approveText(denialRow(db, ref.id)) : approvalText(db); // only Copy carries the command
   return null;
 }
 
@@ -91,7 +100,7 @@ export const ACTIONS: Record<ActionId, Action> = {
       return need(t.live && !!t.surface, t.why);
     },
     run: async (db, ctx, ref, t) => {
-      if (ref.kind === "denial") return sendToPane(db, ctx, ref.id);
+      if (ref.kind === "denial") return sendToPane(db, ctx, ref.id, approvalText(db));
       const text = textOf(db, ref, "paste")!;
       const r = await pasteAndFocus(t.surface!, text);
       logEvent(db, ctx, { item: ref.kind === "item" ? ref.id : undefined }, `prompt pasted into ${t.pane}${r.sent ? "" : " (refused: composer busy)"}`);
@@ -105,13 +114,13 @@ export const ACTIONS: Record<ActionId, Action> = {
       if (ref.kind === "denial" && denialRow(db, ref.id).redacted) return need(false, "holds a credential the board never stores");
       if (!t.pane || !t.live) return need(false, t.why);
       const c = replyCheck(db, { pane: t.pane, session_id: t.session_id });
-      return c.ok ? { ok: true } : need(false, c.why);
+      return c.ok ? (c.busy ? { ok: true, note: `queued in ${t.pane}: it's busy, so it runs after the current turn` } : { ok: true }) : { ok: false, why: c.why, ...(c.lock ? { lock: true } : {}) };
     },
     run: async (db, ctx, ref, t, a) => {
       const text = a.text?.trim() ? a.text : textOf(db, ref, "submit");
       if (!text) throw new BoardError("nothing to submit", "invalid", "type a reply first");
       const what = ref.kind === "denial" ? `denial #${ref.id} approve & continue` : ref.kind === "item" ? `reply to item #${ref.id}` : "reply";
-      const r = await submitReply(db, ctx, { pane: t.pane!, session_id: t.session_id }, text, what);
+      const r = await submitReply(db, ctx, { pane: t.pane!, session_id: t.session_id }, text, what, sourceOf(ref));
       if (ref.kind === "denial") db.run("UPDATE denials SET state = 'sent', state_at = unixepoch() WHERE id = ?", [ref.id]);
       return r;
     },
@@ -149,12 +158,26 @@ export const ACTIONS: Record<ActionId, Action> = {
   approve: {
     label: "Approve", owner: true, kinds: ["item"],
     guard: (db, ref) => { const c = decideCheck(db, (ref as { id: number }).id); return c.ok ? { ok: true } : need(false, c.why); },
-    run: async (db, ctx, ref) => decide(db, ctx, (ref as { id: number }).id, "approved"),
+    // Record the decision, then tell the item's pane (if it has one and can take input): the same
+    // submit rule as everywhere (busy: queued in the pane; waiting on the owner: recorded only).
+    run: async (db, ctx, ref, t) => {
+      const d = decide(db, ctx, (ref as { id: number }).id, "approved");
+      if (!t.pane || !t.live) return { ...d, sent: false, note: "approved (no pane to tell)" };
+      const c = replyCheck(db, { pane: t.pane, session_id: t.session_id });
+      if (!c.ok) return { ...d, sent: false, note: `approved; ${c.why}` };
+      try { return { ...d, ...(await submitReply(db, ctx, { pane: t.pane, session_id: t.session_id }, approvalText(db), `approval of item #${(ref as { id: number }).id}`, sourceOf(ref))) }; }
+      catch (e) { return { ...d, sent: false, note: `approved; not sent: ${(e as Error).message}` }; }
+    },
   },
   decline: {
     label: "Decline", owner: true, kinds: ["item"],
     guard: (db, ref) => { const c = decideCheck(db, (ref as { id: number }).id); return c.ok ? { ok: true } : need(false, c.why); },
     run: async (db, ctx, ref, _t, a) => decide(db, ctx, (ref as { id: number }).id, "declined", a.text ?? ""),
+  },
+  unqueue: {
+    label: "Cancel queued", owner: true, kinds: ["item", "pane", "denial"],
+    guard: (db, ref) => need(queuedFor(db, sourceOf(ref)).length > 0, "nothing queued"),
+    run: async (db, ctx, ref) => cancelQueued(db, ctx, sourceOf(ref)),
   },
   dismiss: {
     label: "Dismiss", owner: true, kinds: ["denial"],
@@ -164,6 +187,9 @@ export const ACTIONS: Record<ActionId, Action> = {
 };
 
 /** What a row may do now: each declared action → ok, or the reason it's disabled. */
+/** What the board has queued for a row (shown as ⏳ queued for <pane>, with ✗). */
+export function queuedOf(db: Database, ref: RowRef) { return queuedFor(db, sourceOf(ref)); }
+
 export function availability(db: Database, ref: RowRef, ids: ActionId[]): Record<string, Avail> {
   let t: Target;
   try { t = resolveTarget(db, ref); } catch (e) { return Object.fromEntries(ids.map((id) => [id, need(false, (e as Error).message)])); }
@@ -176,13 +202,13 @@ export function availability(db: Database, ref: RowRef, ids: ActionId[]): Record
 
 /** The declared actions of each kind of row (the page renders exactly these, in this order). */
 export const ROW_ACTIONS: Record<string, ActionId[]> = {
-  item: ["open", "paste", "submit", "copy", "ask-master", "done", "approve", "decline"],
-  choice: ["open", "paste", "submit", "copy", "ask-master", "done", "approve", "decline"],
-  pane: ["open", "submit"],
-  denial: ["open", "paste", "submit", "copy", "dismiss"],
+  item: ["open", "paste", "submit", "copy", "ask-master", "done", "approve", "decline", "unqueue"],
+  choice: ["open", "paste", "submit", "copy", "ask-master", "done", "approve", "decline", "unqueue"],
+  pane: ["open", "submit", "unqueue"],
+  denial: ["open", "paste", "submit", "copy", "dismiss", "unqueue"],
 };
 
-rowHooks.decorate = (db, rows) => rows.map((d) => ({ ...d, actions: availability(db, { kind: "denial", id: d.id }, ROW_ACTIONS.denial) }));
+rowHooks.decorate = (db, rows) => rows.map((d) => ({ ...d, actions: availability(db, { kind: "denial", id: d.id }, ROW_ACTIONS.denial), queued: queuedOf(db, { kind: "denial", id: d.id }) }));
 
 /** Run one action on one row (one target per call; there is no bulk path). */
 export async function runAction(db: Database, ctx: Ctx, id: ActionId, ref: RowRef, a: { text?: string; pbcopy?: boolean } = {}) {
