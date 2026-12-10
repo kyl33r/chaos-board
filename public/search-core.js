@@ -26,12 +26,15 @@ function fuzzy(q, s) {
  */
 function parseQuery(raw) {
   const f = {};
-  const rest = raw.replace(/(^|\s)(-?)(is|pane|table|state|tag|sort):("([^"]*)"|(\S+))/gi, (_, lead, neg, k, __, quoted, bare) => {
+  const rest = raw.replace(/(^|\s)(-?)(is|pane|table|state|tag|sort|pstate|ostate):("([^"]*)"|(\S+))/gi, (_, lead, neg, k, __, quoted, bare) => {
     const v = (quoted ?? bare).toLowerCase();
     k = k.toLowerCase();
     if (k === "tag") {
       const names = v.split(",").map((t) => t.replace(/^#/, "")).filter(Boolean);
       if (neg) (f.notTags ??= []).push(...names); else if (names.length) (f.tags ??= []).push(names);
+    } else if (k === "pstate" || k === "ostate") {
+      const names = v.split(",").filter(Boolean);
+      if (names.length) (f[k + "s"] ??= []).push(names);
     } else if (k === "sort") { f.sort = v.replace(/-desc$/, ""); f.desc = /-desc$/.test(v) || !!neg; }
     else if (k === "is") (f.is ??= []).push(v);
     else f[k] = v;
@@ -51,6 +54,7 @@ function matchItem(i, t, f) {
   const tags = i.tags ?? [];
   if (f.tags && !f.tags.every((group) => group.some((g) => tags.includes(g)))) return false;
   if (f.notTags && f.notTags.some((g) => tags.includes(g))) return false;
+  if (f.ostates && !f.ostates.every((group) => group.some((g) => (i.owner_states ?? []).includes(g)))) return false;
   return true;
 }
 
@@ -129,5 +133,8 @@ function sortItems(items, key = "manual", desc = false, tokens) {
   return [...items].sort((a, b) => (desc ? -1 : 1) * by(a, b) || idx.get(a.id) - idx.get(b.id));
 }
 
-globalThis.BoardSearch = { run, fuzzy, parseQuery, matchItem, itemFilter, sortItems, SORT_KEYS: [...Object.keys(SORTS), "tokens"] };
+/** Pane filter for pstate: groups (pstate:a,b = any; repeated = all). */
+function paneMatch(states, f) { return !f.pstates || f.pstates.every((g) => g.some((x) => (states ?? []).includes(x))); }
+
+globalThis.BoardSearch = { run, fuzzy, parseQuery, matchItem, itemFilter, sortItems, paneMatch, SORT_KEYS: [...Object.keys(SORTS), "tokens"] };
 })();

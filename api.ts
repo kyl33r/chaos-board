@@ -81,11 +81,14 @@ export function itemTokens(db: Database): Record<number, number> {
 /** Board state plus each item's jump labels (the /api/state shape, also what search runs on). */
 export function boardState(db: Database) {
   const s = state(db);
+  const paneStates = new Map(db.query<{ name: string; pstates: string }, []>("SELECT name, pstates FROM panes").all().map((p) => [p.name, p.pstates ? p.pstates.split(",") : []]));
+  (s as any).paneCounts = Object.fromEntries(["moving", "waiting", "denied", "idle", "paused", "exited", "limited"].map((k) => [k, [...paneStates.values()].filter((v) => v.includes(k)).length]));
   for (const t of [...s.focus, ...s.parked, s.inbox])
     for (const i of t.items as (Item & { jump?: string | null; open?: string | null })[]) {
       const j = resolveItem(db, i);
       i.jump = j?.label ?? null;
       i.open = j?.short ?? null;
+      (i as any).owner_states = i.owner_pane ? (paneStates.get(i.owner_pane) ?? []) : [];
     }
   // The board's display defaults from settings (the UI's starting sort, grouping and filter).
   (s as any).prefs = {
@@ -189,6 +192,7 @@ export const COMMANDS: Command[] = [
       needs: bool("only the needs-you queue: a flat list in board order (ranked tables, then parked, then Inbox)"),
       sort: str("order items inside each table: manual (default), created, updated, title, priority, needs, tokens", ["manual", "created", "updated", "title", "priority", "needs", "tokens"]),
       desc: bool("reverse the sort"),
+      owner_state: { type: "array", items: { type: "string" }, description: 'only items whose owner pane is in any of these states, e.g. "waiting,denied" (all of: --filter "ostate:a ostate:b")' },
       group: str("group each table's items by tag (an item with several tags is listed under each)", ["none", "tag"]),
       status: str("only items in this state: running, needs, blocked, queued, unowned, parked", ["running", "needs", "blocked", "queued", "unowned", "parked"]),
       limit: int("with needs: how many (default 5)"),
@@ -202,7 +206,7 @@ export const COMMANDS: Command[] = [
         return { needs: q.slice(0, lim).map(({ i }, n) => ({ n: n + 1, ...pick(itemOut(db, i, names), a.fields) })), total: q.length };
       }
       const tagQ = a.tag?.length ? (a.any ? `tag:${a.tag.join(",")}` : a.tag.map((t: string) => `tag:${t}`).join(" ")) : "";
-      const q = [tagQ, a.status ? `is:${a.status}` : "", a.filter ?? ""].join(" ").trim();
+      const q = [tagQ, a.status ? `is:${a.status}` : "", (a.owner_state?.length ? `ostate:${a.owner_state.join(",")}` : ""), a.filter ?? ""].join(" ").trim();
       const keep = q ? BoardSearch.itemFilter(q) : null;
       const sortKey = a.sort ?? (getSetting(db, "board.default_sort") as string);
       const tokens = sortKey === "tokens" ? itemTokens(db) : undefined;
@@ -242,7 +246,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "search", tool: "search",
-    summary: 'Fuzzy search items, tables, panes, review docs, asks-tracker rows and merged PRs. Filters: tag:a tag:b (and) tag:a,b (or) -tag:x is:needs is:pinned pane:X table:"Y" state:draft|ready|merged; !123 or #4567 finds that MR/PR.',
+    summary: 'Fuzzy search items, tables, panes, review docs, asks-tracker rows and merged PRs. Filters: tag:a tag:b (and) tag:a,b (or) -tag:x ostate:waiting (owner pane state) is:needs is:pinned pane:X table:"Y" state:draft|ready|merged; !123 or #4567 finds that MR/PR.',
     props: { query: str("search text with optional filters"), limit: int("max results (default 10)"), fields: P.fields },
     required: ["query"], positional: ["query"],
     run: (db, a) => {

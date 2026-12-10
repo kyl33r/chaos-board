@@ -57,6 +57,7 @@ export const SCHEMA: Record<string, Spec> = {
   "stats.run_dirs": { kind: "string[]", default: [], group: "integrations", help: "local copies of run dirs with spend.log (relative to data.dir)", legacy: "runDirs" },
   "voice.needs_limit": { kind: "int", default: 5, min: 1, max: 20, group: "integrations", help: "how many needs-you items `focus --needs` returns by default" },
   "secrets.local_names": { kind: "string[]", default: [], group: "integrations", help: "machine names in the Secrets list that mean this machine (its hostname always does)" },
+  "panes.denied_minutes": { kind: "int", default: 60, min: 5, max: 1440, group: "integrations", help: "a pane counts as denied while it has new Denied rows from this many minutes" },
   "agents.require_reason": { kind: "bool", default: true, group: "agents", help: "agent panes must pass --reason for owner's calls (rank, park, cross-table moves)" },
   "denials.keep_days": { kind: "int", default: 14, min: 1, max: 90, group: "agents", help: "days a denied tool call stays on the Denied page" },
   "denials.batch_size": { kind: "int", default: 5, min: 1, max: 10, group: "agents", help: "Denied page bulk review: rows per batch; each batch is confirmed before the next appears" },

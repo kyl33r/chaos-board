@@ -28,6 +28,7 @@
   <button id="theme-btn" data-op="settings.set" class="big" title="Theme (Shift+T cycles)" aria-haspopup="dialog" aria-expanded="false" aria-controls="themepick">◐</button>
   <button id="help-btn" data-op="ui:help" class="big" title="Keyboard shortcuts (?)">?</button>
   <a href="/settings" data-page="settings" data-op="settings.list" id="settings-link" class="gear" title="Settings (,)" aria-label="Settings">⚙</a>
+  <span id="pcounts" class="pcounts" aria-label="Pane states"></span>
   <span id="clock" class="muted"></span>
 </header>
 <main id="page-board" class="page">
@@ -53,6 +54,7 @@
   </section>
   <section>
     <h2>Panes <span class="muted">every live Claude pane · state · context</span></h2>
+    <div id="panes-states"></div>
     <div id="panes" class="panes-table"></div>
   </section>
 </main>

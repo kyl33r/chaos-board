@@ -111,9 +111,9 @@ or endpoint the registry doesn't have, or when this file's op list is stale (`ch
 
 | Command | | What it does |
 | --- | --- | --- |
-| `chaos focus [--fields --all --tag --any --filter --needs --sort --desc --group --status --limit]` | read | The ranked board: tables in priority order with their open items and panes. |
+| `chaos focus [--fields --all --tag --any --filter --needs --sort --desc --owner-state --group --status --limit]` | read | The ranked board: tables in priority order with their open items and panes. |
 | `chaos table list` | read | Tables with rank, parked flag, open item count and tagged panes. |
-| `chaos search <query> [--limit --fields]` | read | Fuzzy search items, tables, panes, review docs, asks-tracker rows and merged PRs. Filters: tag:a tag:b (and) tag:a,b (or) -tag:x is:needs is:pinned pane:X table:"Y" state:draft\|ready\|merged; !123 or #4567 finds that MR/PR. |
+| `chaos search <query> [--limit --fields]` | read | Fuzzy search items, tables, panes, review docs, asks-tracker rows and merged PRs. Filters: tag:a tag:b (and) tag:a,b (or) -tag:x ostate:waiting (owner pane state) is:needs is:pinned pane:X table:"Y" state:draft\|ready\|merged; !123 or #4567 finds that MR/PR. |
 | `chaos show <id>` | read | Everything known about one item: fields, MR state, tracker and needs.d rows, owner pane status/context, history. |
 | `chaos history [id] [--table --limit]` | read | Who changed what: events for an item or a table (newest last), with actor and reason. |
 | `chaos item add <table> <title> [--note --link --owner --kind --needs-you --key --pinned --reason]` | write | Add an item to a table. With key, upserts: an existing item with that key gets the given fields updated and is never moved or duplicated. |
@@ -158,7 +158,7 @@ or endpoint the registry doesn't have, or when this file's op list is stale (`ch
 | `chaos secret list [--machine --status --kind]` | read | Secrets inventory, expired and expiring first, with shown status, why, and the cached check. |
 | `chaos secret show <name>` | read | One secret's metadata, shown status and why, and its cached check. |
 | `chaos secret check [name]` | read | Probe this machine's secrets (keychain item exists, gh/glab logged in, ssh-agent key, path exists). Each secret at most hourly; remote machines are not probed. |
-| `chaos panes` | read | Every live Claude pane: state, since when, table, tags and context size (tokens). |
+| `chaos panes [--state]` | read | Claude panes (live, and exited in the last day): states (moving, waiting, denied, idle, paused, exited, limited), since when, table, tags, context size. |
 | `chaos events [--since --wait]` | read | Board changes after event id `since` (actor, what, item, table); with --wait N, waits up to N seconds for the next change. |
 | `chaos about` | read | Product name, version, database file and size, theme credits, and the MCP registration line (not registered by default). |
 | `chaos actors list` | read | Everyone who has written to the board: actor, last write and number of writes (from history). |

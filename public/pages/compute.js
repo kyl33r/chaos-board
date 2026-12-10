@@ -81,6 +81,7 @@
     if (key === lastKey) return;
     lastKey = key;
     root.replaceChildren(...[
+      globalThis.paneStateBar ? globalThis.paneStateBar((typeof S !== "undefined" ? S?.paneCounts : null) ?? {}, (k) => { location.href = `/?pf=${k}#panes`; }) : null,
       h("div", { class: "sect-head" },
         h("h2", {}, "Compute ", h("span", { class: "muted" }, `updated ${new Date(s.at).toLocaleTimeString()}`)),
         s.alerts.length ? h("span", { class: "chip hot" }, `⚠ ${s.alerts.length} alert${s.alerts.length > 1 ? "s" : ""}`) : h("span", { class: "chip" }, "no alerts")),

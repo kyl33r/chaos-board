@@ -461,6 +461,7 @@ function render(s) {
   }
   const first = !S;
   S = s;
+  renderHeaderCounts(s.paneCounts);
   if (ITEM_PAGE && drawerFor !== ITEM_PAGE && typeof renderDrawer === "function") loadItemPage();
   if (sortKey() === "tokens" && !TOKENS) loadTokens();
   renderFilterBar();
@@ -565,22 +566,66 @@ const ago2 = (t) => {
   const s = Math.floor(Date.now() / 1000) - t;
   return s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : s < 129600 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`;
 };
+// ---- pane states: icons, chips that filter the Panes list (?pf=), live counts in the header ----
+const PSTATE = {
+  moving: { icon: "▶", label: "moving: working now" },
+  waiting: { icon: "⚠", label: "waiting on you" },
+  denied: { icon: "⛔", label: "denied: tool calls refused recently (see Denied)" },
+  idle: { icon: "●", label: "idle: finished its turn" },
+  paused: { icon: "⏸", label: "paused: idle, and its table is parked" },
+  exited: { icon: "⏏", label: "exited: no Claude session" },
+  limited: { icon: "⌛", label: "limited: hit a usage limit" },
+};
+let PF = new URLSearchParams(location.search).get("pf") ?? ""; // pane-state filter, pstate grammar values: "waiting,denied"
+function setPaneFilter(v) {
+  PF = PF === v ? "" : v;
+  const u = new URL(location.href);
+  if (PF) u.searchParams.set("pf", PF); else u.searchParams.delete("pf");
+  history.replaceState(history.state, "", u);
+  panesLast = "";
+  refreshPanes();
+}
+function pstateIcons(states, denied) {
+  return h("span", { class: "pstates" }, (states ?? []).map((st) => h("span", { class: `ps ps-${st}`, title: PSTATE[st]?.label ?? st, "aria-label": PSTATE[st]?.label ?? st, role: "img" }, `${PSTATE[st]?.icon ?? "·"}${st === "denied" && denied ? denied : ""}`)));
+}
+/** Chips "Moving N · Waiting N · …" that toggle the Panes filter; used on the board and the Compute page. */
+function paneStateBar(counts, onPick = setPaneFilter) {
+  return h("div", { class: "psbar", role: "group", "aria-label": "Filter panes by state" },
+    ...Object.keys(PSTATE).filter((k) => counts?.[k]).map((k) => h("button", { "data-op": "panes", class: `pschip ps-${k}${PF.split(",").includes(k) ? " on" : ""}`, "aria-pressed": String(PF.split(",").includes(k)), title: PSTATE[k].label, onclick: () => onPick(k) },
+      `${PSTATE[k].icon} ${k[0].toUpperCase() + k.slice(1)} ${counts[k]}`)));
+}
+globalThis.paneStateBar = paneStateBar;
+/** Header: ▶ moving · ⚠ waiting · ⛔ denied, clickable, refreshed with every state push. */
+function renderHeaderCounts(c) {
+  const el = document.getElementById("pcounts");
+  if (!el) return;
+  el.replaceChildren(...["moving", "waiting", "denied"].filter((k) => c?.[k]).map((k) => h("button", { "data-op": "panes", class: `hcount ps-${k}`, title: `${c[k]} pane${c[k] === 1 ? "" : "s"} ${PSTATE[k].label} · show them`, "aria-label": `${c[k]} ${k}`, onclick: () => {
+    if (typeof showPage === "function" && currentPage() !== "board") showPage("board", true);
+    PF = ""; setPaneFilter(k);
+    document.getElementById("panes")?.scrollIntoView({ block: "start" });
+  } }, `${PSTATE[k].icon} ${c[k]}`)));
+}
+
 let panesLast = "";
 async function refreshPanes() {
   if (typeof currentPage === "function" && currentPage() !== "board") return;
   let j;
   try { j = await (await fetch("/api/panes")).json(); } catch { return; }
-  const key = JSON.stringify(j.panes);
+  const key = JSON.stringify(j.panes) + PF;
   if (key === panesLast) return;
   panesLast = key;
+  const counts = {};
+  for (const p of j.panes) for (const st of p.states ?? []) counts[st] = (counts[st] ?? 0) + 1;
+  const keep = PF ? (p) => PF.split(",").some((st) => (p.states ?? []).includes(st)) : () => true;
+  document.getElementById("panes-states")?.replaceChildren(paneStateBar(counts));
   const order = { waiting: 0, busy: 1, shell: 2, idle: 3 };
-  const rows = [...j.panes].sort((a, b) => (order[a.state] ?? 9) - (order[b.state] ?? 9) || (b.context ?? 0) - (a.context ?? 0));
+  const rows = [...j.panes].filter(keep).sort((a, b) => (order[a.state] ?? 9) - (order[b.state] ?? 9) || (b.context ?? 0) - (a.context ?? 0));
   document.getElementById("panes").replaceChildren(h("table", { class: "ptbl" },
-    h("tr", {}, ...["", "Pane", "State", "Since", "Table", "Tags", "Context", ""].map((t) => h("th", {}, t))),
+    h("tr", {}, ...["", "Pane", "States", "Since", "Table", "Tags", "Context", ""].map((t) => h("th", {}, t))),
     ...rows.map((p) => h("tr", {},
       h("td", {}, h("span", { class: `dot ${p.state}` })),
       h("td", { class: "pn", title: `${p.name} · ${p.workspace}` }, p.name),
-      h("td", { class: "muted" }, p.state),
+      h("td", {}, pstateIcons(p.states, p.denied)),
       h("td", { class: "muted num" }, ago2(p.since)),
       h("td", { class: "muted" }, p.table ?? "–"),
       h("td", {}, h("span", { class: "tags" }, p.tags.map((t) => tagChip(t, () => addTagFilter(t))))),
@@ -661,6 +706,8 @@ function legendBody() {
   return h("div", { class: "lgrid" },
     h("h3", {}, "Status (left icon)"),
     ...Object.entries(STATUS).map(([k, v]) => h("div", { class: "lrow" }, h("span", { class: `st st-${k}`, "aria-hidden": "true" }, v.icon), h("span", {}, v.label), h("code", {}, `is:${k}`))),
+    h("h3", {}, "Pane states (Panes list, header counts; filter pstate:a,b or ostate:a for items)"),
+    ...Object.entries(PSTATE).map(([k, v]) => h("div", { class: "lrow" }, h("span", { class: `ps ps-${k}`, "aria-hidden": "true" }, v.icon), h("span", {}, v.label), h("code", {}, `pstate:${k}`))),
     h("h3", {}, "Kind (second icon)"),
     ...[["📌", "pinned"], ...Object.entries(KIND).filter(([k]) => k !== "task" && k !== "needs-you").map(([k, v]) => [v, KIND_LABEL[k] ?? k])].map(([ic, label]) => h("div", { class: "lrow" }, h("span", { "aria-hidden": "true" }, ic), h("span", {}, label), h("span", {}))),
     h("h3", {}, "Pills"),

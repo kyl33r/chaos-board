@@ -5,7 +5,7 @@ import type { Database } from "bun:sqlite";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { sessionFor } from "./importer";
 import { CONFIG } from "./config";
-import { cacheGet, cachePut, state } from "./store";
+import { cacheGet, cachePut, derivePaneStates, state } from "./store";
 import type { Command } from "./api";
 
 const TAIL = 256 * 1024;
@@ -24,11 +24,20 @@ async function contextOf(sid: string) {
   const f = transcript(sid);
   if (!f) return null;
   const size = statSync(f).size;
-  type Hit = { size: number; ctx: { tokens: number; at: number } | null };
+  type Hit = { size: number; ctx: { tokens: number; at: number } | null; limited?: boolean };
   const hit = cacheGet<Hit>(`ctx:${sid}`, 60);
-  if (hit && hit.size === size) return hit.ctx;
+  if (hit && hit.size === size) return hit;
   const lines = (await Bun.file(f).slice(Math.max(0, size - TAIL)).text()).split("\n");
   let ctx: { tokens: number; at: number } | null = null;
+  // Usage-limit hit: the newest main-chain record is an API error about a usage or rate limit.
+  let limited = false;
+  for (let n = lines.length - 1; n >= 0; n--) {
+    const l = lines[n];
+    if (!l.trim()) continue;
+    if (/"isSidechain":true/.test(l)) continue;
+    limited = /"isApiErrorMessage":true/.test(l) && /usage limit|rate limit|limit reached|resets at/i.test(l);
+    break;
+  }
   for (let n = lines.length - 1; n >= 0 && !ctx; n--) {
     const l = lines[n];
     if (!l.includes('"usage"') && !l.includes("compact_boundary")) continue;
@@ -43,35 +52,51 @@ async function contextOf(sid: string) {
       if (t > 0) ctx = { tokens: t, at };
     }
   }
-  cachePut(`ctx:${sid}`, { size, ctx });
-  return ctx;
+  cachePut(`ctx:${sid}`, { size, ctx, limited });
+  return { size, ctx, limited };
 }
 
 export async function panesView(db: Database) {
   const s = state(db);
   const tables = new Map([...s.focus, ...s.parked].map((t) => [t.id, t.name]));
-  const all = db.query<{ name: string; table_id: number | null; workspace: string; surface: string; state: string; seen_at: number }, []>(
-    "SELECT * FROM panes WHERE state != 'gone' ORDER BY name",
+  const all = db.query<{ name: string; table_id: number | null; workspace: string; surface: string; state: string; seen_at: number; pstates: string; denied: number; limited: number }, []>(
+    "SELECT * FROM panes WHERE state != 'gone' OR (seen_at > unixepoch() - 86400 AND session_id IS NOT NULL) ORDER BY name",
   ).all();
   const tagsBy = new Map([...(s.tagPanes ?? []), ...s.untagged].map((p: any) => [p.name, p.tags ?? []]));
   return Promise.all(all.map(async (p) => {
     const se = sessionFor(db, p.surface);
-    const ctx = se?.sessionId ? await contextOf(se.sessionId) : null;
+    const facts = se?.sessionId ? await contextOf(se.sessionId) : null;
+    const ctx = facts?.ctx ?? null;
+    if (facts && (facts.limited ? 1 : 0) !== (p as any).limited) db.run("UPDATE panes SET limited = ? WHERE name = ?", [facts.limited ? 1 : 0, p.name]); // no transcript: unknown, leave it
     return {
       name: p.name, state: p.state, workspace: p.workspace, surface: p.surface,
       table: p.table_id ? tables.get(p.table_id) ?? null : null,
       tags: tagsBy.get(p.name) ?? [],
       since: se ? Math.floor(se.statusAt / 1000) : null,
       context: ctx?.tokens ?? null, context_at: ctx?.at ?? null,
+      states: p.pstates ? p.pstates.split(",") : [], denied: p.denied,
     };
   }));
 }
 
+/** --state a,b: panes in any of these states (for "all of", use the filter grammar: pstate:a pstate:b). */
+export function paneStateFilter(spec: string[] | undefined) {
+  const any = (spec ?? []).flatMap((g) => g.split(",")).map((x) => x.trim()).filter(Boolean);
+  return (states: string[]) => !any.length || any.some((s) => states.includes(s));
+}
+
 export const COMMANDS: Command[] = [
   {
-    name: "panes", tool: "panes", summary: "Every live Claude pane: state, since when, table, tags and context size (tokens).",
-    props: {},
-    run: async (db) => ({ panes: await panesView(db) }),
+    name: "panes", tool: "panes", summary: "Claude panes (live, and exited in the last day): states (moving, waiting, denied, idle, paused, exited, limited), since when, table, tags, context size.",
+    props: { state: { type: "array", items: { type: "string" }, description: 'only panes in any of these states, e.g. "waiting,denied"' } },
+    run: async (db, a) => {
+      derivePaneStates(db);
+      const keep = paneStateFilter(a.state);
+      const panes = (await panesView(db)).filter((p) => keep(p.states));
+      const counts: Record<string, number> = {};
+      for (const p of await panesView(db)) for (const s of p.states) counts[s] = (counts[s] ?? 0) + 1;
+      return { panes, counts };
+    },
   },
 ];
 

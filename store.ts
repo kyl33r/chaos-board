@@ -146,7 +146,7 @@ export function open(path = DB_PATH): Database {
   db.exec(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL DEFAULT (unixepoch()), updated_by TEXT NOT NULL DEFAULT '')`);
   // State that used to live in process memory: pane → session facts, probe and context caches.
   const paneCols = new Set(db.query<{ name: string }, []>("PRAGMA table_info(panes)").all().map((c) => c.name));
-  for (const [c, t] of [["session_id", "TEXT"], ["session_name", "TEXT"], ["pid", "INTEGER"], ["status_at", "INTEGER"], ["socket", "TEXT"]] as const)
+  for (const [c, t] of [["session_id", "TEXT"], ["session_name", "TEXT"], ["pid", "INTEGER"], ["status_at", "INTEGER"], ["socket", "TEXT"], ["pstates", "TEXT NOT NULL DEFAULT ''"], ["denied", "INTEGER NOT NULL DEFAULT 0"], ["limited", "INTEGER NOT NULL DEFAULT 0"]] as const)
     if (!paneCols.has(c)) db.exec(`ALTER TABLE panes ADD COLUMN ${c} ${t}`);
   db.exec(`CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, at INTEGER NOT NULL, value TEXT NOT NULL)`);
   if (!db.query<{ name: string }, []>("PRAGMA table_info(items)").all().some((c) => c.name === "priority"))
@@ -601,6 +601,41 @@ export function deriveRunStates(db: Database) {
   return changed;
 }
 
+export const PANE_STATES = ["moving", "waiting", "denied", "idle", "paused", "exited", "limited"] as const;
+
+/**
+ * Pane states (a pane can have several), stored on panes.pstates, with the denial count on panes.denied:
+ * moving (busy or running a command); waiting (its session waits on the owner, or it owns an open
+ * needs-you item); denied (new Denied rows in the last `deniedMinutes`); idle (finished its turn);
+ * paused (idle, and its table is parked); exited (no Claude session any more); limited (its transcript's
+ * last record is a usage-limit error; set by the panes view's transcript read).
+ */
+export function derivePaneStates(db: Database, deniedMinutes = 60) {
+  const hasDenials = !!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'denials'").get();
+  const since = Math.floor(Date.now() / 1000) - deniedMinutes * 60;
+  const rows = db.query<{ name: string; state: string; session_id: string | null; table_parked: number | null; limited: number; pstates: string; denied: number }, []>(
+    "SELECT p.name, p.state, p.session_id, t.parked AS table_parked, p.limited, p.pstates, p.denied FROM panes p LEFT JOIN tables t ON t.id = p.table_id",
+  ).all();
+  const needs = new Set(db.query<{ owner_pane: string }, []>("SELECT DISTINCT owner_pane FROM items WHERE status = 'open' AND needs_you = 1 AND owner_pane != ''").all().map((r) => r.owner_pane));
+  const set = db.query("UPDATE panes SET pstates = ?, denied = ? WHERE name = ?");
+  for (const p of rows) {
+    const denied = hasDenials && p.session_id
+      ? db.query<{ n: number }, [string, number]>("SELECT COUNT(*) AS n FROM denials WHERE session_id = ? AND state = 'new' AND last_at >= ?").get(p.session_id, since)!.n
+      : 0;
+    const s: string[] = [];
+    if (p.state === "gone") s.push("exited");
+    else {
+      if (p.state === "busy" || p.state === "shell") s.push("moving");
+      if (p.state === "waiting" || needs.has(p.name)) s.push("waiting");
+      if (p.state === "idle") s.push(p.table_parked ? "paused" : "idle");
+      if (p.limited) s.push("limited");
+    }
+    if (denied) s.push("denied");
+    const v = s.join(",");
+    if (v !== p.pstates || denied !== p.denied) set.run(v, denied, p.name);
+  }
+}
+
 export interface TableView extends Table {
   items: Item[];
   panes: Pane[];
@@ -620,6 +655,7 @@ export interface State {
 
 export function state(db: Database): State {
   deriveRunStates(db);
+  derivePaneStates(db, Number((require("./settings") as typeof import("./settings")).getSetting(db, "panes.denied_minutes")) || 60);
   const tables = db.query<Table, []>("SELECT * FROM tables ORDER BY parked, rank, id").all();
   const items = db.query<Item & { tags: string[] }, []>("SELECT * FROM items WHERE status = 'open' ORDER BY pinned DESC, pos, id").all();
   const tagRows = db.query<{ item_id: number; name: string }, []>("SELECT it.item_id, t.name FROM item_tags it JOIN tags t ON t.id = it.tag_id ORDER BY t.name").all();
