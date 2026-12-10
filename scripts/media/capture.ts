@@ -17,8 +17,7 @@ const p = await Page.launch({ width: 1600, height: 1000, scale: 2, port: 9381 })
 await scrub(p);
 const errors: string[] = [];
 const go = (path: string, settle = 1400) => p.goto(`${demo.url}${path}`, settle);
-const clickText = (sel: string, text: string) =>
-  p.eval(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(sel)})].find((x) => x.textContent.trim().startsWith(${JSON.stringify(text)})); if (!e) throw new Error("no ${sel} '${text}'"); e.click(); })()`);
+
 
 async function shot(name: string) {
   await sleep(350);
@@ -54,22 +53,16 @@ const shots: Record<string, () => Promise<void>> = {
     await sleep(700);
     await shot("04-search");
   },
-  async "05-tag-picker"() {
-    await go("/");
-    await clickText("#filterbar button", "+ tag");
-    await sleep(600);
-    await shot("05-tag-picker");
+  async "05-filter"() {
+    // Two tags set (any of) and one status: the filter bar under the nav shows its chips and counts.
+    await go(`/?f=${encodeURIComponent("tag:radar,maps is:needs")}`);
+    await shot("05-filter");
   },
   async "06-compute"() { await go("/compute", 2200); await shot("06-compute"); },
   async "07-stats"() { await go("/stats", 2200); await shot("07-stats"); },
-  async "08-secrets"() { await go("/secrets", 1800); await shot("08-secrets"); },
+  async "08-secrets"() { await go(`/secrets?f=${encodeURIComponent("tag:radar,maps")}`, 1800); await shot("08-secrets"); },
   async "09-needs-you"() {
     await go("/needs", 1800);
-    // Select every denied call and open the batch review.
-    await p.eval(`(() => { const all = [...document.querySelectorAll('.denied input[type=checkbox]')][0]; all && all.click(); })()`);
-    await sleep(300);
-    await clickText(".denied button", "Review");
-    await sleep(700);
     await shot("09-needs-you");
   },
   async "10-settings"() { await go("/settings", 1500); await shot("10-settings"); },

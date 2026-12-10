@@ -155,14 +155,14 @@ function claudeDir(dir: string) {
       }));
     }
     if (p.limited) lines.push(JSON.stringify({ type: "assistant", isSidechain: false, isApiErrorMessage: true, timestamp: iso(NOW - p.since), message: { content: [{ type: "text", text: "Usage limit reached · resets at 4pm" }] } }));
-    if (p.name === "web-ui") lines.push(...denials(`/src/skyline/web`));
+    lines.push(...denials(p.name, `/src/skyline/${p.name}`));
     writeFileSync(`${proj}/${sid(p)}.jsonl`, lines.join("\n") + "\n");
   });
   return c;
 }
 
-/** Tool calls the classifier or a hook refused, all harmless-looking, within the last hour. */
-function denials(cwd: string): string[] {
+/** Tool calls the classifier, the person or a hook refused, all harmless-looking, in three live panes. */
+function denials(pane: string, cwd: string): string[] {
   const out: string[] = [];
   let k = 0;
   const no = "Permission for this action has been denied by the auto mode classifier. Reason: deploys need the person's ok.";
@@ -171,6 +171,12 @@ function denials(cwd: string): string[] {
     out.push(JSON.stringify({ type: "assistant", cwd, timestamp: at, message: { content: [{ type: "tool_use", id, name, input }] } }));
     out.push(JSON.stringify({ type: "user", timestamp: at, message: { content: [{ type: "tool_result", tool_use_id: id, content: text, is_error: true }] } }));
   };
+  if (pane === "forecast-api") {
+    pair(27 * MIN, "Bash", { command: "npm run migrate -- --env staging", description: "Run the station-timezone migration on staging" }, no.replace("deploys", "staging changes"));
+    pair(6 * MIN, "Bash", { command: "curl -X POST https://staging.skyline.example/admin/cache/flush", description: "Flush the forecast cache" }, "Permission to use Bash has been denied. The user said no.");
+  }
+  if (pane === "ios-app") pair(14 * MIN, "Bash", { command: "fastlane beta", description: "Upload the banner build to TestFlight" }, no.replace("deploys", "uploads to TestFlight"));
+  if (pane !== "web-ui") return out;
   pair(38 * MIN, "Bash", { command: "npm run deploy:staging", description: "Deploy the dashboard to staging" }, no);
   pair(31 * MIN, "Bash", { command: "npm run build -- --analyze", description: "Build with the bundle analyzer" }, "Permission to use Bash has been denied. The user said no.");
   pair(22 * MIN, "Bash", { command: "git push origin main", description: "Push the tooltip fix" }, "Permission for this action has been denied by the auto mode classifier. Reason: pushes to the default branch need review.");
@@ -221,6 +227,10 @@ export function seed(dir: string, port = 4797) {
     cli(["pane", "tag", p.name, p.table]);
     cli(["pane", "tags", p.name, p.tags.map((t) => `+${t}`).join(" ")]);
   }
+  // Sync the panes once (from the fake cmux tree) before adding items, so their owners are live panes
+  // from the start and the owner-cleanup rule never releases them.
+  const sync = Bun.spawnSync(["bun", "-e", `import { open } from "${ROOT}/store"; import { syncPanes } from "${ROOT}/importer"; await syncPanes(open());`], { env });
+  if (sync.exitCode !== 0) throw new Error(`pane sync: ${sync.stderr}`);
   const ids: number[] = [];
   for (const [table, title, note, tags, x = {}] of ITEMS) {
     const args = ["item", "add", table, title, "--json"];
