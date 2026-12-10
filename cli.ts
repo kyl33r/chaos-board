@@ -163,7 +163,7 @@ async function main(argv: string[]) {
       const port = Number(flags.port ?? CONFIG.port);
       try {
         if (words[0] === "down") { const p = await u.down(port); return console.log(p.length ? `stopped ${p.join(", ")} on port ${port}` : `no board server on port ${port}`); }
-        if (words[0] === "status") { const s = await u.status(port); if (flags.json) return console.log(JSON.stringify({ ok: true, ...s })); return console.log(s.up ? `up · ${s.url} · pid ${s.pid} · ${Math.round((s.uptime_s ?? 0) / 60)} min · db ${s.db} · log ${s.log}${s.cmux === false ? " · can't drive cmux (start it from a cmux pane)" : ""}` : `down · ${s.url}${s.stale_servers.length ? ` · stale servers: ${s.stale_servers.join(", ")}` : ""} · log ${s.log}`); }
+        if (words[0] === "status") { const s = await u.status(port); if (flags.json) return console.log(JSON.stringify({ ok: true, ...s })); return console.log(s.up ? `up · ${s.url} · pid ${s.pid} · ${Math.round((s.uptime_s ?? 0) / 60)} min · ${s.current ? "current code" : `OLD code (${s.version ?? "?"} vs ${s.disk_version} on disk): run chaos up`} · db ${s.db} · log ${s.log}${s.cmux === false ? " · can't drive cmux (start it from a cmux pane)" : ""}` : `down · ${s.url}${s.stale_servers.length ? ` · stale servers: ${s.stale_servers.join(", ")}` : ""} · log ${s.log}`); }
         if (flags.watch) return await u.watch(port);
         return await u.up(port, { open: !!flags.open });
       } catch (e) { console.error(`${B}: ${(e as Error).message}`); process.exitCode = 1; return; }

@@ -10,6 +10,7 @@
 import { existsSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import { DEFAULTS } from "./defaults";
+import { codeVersion } from "./version";
 import { CONFIG, DB_PATH } from "./config";
 
 const sh = (cmd: string[]) => { const p = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "ignore" }); return p.exitCode === 0 ? p.stdout.toString() : ""; };
@@ -18,7 +19,7 @@ export const urlOf = (port: number) => `http://${host()}:${port}/`;
 // The log sits next to the database (CHAOS_DB), whatever the data folder is.
 export const logPath = () => `${dirname(DB_PATH)}/logs/serve.log`;
 
-export interface Health { ok: boolean; product?: string; pid?: number; port?: number; db?: string; started_at?: number; cmux?: boolean | null }
+export interface Health { ok: boolean; product?: string; pid?: number; port?: number; db?: string; started_at?: number; version?: string; cmux?: boolean | null }
 
 export async function health(port: number, timeoutMs = 1500): Promise<Health | null> {
   try {
@@ -63,11 +64,16 @@ async function openUrl(url: string) {
 export async function up(port: number, o: { open?: boolean; quiet?: boolean } = {}) {
   const say = (s: string) => o.quiet || console.log(s);
   const h = await health(port);
-  if (h) {
+  const disk = codeVersion();
+  // Up and running the code on disk: nothing to do. Up but older code: restart it (a server runs the
+  // code it started with; CLI calls are fresh processes, so they can look right while the board isn't).
+  const old = !!h && h.version !== disk;
+  if (h && !old) {
     say(`${urlOf(port)}  (already up: pid ${h.pid}${h.cmux === false ? "; it can't drive cmux: start it from a cmux pane" : ""})`);
   } else {
     const stale = await down(port);
-    if (stale.length) say(`stopped stale board server${stale.length > 1 ? "s" : ""} on port ${port}: ${stale.join(", ")}`);
+    if (old) say(`restarting: the board (pid ${h!.pid}) runs code ${h!.version ?? "from before versions"}, the files are ${disk}`);
+    else if (stale.length) say(`stopped stale board server${stale.length > 1 ? "s" : ""} on port ${port}: ${stale.join(", ")}`);
     const busy = sh(["lsof", "-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"]).trim();
     if (busy) throw new Error(`port ${port} is held by another program (pid ${busy.split("\n").join(", ")}), not a board server: free it, or pass --port`);
     const pid = start(port);
@@ -85,6 +91,7 @@ export async function status(port: number) {
   return {
     up: !!h, url: urlOf(port), port, pid: h?.pid ?? null, db: h?.db ?? DB_PATH, log: logPath(), log_exists: existsSync(logPath()),
     uptime_s: h ? up_ : null, cmux: h?.cmux ?? null, stale_servers: h ? [] : boardServersOn(port),
+    version: h?.version ?? null, disk_version: codeVersion(), current: !!h && h.version === codeVersion(),
   };
 }
 
@@ -94,8 +101,9 @@ export async function watch(port: number, everyMs = WATCH_EVERY_MS) {
   await up(port);
   for (;;) {
     await Bun.sleep(everyMs);
-    if (!(await health(port, WATCH_TIMEOUT_MS))) {
-      console.log(`${new Date().toISOString()} board not answering on ${port}: restarting`);
+    const h = await health(port, WATCH_TIMEOUT_MS);
+    if (!h || h.version !== codeVersion()) {
+      console.log(`${new Date().toISOString()} ${h ? "the code changed" : `board not answering on ${port}`}: restarting`);
       try { await up(port); } catch (e) { console.error(String((e as Error).message)); }
     }
   }

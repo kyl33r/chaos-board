@@ -2,6 +2,7 @@ import { open, BoardError, UI, auditTags } from "./store";
 import { fromBrowserUi, uiToken } from "./gate";
 import { call, errorOut, boardState, PAGES, COMMANDS } from "./api";
 import { CONFIG, DB_PATH, PRODUCT } from "./config";
+import { codeVersion } from "./version";
 import { runImport, syncPanes } from "./importer";
 import { resources, type Resources } from "./resources";
 import { resolveDoc, resolveHandoff, perform } from "./jump";
@@ -23,6 +24,7 @@ const NO_CACHE = { "cache-control": "no-cache" };
 
 export function serve(port: number) {
   const db = open();
+  const version = codeVersion(); // the source this process runs; chaos up compares it with the files on disk
   const startedAt = Math.floor(Date.now() / 1000);
   // A server a test (or chaos up --watch) started dies with its parent, so it can never be orphaned
   // holding a port.
@@ -47,7 +49,7 @@ export function serve(port: number) {
     async fetch(req) {
       const url = new URL(req.url);
       // chaos up / status: is this the board, and is it well?
-      if (url.pathname === "/api/health") return Response.json({ ok: true, product: PRODUCT.name, pid: process.pid, port, db: DB_PATH, started_at: startedAt, build: BUILD, cmux: cmuxOk }, { headers: NO_CACHE });
+      if (url.pathname === "/api/health") return Response.json({ ok: true, product: PRODUCT.name, pid: process.pid, port, db: DB_PATH, started_at: startedAt, build: BUILD, version, cmux: cmuxOk }, { headers: NO_CACHE });
       if (url.pathname.startsWith("/api/")) {
         for (const p of PAGES) {
           const r = await p.handle(db, url, req);
