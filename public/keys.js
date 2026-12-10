@@ -263,6 +263,15 @@ function helpSections() {
     if (same) same[0].push(Keymap.display(k)); else rows.push([[Keymap.display(k)], a.label.replace(/ \(second key\)$/, "")]);
   }
   if (groups.has("Pages")) groups.get("Pages").push([["◐"], "theme picker"]);
+  // Needs You (page 5) reuses the [ and ] keys (table.rank_up/down) and j/k, so rebinding follows.
+  const kd = (id) => Keymap.display(Keymap.keyFor(id) ?? "") || "—";
+  groups.set("Needs You", [
+    [[kd("table.rank_up")], "focus the left table: Permission denied"],
+    [[kd("table.rank_down")], "focus the right table: Your choice"],
+    [["Tab"], "switch tables"],
+    [[kd("row.next"), kd("row.prev")], "move inside the focused table"],
+    [[kd("item.details")], "open the selected choice's pane"],
+  ]);
   return [...groups, SEARCH_HELP];
 }
 function renderHelp() {

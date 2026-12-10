@@ -223,13 +223,20 @@ try {
   await sleep(300);
   await check("5 opens Needs You", "location.pathname === '/needs' && !document.getElementById('page-needs').hidden");
   await until(async () => (await evaluate("document.querySelectorAll('.needs .nrow').length")) >= 1 && (await evaluate("document.querySelectorAll('.needs .drow').length")) === 3);
-  await check("Needs You: Your choice on the left, Permission denied on the right", "(() => { const l = document.querySelector('.nleft').getBoundingClientRect(), r = document.querySelector('.nright').getBoundingClientRect(); return l.right <= r.left && /Your choice/.test(document.querySelector('.nleft .tname').textContent) && /Permission denied/.test(document.querySelector('.nright h2').textContent) && [...document.querySelectorAll('.nleft .ntitle')].some((t) => t.textContent === 'choose a colour'); })()");
-  for (const key of ["]", "j", "["]) {
+  await check("Needs You: Permission denied on the left, Your choice on the right, the left focused first", "(() => { const l = document.querySelector('.ndenied').getBoundingClientRect(), r = document.querySelector('.nchoice').getBoundingClientRect(); return l.right <= r.left && /Permission denied/.test(document.querySelector('.ndenied h2').textContent) && /Your choice/.test(document.querySelector('.nchoice .tname').textContent) && [...document.querySelectorAll('.nchoice .ntitle')].some((t) => t.textContent === 'choose a colour') && document.querySelector('.ndenied').classList.contains('focused') && !document.querySelector('.ntable').classList.contains('focused'); })()");
+  for (const key of ["]", "j"]) {
     await send("Input.dispatchKeyEvent", { type: "keyDown", key, text: key });
     await send("Input.dispatchKeyEvent", { type: "keyUp", key });
     await sleep(100);
   }
-  await check("] and [ switch tables, j moves inside the focused one", "document.querySelector('.ntable').classList.contains('focused') && !document.querySelector('.nright').classList.contains('focused') && document.querySelectorAll('.nrow.sel').length === 1");
+  await check("] focuses the right table (Your choice), j moves inside it", "document.querySelector('.ntable').classList.contains('focused') && !document.querySelector('.ndenied').classList.contains('focused') && document.querySelectorAll('.nrow.sel').length === 1");
+  for (const key of ["[", "j"]) {
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key, text: key });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key });
+    await sleep(100);
+  }
+  await check("[ focuses the left table (Permission denied), j moves inside it", "document.querySelector('.ndenied').classList.contains('focused') && !document.querySelector('.ntable').classList.contains('focused') && document.querySelectorAll('.drow.sel').length === 1 && !document.querySelector('.nrow.sel')");
+  await check("? help lists the Needs You keys", "/Permission denied/.test([...document.querySelectorAll('#help h3')].find((x) => x.textContent === 'Needs You')?.nextElementSibling.textContent ?? '')");
   await check("each table has its own sort; Your choice also a text filter", "!!document.querySelector('.ntable select[aria-label=\"Sort your choices\"]') && !!document.querySelector('.denied select[aria-label=\"Sort denied calls\"]') && !!document.querySelector('.ntable .ntext')");
   await check("/denied redirects to /needs", "(async () => (await fetch('/denied', { redirect: 'manual' })).status === 301 || new URL((await fetch('/denied')).url).pathname === '/needs')()");
   for (const width of [360, 640, 1440]) {
@@ -241,7 +248,7 @@ try {
     await evaluate("[...document.querySelectorAll('.dbar button')].find((b) => b.textContent.startsWith('Review')).click(); 1");
     await sleep(300);
     if (process.env.DEBUG) console.log(await evaluate("JSON.stringify({ risky: document.querySelectorAll('.denied .drow.risky .drisk').length, h3: document.querySelector('.dreview h3')?.textContent, dis: document.querySelector('.dreview .dacts button')?.disabled, sel: [...document.querySelectorAll('.dsel')].map((x) => x.checked) })"));
-    if (width <= 640) await check(`/needs @ ${width}px: the tables stack, Your choice first`, "document.querySelector('.nleft').getBoundingClientRect().bottom <= document.querySelector('.nright').getBoundingClientRect().top + 1");
+    if (width <= 640) await check(`/needs @ ${width}px: the tables stack, Permission denied first`, "document.querySelector('.ndenied').getBoundingClientRect().bottom <= document.querySelector('.nchoice').getBoundingClientRect().top + 1");
     await check(`/needs @ ${width}px: 3 denied rows grouped by pane, risky one labelled red, review shows batch 1 of 1`, "document.querySelectorAll('.denied .drow.risky .drisk').length === 1 && /Batch 1 of 1/.test(document.querySelector('.dreview h3').textContent) && document.querySelector('.dreview .dacts button').disabled");
     await check(`/needs @ ${width}px: no horizontal overflow`, "document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.needs *')].every((e) => { const b = e.getBoundingClientRect(); return !b.width || b.right <= innerWidth + 1 || e.closest('.ddiff, .dcmd'); })");
   }
