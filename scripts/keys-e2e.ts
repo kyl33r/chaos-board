@@ -156,6 +156,23 @@ try {
     await check(`${width}px: every title is visible and at least a line tall`, "[...document.querySelectorAll('.item > .title')].every((t) => { const b = t.getBoundingClientRect(); return b.width >= Math.min(160, innerWidth * 0.4) && b.height >= 12; })");
   }
 
+  // ---- status chips: filter every visible table (Work included), counts, collapse, done ----
+  await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });
+  await until(async () => (await evaluate("document.querySelectorAll('.item').length")) >= 2);
+  await check("the nav carries no state counts", "!document.getElementById('pcounts') && !document.querySelector('header .hcount')");
+  await check("the stamp says when the data was updated and whether live sync is on", "/updated \\d/.test(document.getElementById('clock').textContent) && /last refreshed/.test(document.getElementById('clock').title)");
+  await check("status chips show counts", "document.querySelectorAll('.statusrow .schip').length === 6 && [...document.querySelectorAll('.statusrow .schip b')].every((b) => /^\\d+$/.test(b.textContent))");
+  await evaluate("document.querySelector('.statusrow .schip.st-running').click()");
+  await sleep(300);
+  await check("a status chip filters every table: none running, so each collapses to 0 of N match", "/is:running/.test(FILTER) && [...document.querySelectorAll('#focus > .table')].every((t) => t.classList.contains('collapsed') && / of \\d+ match/.test(t.querySelector('.count').textContent))");
+  await evaluate("setFilter(''); op('item.done', { id: 2, on: true })");
+  await sleep(800);
+  await evaluate("document.querySelector('.statusrow .schip.st-done').click()");
+  await sleep(400);
+  await check("is:done shows a table's recently finished items", "[...document.querySelectorAll('.item .title')].some((t) => t.textContent === 'second item')");
+  await evaluate("setFilter(''); op('item.done', { id: 2, on: false })");
+  await sleep(500);
+
   // ---- views: list, columns (by table and by tag), split; large screens and narrow ----
   for (const [path, label] of [["/board", "list"], ["/board?view=columns", "columns"], ["/board?view=columns&group=tag", "columns by tag"], ["/board?view=split", "split"]] as const)
     for (const width of [360, 1920, 2560, 3440]) {

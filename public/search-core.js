@@ -45,9 +45,9 @@ function parseQuery(raw) {
 
 /** Does an item pass the non-text filters? `t` is its table. */
 function matchItem(i, t, f) {
-  if (f.is?.includes("needs") && !i.needs_you) return false;
-  if (f.is?.includes("pinned") && !i.pinned) return false;
-  for (const st of ["running", "blocked", "queued", "unowned", "parked", "done"]) if (f.is?.includes(st) && i.run_state !== st) return false;
+  // is:a is:b = all of them; is:a,b = any of them. needs, pinned, or a status (running, queued, …).
+  const isOne = (v) => (v === "needs" ? !!i.needs_you || i.run_state === "needs" : v === "pinned" ? !!i.pinned : i.run_state === v);
+  if (f.is && !f.is.every((g) => g.split(",").some(isOne))) return false;
   if (f.pane && !(i.owner_pane || "").toLowerCase().includes(f.pane) && !(i.open || "").toLowerCase().includes(f.pane)) return false;
   if (f.table && !t.name.toLowerCase().includes(f.table)) return false;
   if (f.state && (i.kind !== "pr" || !(i.meta || "").toLowerCase().startsWith(f.state))) return false;

@@ -402,3 +402,15 @@ button.popout:hover { color: var(--accent); }
 .hcount { font-size: 0.8125rem; font-weight: 600; padding: 0.125rem 0.5rem; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); min-height: 2rem; }
 .hcount:hover { border-color: currentColor; }
 @media (max-width: 640px) { .pcounts { display: none; } }
+
+/* status chips row */
+.statusrow { gap: 0.25rem; }
+.schip { font-size: 0.75rem; min-height: 1.75rem; padding: 0.0625rem 0.5rem; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text); display: inline-flex; gap: 0.125rem; align-items: center; }
+.schip b { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 600; }
+.schip.on { border-color: currentColor; background: var(--select); }
+.schip.on b { color: inherit; }
+.schip.st-running { color: var(--ok); } .schip.st-needs { color: var(--warn); } .schip.st-blocked { color: var(--err, var(--bad)); }
+.schip.st-queued { color: var(--accent); } .schip.st-done { color: var(--ok); } .schip.st-unowned { color: var(--muted); }
+.statusrow .ostate { display: inline-flex; align-items: center; gap: 0.25rem; margin-left: auto; font-size: 0.75rem; }
+.statusrow .ostate select { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 0.125rem 0.25rem; }
+#clock.live { color: var(--muted); }

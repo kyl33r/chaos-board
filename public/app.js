@@ -211,9 +211,9 @@ function onLiveChange() {
 function openStream() {
   live = new EventSource("/api/events");
   live.addEventListener("change", (e) => { onLiveChange(); liveBus?.postMessage(e.data); });
-  live.addEventListener("hello", () => (document.documentElement.dataset.live = "on"));
+  live.addEventListener("hello", () => { document.documentElement.dataset.live = "on"; stampUpdated(); });
   live.addEventListener("beat", () => { liveHeard = Date.now(); liveBus?.postMessage("beat"); });
-  live.onerror = () => (document.documentElement.dataset.live = "off");
+  live.onerror = () => { document.documentElement.dataset.live = "off"; stampUpdated(); };
 }
 function startLive() {
   try {
@@ -393,7 +393,10 @@ function addForm(tableName) {
 }
 
 function tableCard(t, rank, isInbox) {
-  const shown = sorted(keep ? t.items.filter((i) => keep(i, t)) : t.items);
+  // is:done brings this table's recently finished items back into view.
+  const wantDone = /(^|\s)is:[\w,]*\bdone\b/.test(FILTER);
+  const pool = wantDone ? [...t.items, ...(S?.done ?? []).filter((d) => d.table_id === t.id).map((d) => ({ ...d, run_state: "done", tags: d.tags ?? [] }))] : t.items;
+  const shown = sorted(keep ? pool.filter((i) => keep(i, t)) : pool);
   const collapsed = keep && !shown.length;
   const needs = t.items.filter((i) => i.needs_you).length;
   const running = t.items.filter((i) => i.run_state === "running").length;
@@ -461,7 +464,6 @@ function render(s) {
   }
   const first = !S;
   S = s;
-  renderHeaderCounts(s.paneCounts);
   if (ITEM_PAGE && drawerFor !== ITEM_PAGE && typeof renderDrawer === "function") loadItemPage();
   if (sortKey() === "tokens" && !TOKENS) loadTokens();
   renderFilterBar();
@@ -478,7 +480,7 @@ function render(s) {
   document.getElementById("parked-sect").classList.toggle("empty", !s.parked.length);
   document.getElementById("inbox").replaceChildren(tableCard(s.inbox, 0, true));
   document.getElementById("untagged").replaceChildren(...(s.untagged.length ? s.untagged.map(paneChip) : [h("span", { class: "muted" }, "all panes tagged")]));
-  document.getElementById("clock").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  stampUpdated();
   S = s;
   buildNav();
   applySel(false);
@@ -495,7 +497,7 @@ async function refresh(force) {
     if (s.build && mine && s.build !== mine) return location.reload(); // the server has newer code
     const key = JSON.stringify(s);
     if (key !== last || force) { last = key; render(s); }
-  } catch { document.getElementById("clock").textContent = "offline"; }
+  } catch { const c = document.getElementById("clock"); c.textContent = "○ offline"; c.title = "The board can't reach its server; it retries on its own."; }
 }
 
 dropZone(document.getElementById("untagged"), null, (pane) => op("pane.tag", { pane, table: null }));
@@ -553,6 +555,7 @@ function renderFilterBar() {
           ...BoardSearch.SORT_KEYS.map((k) => h("option", { value: k, ...(k === sortKey() ? { selected: true } : {}) }, SORT_LABEL[k] ?? k))),
         h("button", { "data-op": "focus", class: DESC ? "on" : "", title: "reverse", "aria-label": "Reverse sort", onclick: () => setSort(sortKey(), !DESC) }, DESC ? "↑" : "↓")),
       FILTER ? h("button", { "data-op": "focus", class: "big", onclick: () => setFilter("") }, "✕ clear") : null),
+    statusRow(f),
     active.length || f.notTags?.length ? h("div", { class: "frow chips" },
       ...active.map((t) => tagChip(t, () => drop(t), "on")),
       ...(f.notTags ?? []).map((t) => h("span", { class: "tag not" }, `-#${t}`))) : null,
@@ -595,15 +598,15 @@ function paneStateBar(counts, onPick = setPaneFilter) {
       `${PSTATE[k].icon} ${k[0].toUpperCase() + k.slice(1)} ${counts[k]}`)));
 }
 globalThis.paneStateBar = paneStateBar;
-/** Header: ▶ moving · ⚠ waiting · ⛔ denied, clickable, refreshed with every state push. */
-function renderHeaderCounts(c) {
-  const el = document.getElementById("pcounts");
-  if (!el) return;
-  el.replaceChildren(...["moving", "waiting", "denied"].filter((k) => c?.[k]).map((k) => h("button", { "data-op": "panes", class: `hcount ps-${k}`, title: `${c[k]} pane${c[k] === 1 ? "" : "s"} ${PSTATE[k].label} · show them`, "aria-label": `${c[k]} ${k}`, onclick: () => {
-    if (typeof showPage === "function" && currentPage() !== "board") showPage("board", true);
-    PF = ""; setPaneFilter(k);
-    document.getElementById("panes")?.scrollIntoView({ block: "start" });
-  } }, `${PSTATE[k].icon} ${c[k]}`)));
+
+/** Top-right stamp: when the board last refreshed its data, and whether live sync is connected. */
+function stampUpdated() {
+  const c = document.getElementById("clock");
+  const t = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const isLive = document.documentElement.dataset.live === "on";
+  c.textContent = `${isLive ? "●" : "○"} updated ${t}${isLive ? "" : " · polling"}`;
+  c.classList.toggle("live", isLive);
+  c.title = `The board last refreshed its data at ${new Date().toLocaleTimeString()}. ${isLive ? "● live: changes from any window, the CLI or agents appear at once." : "○ polling: live sync isn't connected, so the board checks every few seconds."}`;
 }
 
 let panesLast = "";
@@ -747,4 +750,40 @@ function loadItemPage() {
   document.getElementById("drawer").classList.add("open");
   drawerFor = ITEM_PAGE;
   fetch(`/api/detail?item=${ITEM_PAGE}`).then((r) => r.json()).then(renderDrawer).catch(() => setTimeout(loadItemPage, 1000));
+}
+
+// ---- status chips: filter the visible tables by item status (is:a,b = any), with live counts; the
+// owner pane's state (ostate:) is a small select in the same row. ----
+const STATUS_CHIPS = ["running", "queued", "blocked", "needs", "unowned", "done"];
+function statusRow(f) {
+  const tables = SCOPE ? [...(S?.focus ?? []), ...(S?.parked ?? []), S?.inbox].filter((t) => t?.name === SCOPE) : [...(S?.focus ?? []), S?.inbox].filter(Boolean);
+  // Counts honour every other filter (tags, words, ostate), so each chip says how many it would show.
+  const others = FILTER.split(/\s+/).filter((tok) => tok && !/^is:/i.test(tok)).join(" ");
+  const keepOthers = others ? BoardSearch.itemFilter(others) : () => true;
+  const counts = Object.fromEntries(STATUS_CHIPS.map((k) => [k, 0]));
+  for (const t of tables) {
+    for (const i of t.items) if (keepOthers(i, t)) { counts[i.run_state] = (counts[i.run_state] ?? 0) + 1; if (i.needs_you && i.run_state !== "needs") counts.needs++; }
+    counts.done += (S?.done ?? []).filter((d) => d.table_id === t.id && keepOthers({ ...d, tags: d.tags ?? [] }, t)).length;
+  }
+  const isTok = FILTER.split(/\s+/).find((tok) => /^is:/i.test(tok) && tok.slice(3).split(",").some((v) => STATUS_CHIPS.includes(v)));
+  const on = new Set(isTok ? isTok.slice(3).split(",") : []);
+  const toggle = (k) => {
+    on.has(k) ? on.delete(k) : on.add(k);
+    const rest = FILTER.split(/\s+/).filter((tok) => tok && tok !== isTok);
+    setFilter([...rest, on.size ? `is:${[...on].join(",")}` : ""].join(" "));
+  };
+  const ostate = /(^|\s)ostate:([\w,]+)/.exec(FILTER)?.[2] ?? "";
+  const setOstate = (v) => {
+    const rest = FILTER.split(/\s+/).filter((tok) => tok && !/^ostate:/.test(tok));
+    setFilter([...rest, v ? `ostate:${v}` : ""].join(" "));
+  };
+  return h("div", { class: "frow statusrow", role: "group", "aria-label": "Filter items by status" },
+    h("span", { class: "mlabel muted" }, "status"),
+    ...STATUS_CHIPS.map((k) => h("button", { "data-op": "focus", class: `schip st-${k}${on.has(k) ? " on" : ""}`, "aria-pressed": String(on.has(k)), title: `${STATUS[k]?.label ?? k} · is:${k}`, onclick: () => toggle(k) },
+      h("span", { "aria-hidden": "true" }, STATUS[k]?.icon ?? ""), ` ${k === "needs" ? "needs you" : k} `, h("b", {}, String(counts[k] ?? 0)))),
+    h("label", { class: "ostate", title: "only items whose owner pane is in this state (ostate:)" },
+      h("span", { class: "mlabel muted" }, "pane state"),
+      h("select", { "data-op": "focus", "aria-label": "Owner pane state", onchange: (e) => setOstate(e.target.value) },
+        h("option", { value: "" }, "any"),
+        ...Object.keys(PSTATE).map((k) => h("option", { value: k, ...(ostate === k ? { selected: true } : {}) }, `${PSTATE[k].icon} ${k}`)))));
 }
