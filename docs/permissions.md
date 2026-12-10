@@ -52,9 +52,12 @@ Hard rules:
    `call()` can't reach it. The parity test lists this as an explicit exemption, with the reason "a
    person approves their own agents' denied actions; agents must not approve themselves".
    `chaos denials` is read-only.
-2. **Bulk.** Rows have checkboxes. "Review N selected" opens a confirmation that lists every selected
-   item with its exact command or diff and its chosen option. There is no approve-all without that list.
-   The allow-rule option is never bulk-applied: each rule is shown and confirmed on its own.
+2. **Bulk, in batches.** Rows have checkboxes. "Review N selected" pages through the selection in batches
+   (setting `denials.batch_size`, default 5, max 10). Each batch shows its items in full (exact command,
+   diff or rule, chosen option, risk), and the person confirms that batch before the next one appears.
+   High-risk items keep their own extra confirmation inside the batch. There is no approve-all that
+   skips the batches. The allow-rule option is never bulk-applied: each rule is shown and confirmed on
+   its own.
 3. **Never offered.** Changing the permission mode, turning off the classifier or hooks, wildcard or
    prefix rules (`Bash(*)`, `Bash(git push:*)`), and rules for tools other than the denied one.
 4. **High risk.** Merges, pushes, deletes (`rm`, `git branch -D`, `DROP`), anything touching credentials
@@ -92,7 +95,8 @@ Hard rules:
 - No CLI path to approve. The parity exemption is documented. An agent actor calling the approve endpoint gets 403.
 - Rule proposal is exact (no wildcards). With rule writes off, nothing is written. With them on, exactly
   one rule is added, a backup is made, and the diff shown matches the write.
-- Bulk confirm lists every item, and there's no approve path that skips it.
+- Bulk confirm pages in batches of `denials.batch_size` (5 by default, at most 10), each batch shows its items in full,
+  the next batch appears only after confirming, and there's no approve path that skips a batch.
 - Responsive: no overflow at 360 px and 200% zoom.
 
 ## Needs the owner's decision before building
