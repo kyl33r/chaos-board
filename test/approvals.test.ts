@@ -54,5 +54,25 @@ test("decline records the reason; item done (by the master) closes an approval",
   expect((await pending()).some((r: any) => r.item === other)).toBe(false);
   expect(((await call(db, "approvals", {}, agent)) as any).approvals.find((r: any) => r.item === other).state).toBe("closed");
   const noAsk = ((await call(db, "item.add", { table: "Work", title: "no ask here", needs_you: true }, agent)) as any).item.id;
-  expect((await act({ action: "approve", item: noAsk }))!.status).toBe(409); // nothing exact to approve
+  expect((await act({ action: "approve", item: noAsk }))!.status).toBe(200); // no ask: the title is what's approved
+  expect(((await call(db, "approvals", {}, agent)) as any).approvals[0]).toMatchObject({ item: noAsk, ask_text: "no ask here" });
+});
+
+test("LGTM on an item with no pane goes to the master, naming #id and the ask, with the agent footer", async () => {
+  const { cmux } = await import("../jump");
+  const { deps } = await import("../submit");
+  const { setSetting } = await import("../settings");
+  const calls: string[] = [];
+  const orig = { run: cmux.run, status: deps.status };
+  cmux.run = async (c) => { calls.push(c.join(" ")); return true; };
+  deps.status = () => "idle";
+  try {
+    db.run("INSERT INTO panes (name, state, surface, seen_at, session_id, pid) VALUES ('the-master', 'idle', 'MMMMMMMM-0000-4000-8000-000000000001', unixepoch(), 'sess-m', 77)");
+    setSetting(db, { actor: "ui", role: "owner" }, "cmux.master_session", "sess-m");
+    const id = ((await call(db, "item.add", { table: "Work", title: "remove code_run", needs_you: true, ask: "remove code_run (no consumers)" }, agent)) as any).item.id;
+    const r = await (await act({ action: "approve", item: id }))!.json();
+    expect(r).toMatchObject({ ok: true, to: "the-master", submitted: true });
+    const paste = calls.find((c) => c.includes("send --paste"))!;
+    expect(paste).toContain(`approve, go with recommended: #${id} remove code_run (no consumers) — after: board item done ${id} "<evidence>"`);
+  } finally { cmux.run = orig.run; deps.status = orig.status; }
 });

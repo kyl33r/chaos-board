@@ -19,7 +19,7 @@ import { valueReason } from "./secrets";
 import { getSetting } from "./settings";
 import { mapSessions, ensureSchema as statsSchema, transcripts } from "./stats";
 import { liveSessions } from "./importer";
-import { pasteAndFocus } from "./jump";
+import { pasteTo } from "./jump";
 
 // ---- options ----
 
@@ -464,7 +464,7 @@ const logLine = (r: Row) => clip(`${r.tool} ${approveText(r)}`.replace(/\s+/g, "
 
 /** Seams for tests: the pane paste and the server-side clipboard. */
 export const deps = {
-  paste: (surface: string, text: string) => pasteAndFocus(surface, text),
+  paste: async (surface: string, text: string) => ({ sent: await pasteTo(surface, text), focused: null as string | null, why: undefined as string | undefined }), // paste stays on the board
   copy: async (text: string) => {
     const p = Bun.spawn(["/usr/bin/pbcopy"], { stdin: "pipe" });
     p.stdin.write(text);

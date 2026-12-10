@@ -22,7 +22,6 @@ export function decideCheck(db: Database, id: number): { ok: true } | { ok: fals
   const i = item(db, id);
   if (i.status !== "open") return { ok: false, why: "it's done" };
   if (!i.needs_you) return { ok: false, why: "it doesn't need you" };
-  if (!askFor(i)) return { ok: false, why: "it has no ask yet (the agent sets one with --ask)" };
   return { ok: true };
 }
 
@@ -31,7 +30,7 @@ export function decide(db: Database, ctx: Ctx, id: number, decision: Decision, r
   const c = decideCheck(db, id);
   if (!c.ok) throw new BoardError(`can't ${decision === "approved" ? "approve" : "decline"} #${id}: ${c.why}`, "conflict", "");
   const i = item(db, id);
-  const ask = askFor(i);
+  const ask = askFor(i) || i.title; // the exact ask, else the title
   db.run("UPDATE approvals SET void_at = unixepoch() WHERE item_id = ? AND closed_at IS NULL AND void_at IS NULL", [id]);
   db.run("INSERT INTO approvals (item_id, decision, ask_text, item_rev, actor, reason) VALUES (?, ?, ?, ?, ?, ?)", [id, decision, ask, i.rev ?? 1, ctx.actor, String(reason ?? "").slice(0, 500)]);
   logEvent(db, ctx, { item: id, table: i.table_id }, `${decision}: ${ask}${reason ? ` (reason: ${reason})` : ""}`);

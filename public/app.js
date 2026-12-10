@@ -311,12 +311,12 @@ function itemRow(i, tableName, hideTag) {
     title: i.title,
     acts: [
       h("button", { "data-op": "item.pin", class: i.pinned ? "on" : "", title: i.pinned ? "Unpin" : "Pin", onclick: () => op("item.pin", { id: i.id, on: !i.pinned }) }, "pin"),
-      h("button", { "data-op": "ui:act", "data-act": "done", title: "Mark done", onclick: () => Actions.run("done", ref) }, "done"),
+      h("button", { "data-op": "ui:act", "data-act": "done", title: "Done", "aria-label": "Done", onclick: () => Actions.run("done", ref) }, Actions.icon("done")),
       h("button", { "data-op": "ui:menu", class: "more-btn", title: "More", "aria-label": "More actions", "aria-haspopup": "menu", onclick: (e) => { e.stopPropagation(); rowMenu(e.currentTarget, i); } }, "⋯"),
     ],
     brief: i.kind === "pr" ? "" : i.meta,
     pills: [h("span", { class: "tagpills" }, orderTags(i.tags ?? []).filter((t) => t !== hideTag).map((t) => tagLink(t))), ...statePills(i)],
-    cta: Actions.buttons(ref, i.actions, ["open", "paste", "submit", "copy", "ask-master"], { compact: true, reason: false, queued: i.queued, labels: { open: i.open ?? "Open" } }), // Board rows: reasons on hover and click (inline on Needs You)
+    cta: Actions.buttons(ref, i.actions, [...(i.needs_you ? ["approve"] : []), "open", "paste", "submit", "copy", "ask-master"], { compact: true, reason: false, queued: i.queued, labels: { open: i.open ?? "Open" } }), // Board rows: reasons on hover and click (inline on Needs You)
   });
   return row;
 }

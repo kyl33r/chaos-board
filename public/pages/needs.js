@@ -53,7 +53,8 @@
     const body = shown.length ? shown.map((r, n) => {
       const ref = r.id !== null ? { kind: "item", id: r.id, rev: r.revision } : { kind: "pane", pane: r.pane };
       // No owner pane: no Continue / Yes / No (there's nowhere to submit); Ask master stays.
-      const declared = r.id !== null ? [...(r.pane ? ["open", "submit", "paste"] : []), "copy", "ask-master", "done"] : ["open", "submit"];
+      // Every needs-you row can be approved (🙏 LGTM): its pane is told, or the master when it has none.
+      const declared = r.id !== null ? ["approve", ...(r.pane ? ["open", "submit", "paste"] : []), "copy", "ask-master", "done"] : ["open", "submit"];
       const el = Row({
         cls: `nrow${r.status === "needs" || r.source !== "pane" ? " needs" : ""}${focusSide === "choice" && n === selChoice ? " sel" : ""}`,
         attrs: { "data-n": n },

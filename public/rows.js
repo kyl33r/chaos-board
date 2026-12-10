@@ -7,17 +7,23 @@
 //                   the one endpoint, POST /api/act. Pages never call the pane endpoints themselves.
 // Uses h(), toast(), confirmed() and uiFetch() from app.js.
 (() => {
-  const LABEL = { open: "Open", paste: "Paste", submit: "Submit", copy: "Copy", "ask-master": "Ask master", done: "Done", dismiss: "Dismiss" };
-  const ICON = { open: "↗", paste: "⎘", submit: "⏎", copy: "📋", "ask-master": "✉", done: "✓", dismiss: "✕" };
+  // The one icon registry: every row action's icon, hover text and words (aria-label). Icons can be
+  // overridden in Settings (ui.icons); Open stays a word, approve uses approvals.button_label.
+  const LABEL = { open: "Open", paste: "Paste", submit: "Submit", copy: "Copy prompt", "ask-master": "Ask master", done: "Done", dismiss: "Dismiss", approve: "LGTM", decline: "Decline", details: "Details", continue: "Continue", yes: "Yes", no: "No" };
+  const ICON0 = { paste: "⎘", submit: "↵", copy: "📋", "ask-master": "★", done: "☑", dismiss: "⊘", details: "ⓘ", decline: "✗", continue: "▶︎", yes: "✓", no: "✗" };
   const TITLE = {
-    open: "focus its pane (or open its link or doc)",
-    paste: "paste the prompt into its pane (no Enter), then focus it",
-    submit: "paste and press Enter in its pane; only when the pane is idle at its prompt",
-    copy: "copy the prompt or command",
-    "ask-master": "paste the prompt into the master pane's composer (you press Enter)",
-    done: "mark it done",
-    dismiss: "hide this denied call",
+    open: "Open: focus its pane (or open its link or doc)",
+    paste: "Paste into its pane (no Enter); you stay on the board",
+    submit: "Submit: paste and press Enter in its pane",
+    copy: "Copy prompt",
+    "ask-master": "Ask master: paste the prompt into the master's composer (you press Enter)",
+    done: "Done",
+    dismiss: "Dismiss",
+    approve: "LGTM: approve, and tell its pane (or the master)",
+    decline: "Decline",
   };
+  const icon = (id) => (typeof SETTINGS !== "undefined" && SETTINGS?.["ui.icons"]?.[id]) || ICON0[id] || "";
+  const approveLabel = () => (typeof SETTINGS !== "undefined" && SETTINGS?.["approvals.button_label"]) || "🙏 LGTM";
 
   const refBody = (ref) => (ref.kind === "item" ? { item: ref.id } : ref.kind === "denial" ? { denial: ref.id } : { pane: ref.pane });
 
@@ -66,20 +72,20 @@
     for (const id of declared) {
       if (id === "unqueue") continue; // shown as the ⏳ queued chip's ✗
       const a = avail?.[id] ?? { ok: false, why: "not available" };
-      const label = o.labels?.[id] ?? LABEL[id];
+      const label = id === "approve" ? approveLabel() : o.labels?.[id] ?? LABEL[id];
       if (id === "submit" && o.quick) {
         const input = h("input", { "data-op": "ui:quick-reply", class: "nreply", placeholder: "reply…", "aria-label": `Reply in ${o.pane ?? "the pane"}`, disabled: !a.ok, title: a.ok ? "submitted with Enter" : a.why ?? "",
           onkeydown: (e) => { if (e.key === "Enter" && e.target.value.trim()) { e.preventDefault(); run("submit", ref, { text: e.target.value }).then((x) => { if (x) { e.target.value = ""; after(); } }); } } });
         out.push(h("span", { class: "nqr", title: a.ok ? "" : a.why ?? "" },
-          ...(o.quick ?? []).map((q) => h("button", { "data-op": "ui:quick-reply", "data-act": "submit", class: `big${a.ok ? "" : " off"}`, "aria-disabled": String(!a.ok), title: a.ok ? `submit "${q.text}"` : a.why ?? "", onclick: () => (a.ok ? run("submit", ref, { text: q.text }).then((x) => x && after()) : toast(`${q.label}: ${a.why ?? "not possible now"}`)) }, q.label)),
+          ...(o.quick ?? []).map((q) => h("button", { "data-op": "ui:quick-reply", "data-act": "submit", class: `big${a.ok ? "" : " off"}`, "aria-disabled": String(!a.ok), "aria-label": q.label, title: a.ok ? `${q.label}: submit "${q.text}"` : `${q.label}: ${a.why ?? "not possible now"}`, onclick: () => (a.ok ? run("submit", ref, { text: q.text }).then((x) => x && after()) : toast(`${q.label}: ${a.why ?? "not possible now"}`)) }, icon(q.label.toLowerCase()) || q.label)),
           input,
-          h("button", { "data-op": "ui:quick-reply", "data-act": "submit", class: `big${a.ok ? "" : " off"}`, "aria-disabled": String(!a.ok), title: a.ok ? "submit the reply" : a.why ?? "", onclick: () => (!a.ok ? toast(`Submit: ${a.why ?? "not possible now"}`) : input.value.trim() && run("submit", ref, { text: input.value }).then((x) => { if (x) { input.value = ""; after(); } })) }, "Submit")));
+          h("button", { "data-op": "ui:quick-reply", "data-act": "submit", class: `big${a.ok ? "" : " off"}`, "aria-disabled": String(!a.ok), "aria-label": "Submit the reply", title: a.ok ? "Submit the reply (paste and Enter)" : a.why ?? "", onclick: () => (!a.ok ? toast(`Submit: ${a.why ?? "not possible now"}`) : input.value.trim() && run("submit", ref, { text: input.value }).then((x) => { if (x) { input.value = ""; after(); } })) }, icon("submit"))));
         continue;
       }
       out.push(h("button", { "data-op": "ui:act", "data-act": id, class: `big${id === "open" ? " open" : ""}${a.ok ? "" : " off"}`, type: "button", "aria-disabled": String(!a.ok),
-        title: a.ok ? `${TITLE[id]}${a.note ? ` (${a.note})` : ""}` : a.why ?? "", "aria-label": label,
+        title: a.ok ? `${o.titles?.[id] ?? TITLE[id] ?? label}${a.note ? ` (${a.note})` : ""}` : `${o.titles?.[id] ?? TITLE[id] ?? label}: ${a.why ?? "not possible now"}`, "aria-label": label,
         onclick: (e) => { e.stopPropagation(); if (!a.ok) return toast(`${label}: ${a.why ?? "not possible now"}`); run(id, ref).then((x) => { if (x && a.note && id === "open") toast(a.note); if (x) after(); }); },
-      }, o.compact ? h("span", { class: "ic" }, ICON[id]) : null, h("span", { class: "lbl" }, o.compact ? ` ${label}` : label)));
+      }, ...face(id, label, a)));
     }
     // What the board queued for this row: ⏳ queued for <pane>, with ✗ to cancel.
     if (o.queued?.length) out.unshift(h("span", { class: "spill queued", title: o.queued.map((q) => q.text).join("\n") },
@@ -88,6 +94,15 @@
     const why = declared.filter((id) => id !== "unqueue").map((id) => avail?.[id]).find((a) => a && !a.ok && a.why);
     if (o.reason !== false && why) out.push(h("span", { class: "muted small rwhy" }, `${why.lock ? "🔒 " : ""}${why.why}`));
     return out;
+  }
+
+  /** A button's face: Open a word, approve its label, the rest their icon (the words are the aria-label). */
+  function face(id, label, a) {
+    const lock = a.lock ? "🔒 " : "";
+    if (id === "open") return [`${lock}${label}`];
+    if (id === "approve") return [`${lock}${label}`];
+    const ic = icon(id);
+    return ic ? [`${lock}${ic}`] : [`${lock}${label}`];
   }
 
   /**
@@ -106,6 +121,6 @@
         h("span", { class: "cta" }, ...[].concat(p.cta ?? []).filter(Boolean))));
   }
 
-  globalThis.Actions = Object.freeze({ run, buttons, LABEL });
+  globalThis.Actions = Object.freeze({ run, buttons, LABEL, icon, approveLabel });
   globalThis.Row = Row;
 })();

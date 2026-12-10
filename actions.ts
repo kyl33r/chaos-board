@@ -17,13 +17,21 @@
 import type { Database } from "bun:sqlite";
 import { BoardError, item, logEvent, ops, type Ctx } from "./store";
 import { fromBrowserUi } from "./gate";
-import { askMaster, masterSurface, pasteAndFocus, perform, resolveItem, focusSurface } from "./jump";
+import { askMaster, masterSurface, pasteTo, perform, resolveItem, focusSurface } from "./jump";
 import { itemPrompt } from "./prompt";
 import { approveText, copyDenial, denialRow, dismiss, rowHooks, sendToPane } from "./denials";
 import { cancelQueued, queuedFor, replyCheck, submitReply } from "./submit";
 import { decide, decideCheck } from "./approvals";
 import { askFor } from "./ask";
 import { getSetting } from "./settings";
+
+/** The master's pane and session (cmux.master_session, resolved live), or null. */
+function masterTarget(db: Database): { pane: string; session_id: string | null } | null {
+  const s = masterSurface();
+  if (!s) return null;
+  const p = db.query<{ name: string; session_id: string | null }, [string]>("SELECT name, session_id FROM panes WHERE surface = ? AND state != 'gone'").get(s);
+  return p ? { pane: p.name, session_id: p.session_id } : null;
+}
 
 /** What an approval submits to a work pane (approvals.submit_text). */
 const approvalText = (db: Database) => String(getSetting(db, "approvals.submit_text") || "approve, go with recommended");
@@ -50,10 +58,12 @@ export function labelOf(db: Database, ref: RowRef): string {
 
 /** The text an approval sends: approvals.submit_template ("{submit_text}: {what}") filled in. */
 export function approvalMessage(db: Database, ref: RowRef): string {
-  const what = labelOf(db, ref);
+  // An item names itself (#id) so whoever gets it, its pane or the master, knows which decision it is.
+  const what = ref.kind === "item" ? `#${ref.id} ${labelOf(db, ref)}`.trim() : labelOf(db, ref);
   const tpl = String(getSetting(db, "approvals.submit_template") || "{submit_text}: {what}");
-  const out = tpl.replaceAll("{submit_text}", approvalText(db)).replaceAll("{what}", what);
-  return what ? out : approvalText(db);
+  const out = what ? tpl.replaceAll("{submit_text}", approvalText(db)).replaceAll("{what}", what) : approvalText(db);
+  const footer = ref.kind === "item" ? String(getSetting(db, "approvals.agent_footer") ?? "").replaceAll("{id}", String(ref.id)) : "";
+  return `${out}${footer}`;
 }
 
 /**
@@ -145,10 +155,11 @@ export const ACTIONS: Record<ActionId, Action> = {
     run: async (db, ctx, ref, t) => {
       if (ref.kind === "denial") return sendToPane(db, ctx, ref.id, approvalMessage(db, ref));
       const text = textOf(db, ref, "paste")!;
-      const r = await pasteAndFocus(t.surface!, text);
-      logEvent(db, ctx, { item: ref.kind === "item" ? ref.id : undefined }, `prompt pasted into ${t.pane}${r.sent ? "" : " (refused: composer busy)"}`);
-      if (!r.sent) throw new BoardError(`${t.pane}'s composer is busy (a draft or a dialog): nothing was pasted${r.focused ? "; the pane is focused" : ""}`, "conflict", "use Copy instead");
-      return { pane: t.pane, focused: r.focused };
+      // Paste stays on the board (Open is what focuses).
+      const sent = await pasteTo(t.surface!, text);
+      logEvent(db, ctx, { item: ref.kind === "item" ? ref.id : undefined }, `prompt pasted into ${t.pane}${sent ? "" : " (refused: composer busy)"}`);
+      if (!sent) throw new BoardError(`${t.pane}'s composer is busy (a draft or a dialog): nothing was pasted`, "conflict", "use Copy instead");
+      return { pane: t.pane, focused: null };
     },
   },
   submit: {
@@ -203,14 +214,15 @@ export const ACTIONS: Record<ActionId, Action> = {
   approve: {
     label: "Approve", owner: true, kinds: ["item"],
     guard: (db, ref) => { const c = decideCheck(db, (ref as { id: number }).id); return c.ok ? { ok: true } : need(false, c.why); },
-    // Record the decision, then tell the item's pane (if it has one and can take input): the same
-    // submit rule as everywhere (busy: queued in the pane; waiting on the owner: recorded only).
+    // Record the decision, then tell the item's pane, or the master when it has none (the master routes
+    // those decisions): the same submit rule as everywhere (busy: queued; waiting on the owner: recorded).
     run: async (db, ctx, ref, t) => {
       const d = decide(db, ctx, (ref as { id: number }).id, "approved");
-      if (!t.pane || !t.live) return { ...d, sent: false, note: "approved (no pane to tell)" };
-      const c = replyCheck(db, { pane: t.pane, session_id: t.session_id });
+      const to = t.pane && t.live ? { pane: t.pane, session_id: t.session_id } : masterTarget(db);
+      if (!to) return { ...d, sent: false, note: "approved (no pane and no master to tell)" };
+      const c = replyCheck(db, to);
       if (!c.ok) return { ...d, sent: false, note: `approved; ${c.why}` };
-      try { return { ...d, ...(await submitReply(db, ctx, { pane: t.pane, session_id: t.session_id }, approvalMessage(db, ref), `approval of item #${(ref as { id: number }).id}`, sourceOf(ref))) }; }
+      try { return { ...d, to: to.pane, ...(await submitReply(db, ctx, to, approvalMessage(db, ref), `approval of item #${(ref as { id: number }).id}`, sourceOf(ref))) }; }
       catch (e) { return { ...d, sent: false, note: `approved; not sent: ${(e as Error).message}` }; }
     },
   },
