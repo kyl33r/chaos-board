@@ -424,3 +424,15 @@ test("chaos denials [--risk] --json and denials show <id>: read-only, from the t
     expect(one).toMatchObject({ ok: true, rule: "Bash(git push origin main)", approve_text: "git push origin main", risk: ["push"] });
   } finally { b.cleanup(); }
 });
+
+test("denial kinds match the real wordings", async () => {
+  const { denialKind } = await import("../denials");
+  expect(denialKind("Permission for this action was denied by the Claude Code auto mode classifier. Reason: …")).toBe("classifier");
+  expect(denialKind("Permission for this action has been denied by the auto mode classifier")).toBe("classifier");
+  expect(denialKind("Permission for this command was denied by a built-in Claude Code safety check, not by the user.")).toBe("safety");
+  expect(denialKind("The user doesn't want to proceed with this tool use. The tool use was rejected")).toBe("user");
+  expect(denialKind("The user doesn't want to take this action right now")).toBe("user");
+  expect(denialKind("PreToolUse:Bash hook returned blocking error")).toBe("hook");
+  expect(denialKind("PreModelSwitch hook blocked the switch")).toBe("hook");
+  expect(denialKind("command not found: foo")).toBe(null);
+});

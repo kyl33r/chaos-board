@@ -36,7 +36,7 @@ const nowOf = (o: { now?: number }) => o.now ?? Math.floor(Date.now() / 1000);
 
 export const RISKS = ["merge", "push", "delete", "credentials", "publish"] as const;
 export const STATES = ["new", "sent", "copied", "rule_copied", "rule_written", "dismissed"] as const;
-export type DenialKind = "classifier" | "user" | "hook";
+export type DenialKind = "classifier" | "safety" | "user" | "hook";
 
 // ---- schema ----
 
@@ -90,6 +90,7 @@ export function ensureSchema(db: Database) {
 export function denialKind(text: string): DenialKind | null {
   if (/^The user doesn't want to (proceed|take this action)/.test(text)) return "user";
   if (/\bhook\b[^\n]{0,120}\b(blocking error|blocked|denied)\b|\bblocked by (a |the )?\S*\s?hook\b/i.test(text)) return "hook";
+  if (/\bPermission for this \w+ (has been|was) denied by a built-in\b/i.test(text)) return "safety"; // Claude Code's built-in safety check
   if (/\bclassifier\b|\bPermission (for this (action|tool use)|to use \S+) (has been|was) denied\b/i.test(text)) return "classifier";
   return null;
 }

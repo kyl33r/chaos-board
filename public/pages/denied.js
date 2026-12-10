@@ -6,7 +6,7 @@
 (() => {
 const RISK_LABEL = { merge: "merge", push: "push", delete: "delete", credentials: "credentials", publish: "publish" };
 const STATE_LABEL = { new: "new", sent: "sent", copied: "copied", rule_copied: "rule copied", rule_written: "rule written", dismissed: "dismissed" };
-const KIND_LABEL = { classifier: "classifier", user: "you said no", hook: "hook" };
+const KIND_LABEL = { classifier: "classifier", safety: "safety check", user: "you said no", hook: "hook" };
 let root = null, timer = null, data = null, busy = false;
 const f = { pane: "", tool: "", risk: "", since: "7d", state: "" };
 const sel = new Set();
