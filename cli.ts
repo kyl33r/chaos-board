@@ -54,6 +54,7 @@ function parse(argv: string[]) {
     const a = argv[i];
     if (a === "--") { words.push(...argv.slice(i + 1)); break; }
     if (a === "-h") { flags.help = true; continue; }
+    if (a === "-k" && argv[i + 1] !== undefined) { flags.k = argv[++i]; continue; } // chaos mine -k 3
     if (!a.startsWith("--")) { words.push(a); continue; }
     const [raw, eq] = a.slice(2).split(/=(.*)/s, 2);
     const k = raw.replace(/-/g, "_");
