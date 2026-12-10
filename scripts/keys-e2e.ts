@@ -282,6 +282,15 @@ try {
   await evaluate("Filter.setFilter(''); 1");
   await sleep(200);
 
+  // ---- the drawer: reports (newest first) and inline docs, rendered without raw HTML ----
+  await evaluate("op('item.report', { id: 1, text: 'first report' }).then(() => op('item.report', { id: 1, text: 'second report' })); 1");
+  await sleep(500);
+  await evaluate("select({ type: 'item', id: 1 }); openDrawer(); 1");
+  await until(async () => (await evaluate("!!document.querySelector('#drawer .reports li')")));
+  await check("the drawer lists the item's reports, newest first", "[...document.querySelectorAll('#drawer .reports li')].map((l) => l.textContent.includes('second report') ? 2 : l.textContent.includes('first report') ? 1 : 0).join() === '2,1'");
+  await check("markdown renders as elements, and HTML in a doc stays text", "(() => { const n = Markdown.render('# T\\n\\n<script>window.__x = 1</script> **bold** [l](javascript:alert(1))'); const box = document.createElement('div'); box.append(...n); return !box.querySelector('script') && !!box.querySelector('strong') && !box.querySelector('a') && box.textContent.includes('<script>'); })()");
+  await evaluate("closeDrawer(); 1");
+
   // ---- UI → CLI audit on the live DOM: every interactive element names a registry op or an allowlisted UI-only reason ----
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   const ops: string[] = (await (await fetch(`http://127.0.0.1:${PORT}/api/ops`)).json()).ops;

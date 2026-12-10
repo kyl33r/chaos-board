@@ -7,7 +7,8 @@ import { homedir } from "node:os";
 import { CONFIG } from "./config";
 import { item, state, type Item, type Pane } from "./store";
 import { sessionFor, type PaneSession } from "./importer";
-import { resolveItem, masterSurface } from "./jump";
+import { resolveItem, masterSurface, handoffFor } from "./jump";
+import { getSetting } from "./settings";
 import { needsLine, redact, trackerMatch, trackerRows } from "./prompt";
 
 const dataDir = () => CONFIG.dataDir;
@@ -104,6 +105,34 @@ async function paneDetail(db: Database, name: string) {
   };
 }
 
+/** A PR / MR link: GitHub pull or GitLab merge request. */
+const PR_LINK = /^https:\/\/[^\s]+\/(pull|merge_requests)\/\d+/;
+
+/**
+ * The docs an item points at, read for inline display: its brief (a doc named in its note, e.g.
+ * review/x.md), a local .md link, and the handoff note of its pane. Only files inside the data folder or
+ * the handoff folder are read; each is redacted and capped at 200 KB.
+ */
+function docsOf(db: Database, i: Item, where: string): { kind: string; path: string; text: string; truncated: boolean }[] {
+  const home = homedir();
+  const handoffDir = String(getSetting(db, "panes.handoff_dir") ?? "").replace(/^~(?=\/|$)/, home);
+  const allowed = [dataDir(), handoffDir].filter(Boolean).map((d) => d.replace(/\/+$/, "") + "/");
+  const out: { kind: string; path: string; text: string; truncated: boolean }[] = [];
+  const add = (kind: string, p: string | null | undefined) => {
+    if (!p) return;
+    const full = p.replace(/^~(?=\/)/, home);
+    if (!full.endsWith(".md") || full.includes("..") || !allowed.some((d) => full.startsWith(d)) || !existsSync(full) || out.some((d) => d.path === full)) return;
+    const raw = readFileSync(full, "utf8");
+    out.push({ kind, path: full, text: redact(raw.slice(0, 200_000)), truncated: raw.length > 200_000 });
+  };
+  const rel = /\b((?:[\w-]+\/)+[\w.-]+\.md)\b/.exec(`${where} ${i.meta ?? ""}`)?.[1];
+  if (rel) add("brief", rel.startsWith("/") || rel.startsWith("~") ? rel : `${dataDir()}/${rel}`);
+  if (i.link && !/^https?:/.test(i.link)) add("link", i.link);
+  const pane = i.closed_owner || i.owner_pane;
+  if (pane) add("handoff", handoffFor(db, pane));
+  return out;
+}
+
 export async function itemDetail(db: Database, id: number) {
   const i = item(db, id);
   const s = state(db);
@@ -120,7 +149,11 @@ export async function itemDetail(db: Database, id: number) {
     table: table.name, place,
     jump: jump ? { label: jump.label, short: jump.short } : null,
     history: db.query<{ at: number; what: string }, [number]>("SELECT at, what FROM events WHERE item_id = ? ORDER BY at, id").all(id),
-    pr: i.kind === "pr" && i.link ? prCacheRow(i.link) : null,
+    // What the item's agents reported (chaos item report), newest first.
+    reports: db.query<{ at: number; actor: string; pane: string; text: string; link: string }, [number]>("SELECT at, actor, pane, text, link FROM item_reports WHERE item_id = ? ORDER BY at DESC, id DESC").all(id),
+    docs: docsOf(db, i, where),
+    // PR / MR state from the board-gen cache: state and pipeline (mergeable isn't cached).
+    pr: i.link && (i.kind === "pr" || PR_LINK.test(i.link)) ? prCacheRow(i.link) : null,
     tracker: tr ? { section: tr.section, raw: redact(tr.raw) } : null,
     needs: nl ? { file: nl.file, raw: redact(nl.line) } : null,
     pane: paneName ? await paneDetail(db, paneName) : null,

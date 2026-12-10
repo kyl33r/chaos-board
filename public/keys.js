@@ -121,10 +121,19 @@ function renderDrawer(d) {
       ["Link", i.link ? h("a", { "data-op": "open", href: i.link, target: "_blank", rel: "noreferrer" }, i.link) : ""],
       ["Source", i.source], ["First seen", ago(i.created_at)], ["Last changed", ago(i.updated_at)],
     ])),
-    d.pr ? sect("MR / PR (board-gen cache)", kv([
+    // What the item's agents reported (chaos item report), newest first.
+    sect(`Reports${d.reports?.length ? ` (${d.reports.length})` : ""}`, d.reports?.length
+      ? h("ul", { class: "reports" }, d.reports.map((r) => h("li", {},
+          h("span", { class: "muted small" }, `${ago(r.at)} · ${r.pane || r.actor}`), " ", r.text,
+          r.link ? [" ", /^https?:/.test(r.link) ? h("a", { "data-op": "open", href: r.link, target: "_blank", rel: "noreferrer" }, "link") : h("code", {}, r.link)] : null)))
+      : h("p", { class: "muted small" }, "No reports yet. Agents add them with: chaos item report <id> \"what I did, or what blocks me\"")),
+    d.pr ? sect("MR / PR", kv([
       ["Ref", `${d.pr.repo} ${d.pr.ref}`], ["State", d.pr.state], ["Pipeline", h("span", { class: `pl-${d.pr.pipeline}` }, d.pr.pipeline)],
-      ["Cache updated", ago(d.pr.cachedAt)],
-    ]), h("p", { class: "muted small" }, `Branch, head sha, labels and description aren't in ${d.pr.cache}; board-gen would have to cache them.`)) : null,
+      ["Mergeable", h("span", { class: "muted" }, "not in the PR cache")], ["Cache updated", ago(d.pr.cachedAt)],
+    ])) : null,
+    // The brief, a linked doc, and the pane's handoff note, rendered inline (collapsed after 20 lines).
+    ...(d.docs ?? []).map((doc) => sect(`${doc.kind === "handoff" ? "Handoff note" : doc.kind === "brief" ? "Brief" : "Linked doc"} · ${doc.path.split("/").slice(-2).join("/")}`,
+      Markdown.collapsible(doc.text), doc.truncated ? h("p", { class: "muted small" }, "(cut at 200 KB)") : null)),
     d.tracker ? sect(`Tracker row · ${d.tracker.section}`, h("pre", {}, d.tracker.raw)) : null,
     d.needs ? sect(`needs.d row · ${d.needs.file}`, h("pre", {}, d.needs.raw.replaceAll("\t", "  ⇥ "))) : null,
     p ? sect(`Pane · ${p.name}`, p.found ? kv([

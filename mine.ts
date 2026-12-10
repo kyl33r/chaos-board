@@ -25,16 +25,27 @@ export interface MineEntry {
   why: string;
 }
 
-/** The one-line ask from an item's note: say "…", a `command`, a "run:" line; null when there is none. */
+/**
+ * The one-line ask from an item's note (or title): a leading "run:" or "say …" wins; else the first one
+ * in the text (say "…", a `command`, or a run: line). Null when there is none.
+ */
 export function askOf(note: string | null | undefined): string | null {
-  const n = String(note ?? "");
-  const say = /\bsay[:\s]+[“"]([^”"]+)[”"]/i.exec(n) ?? /\bsay[:\s]+'([^']+)'/i.exec(n);
-  if (say) return `say "${say[1].trim()}"`;
-  const tick = /`([^`]{3,})`/.exec(n);
-  if (tick) return `run: ${tick[1].trim()}`;
-  const run = /\b(?:run|command|cmd)[:\s]+([^·\n]+)/i.exec(n);
-  if (run) return `run: ${run[1].trim()}`;
-  return null;
+  const n = String(note ?? "").trim();
+  const say = (m: RegExpExecArray) => `say "${m[1].trim()}"`;
+  const cmd = (s: string) => `run: ${s.replace(/^`|`$/g, "").trim()}`;
+  // A leading ask is the ask.
+  let m = /^run:\s*`([^`]+)`/i.exec(n) ?? /^run:\s*([^·\n]+)/i.exec(n);
+  if (m) return cmd(m[1]);
+  m = /^say[:\s]+[“"]([^”"]+)[”"]/i.exec(n);
+  if (m) return say(m);
+  // Else the first one in the text.
+  const found = [
+    [/\bsay[:\s]+[“"]([^”"]+)[”"]/i, say],
+    [/\bsay[:\s]+'([^']+)'/i, say],
+    [/`([^`]{3,})`/, (x: RegExpExecArray) => cmd(x[1])],
+    [/\b(?:run|command|cmd):\s*([^·\n]+)/i, (x: RegExpExecArray) => cmd(x[1])],
+  ].map(([re, f]) => { const x = (re as RegExp).exec(n); return x ? { at: x.index, ask: (f as (x: RegExpExecArray) => string)(x) } : null; }).filter(Boolean) as { at: number; ask: string }[];
+  return found.sort((a, b) => a.at - b.at)[0]?.ask ?? null;
 }
 
 export function mineList(db: Database, a: Record<string, unknown> = {}): { entries: MineEntry[]; total: number; filter?: string } {
@@ -51,7 +62,8 @@ export function mineList(db: Database, a: Record<string, unknown> = {}): { entri
     const why = r.source === "pane" ? `${r.pane} is waiting on you now (a question, dialog or prompt is open)`
       : !p ? "needs you"
       : `needs you · ${p.inbox ? "Inbox" : `${r.table} (table rank ${p.trank})`}${p.pinned ? " · pinned" : ""}${p.priority != null ? ` · P${p.priority}` : ""} · position ${p.pos}`;
-    const ask = (p?.ask ?? null) || askOf(r.brief) || askOf(r.title) || (r.source === "pane" ? `answer ${r.pane}'s question in its pane` : r.title);
+    // A waiting pane: what it waits on (the board never reads a pane's screen, so: answer it there).
+    const ask = r.source === "pane" ? `answer ${r.pane}'s question in its pane (Open ${r.pane})` : (p?.ask ?? null) || askOf(r.brief) || askOf(r.title) || r.title;
     return { key, e: { id: r.id, kind: r.source === "pane" ? "pane" : r.source === "prompt" ? "prompt" : "item", title: r.title, ask, link: r.link || null, pane: r.pane, age_s: now - r.created_at, why } as Omit<MineEntry, "rank"> };
   });
   scored.sort((x, y) => { for (let i = 0; i < x.key.length; i++) if (x.key[i] !== y.key[i]) return (x.key[i] as number) - (y.key[i] as number); return 0; });

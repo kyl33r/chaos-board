@@ -81,14 +81,16 @@ function prRows(): AutoItem[] {
   return out;
 }
 
-function upsert(db: Database, rows: AutoItem[], sourcePrefix: string) {
+export function upsert(db: Database, rows: AutoItem[], sourcePrefix: string) {
   const inboxName = db.query("SELECT 1 FROM tables WHERE name = ?").get(CONFIG.importTable) ? CONFIG.importTable : INBOX;
   const seen = new Set<string>();
   const get = db.query<Item, [string]>("SELECT * FROM items WHERE key = ?");
+  // A field someone edited since the last import (it no longer equals what the import last wrote) is
+  // theirs: the import leaves it alone. Untouched fields follow the source.
   const update = db.query(
-    `UPDATE items SET title = ?, meta = ?, needs_you = ?, link = ?,
+    `UPDATE items SET title = ?, meta = ?, needs_you = ?, link = ?, imp_title = ?, imp_meta = ?, imp_needs = ?, imp_link = ?,
        status = CASE WHEN ? THEN 'done' WHEN status = 'gone' THEN 'open' ELSE status END, updated_at = unixepoch()
-     WHERE id = ? AND (title != ? OR meta != ? OR needs_you != ? OR link != ? OR status = 'gone' OR (? AND status != 'done'))`,
+     WHERE id = ?`,
   );
   let added = 0;
   for (const r of rows) {
@@ -97,11 +99,20 @@ function upsert(db: Database, rows: AutoItem[], sourcePrefix: string) {
     const cur = get.get(r.key);
     if (cur) {
       const d = r.done ? 1 : 0;
-      update.run(r.title, r.meta, r.needs_you, r.link, d, cur.id, r.title, r.meta, r.needs_you, r.link, d);
+      const c = cur as Item & { imp_title: string | null; imp_meta: string | null; imp_needs: number | null; imp_link: string | null };
+      const mine = (now: unknown, last: unknown) => last !== null && last !== undefined && now !== last; // edited since the last import
+      const title = mine(c.title, c.imp_title) ? c.title : r.title;
+      const meta = mine(c.meta, c.imp_meta) ? c.meta : r.meta;
+      const needs = mine(c.needs_you, c.imp_needs) ? c.needs_you : r.needs_you;
+      const link = mine(c.link, c.imp_link) ? c.link : r.link;
+      const changed = title !== c.title || meta !== c.meta || needs !== c.needs_you || link !== c.link || c.status === "gone" || (d && c.status !== "done")
+        || c.imp_title !== r.title || c.imp_meta !== r.meta || c.imp_needs !== r.needs_you || c.imp_link !== r.link;
+      if (changed) update.run(title, meta, needs, link, r.title, r.meta, r.needs_you, r.link, d, cur.id);
       if (d && cur.status !== "done") logEvent(db, IMPORT, { item: cur.id, table: cur.table_id }, `done in ${r.source}`);
       else if (!d && cur.status === "gone") logEvent(db, IMPORT, { item: cur.id, table: cur.table_id }, `back in ${r.source}`);
     } else if (!r.done) {
       ops.itemAdd(db, IMPORT, inboxName, r.title, { kind: r.kind, link: r.link, needs_you: r.needs_you, meta: r.meta, source: r.source, key: r.key });
+      db.run("UPDATE items SET imp_title = ?, imp_meta = ?, imp_needs = ?, imp_link = ? WHERE key = ?", [r.title, r.meta, r.needs_you, r.link, r.key]);
       added++;
     }
   }

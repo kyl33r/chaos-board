@@ -37,3 +37,11 @@ test("ranked: a waiting pane first, then needs-you items by table rank, pinned, 
   expect(((await call(db, "mine", { filter: "pane:asker" }, agent)) as any).entries.map((e: any) => e.kind)).toEqual(["pane"]); // the shared filter
   void b;
 });
+
+test("ask precedence: a leading run: or say wins over a later one; a pane row says to answer it there", async () => {
+  expect(askOf('run: `bun run release:cut 0.20.1` · Say "merge 230" first')).toBe("run: bun run release:cut 0.20.1");
+  expect(askOf('Before Friday · say "merge 507" · then `x y z`')).toBe('say "merge 507"');
+  expect(askOf("arena-run is waiting for your input")).toBe(null); // "run" in a name is not a run: line
+  const r = (await call(db, "mine", {}, agent)) as any;
+  expect(r.entries.find((e: any) => e.kind === "pane").ask).toBe("answer asker's question in its pane (Open asker)");
+});

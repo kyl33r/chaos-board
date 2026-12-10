@@ -149,10 +149,16 @@ export function open(path = DB_PATH): Database {
   for (const [c, t] of [["session_id", "TEXT"], ["session_name", "TEXT"], ["pid", "INTEGER"], ["status_at", "INTEGER"], ["socket", "TEXT"], ["pstates", "TEXT NOT NULL DEFAULT ''"], ["denied", "INTEGER NOT NULL DEFAULT 0"], ["limited", "INTEGER NOT NULL DEFAULT 0"], ["in_tree", "INTEGER NOT NULL DEFAULT 1"]] as const)
     if (!paneCols.has(c)) db.exec(`ALTER TABLE panes ADD COLUMN ${c} ${t}`);
   db.exec(`CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, at INTEGER NOT NULL, value TEXT NOT NULL)`);
+  // Item reports: an append-only log of what the item's agents did or are blocked on (chaos item report).
+  db.exec(`CREATE TABLE IF NOT EXISTS item_reports (id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL, at INTEGER NOT NULL DEFAULT (unixepoch()), actor TEXT NOT NULL, pane TEXT NOT NULL DEFAULT '', text TEXT NOT NULL, link TEXT NOT NULL DEFAULT '')`);
+  db.exec(`CREATE INDEX IF NOT EXISTS item_reports_item ON item_reports (item_id, at)`);
   if (!db.query<{ name: string }, []>("PRAGMA table_info(items)").all().some((c) => c.name === "priority"))
     db.exec("ALTER TABLE items ADD COLUMN priority INTEGER"); // agent urgency P0-P3 (null = none); distinct from manual order
   const itemCols = new Set(db.query<{ name: string }, []>("PRAGMA table_info(items)").all().map((c) => c.name));
   if (!itemCols.has("claimed_by")) db.exec("ALTER TABLE items ADD COLUMN claimed_by TEXT"); // pane working on it now (chaos claim)
+  // What the importer last wrote, so it never overwrites a field someone edited since (see importer upsert).
+  for (const [c, t] of [["imp_title", "TEXT"], ["imp_meta", "TEXT"], ["imp_needs", "INTEGER"], ["imp_link", "TEXT"]] as const)
+    if (!itemCols.has(c)) db.exec(`ALTER TABLE items ADD COLUMN ${c} ${t}`);
   if (!itemCols.has("closed_owner")) db.exec("ALTER TABLE items ADD COLUMN closed_owner TEXT NOT NULL DEFAULT ''"); // owner pane that closed (system cleanup)
   if (!itemCols.has("run_state")) db.exec("ALTER TABLE items ADD COLUMN run_state TEXT NOT NULL DEFAULT 'unowned'"); // derived, see deriveRunStates
   useDatabase(db);
@@ -547,6 +553,19 @@ export const ops = {
     else if (at !== curIdx) logEvent(db, ctx, { item: id, table: t.id }, `reordered in ${t.name}: ${curIdx + 1} → ${at + 1}`);
     return { table: t.name, position: at + 1 };
   },
+  /** Append one report to an item's log (never edited or deleted). The text is redacted by the caller. */
+  itemReport(db: Database, ctx: Ctx, id: number, text: string, link = "") {
+    const i = item(db, id);
+    const t = String(text ?? "").trim();
+    if (!t) throw new BoardError("a report needs text", "invalid", 'chaos item report <id> "what I did, or what blocks me"');
+    if (t.length > 4000) throw new BoardError("a report is at most 4000 characters", "invalid", "link the long version with --link");
+    if (link && !/^(https?:\/\/|\/|~\/)/.test(link)) throw new BoardError("--link must be a URL or a file path", "invalid", "--link https://… or --link ~/path/to/file");
+    const pane = /^cli:(.+)$/.exec(ctx.actor)?.[1] ?? "";
+    db.run("INSERT INTO item_reports (item_id, actor, pane, text, link) VALUES (?, ?, ?, ?, ?)", [id, ctx.actor, pane, t, link]);
+    logEvent(db, ctx, { item: id, table: i.table_id }, `report: ${t.replace(/\s+/g, " ").slice(0, 200)}`);
+    return db.query<{ id: number }, []>("SELECT last_insert_rowid() AS id").get()!.id;
+  },
+
   itemSet(db: Database, ctx: Ctx, id: number, field: "pinned" | "status", value: number | string, evidence?: string) {
     const cur = item(db, id);
     if (field === "status" && value === "done" && cur.needs_you && ctx.role === "agent")

@@ -5,7 +5,7 @@ import type { Database } from "bun:sqlite";
 import { BoardError, INBOX, auditTags, item, itemByKey, ops, state, table, tagsOf, type Ctx, type Item, type Kind, type Position } from "./store";
 import { itemDetail, searchIndex } from "./detail";
 import { askMaster, handoffFor, perform, resolveDoc, resolveItem, resolvePane, masterSurface } from "./jump";
-import { itemPrompt } from "./prompt";
+import { itemPrompt, redact } from "./prompt";
 import { getSetting, listSettings, resetSetting, setSetting } from "./settings";
 import "./public/search-core.js";
 import { FILTER_PROPS, fromFlags, keep as keepRows, serialize } from "./filter";
@@ -309,6 +309,16 @@ export const COMMANDS: Command[] = [
       }
       const id = ops.itemAdd(db, ctx, a.table, a.title, { ...fieldsIn(a), meta: a.note ?? "", pinned: a.pinned ? 1 : 0, key: a.key ?? null, source: ctx.actor === "ui" ? "manual" : ctx.actor });
       return { created: true, changed: [], item: itemOut(db, item(db, id)) };
+    },
+  },
+  {
+    name: "item.report", tool: "item_report",
+    summary: "Append a report to an item's log: what you did, or what blocks you (newest first in the drawer and in show). Call it on your own item whenever you finish or get blocked. Append-only.",
+    props: { id: P.id, text: str("what you did, or what blocks you (one or two lines; no secrets)"), link: str("a URL or file path with the evidence or the long version"), reason: P.reason },
+    required: ["id", "text"], positional: ["id", "text"], write: true,
+    run: (db, a, ctx) => {
+      const id = ops.itemReport(db, ctx, a.id, redact(String(a.text ?? "")), a.link ? String(a.link) : "");
+      return { report: id, item: a.id };
     },
   },
   {
