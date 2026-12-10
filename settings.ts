@@ -7,6 +7,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { BoardError, logEvent, type Ctx } from "./store";
 import { DEFAULTS } from "./defaults";
+import "./public/keymap.js";
+
+const Keymap = (globalThis as any).Keymap as { check: (o: unknown) => string[] };
 
 type Kind = "string" | "string?" | "int" | "bool" | "string[]" | "record" | "lines" | "enum" | "command?" | "keymap";
 interface Spec {
@@ -33,6 +36,7 @@ export const SCHEMA: Record<string, Spec> = {
   "data.status_file": { kind: "string?", default: null, group: "data", help: "optional status file (relative to data.dir)", legacy: "statusFile" },
   "data.status_lines": { kind: "lines", default: [], group: "data", help: "status-file lines to read: [{label, pattern}]", legacy: "statusLines" },
   "data.autocompact_log": { kind: "string?", default: null, group: "data", help: "auto-compaction log (relative to data.dir)", legacy: "autocompactLog" },
+  "data.backup_dir": { kind: "string?", default: null, group: "data", help: `folder for backups (null = a ${DEFAULTS.backupDir}/ folder next to the database)` },
   "import.repo_aliases": { kind: "record", default: {}, group: "data", help: "repo name → short label in PR titles", legacy: "repoAliases" },
   "board.import_table": { kind: "string", default: "Inbox", group: "board", help: "table where imported items land" },
   "board.group_by": { kind: "enum", values: ["none", "tag"], default: "none", group: "board", help: "default grouping inside tables" },
@@ -95,16 +99,16 @@ function check(key: string, v: unknown): unknown {
     }
     case "command?": if (v !== null && (!Array.isArray(v) || !v.length || v.some((x) => typeof x !== "string"))) bad("must be a command (list of strings) or null"); return v;
     case "keymap": {
-      if (!v || typeof v !== "object" || Array.isArray(v)) bad("must be an object of action → key");
-      const seen = new Map<string, string>();
-      for (const [action, k] of Object.entries(v as Record<string, unknown>)) {
-        if (typeof k !== "string" || !k) bad(`key for ${action} must be a non-empty string`);
-        if (seen.has(k as string)) bad(`"${k}" is bound to both ${seen.get(k as string)} and ${action}`);
-        seen.set(k as string, action);
-      }
+      const errs = Keymap.check(v);
+      if (errs.length) bad(errs.join("; "));
       return v;
     }
   }
+}
+
+/** Check a value against a setting's schema without writing it; returns the stored form. */
+export function validateSetting(key: string, raw: unknown) {
+  return check(key, parseValue(key, raw));
 }
 
 /** Parse a CLI/UI string into the setting's type (JSON when it looks like JSON). */

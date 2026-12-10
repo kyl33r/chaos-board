@@ -340,3 +340,16 @@ main.page:focus { outline: none; }
 @media (prefers-reduced-motion: reduce) { .tour-spot { transition: none; } }
 :root[data-reduced-motion] .tour-spot { transition: none; }
 .hplay { grid-column: 1 / -1; margin-bottom: 0.25rem; }
+/* ---- settings gear (right of the nav), density and reduced motion (ui.* settings) ---- */
+#settings-link { flex: none; display: inline-flex; align-items: center; justify-content: center; min-width: 2.5rem; min-height: 2.5rem; border: 1px solid var(--border); border-radius: 6px; color: var(--text); background: var(--surface); text-decoration: none; font-size: 1.125rem; }
+#settings-link:hover { border-color: var(--accent); background: var(--select); color: var(--accent); }
+#settings-link.on { color: var(--accent); background: var(--select); border-color: var(--accent); }
+#settings-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+[data-density=compact] .item { padding-top: 0.1875rem; padding-bottom: 0.1875rem; row-gap: 0.125rem; }
+[data-density=compact] .item > .title { line-height: 1.15rem; }
+[data-density=compact] .item > .brief { -webkit-line-clamp: 1; }
+[data-density=compact] .thead { padding: 0.25rem 0.75rem; }
+[data-density=compact] .cta button.big, [data-density=compact] button.big.open { min-height: 1.5rem; padding-top: 0; padding-bottom: 0; }
+[data-density=compact] .table { margin-bottom: 0.375rem; }
+[data-density=compact] .ptbl td { padding-top: 1px; padding-bottom: 1px; }
+[data-reduced-motion] *, [data-reduced-motion] *::before, [data-reduced-motion] *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }

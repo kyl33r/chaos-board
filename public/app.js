@@ -116,10 +116,55 @@ function toast(msg) {
   setTimeout(() => t.classList.remove("show"), 2500);
 }
 
-async function op(name, args) {
-  const r = await fetch("/api/op", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: name, args }) });
-  if (!r.ok) toast((await r.json()).error ?? "failed");
-  await refresh(true);
+/** Run a registry op. Returns { ok, result } or { ok: false, error }. quiet: no toast on error; refresh: false skips the board reload. */
+async function op(name, args, o = {}) {
+  let j = {};
+  let ok = false;
+  try {
+    const r = await fetch("/api/op", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: name, args }) });
+    j = await r.json().catch(() => ({}));
+    ok = r.ok;
+  } catch { j = { error: "offline" }; }
+  if (!ok && !o.quiet) toast(j.error ?? "failed");
+  if (o.refresh !== false) await refresh(true);
+  return ok ? { ok, result: j.result } : { ok, error: j.error ?? "failed", code: j.code };
+}
+
+// ---- settings: loaded once from the settings table; the Settings page and the theme picker write them ----
+let SETTINGS = {}; // key → value
+const SETTING_KIND = {}; // key → kind
+/** Apply what the browser shows from settings (appearance, keymap) and tell listeners. */
+function settingsChanged() {
+  Appearance.apply(SETTINGS);
+  Keymap.use(SETTINGS["ui.keymap"]);
+  document.dispatchEvent(new CustomEvent("settingschange", { detail: SETTINGS }));
+}
+async function loadSettings() {
+  const r = await op("settings.list", {}, { quiet: true, refresh: false });
+  if (!r.ok) return;
+  for (const s of r.result.settings) { SETTINGS[s.key] = s.value; SETTING_KIND[s.key] = s.kind; }
+  settingsChanged();
+}
+/** Write one setting through settings.set (actor + event). Returns the op result; the error stays with the caller when quiet. */
+async function saveSetting(key, value, o = { quiet: true }) {
+  const kind = SETTING_KIND[key];
+  const r = value === "" && kind !== "string?"
+    ? await op("settings.reset", { key }, { ...o, refresh: false })
+    : await op("settings.set", { key, value: value === "" ? "null" : typeof value === "string" && kind !== "keymap" ? value : JSON.stringify(value) }, { ...o, refresh: false });
+  if (r.ok) {
+    SETTINGS[key] = r.result.value !== undefined ? r.result.value : (await op("settings.get", { key }, { quiet: true, refresh: false })).result?.value;
+    settingsChanged();
+  }
+  return r;
+}
+/** board.confirm: ask first for these actions (done, park, delete). */
+function confirmed(action, question) {
+  return !(SETTINGS["board.confirm"] ?? []).includes(action) || confirm(question);
+}
+let pollTimer = null;
+function setPoll(ms) {
+  clearInterval(pollTimer);
+  pollTimer = setInterval(refresh, Math.max(1000, Number(ms) || 2000));
 }
 
 // Jump to where an item lives (cmux pane, doc viewer, master pane). A drag never fires click,
@@ -193,7 +238,11 @@ function itemRow(i, tableName, hideTag) {
       draggable: "true",
       title: [i.title, i.meta, i.owner_pane && `pane: ${i.owner_pane}`, "click or Enter: details", `o: ${i.jump ?? "no pane for this item"}`].filter(Boolean).join("\n"),
       "data-id": i.id,
-      onclick: (e) => { if (!e.target.closest("button, input, form")) { select({ type: "item", id: i.id }); openDrawer(); } },
+      onclick: (e) => {
+        if (e.target.closest("button, input, form")) return;
+        select({ type: "item", id: i.id });
+        if (SETTINGS["board.click"] === "jump" && i.jump) jump({ item: i.id }); else openDrawer();
+      },
       ondragstart: (e) => { dragging = { type: "item", id: i.id, table: tableName }; e.dataTransfer.effectAllowed = "move"; },
       ondragend: () => { dragging = null; },
       ondragover: (e) => { if (dragging?.type === "item" && dragging.id !== i.id) { e.preventDefault(); row.classList.add("drop-before"); } },
@@ -210,7 +259,7 @@ function itemRow(i, tableName, hideTag) {
     h("div", { class: "title" }, i.title),
     h("span", { class: "acts" },
       h("button", { class: i.pinned ? "on" : "", title: i.pinned ? "Unpin" : "Pin", onclick: () => op("item.pin", { id: i.id, on: !i.pinned }) }, "pin"),
-      h("button", { title: "Mark done", onclick: () => op("item.done", { id: i.id, on: true }) }, "done"),
+      h("button", { title: "Mark done", onclick: () => confirmed("done", `Mark done: ${i.title}?`) && op("item.done", { id: i.id, on: true }) }, "done"),
       h("button", { class: "more-btn", title: "More", "aria-label": "More actions", "aria-haspopup": "menu", onclick: (e) => { e.stopPropagation(); rowMenu(e.currentTarget, i); } }, "⋯"),
     ),
     brief ? h("div", { class: "brief", title: brief }, brief) : null,
@@ -305,7 +354,7 @@ function tableCard(t, rank, isInbox) {
     isInbox ? null : [
       h("button", { title: "Rank up", onclick: () => op("table.rank", { name: t.name, to: "up" }) }, "▲"),
       h("button", { title: "Rank down", onclick: () => op("table.rank", { name: t.name, to: "down" }) }, "▼"),
-      h("button", { onclick: () => op("table.park", { name: t.name }) }, "park"),
+      h("button", { onclick: () => confirmed("park", `Park ${t.name}?`) && op("table.park", { name: t.name }) }, "park"),
     ],
   );
   const paneByTag = (tag) => [...(S.tagPanes ?? [])].filter((p) => p.tags.includes(tag));
@@ -380,9 +429,16 @@ document.getElementById("new-table").addEventListener("submit", (e) => {
   if (name) op("table.new", { name });
   e.target.elements.name.value = "";
 });
-setFilter(FILTER, false);
-refresh(true);
-setInterval(refresh, 2000);
+// Settings first (group, filter and poll defaults); the URL's ?f= and ?group= still win.
+loadSettings().finally(() => {
+  const q = new URLSearchParams(location.search);
+  if (!q.has("f") && SETTINGS["board.default_filter"]) FILTER = SETTINGS["board.default_filter"];
+  if (!q.has("group") && SETTINGS["board.group_by"]) GROUP = SETTINGS["board.group_by"] === "tag" ? "tag" : "none";
+  setFilter(FILTER, false);
+  refresh(true);
+  setPoll(SETTINGS["board.poll_ms"]);
+});
+document.addEventListener("settingschange", () => { if (pollTimer) setPoll(SETTINGS["board.poll_ms"]); });
 
 // ---- filter bar ----
 function renderFilterBar() {

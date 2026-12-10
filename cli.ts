@@ -155,6 +155,7 @@ async function main(argv: string[]) {
       return serve(Number(flags.port ?? CONFIG.port));
     }
     case "import": {
+      if (words.length > 1) break; // `import json …` is a registry op
       const { runImport } = await import("./importer");
       return console.log(JSON.stringify(await runImport(open())));
     }

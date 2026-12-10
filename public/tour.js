@@ -110,8 +110,7 @@
   globalThis.tourActive = () => !!root;
 
   // ? help: a clear replay button at the top, beside the legend.
-  const hbody = document.querySelector("#help .hbody");
-  hbody?.prepend(h("div", { class: "hplay" }, h("button", { class: "big open", "data-op": "onboarding.reset", onclick: () => start() }, "▶ Play start guide")));
+  // The "▶ Play start guide" button at the top of ? help is built by renderHelp (keys.js).
 
   // First visit: once the board has rendered and the guide isn't done.
   let tries = 0;

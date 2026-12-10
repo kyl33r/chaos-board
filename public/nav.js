@@ -1,8 +1,9 @@
-// Page router: four pages share one shell (nav, search, help, toast). Each page file registers
+// Page router: the pages share one shell (nav, search, help, toast). Each page file registers
 // Pages.<name> = { mount(el), unmount() }; the board page is app.js + keys.js and is always loaded.
-// URLs: / /compute /stats /secrets (bookmarkable); keys 1–4 switch.
+// URLs: / /compute /stats /secrets /settings (bookmarkable); the keymap's page.* keys switch
+// (1–4, and , for Settings, the gear at the right of the header).
 const Pages = (globalThis.Pages ??= {});
-const ROUTES = { "/": "board", "/compute": "compute", "/stats": "stats", "/secrets": "secrets" };
+const ROUTES = { "/": "board", "/compute": "compute", "/stats": "stats", "/secrets": "secrets", "/settings": "settings" };
 let page = null;
 const PRODUCT_NAME = document.querySelector("title").textContent;
 
@@ -14,14 +15,14 @@ function showPage(name, push) {
   if (prev && Pages[prev]?.unmount) Pages[prev].unmount();
   page = name;
   for (const el of document.querySelectorAll("main.page")) el.hidden = el.id !== `page-${name}`;
-  for (const a of document.querySelectorAll("#nav a")) a.classList.toggle("on", a.dataset.page === name);
+  for (const a of document.querySelectorAll("header a[data-page]")) { a.classList.toggle("on", a.dataset.page === name); if (a.dataset.page === name) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
   if (push) history.pushState({ page: name }, "", Object.keys(ROUTES).find((k) => ROUTES[k] === name));
   document.title = `${name === "board" ? "" : name[0].toUpperCase() + name.slice(1) + " · "}${PRODUCT_NAME}`;
   const el = document.getElementById(`page-${name}`);
   if (name !== "board" && Pages[name]?.mount) Pages[name].mount(el);
 }
 
-document.getElementById("nav").addEventListener("click", (e) => {
+document.querySelector("header").addEventListener("click", (e) => {
   const a = e.target.closest("a[data-page]");
   if (!a || e.metaKey || e.ctrlKey) return;
   e.preventDefault();
@@ -29,15 +30,18 @@ document.getElementById("nav").addEventListener("click", (e) => {
 });
 addEventListener("popstate", () => showPage(ROUTES[location.pathname] ?? "board", false));
 document.addEventListener("keydown", (e) => {
-  if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.("input, textarea, [contenteditable]")) return;
-  if (document.querySelector("#palette.open, #help.open")) return;
-  const n = { 1: "board", 2: "compute", 3: "stats", 4: "secrets" }[e.key];
-  if (n) { e.preventDefault(); e.stopImmediatePropagation(); showPage(n, true); }
+  if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+  if (document.querySelector("#palette.open, #help.open, #tagpick.open, #tagman.open")) return;
+  if (typeof movePending !== "undefined" && movePending) return; // m then 1–9 moves an item
+  const action = Keymap.action(e);
+  const n = action?.startsWith("page.") ? action.slice(5) : null;
+  if (n && Object.values(ROUTES).includes(n)) { e.preventDefault(); e.stopImmediatePropagation(); showPage(n, true); }
 }, true);
 showPage(ROUTES[location.pathname] ?? "board", false);
 
 // Theme picker: ◐ lists the themes (public/themes.js) with a preview swatch; a click applies at once.
-// Shift+T cycles them anywhere except while typing. The choice is saved per browser; ?theme=<id> wins on load.
+// The theme.cycle key (Shift+T) cycles them anywhere except while typing. The choice is saved to the
+// ui.theme setting (and mirrored per browser for the first paint); ?theme=<id> wins on load.
 (() => {
   const btn = document.getElementById("theme-btn");
   const box = document.getElementById("themepick");
@@ -49,15 +53,16 @@ showPage(ROUTES[location.pathname] ?? "board", false);
     return el("span", { class: `swatch${t.tokens ? "" : " system"}`, "aria-hidden": "true", style: Object.entries(vars).map(([n, v]) => `--sw-${n}:${v}`).join(";") },
       el("b"), el("b"), el("i"), el("i"), el("i"));
   };
+  globalThis.ThemeSwatch = swatch; // the Settings page shows the same swatches
   const glowBox = el("input", { type: "checkbox" });
   const glowRow = el("label", { class: "tglow" }, glowBox, "Neon glow on accent text");
   const opts = Themes.CHOICES.map((t) => {
     const b = el("button", { class: "topt", "data-id": t.id, role: "menuitemradio" }, swatch(t), t.name);
-    b.addEventListener("click", () => Themes.apply(t.id));
+    b.addEventListener("click", () => { Themes.apply(t.id); saveSetting("ui.theme", t.id); });
     return b;
   });
   box.append(...opts, glowRow);
-  glowBox.addEventListener("change", () => Themes.setGlow(glowBox.checked));
+  glowBox.addEventListener("change", () => { Themes.setGlow(glowBox.checked); saveSetting("ui.glow", glowBox.checked); });
 
   const sync = () => {
     const id = Themes.current();
@@ -88,10 +93,11 @@ showPage(ROUTES[location.pathname] ?? "board", false);
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && box.classList.contains("open")) return open(false);
-    if (e.key !== "T" || !e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (Keymap.action(e) !== "theme.cycle") return;
     if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
     e.preventDefault();
     const t = Themes.cycle(1);
+    saveSetting("ui.theme", t.id);
     if (typeof toast === "function") toast(`Theme: ${t.name}`);
   });
   sync();

@@ -14,6 +14,11 @@ export const DEFAULTS = {
   portMin: 1024,
   portMax: 65535,
   bind: "127.0.0.1",
+  /** Valid range for the web UI port setting. */
+  portMin: 1024,
+  portMax: 65535,
+  /** Backups folder name, next to the database (setting data.backup_dir overrides). */
+  backupDir: "backups",
   /** Legacy JSON config files, migrated into settings once. */
   legacyConfig: [`${home}/.config/chaos-board/config.json`, `${home}/.config/focus-board/config.json`],
   /** The table a fresh board starts with. */

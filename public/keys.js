@@ -250,16 +250,29 @@ pal.addEventListener("mousedown", (e) => { if (e.target === pal) closePalette();
 
 // ---- help ----
 const help = document.getElementById("help");
-const HELP = [
-  ["Pages", [[["1"], "Board"], [["2"], "Compute"], [["3"], "Stats"], [["4"], "Secrets"], [["◐"], "theme picker"], [["Shift-T"], "next theme"]]],
-  ["Move", [[["j", "k", "↓", "↑"], "next / previous row"], [["J", "K"], "next / previous table"], [["Enter", "click"], "item details"], [["Esc"], "close drawer, search or help"]]],
-  ["Selected item", [[["o"], "open: its pane, doc or PR"], [["c"], "copy prompt"], [["a"], "ask master (pasted, not sent)"], [["p"], "pin / unpin"], [["#"], "tags: type to add or create"], [["d"], "done"], [["m", "1–9"], "move to table N"], [["{", "}"], "move up / down (Manual sort)"], [["Home", "End"], "move to top / bottom"], [["s"], "cycle the sort"]]],
-  ["Tables", [[["[", "]"], "rank the item's table up / down"], [["z"], "park its table; on a parked table, unpark"], [["f"], "filter the board (tag:a tag:b, tag:a,b, -tag:x)"], [["g"], "tags: list, rename, merge, colour"], [["t"], "new table"], [["n"], "new item in this table"]]],
-  ["Search", [[["/", "Ctrl-K", "⌘K"], "open search (⌘K may be taken by your browser: use / or Ctrl-K)"], [["↑↓", "Ctrl-J/K"], "move in results"], [["Enter"], "details (or open pane / doc)"], [["Ctrl-Enter", "⌘Enter"], "Open directly"], [["is:needs", "is:pinned"], "filter items"], [["is:running", "is:blocked", "is:queued"], "by status (legend above)"], [["tag:a tag:b", "tag:a,b", "-tag:x"], "tags: all, any, not"], [["pane:<name>", 'table:"Roadmap"'], "by pane or table"], [["state:draft", "state:ready", "state:merged"], "MRs/PRs by state"], [["!123", "#4567"], "that MR/PR"]]],
-];
-help.querySelector(".hbody").replaceChildren(...HELP.map(([title, rows]) => h("section", {}, h("h3", {}, title),
-  h("dl", { class: "keys" }, rows.flatMap(([ks, v]) => [h("dt", {}, ks.map((k) => h("kbd", {}, k))), h("dd", {}, v)])))));
-help.querySelector(".hbody").prepend(h("section", { class: "hlegend" }, legendBody()));
+// Key rows come from the keymap (public/keymap.js + the ui.keymap setting); the Search rows are syntax.
+const SEARCH_HELP = ["Search syntax", [[["↑↓", "Ctrl-J/K"], "move in results"], [["Enter"], "details (or open pane / doc)"], [["Ctrl-Enter", "⌘Enter"], "Open directly"], [["is:needs", "is:pinned"], "filter items"], [["is:running", "is:blocked", "is:queued"], "by status (legend above)"], [["sort:priority", "sort:updated-desc"], "sort results"], [["tag:a tag:b", "tag:a,b", "-tag:x"], "tags: all, any, not"], [["pane:<name>", 'table:"Roadmap"'], "by pane or table"], [["state:draft", "state:ready", "state:merged"], "MRs/PRs by state"], [["!123", "#4567"], "that MR/PR"]]];
+function helpSections() {
+  const groups = new Map();
+  for (const a of Keymap.ACTIONS) {
+    const k = Keymap.keyFor(a.id);
+    if (!k) continue;
+    const rows = groups.get(a.group) ?? groups.set(a.group, []).get(a.group);
+    const same = rows.find((r) => r[1] === a.label.replace(/ \(second key\)$/, ""));
+    if (same) same[0].push(Keymap.display(k)); else rows.push([[Keymap.display(k)], a.label.replace(/ \(second key\)$/, "")]);
+  }
+  if (groups.has("Pages")) groups.get("Pages").push([["◐"], "theme picker"]);
+  return [...groups, SEARCH_HELP];
+}
+function renderHelp() {
+  help.querySelector(".hbody").replaceChildren(
+    h("div", { class: "hplay" }, h("button", { class: "big open", onclick: () => globalThis.startTour?.() }, "▶ Play start guide")),
+    h("section", { class: "hlegend" }, legendBody()),
+    ...helpSections().map(([title, rows]) => h("section", {}, h("h3", {}, title),
+      h("dl", { class: "keys" }, rows.flatMap(([ks, v]) => [h("dt", {}, ks.map((k) => h("kbd", {}, k))), h("dd", {}, v)])))));
+}
+renderHelp();
+document.addEventListener("settingschange", renderHelp);
 help.addEventListener("mousedown", (e) => { if (e.target === help) help.classList.remove("open"); });
 help.querySelector(".hbox h2").append(" ", h("button", { class: "big", onclick: () => openTagManager() }, "# Tags…"));
 
@@ -273,13 +286,14 @@ function itemTable() {
   return n.table;
 }
 
+// Every binding comes from the keymap: Keymap.action(e) names the action, this table runs it.
 document.addEventListener("keydown", (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); return pal.classList.contains("open") ? closePalette() : openPalette(); }
+  const action = Keymap.action(e);
+  if (action === "search.ctrl" || action === "search.meta") { e.preventDefault(); return pal.classList.contains("open") ? closePalette() : openPalette(); }
   if (pal.classList.contains("open") || picker.classList.contains("open") || tagman.classList.contains("open") || globalThis.tourActive?.()) return;
-  if (typeof currentPage === "function" && currentPage() !== "board" && e.key !== "?" && e.key !== "/" && e.key !== "Escape") return;
-  const typing = e.target.closest?.("input, textarea, [contenteditable]");
+  if (typeof currentPage === "function" && currentPage() !== "board" && !["help", "search", "close"].includes(action)) return;
+  const typing = e.target.closest?.("input, textarea, select, [contenteditable]");
   if (typing) { if (e.key === "Escape") { e.target.value = ""; e.target.blur(); } return; }
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
 
   if (movePending) {
     movePending = false;
@@ -292,49 +306,54 @@ document.addEventListener("keydown", (e) => {
     }
     toast("move cancelled");
   }
-  if (help.classList.contains("open") && e.key !== "?") { if (e.key === "Escape") help.classList.remove("open"); return; }
+  if (help.classList.contains("open") && action !== "help") { if (action === "close" || e.key === "Escape") help.classList.remove("open"); return; }
+  if (!action) return;
 
   const it = selItem();
   const need = () => { if (!it) toast("select an item first (j/k)"); return !!it; };
-  const k = e.key;
-  const handled = {
-    j: () => step(1), ArrowDown: () => step(1), k: () => step(-1), ArrowUp: () => step(-1),
-    J: () => stepGroup(1), K: () => stepGroup(-1),
-    Enter: () => openDrawer(),
-    Escape: () => { if (drawerOpen()) closeDrawer(); else if (FILTER) setFilter(""); },
-    o: () => need() && jump({ item: it.id }),
-    c: () => need() && copyPrompt(it.id),
-    a: () => need() && askMaster(it.id),
-    p: () => need() && op("item.pin", { id: it.id, on: !it.pinned }),
-    d: () => { if (!need()) return; const i = selIndex(); const next = nav[i + 1] ?? nav[i - 1]; op("item.done", { id: it.id, on: true }).then(() => { select(next); toast("done"); }); },
-    m: () => { if (!need()) return; movePending = true; toast(`move to: ${S.focus.slice(0, 9).map((t, n) => `${n + 1} ${t.name}`).join(" · ")}`); },
-    z: () => {
+  const run = {
+    "row.next": () => step(1), "row.next.alt": () => step(1), "row.prev": () => step(-1), "row.prev.alt": () => step(-1),
+    "table.next": () => stepGroup(1), "table.prev": () => stepGroup(-1),
+    "item.details": () => openDrawer(),
+    close: () => { if (drawerOpen()) closeDrawer(); else if (FILTER) setFilter(""); },
+    "item.open": () => need() && jump({ item: it.id }),
+    "item.copy": () => need() && copyPrompt(it.id),
+    "item.ask": () => need() && askMaster(it.id),
+    "item.pin": () => need() && op("item.pin", { id: it.id, on: !it.pinned }),
+    "item.done": () => {
+      if (!need() || !confirmed("done", `Mark done: ${it.title}?`)) return;
+      const i = selIndex(); const next = nav[i + 1] ?? nav[i - 1];
+      op("item.done", { id: it.id, on: true }).then(() => { select(next); toast("done"); });
+    },
+    "item.move": () => { if (!need()) return; movePending = true; toast(`move to: ${S.focus.slice(0, 9).map((t, n) => `${n + 1} ${t.name}`).join(" · ")}`); },
+    "table.park": () => {
       const n = selEntry();
       if (!n) return toast("select a row first (j/k)");
       if (n.type === "parked") return op("table.unpark", { name: n.name });
       if (n.table === S.inbox.name) return toast("Inbox can't be parked");
-      op("table.park", { name: n.table }).then(() => toast(`parked ${n.table}: unpark with z on it under Parked`));
+      if (!confirmed("park", `Park ${n.table}?`)) return;
+      op("table.park", { name: n.table }).then(() => toast(`parked ${n.table}: unpark with ${Keymap.display(Keymap.keyFor("table.park"))} on it under Parked`));
     },
-    "{": () => need() && moveItem(it.id, "up"),
-    "}": () => need() && moveItem(it.id, "down"),
-    Home: () => need() && moveItem(it.id, "top"),
-    End: () => need() && moveItem(it.id, "bottom"),
-    s: () => { const ks = BoardSearch.SORT_KEYS; const k = ks[(ks.indexOf(sortKey()) + 1) % ks.length]; setSort(k); toast(`sort: ${SORT_LABEL[k] ?? k}`); },
-    "[": () => { const t = itemTable(); if (t && t !== S.inbox.name) op("table.rank", { name: t, to: "up" }); },
-    "]": () => { const t = itemTable(); if (t && t !== S.inbox.name) op("table.rank", { name: t, to: "down" }); },
-    t: () => document.querySelector("#new-table input").focus(),
-    n: () => {
+    "item.up": () => need() && moveItem(it.id, "up"),
+    "item.down": () => need() && moveItem(it.id, "down"),
+    "item.top": () => need() && moveItem(it.id, "top"),
+    "item.bottom": () => need() && moveItem(it.id, "bottom"),
+    "sort.cycle": () => { const ks = BoardSearch.SORT_KEYS; const k = ks[(ks.indexOf(sortKey()) + 1) % ks.length]; setSort(k); toast(`sort: ${SORT_LABEL[k] ?? k}`); },
+    "table.rank_up": () => { const t = itemTable(); if (t && t !== S.inbox.name) op("table.rank", { name: t, to: "up" }); },
+    "table.rank_down": () => { const t = itemTable(); if (t && t !== S.inbox.name) op("table.rank", { name: t, to: "down" }); },
+    "table.new": () => document.querySelector("#new-table input").focus(),
+    "item.new": () => {
       const t = selEntry()?.table ?? S.focus[0]?.name ?? S.inbox.name;
       const f = document.querySelector(`form.add[data-table="${CSS.escape(t)}"] input`);
       if (f) { f.focus(); f.scrollIntoView({ block: "nearest" }); } else toast(`can't add to ${t} here`);
     },
-    "/": () => openPalette(),
-    "#": () => need() && openTagPicker(it),
-    g: () => openTagManager(),
-    f: () => { const el = document.getElementById("filter-input"); el.focus(); el.select(); },
-    "?": () => help.classList.toggle("open"),
-  }[k];
-  if (handled) { e.preventDefault(); handled(); }
+    search: () => openPalette(),
+    "item.tags": () => need() && openTagPicker(it),
+    "tags.manage": () => openTagManager(),
+    "board.filter": () => { const el = document.getElementById("filter-input"); el.focus(); el.select(); },
+    help: () => help.classList.toggle("open"),
+  }[action];
+  if (run) { e.preventDefault(); run(); }
 });
 
 // ---- tag menu: one list of every tag (colour, open-item count), used by the # picker on an item

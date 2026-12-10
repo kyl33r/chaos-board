@@ -1,7 +1,8 @@
 # Themes
 
 The ◐ button opens the theme picker. Shift+T cycles themes (not while typing in a field).
-The choice is saved per browser. `?theme=<id>` overrides it for that page load.
+The choice is saved in the `ui.theme` setting (Settings → Appearance), with a per-browser copy
+for a flash-free first paint. `?theme=<id>` overrides it for that page load.
 
 | id | Name | Kind | Origin |
 |---|---|---|---|

@@ -41,7 +41,7 @@ test("every endpoint the UI fetches maps to registered ops", () => {
 });
 
 test("the server has no /api route outside the map", () => {
-  const src = ["server.ts", "compute.ts", "stats.ts", "secrets.ts", "panes.ts"].map(read).join("\n");
+  const src = ["server.ts", "compute.ts", "stats.ts", "secrets.ts", "panes.ts", "admin.ts"].map(read).join("\n");
   const routes = [...new Set([...src.matchAll(/["'`](\/api\/[a-z/-]+)["'`]/g)].map((m) => m[1].replace(/\/$/, "")))];
   expect(routes.filter((r) => !(r in ENDPOINT_OPS) && r !== "/api/")).toEqual([]);
 });
@@ -50,7 +50,8 @@ test("every op has a CLI form", () => {
   const builtins = new Set(["serve", "import", "seed", "docs", "mcp", "help"]);
   for (const c of COMMANDS) {
     expect(c.name).toMatch(/^[a-z-]+(\.[a-z-]+)*$/); // dotted names map to CLI words
-    expect(builtins.has(c.name.split(".")[0])).toBe(false);
+    // `import <word>` reaches the registry (the bare `import` is the built-in).
+    expect(builtins.has(c.name.split(".")[0]) && !(c.name.startsWith("import.") && c.name.includes("."))).toBe(false);
   }
 });
 

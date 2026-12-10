@@ -1,0 +1,177 @@
+// The one keymap: every key binding in the app, as action → key. Defaults live here; the owner's
+// overrides come from the `ui.keymap` setting. keys.js and nav.js dispatch through it, the ? overlay
+// and the Settings page list it, and settings.ts validates `ui.keymap` with it (loaded by Bun too).
+// Key names: the browser's KeyboardEvent.key ("j", "J", "?", "Enter", "ArrowDown"), "Space" for the
+// space bar, with Ctrl-, Alt-, Shift- (named keys and modified keys only) and Meta- prefixes in that
+// order. "none" unbinds an action.
+(() => {
+  /** @type {{ id: string, group: string, label: string, key: string, global?: boolean }[]} */
+  const ACTIONS = [
+    { id: "page.board", group: "Pages", label: "Board", key: "1", global: true },
+    { id: "page.compute", group: "Pages", label: "Compute", key: "2", global: true },
+    { id: "page.stats", group: "Pages", label: "Stats", key: "3", global: true },
+    { id: "page.secrets", group: "Pages", label: "Secrets", key: "4", global: true },
+    { id: "page.settings", group: "Pages", label: "Settings", key: ",", global: true },
+    { id: "theme.cycle", group: "Pages", label: "next theme", key: "T", global: true },
+    { id: "help", group: "Pages", label: "this help", key: "?", global: true },
+    { id: "search", group: "Search", label: "open search", key: "/", global: true },
+    { id: "search.ctrl", group: "Search", label: "open or close search", key: "Ctrl-k", global: true },
+    { id: "search.meta", group: "Search", label: "open or close search (may be taken by the browser)", key: "Meta-k", global: true },
+    { id: "close", group: "Move", label: "close drawer, search or help; clear the filter", key: "Escape", global: true },
+    { id: "row.next", group: "Move", label: "next row", key: "j" },
+    { id: "row.next.alt", group: "Move", label: "next row (second key)", key: "ArrowDown" },
+    { id: "row.prev", group: "Move", label: "previous row", key: "k" },
+    { id: "row.prev.alt", group: "Move", label: "previous row (second key)", key: "ArrowUp" },
+    { id: "table.next", group: "Move", label: "next table", key: "J" },
+    { id: "table.prev", group: "Move", label: "previous table", key: "K" },
+    { id: "item.details", group: "Move", label: "item details", key: "Enter" },
+    { id: "item.open", group: "Selected item", label: "open: its pane, doc or PR", key: "o" },
+    { id: "item.copy", group: "Selected item", label: "copy prompt", key: "c" },
+    { id: "item.ask", group: "Selected item", label: "ask master (pasted, not sent)", key: "a" },
+    { id: "item.pin", group: "Selected item", label: "pin / unpin", key: "p" },
+    { id: "item.tags", group: "Selected item", label: "tags: type to add or create", key: "#" },
+    { id: "item.done", group: "Selected item", label: "done", key: "d" },
+    { id: "item.move", group: "Selected item", label: "move to table N (then 1–9)", key: "m" },
+    { id: "item.new", group: "Selected item", label: "new item in this table", key: "n" },
+    { id: "item.up", group: "Selected item", label: "move up (Manual sort)", key: "{" },
+    { id: "item.down", group: "Selected item", label: "move down (Manual sort)", key: "}" },
+    { id: "item.top", group: "Selected item", label: "move to top", key: "Home" },
+    { id: "item.bottom", group: "Selected item", label: "move to bottom", key: "End" },
+    { id: "sort.cycle", group: "Tables", label: "cycle the sort", key: "s" },
+    { id: "table.rank_up", group: "Tables", label: "rank the item's table up", key: "[" },
+    { id: "table.rank_down", group: "Tables", label: "rank the item's table down", key: "]" },
+    { id: "table.park", group: "Tables", label: "park its table; on a parked table, unpark", key: "z" },
+    { id: "table.new", group: "Tables", label: "new table", key: "t" },
+    { id: "board.filter", group: "Tables", label: "filter the board (tag:a tag:b, tag:a,b, -tag:x)", key: "f" },
+    { id: "tags.manage", group: "Tables", label: "tags: list, rename, merge, colour", key: "g" },
+  ];
+  const BY_ID = new Map(ACTIONS.map((a) => [a.id, a]));
+  const DEFAULTS = Object.fromEntries(ACTIONS.map((a) => [a.id, a.key]));
+  const NONE = "none";
+
+  /** Presets are override maps (the Default preset is no overrides). */
+  const PRESETS = {
+    default: { name: "Default", overrides: {} },
+    vim: {
+      name: "Vim-ish",
+      overrides: { "item.details": "l", "close": "h", "item.done": "x", "item.copy": "y", "item.new": "i", "table.new": "O", "board.filter": "F" },
+    },
+    minimal: {
+      name: "Minimal",
+      overrides: Object.fromEntries(["item.ask", "item.move", "item.new", "table.rank_up", "table.rank_down", "table.park", "table.new", "tags.manage", "theme.cycle", "search.meta", "row.next.alt", "row.prev.alt"].map((id) => [id, NONE])),
+    },
+  };
+
+  const MOD = /^((?:Ctrl-)?(?:Alt-)?(?:Shift-)?(?:Meta-)?)(.+)$/;
+  /** A key name is one printable character, or a named key (Enter, ArrowDown, F2, Space), with optional prefixes. */
+  function validKey(k) {
+    if (k === NONE) return true;
+    if (typeof k !== "string" || !k) return false;
+    const m = MOD.exec(k);
+    if (!m) return false;
+    const base = m[2];
+    if ([...base].length === 1) return base.trim() !== "";
+    return /^[A-Z][A-Za-z0-9]*$/.test(base);
+  }
+
+  /** The key name of a keydown event; null for a lone modifier. */
+  function keyOf(e) {
+    let k = e.key;
+    if (!k || ["Shift", "Control", "Alt", "Meta", "CapsLock", "Dead", "Unidentified"].includes(k)) return null;
+    if (k === " ") k = "Space";
+    const mods = (e.ctrlKey ? "Ctrl-" : "") + (e.altKey ? "Alt-" : "");
+    const named = [...k].length > 1;
+    const withMods = mods || e.metaKey;
+    if (withMods && !named) k = k.toLowerCase();
+    const shift = e.shiftKey && (named || withMods) ? "Shift-" : "";
+    return `${mods}${shift}${e.metaKey ? "Meta-" : ""}${k}`;
+  }
+
+  /** Defaults plus overrides: action → key, or null when unbound. Unknown actions are ignored. */
+  function resolve(overrides = {}) {
+    const out = {};
+    for (const a of ACTIONS) {
+      const k = Object.prototype.hasOwnProperty.call(overrides ?? {}, a.id) ? overrides[a.id] : a.key;
+      out[a.id] = k === NONE ? null : k;
+    }
+    return out;
+  }
+
+  /** Keys bound to more than one action: [{ key, actions: [id, …] }]. */
+  function conflicts(map) {
+    const by = new Map();
+    for (const [id, k] of Object.entries(map)) if (k) (by.get(k) ?? by.set(k, []).get(k)).push(id);
+    return [...by].filter(([, ids]) => ids.length > 1).map(([key, actions]) => ({ key, actions }));
+  }
+
+  /** Problems with an override map, as messages (empty = fine). */
+  function check(overrides) {
+    const errs = [];
+    if (!overrides || typeof overrides !== "object" || Array.isArray(overrides)) return ["must be an object of action → key"];
+    for (const [id, k] of Object.entries(overrides)) {
+      if (!BY_ID.has(id)) errs.push(`unknown action "${id}"`);
+      else if (!validKey(k)) errs.push(`"${k}" is not a key name (e.g. j, J, ?, Enter, Ctrl-k, or none)`);
+    }
+    for (const c of conflicts(resolve(overrides))) errs.push(`"${c.key}" is bound to both ${c.actions.map(label).join(" and ")}`);
+    return errs;
+  }
+
+  /** Overrides with only the entries that differ from the defaults. */
+  function normalize(overrides) {
+    const out = {};
+    for (const [id, k] of Object.entries(overrides ?? {})) if (BY_ID.has(id) && DEFAULTS[id] !== k) out[id] = k;
+    return out;
+  }
+
+  /**
+   * Bind `key` to `action`. Returns { ok: true, overrides } or { ok: false, error, conflict } where
+   * conflict is the action that already has the key.
+   */
+  function rebind(overrides, action, key) {
+    if (!BY_ID.has(action)) return { ok: false, error: `unknown action "${action}"` };
+    if (!validKey(key)) return { ok: false, error: `"${key}" is not a key name` };
+    if (key !== NONE) {
+      const map = resolve(overrides);
+      const other = Object.keys(map).find((id) => id !== action && map[id] === key);
+      if (other) return { ok: false, conflict: other, error: `"${display(key)}" is already bound to ${label(other)}` };
+    }
+    return { ok: true, overrides: normalize({ ...overrides, [action]: key }) };
+  }
+
+  /** Back to the default key for one action. Fails when another action now holds that key. */
+  function reset(overrides, action) {
+    const next = { ...overrides };
+    delete next[action];
+    const c = conflicts(resolve(next)).find((x) => x.actions.includes(action));
+    if (c) return { ok: false, conflict: c.actions.find((id) => id !== action), error: `the default "${display(DEFAULTS[action])}" is taken by ${label(c.actions.find((id) => id !== action))}` };
+    return { ok: true, overrides: normalize(next) };
+  }
+
+  const label = (id) => { const a = BY_ID.get(id); return a ? `${a.group}: ${a.label}` : id; };
+  const SHOW = { ArrowDown: "↓", ArrowUp: "↑", ArrowLeft: "←", ArrowRight: "→", Escape: "Esc", Meta: "⌘" };
+  /** How a key name reads in the UI. */
+  function display(k) {
+    if (!k) return "—";
+    const m = MOD.exec(k);
+    const mods = m[1].split("-").filter(Boolean).map((x) => (x === "Meta" ? "⌘" : x));
+    return [...mods, SHOW[m[2]] ?? m[2]].join("-");
+  }
+
+  // The live map for this page (browser): set from the ui.keymap setting.
+  let current = resolve({});
+  let reverse = new Map();
+  const index = () => { reverse = new Map(Object.entries(current).filter(([, k]) => k).map(([id, k]) => [k, id])); };
+  index();
+
+  globalThis.Keymap = {
+    ACTIONS, DEFAULTS, PRESETS, NONE,
+    validKey, keyOf, resolve, conflicts, check, normalize, rebind, reset, label, display,
+    /** Use these overrides from now on. */
+    use(overrides) { current = resolve(overrides ?? {}); index(); },
+    /** The action bound to this keydown event, or null. */
+    action(e) { const k = keyOf(e); return (k && reverse.get(k)) ?? null; },
+    /** The key now bound to an action (null when unbound). */
+    keyFor(id) { return current[id] ?? null; },
+    isGlobal(id) { return !!BY_ID.get(id)?.global; },
+  };
+})();

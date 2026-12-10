@@ -12,6 +12,7 @@ import * as computePage from "./compute";
 import * as statsPage from "./stats";
 import * as secretsPage from "./secrets";
 import * as panesPage from "./panes";
+import * as adminPage from "./admin";
 import { PRODUCT } from "./config";
 
 const BoardSearch = (globalThis as any).BoardSearch as { run: (s: unknown, index: unknown, q: string) => any[]; itemFilter: (q: string) => (i: any, t: any) => boolean; sortItems: (items: any[], key: string, desc: boolean, tokens?: Record<number, number>) => any[] };
@@ -115,6 +116,8 @@ export interface Command {
   required?: string[];
   positional?: string[]; // CLI positional order; the last one takes the rest of the words
   write?: boolean;
+  /** A write that manages its own transactions (VACUUM INTO can't run inside one). */
+  noTx?: boolean;
   /**
    * Soft rule: true when this call is the owner's decision (re-rank or park a table, reorder another
    * table's items). An agent pane must then pass a reason quoting the owner's or the master's ask.
@@ -514,7 +517,7 @@ export const COMMANDS: Command[] = [
 ];
 
 /** Page modules add their own commands (and HTTP routes, see server.ts). */
-export const PAGES = [computePage, statsPage, secretsPage, panesPage];
+export const PAGES = [computePage, statsPage, secretsPage, panesPage, adminPage];
 COMMANDS.push(...PAGES.flatMap((p) => p.COMMANDS));
 
 /**
@@ -587,7 +590,7 @@ export async function call(db: Database, name: string, input: Record<string, unk
       `only do this when asked, and pass --reason 'owner: "…"' (MCP: reason)`,
     );
   const cx: Ctx = reason ? { ...ctx, reason } : ctx;
-  if (c.write) {
+  if (c.write && !c.noTx) {
     let out: unknown;
     db.transaction(() => { out = c.run(db, a, cx); })();
     return out;
