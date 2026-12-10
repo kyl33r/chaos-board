@@ -573,7 +573,7 @@ const ago2 = (t) => {
 const PSTATE = {
   moving: { icon: "▶", label: "moving: working now" },
   waiting: { icon: "⚠", label: "waiting on you" },
-  denied: { icon: "⛔", label: "denied: tool calls refused recently (see Denied)" },
+  denied: { icon: "⛔", label: "denied: tool calls refused recently (see Needs You)" },
   idle: { icon: "●", label: "idle: finished its turn" },
   paused: { icon: "⏸", label: "paused: idle, and its table is parked" },
   exited: { icon: "⏏", label: "exited: no Claude session" },

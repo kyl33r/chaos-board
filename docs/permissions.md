@@ -1,6 +1,6 @@
 # Denied actions page (design)
 
-Status: built (denials.ts, public/pages/denied.js, public/denials-core.js, gate.ts). The owner approved both open decisions below.
+Status: built (denials.ts, public/pages/denied.js, public/denials-core.js, gate.ts; shown on the Needs You page, needs.ts and public/pages/needs.js). The owner approved both open decisions below.
 
 ## Goal
 
@@ -71,8 +71,13 @@ Hard rules:
 
 ## Page
 
-- Its place: "5 Denied" in the page nav (key 5, keymap action `page.denied`, route `/denied`). A badge counts
-  new rows, red when one is high risk.
+- Its place: the right-hand table, "Permission denied", of the **Needs You** page (key 5, keymap action
+  `page.needs`, route `/needs`; `/denied` redirects there). The left-hand table, "Your choice", lists
+  needs-you items, imported prompts and panes waiting for input (`chaos needs --json`, read-only; clearing
+  an item is the owner's). The nav badge counts both: your choices plus new denied rows, red when a denied
+  one is high risk. Shared filters (pane, tag, time) apply to both tables; each has its own sort (kept in the
+  URL; Your choice defaults from the `needs.sort` setting) and Your choice has a text filter. `[` and `]` (or
+  Tab) switch tables, j/k move within one. Below 1100 px (narrow screens, zoom) the tables stack, Your choice first.
 - List: time · pane · tool · the command or diff (monospace, wraps, redacted) · reason · state (new,
   sent, copied, rule copied, rule written, dismissed) · options.
 - Filters: pane, tool, risk, time window, state. Group by pane. "Dismiss" hides a row (logged).

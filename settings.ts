@@ -60,6 +60,7 @@ export const SCHEMA: Record<string, Spec> = {
   "panes.denied_minutes": { kind: "int", default: 60, min: 5, max: 1440, group: "integrations", help: "a pane counts as denied while it has new Denied rows from this many minutes" },
   "agents.require_reason": { kind: "bool", default: true, group: "agents", help: "agent panes must pass --reason for owner's calls (rank, park, cross-table moves)" },
   "denials.keep_days": { kind: "int", default: 14, min: 1, max: 90, group: "agents", help: "days a denied tool call stays on the Denied page" },
+  "needs.sort": { kind: "enum", values: ["created", "updated"], default: "created", group: "agents", help: "Needs You page: the default sort of Your choice (newest first; the page's dropdown can flip it)" },
   "denials.batch_size": { kind: "int", default: 5, min: 1, max: 10, group: "agents", help: "Denied page bulk review: rows per batch; each batch is confirmed before the next appears" },
   "denials.allow_rule_writes": { kind: "bool", default: false, group: "agents", uiOnly: true, help: "let the Denied page write one exact allow rule (with a backup) into a Claude settings file; off = copy the rule only. High-risk items are always copy only. Changeable only on this page" },
   "server.port": { kind: "int", default: DEFAULTS.port, min: DEFAULTS.portMin, max: DEFAULTS.portMax, group: "server", help: "web UI port", legacy: "port" },

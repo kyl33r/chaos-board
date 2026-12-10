@@ -1,0 +1,29 @@
+/* Needs You: two tables side by side (Your choice, Permission denied); stacked on narrow screens and
+   at zoom, Your choice first. Colors come from style.css variables, so every theme works. */
+.needs .nhead { flex-wrap: wrap; gap: 0.5rem; }
+.needs .nhead h2 { min-width: 0; overflow-wrap: anywhere; }
+.needs .dbar { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; min-width: 0; }
+.needs .dfilter { display: inline-flex; align-items: center; gap: 0.25rem; min-width: 0; }
+.needs .dfilter select { max-width: 11rem; min-width: 0; }
+.ngrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+@media (max-width: 1100px) { .ngrid { grid-template-columns: minmax(0, 1fr); } }
+.ncol { min-width: 0; border-radius: 8px; }
+.ncol.focused, .ntable.focused { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ntable .thead { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.ntable .thead .spacer { flex: 1; }
+.ntable .ntext { min-width: 0; width: 9rem; max-width: 100%; }
+.ntable .thead select { max-width: 12rem; min-width: 0; }
+.nrow { padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); min-width: 0; }
+.nrow:last-child { border-bottom: 0; }
+.nrow.sel, .denied .drow.sel { background: var(--select); }
+.nrow .ntop { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; }
+.nrow .ntitle { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.nrow .nage { flex: none; font-variant-numeric: tabular-nums; font-size: 0.75rem; }
+.nrow .nbrief { color: var(--muted); font-size: 0.8125rem; margin: 0.125rem 0 0.25rem; overflow-wrap: anywhere; }
+.nrow .nfoot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; min-width: 0; font-size: 0.8125rem; }
+.nrow .nfoot .spacer { flex: 1; }
+.nrow .nfoot .open { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nsrc { flex: none; display: inline-block; border-radius: 999px; padding: 0 0.5rem; font-size: 0.6875rem; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.nsrc.src-pane { color: var(--warn); border-color: var(--warn); }
+.nsrc.src-item { color: var(--accent); border-color: var(--accent); }
+.needs .pad { padding: 0.75rem; }

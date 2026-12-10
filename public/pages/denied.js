@@ -8,7 +8,7 @@ const RISK_LABEL = { merge: "merge", push: "push", delete: "delete", credentials
 const STATE_LABEL = { new: "new", sent: "sent", copied: "copied", rule_copied: "rule copied", rule_written: "rule written", dismissed: "dismissed" };
 const KIND_LABEL = { classifier: "classifier", safety: "safety check", user: "you said no", hook: "hook" };
 let root = null, timer = null, data = null, busy = false;
-const f = { pane: "", tool: "", risk: "", since: "7d", state: "" };
+const f = { pane: "", tool: "", risk: "", since: "7d", state: "", sort: "last", desc: true };
 const sel = new Set();
 const rules = new Map(); // id → { target, plan } while a row's Allow rule panel is open
 let rv = null; // the bulk review: { r: DenialsCore.review, choice: Map(id → option) }
@@ -23,7 +23,7 @@ async function load() {
     data = { denials: [], error: String(e.message ?? e) };
   }
   for (const id of [...sel]) if (!data.denials.some((d) => d.id === id)) sel.delete(id);
-  if (typeof refreshDeniedBadge === "function") refreshDeniedBadge();
+  if (typeof refreshNeedsBadge === "function") refreshNeedsBadge();
   if (root) render();
 }
 
@@ -215,17 +215,20 @@ function reviewPanel() {
 function render() {
   if (!root) return;
   const all = data?.denials ?? [];
-  const shown = f.pane ? all.filter((d) => (d.pane ?? "other") === f.pane) : all;
+  const key = f.sort === "first" ? "first_at" : "last_at";
+  const shown = (f.pane ? all.filter((d) => (d.pane ?? "other") === f.pane) : all).slice().sort((a, b) => (f.desc ? b[key] - a[key] : a[key] - b[key]) || b.id - a.id);
   const panes = [...new Set(all.map((d) => d.pane ?? "other"))].sort();
   const tools = [...new Set(all.map((d) => d.tool))].sort();
   const allOn = shown.length > 0 && shown.every((d) => sel.has(d.id));
   const head = h("div", { class: "sect-head dhead" },
-    h("h2", {}, "Denied ", h("span", { class: "muted" }, "tool calls your agents were refused · you decide, the board never runs them")),
+    h("h2", {}, "Permission denied ", h("span", { class: "muted" }, "tool calls your agents were refused · you decide, the board never runs them")),
     h("div", { class: "dbar" },
       select("Pane", "pane", [["", "all"], ...panes.map((p) => [p, p])]),
       select("Tool", "tool", [["", "all"], ...[...new Set([...tools, f.tool].filter(Boolean))].map((t) => [t, t])]),
       select("Risk", "risk", [["", "all"], ["any", "high risk"], ["none", "no risk"], ...Object.keys(RISK_LABEL).map((k) => [k, k])]),
       select("Time", "since", [["1h", "1 h"], ["24h", "24 h"], ["7d", "7 days"], ["14d", "14 days"], ["", "all kept"]]),
+      h("label", { class: "dfilter" }, "Sort ", h("select", { "data-op": "denials.list", "aria-label": "Sort denied calls", onchange: (e) => { const [k, d] = e.target.value.split(":"); f.sort = k; f.desc = d === "desc"; syncUrl(); render(); } },
+        ...[["last:desc", "latest first"], ["last:asc", "latest last"], ["first:desc", "first seen, newest"], ["first:asc", "first seen, oldest"]].map(([v, t]) => h("option", { value: v, ...(v === `${f.sort}:${f.desc ? "desc" : "asc"}` ? { selected: true } : {}) }, t)))),
       select("State", "state", [["", "all but dismissed"], ...Object.entries(STATE_LABEL).map(([k, t]) => [k, t]), ["all", "all"]]),
       h("label", { class: "dfilter" }, h("input", { "data-op": "ui:denial-select", type: "checkbox", checked: allOn, disabled: !shown.length, onchange: (e) => { for (const d of shown) e.target.checked ? sel.add(d.id) : sel.delete(d.id); render(); } }), " all shown"),
       h("button", { "data-op": "ui:denial-review", class: "big", type: "button", disabled: !sel.size || !!rv, onclick: startReview }, `Review ${sel.size} selected`)));
@@ -240,7 +243,21 @@ function render() {
   root.replaceChildren(h("section", { class: "denied" }, head, reviewPanel(), body));
 }
 
+/** The denied table's sort lives in the URL (?dsort=last:desc) so the Needs You page is bookmarkable. */
+function syncUrl() {
+  const u = new URL(location.href);
+  const v = `${f.sort}:${f.desc ? "desc" : "asc"}`;
+  if (v !== "last:desc") u.searchParams.set("dsort", v); else u.searchParams.delete("dsort");
+  history.replaceState(history.state, "", u);
+}
+{
+  const v = new URLSearchParams(location.search).get("dsort");
+  if (v) { const [k, d] = v.split(":"); f.sort = k === "first" ? "first" : "last"; f.desc = d !== "asc"; }
+}
+
 (globalThis.Pages ??= {}).denied = {
+  /** Filters shared with the Needs You page (pane, time window). */
+  setShared(x) { if ("pane" in x) f.pane = x.pane; if ("since" in x) f.since = x.since; if (root) load(); },
   mount(el) {
     root = el;
     render();

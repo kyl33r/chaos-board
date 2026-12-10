@@ -1,7 +1,7 @@
 /* Denied page and its nav badge. Colors come from style.css variables, so every theme works.
    Rows are a grid: one line of facts with the options at the right on wide screens, stacked cards on
    narrow ones. Commands wrap; diffs scroll inside their own box. */
-#nav a#denied-link > span:not(.nbadge) { overflow: hidden; text-overflow: ellipsis; }
+#nav a#needs-link > span:not(.nbadge) { overflow: hidden; text-overflow: ellipsis; }
 .nbadge { flex: none; display: inline-block; min-width: 1.125rem; padding: 0 0.3125rem; border-radius: 999px; font-size: 0.6875rem; font-weight: 700; line-height: 1.125rem; text-align: center; background: var(--muted); color: var(--surface); }
 .nbadge.risky { background: var(--bad); }
 .nbadge[hidden] { display: none; }

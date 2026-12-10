@@ -28,7 +28,7 @@ cli(["item", "add", "Roadmap", "first item"]);
 cli(["item", "add", "Roadmap", "second item"]);
 cli(["item", "add", "Roadmap", "item with many long tags", "--note", "a brief that should stay readable at any width"]);
 cli(["item", "tag", "3", Array.from({ length: 15 }, (_, n) => `+long-topic-name-${String(n).padStart(2, "0")}`).join(" ")]);
-// Synthetic denied tool calls for /denied (docs/permissions.md): a risky push, a long command, a wide Write diff.
+// Synthetic denied tool calls for /needs (docs/permissions.md): a risky push, a long command, a wide Write diff.
 {
   const t = Date.now() - 600_000;
   let k = 0;
@@ -211,26 +211,39 @@ try {
   await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });
   await until(async () => (await evaluate("document.querySelectorAll('.item').length")) >= 2);
 
-  // ---- Denied page: rows render, key 5 opens it, no overflow at 360 px and 200% zoom (640 px at 1280) ----
+  // ---- Needs You page: Your choice + Permission denied, key 5 opens it, no overflow at 360 px and 200% zoom (640 px at 1280) ----
   await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });
   await until(async () => (await evaluate("document.querySelectorAll('.item').length")) >= 2);
-  await check("the Denied nav link shows a badge of new rows", "(async () => { await refreshDeniedBadge(); const b = document.getElementById('denied-badge'); return !b.hidden && b.textContent === '3' && b.classList.contains('risky'); })()");
+  await evaluate("op('item.add', { table: 'Work', title: 'choose a colour', needs_you: true })");
+  await sleep(400);
+  await check("the Needs You nav link's badge counts your choices plus new denied calls, red for a risky one", "(async () => { await refreshNeedsBadge(); const b = document.getElementById('needs-badge'); const n = (await (await fetch('/api/needs?since=')).json()).total; return n >= 1 && !b.hidden && b.textContent === String(n + 3) && b.classList.contains('risky'); })()");
   await evaluate("document.querySelector('main.page:not([hidden])').focus()");
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "5", code: "Digit5", windowsVirtualKeyCode: 53, text: "5" });
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "5", code: "Digit5", windowsVirtualKeyCode: 53 });
   await sleep(300);
-  await check("5 opens Denied", "location.pathname === '/denied' && !document.getElementById('page-denied').hidden");
+  await check("5 opens Needs You", "location.pathname === '/needs' && !document.getElementById('page-needs').hidden");
+  await until(async () => (await evaluate("document.querySelectorAll('.needs .nrow').length")) >= 1 && (await evaluate("document.querySelectorAll('.needs .drow').length")) === 3);
+  await check("Needs You: Your choice on the left, Permission denied on the right", "(() => { const l = document.querySelector('.nleft').getBoundingClientRect(), r = document.querySelector('.nright').getBoundingClientRect(); return l.right <= r.left && /Your choice/.test(document.querySelector('.nleft .tname').textContent) && /Permission denied/.test(document.querySelector('.nright h2').textContent) && [...document.querySelectorAll('.nleft .ntitle')].some((t) => t.textContent === 'choose a colour'); })()");
+  for (const key of ["]", "j", "["]) {
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key, text: key });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key });
+    await sleep(100);
+  }
+  await check("] and [ switch tables, j moves inside the focused one", "document.querySelector('.ntable').classList.contains('focused') && !document.querySelector('.nright').classList.contains('focused') && document.querySelectorAll('.nrow.sel').length === 1");
+  await check("each table has its own sort; Your choice also a text filter", "!!document.querySelector('.ntable select[aria-label=\"Sort your choices\"]') && !!document.querySelector('.denied select[aria-label=\"Sort denied calls\"]') && !!document.querySelector('.ntable .ntext')");
+  await check("/denied redirects to /needs", "(async () => (await fetch('/denied', { redirect: 'manual' })).status === 301 || new URL((await fetch('/denied')).url).pathname === '/needs')()");
   for (const width of [360, 640, 1440]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
-    await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/denied` });
+    await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/needs` });
     await until(async () => (await evaluate("document.querySelectorAll('.denied .drow').length")) === 3 && (await evaluate("innerWidth")) === width);
     await evaluate("document.querySelector('.dbar .dfilter input[type=checkbox]').click(); 1");
     await sleep(200);
     await evaluate("[...document.querySelectorAll('.dbar button')].find((b) => b.textContent.startsWith('Review')).click(); 1");
     await sleep(300);
     if (process.env.DEBUG) console.log(await evaluate("JSON.stringify({ risky: document.querySelectorAll('.denied .drow.risky .drisk').length, h3: document.querySelector('.dreview h3')?.textContent, dis: document.querySelector('.dreview .dacts button')?.disabled, sel: [...document.querySelectorAll('.dsel')].map((x) => x.checked) })"));
-    await check(`/denied @ ${width}px: 3 rows grouped by pane, risky one labelled red, review shows batch 1 of 1`, "document.querySelectorAll('.denied .drow.risky .drisk').length === 1 && /Batch 1 of 1/.test(document.querySelector('.dreview h3').textContent) && document.querySelector('.dreview .dacts button').disabled");
-    await check(`/denied @ ${width}px: no horizontal overflow`, "document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.denied *')].every((e) => { const b = e.getBoundingClientRect(); return !b.width || b.right <= innerWidth + 1 || e.closest('.ddiff, .dcmd'); })");
+    if (width <= 640) await check(`/needs @ ${width}px: the tables stack, Your choice first`, "document.querySelector('.nleft').getBoundingClientRect().bottom <= document.querySelector('.nright').getBoundingClientRect().top + 1");
+    await check(`/needs @ ${width}px: 3 denied rows grouped by pane, risky one labelled red, review shows batch 1 of 1`, "document.querySelectorAll('.denied .drow.risky .drisk').length === 1 && /Batch 1 of 1/.test(document.querySelector('.dreview h3').textContent) && document.querySelector('.dreview .dacts button').disabled");
+    await check(`/needs @ ${width}px: no horizontal overflow`, "document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.needs *')].every((e) => { const b = e.getBoundingClientRect(); return !b.width || b.right <= innerWidth + 1 || e.closest('.ddiff, .dcmd'); })");
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });

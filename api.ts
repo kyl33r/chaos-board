@@ -13,6 +13,7 @@ import * as statsPage from "./stats";
 import * as secretsPage from "./secrets";
 import * as panesPage from "./panes";
 import * as livePage from "./live";
+import * as needsPage from "./needs";
 import * as adminPage from "./admin";
 import * as denialsPage from "./denials";
 import { CONFIG, PRODUCT } from "./config";
@@ -93,7 +94,7 @@ export function boardState(db: Database) {
   // The board's display defaults from settings (the UI's starting sort, grouping and filter).
   (s as any).prefs = {
     default_sort: getSetting(db, "board.default_sort"), group_by: getSetting(db, "board.group_by"),
-    default_filter: getSetting(db, "board.default_filter"), onboarding_done: getSetting(db, "onboarding.done"),
+    default_filter: getSetting(db, "board.default_filter"), onboarding_done: getSetting(db, "onboarding.done"), needs_sort: getSetting(db, "needs.sort"),
   };
   return s;
 }
@@ -552,7 +553,7 @@ export const COMMANDS: Command[] = [
 ];
 
 /** Page modules add their own commands (and HTTP routes, see server.ts). */
-export const PAGES = [computePage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage];
+export const PAGES = [computePage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage];
 COMMANDS.push(...PAGES.flatMap((p) => p.COMMANDS));
 
 /**

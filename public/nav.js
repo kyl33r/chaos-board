@@ -1,9 +1,9 @@
 // Page router: the pages share one shell (nav, search, help, toast). Each page file registers
 // Pages.<name> = { mount(el), unmount() }; the board page is app.js + keys.js and is always loaded.
-// URLs: / /compute /stats /secrets /denied /settings (bookmarkable); the keymap's page.* keys switch
-// (1–5, and , for Settings, the gear at the right of the header). Denied (5) carries a badge counting new rows.
+// URLs: / /compute /stats /secrets /needs /settings (bookmarkable; /denied redirects to /needs); the keymap's page.* keys switch
+// (1–5, and , for Settings, the gear at the right of the header). Needs You (5) carries a badge: your choices plus new denied calls.
 const Pages = (globalThis.Pages ??= {});
-const ROUTES = { "/": "board", "/board": "board", "/compute": "compute", "/stats": "stats", "/secrets": "secrets", "/settings": "settings", "/denied": "denied" };
+const ROUTES = { "/": "board", "/board": "board", "/compute": "compute", "/stats": "stats", "/secrets": "secrets", "/settings": "settings", "/needs": "needs", "/denied": "needs" };
 let page = null;
 const PRODUCT_NAME = document.querySelector("title").textContent;
 
@@ -39,19 +39,22 @@ document.addEventListener("keydown", (e) => {
 }, true);
 showPage(ROUTES[location.pathname] ?? (/^\/item\/\d+$/.test(location.pathname) ? "board" : "board"), false);
 
-/** The Denied link's badge: new (unreviewed) denied tool calls; red when one is high risk. */
-async function refreshDeniedBadge() {
-  const b = document.getElementById("denied-badge");
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+/** The Needs You link's badge: your choices plus new (unreviewed) denied calls; red when a denied one is high risk. */
+async function refreshNeedsBadge() {
+  const b = document.getElementById("needs-badge");
   try {
-    const c = await (await fetch("/api/denials?count=1")).json();
-    b.hidden = !c.new;
-    b.textContent = c.new > 99 ? "99+" : String(c.new ?? "");
+    const [c, n] = await Promise.all([(await fetch("/api/denials?count=1")).json(), (await fetch("/api/needs?since=")).json()]);
+    const total = (c.new ?? 0) + (n.total ?? 0);
+    b.hidden = !total;
+    b.textContent = total > 99 ? "99+" : String(total);
     b.classList.toggle("risky", !!c.new_risky);
-    document.getElementById("denied-link").setAttribute("aria-label", `Denied tool calls${c.new ? `: ${c.new} new` : ""}`);
+    b.title = `${n.total ?? 0} your choice · ${c.new ?? 0} new denied`;
+    document.getElementById("needs-link").setAttribute("aria-label", `Needs You${total ? `: ${plural(n.total ?? 0, "choice")}, ${plural(c.new ?? 0, "new denied call")}` : ""}`);
   } catch {}
 }
-refreshDeniedBadge();
-setInterval(refreshDeniedBadge, 60_000);
+refreshNeedsBadge();
+setInterval(refreshNeedsBadge, 60_000);
 
 // Theme picker: ◐ lists the themes (public/themes.js) with a preview swatch; a click applies at once.
 // The theme.cycle key (Shift+T) cycles them anywhere except while typing. The choice is saved to the
