@@ -8,10 +8,10 @@ NAME=${1:?pane name}
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 SURFACE=$(board panes --json | python3 -c "import json,sys; n=sys.argv[1]; print(next((p['surface'] for p in json.load(sys.stdin)['panes'] if p['name']==n), ''))" "$NAME")
 [ -n "$SURFACE" ] || { echo "FAIL: no pane named $NAME"; exit 1; }
-BACK=$(cmux identify --json | python3 -c "import json,sys; f=json.load(sys.stdin)['focused']; print(f['surface_ref'], f['workspace_ref'], f['window_ref'])")
+BACK=$(cmux identify --json --id-format both | python3 -c "import json,sys; f=json.load(sys.stdin)['focused']; print(f['surface_id'], f['workspace_id'], f['window_id'])")
 echo "target: $NAME = $SURFACE; focus before: $BACK"
 RESULT=$(cd "$DIR" && bun -e "import { focusSurface } from './jump'; console.log(JSON.stringify(await focusSurface(process.argv[1])))" "$SURFACE")
-NOW=$(cmux identify --json | python3 -c "import json,sys; print(json.load(sys.stdin)['focused']['surface_ref'])")
+NOW=$(cmux identify --json --id-format both | python3 -c "import json,sys; print(json.load(sys.stdin)['focused']['surface_id'])") # UUIDs: what the board stores
 echo "board: $RESULT"
 echo "cmux identify focused: $NOW"
 set -- $BACK

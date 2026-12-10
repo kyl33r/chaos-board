@@ -9,12 +9,19 @@ import { sh } from "./importer";
 
 const dataDir = () => CONFIG.dataDir;
 /** The coordinating pane (config masterSurface); null when not configured. */
+/**
+ * The master pane's surface, resolved live from cmux.master_session: a Claude session id (survives a
+ * cmux restart and --resume), a pane name, or a surface UUID. The legacy cmux.master_surface (a
+ * surface:N ref, valid only until cmux restarts) is still read when master_session is unset.
+ */
 export const masterSurface = (): string | null => {
-  const v = CONFIG.masterSurface;
-  if (!v || v.startsWith("surface:")) return v;
-  // A pane name: the live surface of that pane (never an exited row's).
+  const v = CONFIG.masterSession || CONFIG.masterSurface;
+  if (!v) return null;
   const db = (require("./config") as typeof import("./config")).currentDb();
-  return (db?.query<{ surface: string }, [string]>("SELECT surface FROM panes WHERE name = ? AND state != 'gone'").get(v)?.surface) ?? null;
+  const live = (sql: string) => db?.query<{ surface: string }, [string]>(sql).get(v)?.surface ?? null;
+  return live("SELECT surface FROM panes WHERE session_id = ? AND state != 'gone'")
+    ?? live("SELECT surface FROM panes WHERE name = ? AND state != 'gone'")
+    ?? (/^[0-9A-F]{8}-[0-9A-F]{4}-/i.test(v) || v.startsWith("surface:") ? v : null); // a surface UUID (or legacy ref) as given
 };
 const docRe = () => new RegExp(`^((?:${CONFIG.docDirs.map((d) => d.replace(/[^\\w-]/g, "")).join("|")})\\/[\\w./-]+\\.md)\\b`);
 
@@ -106,9 +113,10 @@ export function resolvePane(db: Database, name: string): Jump | null {
 /** The cmux calls jumps make; tests swap these to record calls instead of driving cmux. */
 export const cmux = {
   run: (cmd: string[]) => run(cmd),
-  tree: () => sh(["cmux", "tree", "--all", "--json"]),
-  /** The surface that has keyboard focus right now (cmux identify's "focused"). */
-  focused: async (): Promise<string | null> => { try { return JSON.parse(await sh(["cmux", "identify", "--json"])).focused?.surface_ref ?? null; } catch { return null; } },
+  // Ids and refs both: the board stores surface UUIDs (they survive a cmux restart; surface:N refs don't).
+  tree: () => sh(["cmux", "tree", "--all", "--json", "--id-format", "both"]),
+  /** The surface that has keyboard focus right now (cmux identify's "focused"), by UUID. */
+  focused: async (): Promise<string | null> => { try { const f = JSON.parse(await sh(["cmux", "identify", "--json", "--id-format", "both"])).focused; return f?.surface_id ?? f?.surface_ref ?? null; } catch { return null; } },
 };
 
 async function run(cmd: string[]): Promise<boolean> {
@@ -119,7 +127,8 @@ async function run(cmd: string[]): Promise<boolean> {
   return code === 0;
 }
 
-interface Where { surface: string; workspace: string; window: string; title: string }
+/** A live surface: its UUID (what the board stores) and this run's refs (handles cmux also accepts). */
+interface Where { surface: string; ref: string; workspace: string; window: string; title: string }
 
 async function liveSurfaces(): Promise<{ all: Where[]; active?: Where }> {
   const tree = JSON.parse(await cmux.tree());
@@ -127,9 +136,15 @@ async function liveSurfaces(): Promise<{ all: Where[]; active?: Where }> {
   for (const w of tree.windows ?? [])
     for (const ws of w.workspaces ?? [])
       for (const p of ws.panes ?? [])
-        for (const s of p.surfaces ?? []) all.push({ surface: s.ref, workspace: ws.ref, window: w.ref, title: s.title ?? "" });
+        for (const s of p.surfaces ?? []) all.push({ surface: s.id ?? s.ref, ref: s.ref, workspace: ws.id ?? ws.ref, window: w.id ?? w.ref, title: s.title ?? "" });
   const a = tree.active;
-  return { all, active: a && all.find((x) => x.surface === a.surface_ref) };
+  return { all, active: a && all.find((x) => x.surface === (a.surface_id ?? a.surface_ref) || x.ref === a.surface_ref) };
+}
+
+/** A stored surface (a UUID, or a legacy surface:N ref) → the live surface, if it exists now. */
+export async function liveSurface(stored: string): Promise<Where | null> {
+  const { all } = await liveSurfaces();
+  return all.find((x) => x.surface === stored || x.ref === stored) ?? null;
 }
 
 export interface Focus { focused: string | null; why?: string }
@@ -141,7 +156,7 @@ export interface Focus { focused: string | null; why?: string }
  */
 export async function focusSurface(surface: string): Promise<Focus> {
   const { all, active } = await liveSurfaces();
-  const hit = all.find((x) => x.surface === surface);
+  const hit = all.find((x) => x.surface === surface || x.ref === surface);
   if (!hit) return { focused: null, why: `${surface} is not in cmux any more` };
   for (let attempt = 0; attempt < 2; attempt++) {
     if (!active || active.window !== hit.window || attempt) await cmux.run(["cmux", "focus-window", "--window", hit.window]);
@@ -149,7 +164,7 @@ export async function focusSurface(surface: string): Promise<Focus> {
       (await cmux.run(["cmux", "workspace", "select", "--workspace", hit.workspace, "--window", hit.window])) &&
       (await cmux.run(["cmux", "focus-panel", "--panel", hit.surface, "--workspace", hit.workspace, "--window", hit.window]));
     const now = await cmux.focused();
-    if (ok && now === hit.surface) return { focused: `${hit.surface} in ${hit.workspace}` };
+    if (ok && (now === hit.surface || now === hit.ref)) return { focused: `${hit.ref} in ${hit.workspace}` };
     if (attempt) return { focused: null, why: ok ? `focus went to ${now ?? "nothing"}, not ${hit.surface}` : "cmux refused the focus command" };
   }
   return { focused: null, why: "unreachable" };

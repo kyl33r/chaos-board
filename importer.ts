@@ -172,10 +172,10 @@ interface LivePane {
 }
 
 /** Claude panes only: a terminal surface whose tty runs an interactive Claude session. */
-async function livePanes(): Promise<(LivePane[] & { surfaces: Set<string> }) | null> {
+async function livePanes(): Promise<(LivePane[] & { surfaces: Set<string>; refs: Map<string, string> }) | null> {
   let tree: any;
   try {
-    tree = JSON.parse(await sh(["cmux", "tree", "--all", "--json"]));
+    tree = JSON.parse(await sh(["cmux", "tree", "--all", "--json", "--id-format", "both"])); // ids survive a cmux restart
   } catch {
     return null; // cmux unreachable: leave pane states as they are
   }
@@ -198,15 +198,18 @@ async function livePanes(): Promise<(LivePane[] & { surfaces: Set<string> }) | n
   }
   const out: LivePane[] = [];
   const surfaces = new Set<string>();
+  const refs = new Map<string, string>(); // this run's surface:N → UUID
   for (const w of tree.windows ?? [])
     for (const ws of w.workspaces ?? [])
       for (const p of ws.panes ?? [])
         for (const s of p.surfaces ?? []) {
           surfaces.add(s.ref);
+          if (s.id) { surfaces.add(s.id); refs.set(s.ref, s.id); }
           const se = s.type === "terminal" && s.tty ? byTty.get(s.tty) : undefined;
-          if (se) out.push({ name: paneNameOf(se.name, s.title ?? "", s.ref), workspace: ws.title ?? "", surface: s.ref, state: se.status, session: se });
+          // A pane is stored by its surface UUID (never the per-run surface:N ref).
+          if (se) out.push({ name: paneNameOf(se.name, s.title ?? "", s.ref), workspace: ws.title ?? "", surface: s.id ?? s.ref, state: se.status, session: se });
         }
-  return Object.assign(out, { surfaces });
+  return Object.assign(out, { surfaces, refs });
 }
 
 export async function syncPanes(db: Database) {
@@ -230,8 +233,24 @@ export async function syncPanes(db: Database) {
     const inTree = db.query("UPDATE panes SET in_tree = ? WHERE name = ? AND in_tree != ?");
     for (const r of db.query<{ name: string; surface: string }, []>("SELECT name, surface FROM panes").all()) { const v = live.surfaces.has(r.surface) ? 1 : 0; inTree.run(v, r.name, v); }
     deriveRunStates(db);
+    migrateMaster(db, live);
   })();
   return { panes: live.length };
+}
+
+/**
+ * One-time: a master set as a surface:N ref (cmux.master_surface) becomes cmux.master_session, the
+ * session id of the pane on that surface now, which survives cmux restarts.
+ */
+export function migrateMaster(db: Database, live: LivePane[] & { refs: Map<string, string> }) {
+  const get = (k: string): string | null => { const v = db.query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?").get(k)?.value; return v ? (JSON.parse(v) as string | null) : null; };
+  const ref = get("cmux.master_surface");
+  if (!ref || get("cmux.master_session")) return;
+  const id = live.refs.get(ref) ?? ref;
+  const p = live.find((x) => x.surface === id);
+  if (!p?.session.sessionId) return;
+  db.run("INSERT INTO settings (key, value, updated_by) VALUES ('cmux.master_session', ?, 'system') ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = unixepoch(), updated_by = 'system'", [JSON.stringify(p.session.sessionId)]);
+  logEvent(db, { actor: "system", role: "import", reason: "identity migration" }, {}, `cmux.master_surface ${ref} → cmux.master_session ${p.session.sessionId} (${p.name})`);
 }
 
 /** Fold an old pane row into the live one on the same surface: its items, tags and table move over. */
