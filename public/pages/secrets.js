@@ -97,7 +97,6 @@ function render() {
   const head = h("div", { class: "sect-head shead" },
     h("h2", {}, "Secrets ", h("span", { class: "muted" }, "metadata only: where each credential lives, never its value")),
     h("div", { class: "sbar" },
-      TagFilter.notHere(),
       ...["expired", "expiring", "unknown", "ok"].map((st) => h("span", { class: `chip${st === "expired" && count(st) ? " hot" : ""}` }, h("b", {}, String(count(st))), ` ${st}`)),
       h("input", { "data-op": "secret.list", class: "sfilter", placeholder: "filter", "aria-label": "Filter secrets", value: filter, oninput: (e) => { filter = e.target.value; render(); } }),
       h("button", { "data-op": "secret.check", class: "big", disabled: checking, title: "Probe this machine: keychain item exists, gh/glab logged in, ssh-agent key, path exists. Each secret at most hourly; other machines show unknown.", onclick: checkNow }, checking ? "Checking…" : "Check now"),

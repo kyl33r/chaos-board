@@ -16,6 +16,7 @@
 <script src="/appearance.js"></script>
 </head>
 <body>
+<div id="top">
 <header>
   <nav id="nav" aria-label="Pages">
     <a href="/" data-page="board" data-op="focus"><kbd>1</kbd><span>Board</span></a>
@@ -31,6 +32,8 @@
   <a href="/settings" data-page="settings" data-op="settings.list" id="settings-link" class="gear" title="Settings (,)" aria-label="Settings">⚙</a>
   <span id="clock" class="muted"></span>
 </header>
+<div id="tagbar" role="group" aria-label="Tag filter, shared by every page"></div>
+</div>
 <main id="page-board" class="page">
   <div id="filterbar"></div>
   <section>

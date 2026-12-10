@@ -115,7 +115,7 @@
     const head = h("div", { class: "sect-head stats-head" },
       h("h2", {}, "Token usage ", h("span", { class: "muted" }, `top 25, ${label}`)),
       h("div", { class: "ctl" }, seg("Group by", [["item", "item"], ["table", "table"], ["pane", "pane"]], by, (v) => set("by", v)),
-        seg("Window", [["24h", "24h"], ["7d", "7d"]], since, (v) => set("since", v)), TagFilter.picker()));
+        seg("Window", [["24h", "24h"], ["7d", "7d"]], since, (v) => set("since", v))));
     if (!data) return el.replaceChildren(h("section", { class: "stats" }, head, h("p", { class: "muted" }, "Loading…")));
     const u = data.usage;
     el.replaceChildren(h("section", { class: "stats" },

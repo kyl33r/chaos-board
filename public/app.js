@@ -469,6 +469,7 @@ function render(s) {
     if (!q.has("group") && s.prefs.group_by === "tag") GROUP = "tag";
     if (!q.has("f") && s.prefs.default_filter) { FILTER = s.prefs.default_filter; keep = BoardSearch.itemFilter(FILTER); }
     globalThis.TagFilter?.applyDefault(s.prefs);
+    globalThis.TagFilter?.renderBar(); // the first state brings the known tags
   }
   const first = !S;
   S = s;

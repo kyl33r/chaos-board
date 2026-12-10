@@ -84,7 +84,6 @@
       globalThis.paneStateBar ? globalThis.paneStateBar((typeof S !== "undefined" ? S?.paneCounts : null) ?? {}, (k) => { location.href = `/?pf=${k}#panes`; }) : null,
       h("div", { class: "sect-head" },
         h("h2", {}, "Compute ", h("span", { class: "muted" }, `updated ${new Date(s.at).toLocaleTimeString()}`)),
-        TagFilter.picker(),
         s.alerts.length ? h("span", { class: "chip hot" }, `⚠ ${s.alerts.length} alert${s.alerts.length > 1 ? "s" : ""}`) : h("span", { class: "chip" }, "no alerts")),
       s.ok ? null : h("p", { class: "cbad" }, s.error ?? "fleetq did not answer"),
       ...s.hosts.map(card)].filter(Boolean));

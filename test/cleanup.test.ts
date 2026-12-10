@@ -99,7 +99,9 @@ test("an item whose owner pane closed becomes unowned with an 'owner closed' mar
   const add = async (title: string, needs = false) => ((await call(db, "item.add", { table: "Work", title, owner: "builder", needs_you: needs }, owner)) as any).item.id as number;
   const a = await add("ship it");
   const b = await add("pick one", true);
-  pane("builder", "gone", "s-b");
+  pane("builder", "gone", "s-b"); // just gone: inside the 10-minute grace, nothing moves yet
+  expect(((await call(db, "focus", {}, owner)) as any).tables.flatMap((t: any) => t.items).find((i: any) => i.id === a).owner).toBe("builder");
+  pane("builder", "gone", "s-b", NOW - 700);
   const s = (await call(db, "focus", {}, owner)) as any;
   const items = s.tables.flatMap((t: any) => t.items);
   const it = items.find((i: any) => i.id === a);
@@ -108,6 +110,9 @@ test("an item whose owner pane closed becomes unowned with an 'owner closed' mar
   expect(need).toMatchObject({ closed_owner: "builder", handoff: `${notes}/2026-12-10-builder.md`, pane: null });
   const ev = db.query<{ actor: string; what: string }, [number]>("SELECT actor, what FROM events WHERE item_id = ? ORDER BY id DESC").get(a)!;
   expect(ev).toEqual({ actor: "system", what: "owner pane builder closed: item is now unowned" });
+  pane("builder", "idle", "s-b2"); // the pane is back: its released items return to it
+  const back = ((await call(db, "focus", {}, owner)) as any).tables.flatMap((t: any) => t.items).find((i: any) => i.id === b);
+  expect(back).toMatchObject({ owner: "builder", closed_owner: null });
   await call(db, "item.update", { id: a, owner: "live" }, owner);
   const again = ((await call(db, "focus", {}, owner)) as any).tables.flatMap((t: any) => t.items).find((i: any) => i.id === a);
   expect(again).toMatchObject({ owner: "live", closed_owner: null });

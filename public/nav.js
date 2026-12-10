@@ -23,6 +23,7 @@ function showPage(name, push) {
   }
   document.title = `${name === "board" ? "" : name[0].toUpperCase() + name.slice(1) + " · "}${PRODUCT_NAME}`;
   const el = document.getElementById(`page-${name}`);
+  globalThis.TagFilter?.renderBar();
   if (name !== "board" && Pages[name]?.mount) Pages[name].mount(el);
 }
 

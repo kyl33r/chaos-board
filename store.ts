@@ -655,16 +655,18 @@ export interface State {
 }
 
 /**
- * System rule: an open item whose owner pane is gone (exited or closed, or never a pane, after a 10-minute
- * grace) becomes unowned, remembering that owner as closed_owner for the "owner closed" chip and its
- * handoff note. A new owner clears it. Idempotent; logs actor "system".
+ * System rule: an open item whose owner pane is gone (exited or closed for 10 minutes, or never a pane and
+ * the item is 10 minutes old) becomes unowned, remembering that owner as closed_owner for the "owner closed" chip and its
+ * handoff note. A new owner clears it; if that pane comes back, the item is its own again. Idempotent;
+ * logs actor "system".
  */
 export function releaseGoneOwners(db: Database, now = Math.floor(Date.now() / 1000)) {
-  const gone = db.query<{ id: number; owner_pane: string; table_id: number }, [number]>(
+  const gone = db.query<{ id: number; owner_pane: string; table_id: number }, [number, number]>(
     `SELECT id, owner_pane, table_id FROM items WHERE status = 'open' AND owner_pane != ''
        AND owner_pane NOT IN (SELECT name FROM panes WHERE state != 'gone')
-       AND (owner_pane IN (SELECT name FROM panes) OR created_at <= ?)`,
-  ).all(now - 600);
+       AND (owner_pane IN (SELECT name FROM panes WHERE state = 'gone' AND seen_at <= ?)
+            OR (owner_pane NOT IN (SELECT name FROM panes) AND created_at <= ?))`,
+  ).all(now - 600, now - 600);
   const SYS: Ctx = { actor: "system", role: "import", reason: "cleanup rule" };
   db.transaction(() => {
     for (const i of gone) {
@@ -672,6 +674,13 @@ export function releaseGoneOwners(db: Database, now = Math.floor(Date.now() / 10
       logEvent(db, SYS, { item: i.id, table: i.table_id }, `owner pane ${i.owner_pane} closed: item is now unowned`);
     }
     db.run("UPDATE items SET closed_owner = '' WHERE owner_pane != '' AND closed_owner != ''");
+    // The pane came back (a resumed session in the same pane): its items go back to it.
+    for (const i of db.query<{ id: number; closed_owner: string; table_id: number }, []>(
+      "SELECT id, closed_owner, table_id FROM items WHERE status = 'open' AND owner_pane = '' AND closed_owner IN (SELECT name FROM panes WHERE state != 'gone')",
+    ).all()) {
+      db.run("UPDATE items SET owner_pane = closed_owner, closed_owner = '' WHERE id = ?", [i.id]);
+      logEvent(db, SYS, { item: i.id, table: i.table_id }, `owner pane ${i.closed_owner} is back: item is owned again`);
+    }
   })();
   return gone.length;
 }

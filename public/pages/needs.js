@@ -39,7 +39,6 @@
       h("h2", {}, "Needs You ", h("span", { class: "muted" }, "your choices, and tool calls waiting on your yes")),
       h("div", { class: "dbar" },
         sel("Pane", "pane", [["", "all"], ...panes.map((p) => [p, p])]),
-        TagFilter.picker(),
         sel("Time", "since", [["1h", "1 h"], ["24h", "24 h"], ["7d", "7 days"], ["30d", "30 days"], ["", "all"]])));
   }
   /** The shared tag filter changed: redraw the bar (its picker) and reload both tables. */

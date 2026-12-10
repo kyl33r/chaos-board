@@ -259,17 +259,17 @@ try {
   await sleep(300);
   await check("the Board's tag filter is the shared one (URL ?tags=)", "/(^|\\s)tag:long-topic-name-00(\\s|$)/.test(FILTER) && new URL(location.href).searchParams.get('tags') === 'long-topic-name-00'");
   await evaluate("showPage('stats', true); 1");
-  await until(async () => (await evaluate("!!document.querySelector('#page-stats .tagfilter')")));
-  await check("Stats shows the same tag filter and the URL keeps it", "location.pathname === '/stats' && new URL(location.href).searchParams.get('tags') === 'long-topic-name-00' && [...document.querySelectorAll('#page-stats .tf-chip')].some((c) => c.textContent.includes('long-topic-name-00'))");
+  await until(async () => (await evaluate("location.pathname === '/stats'")));
+  await check("the tag row sits right under the nav, sticky with it, and Stats keeps it in the URL", "(() => { const n = document.querySelector('header').getBoundingClientRect(), b = document.getElementById('tagbar').getBoundingClientRect(); return Math.abs(b.top - n.bottom) <= 1 && getComputedStyle(document.getElementById('top')).position === 'sticky' && new URL(location.href).searchParams.get('tags') === 'long-topic-name-00' && [...document.querySelectorAll('#tagbar .tf-chip')].some((c) => c.textContent.includes('long-topic-name-00')) && !document.querySelector('main .tagfilter'); })()");
   await evaluate("showPage('needs', true); 1");
-  await until(async () => (await evaluate("!!document.querySelector('#page-needs .tagfilter .tf-chip')")));
-  await check("Needs You shows it too, and asks both tables for those tags", "[...document.querySelectorAll('#page-needs .tf-chip')].some((c) => c.textContent.includes('long-topic-name-00'))");
+  await until(async () => (await evaluate("location.pathname === '/needs'")));
+  await check("Needs You: same row, no copy of the picker inside the page", "[...document.querySelectorAll('#tagbar .tf-chip')].length === 1 && !document.querySelector('#page-needs .tagfilter') && !document.getElementById('tagbar').classList.contains('na')");
   await evaluate("showPage('secrets', true); 1");
-  await until(async () => (await evaluate("!!document.querySelector('#page-secrets .tagna')")));
-  await check("Secrets says tags don't apply here", "/tags don't apply here/.test(document.querySelector('#page-secrets .tagna').textContent)");
+  await until(async () => (await evaluate("location.pathname === '/secrets'")));
+  await check("Secrets: the row says tags don't apply here, chips greyed but kept", "/tags don't apply here/.test(document.querySelector('#tagbar .tagna').textContent) && document.getElementById('tagbar').classList.contains('na') && document.querySelectorAll('#tagbar .tf-chip').length === 1");
   await evaluate("showPage('board', true); TagFilter.set([]); 1");
   await sleep(300);
-  await check("clearing it on any page clears the Board's tag tokens", "!/tag:/.test(FILTER) && !new URL(location.href).searchParams.get('tags')");
+  await check("clearing it on any page clears the Board's tag tokens; the empty row stays as + tag filter", "!/tag:/.test(FILTER) && !new URL(location.href).searchParams.get('tags') && document.getElementById('tagbar').classList.contains('empty') && /\\+ tag filter/.test(document.querySelector('#tagbar select option').textContent)");
 
   // ---- UI → CLI audit on the live DOM: every interactive element names a registry op or an allowlisted UI-only reason ----
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });

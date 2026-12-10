@@ -1,8 +1,8 @@
 // One tag filter shared by every page: the tags and all/any live in the URL (?tags=a,b&tagmode=any),
 // survive page switches, and default from the filter.tags / filter.tag_mode settings. The Board keeps it
-// in its own filter (tag:a tag:b = all, tag:a,b = any), so its + tag control edits the same value. Other
-// pages show the same picker in their own filter bar and send ?tags= to their API; Secrets and Settings
-// say tags don't apply. The CLI side is --tag / --tag-mode on needs, denials, panes, stats and compute.
+// in its own filter (tag:a tag:b = all, tag:a,b = any), so its + tag control edits the same value. The
+// picker is one row under the nav (#tagbar), the same on every page; pages send ?tags= to their API, and
+// on Secrets and Settings the row says tags don't apply (chips greyed, kept). The CLI side is --tag / --tag-mode on needs, denials, panes, stats and compute.
 (() => {
   const q = new URLSearchParams(location.search);
   const T = {
@@ -30,6 +30,7 @@
     T.tags = [...new Set(tags.map((t) => String(t).replace(/^#/, "")).filter(Boolean))];
     T.mode = mode === "any" ? "any" : "all";
     syncUrl();
+    renderBar();
     if (typeof setFilter === "function" && typeof FILTER === "string") {
       const next = boardFilterWith(FILTER);
       if (next !== FILTER) { applyingToBoard = true; try { setFilter(next); } finally { applyingToBoard = false; } }
@@ -47,6 +48,7 @@
     T.tags = [...new Set(tags)];
     T.mode = any ? "any" : "all";
     syncUrl();
+    renderBar();
     for (const fn of subs) try { fn(T); } catch {}
   }
 
@@ -55,26 +57,33 @@
     return T.tags.length ? `tags=${encodeURIComponent(T.tags.join(","))}&tagmode=${T.mode}` : "";
   }
 
-  /** The picker every page puts in its filter bar: chips (✕ removes), + tag, all/any, clear. */
-  function picker() {
-    const known = (typeof S !== "undefined" ? S?.tags ?? [] : []).map((t) => t.name).filter((n) => !T.tags.includes(n));
-    return h("div", { class: "tagfilter", role: "group", "aria-label": "Tag filter, shared by every page" },
-      h("span", { class: "muted small" }, "Tags"),
-      ...T.tags.map((t) => h("button", { "data-op": "ui:tag-filter", class: "tag tf-chip", title: `remove #${t} from the filter`, onclick: () => set(T.tags.filter((x) => x !== t)) }, `#${t} ✕`)),
-      h("select", { "data-op": "ui:tag-filter", "aria-label": "Add a tag to the filter", onchange: (e) => { if (e.target.value) set([...T.tags, e.target.value]); } },
-        h("option", { value: "" }, T.tags.length ? "+ tag" : "all tags"), ...known.map((n) => h("option", { value: n }, `#${n}`))),
-      T.tags.length > 1 ? h("button", { "data-op": "ui:tag-filter", class: "big tf-mode", title: "match all of the tags, or any of them", onclick: () => set(T.tags, T.mode === "all" ? "any" : "all") }, T.mode === "all" ? "all of" : "any of") : null,
-      T.tags.length ? h("button", { "data-op": "ui:tag-filter", class: "big", title: "clear the tag filter", onclick: () => set([]) }, "clear") : null);
-  }
+  /** Pages the filter doesn't reach: the row says so, and its chips stay (greyed) for the other pages. */
+  const NA = new Set(["secrets", "settings"]);
 
-  /** For pages the filter doesn't reach. */
-  const notHere = () => h("span", { class: "muted small tagna", title: T.tags.length ? `the tag filter (${T.tags.map((t) => `#${t}`).join(T.mode === "any" ? " or " : " and ")}) stays set for the other pages` : "" }, "tags don't apply here");
+  /** The one row under the nav: chips (✕ removes), + tag, all of / any of, clear; "+ tag filter" when empty. */
+  function renderBar() {
+    const bar = document.getElementById("tagbar");
+    if (!bar) return;
+    const page = typeof currentPage === "function" ? currentPage() : "board";
+    const na = NA.has(page);
+    const known = (typeof S !== "undefined" ? S?.tags ?? [] : []).map((t) => t.name).filter((n) => !T.tags.includes(n));
+    bar.classList.toggle("empty", !T.tags.length);
+    bar.classList.toggle("na", na);
+    bar.replaceChildren(...[
+      T.tags.length ? h("span", { class: "muted" }, "Tags") : null,
+      ...T.tags.map((t) => h("button", { "data-op": "ui:tag-filter", class: "tag tf-chip", title: `remove #${t} from the filter`, onclick: () => set(T.tags.filter((x) => x !== t)) }, `#${t} ✕`)),
+      h("select", { "data-op": "ui:tag-filter", "aria-label": T.tags.length ? "Add a tag to the filter" : "Add a tag filter", onchange: (e) => { if (e.target.value) set([...T.tags, e.target.value]); } },
+        h("option", { value: "" }, T.tags.length ? "+ tag" : "+ tag filter"), ...known.map((n) => h("option", { value: n }, `#${n}`))),
+      T.tags.length > 1 ? h("button", { "data-op": "ui:tag-filter", class: "big tf-mode", title: "match all of the tags, or any of them", onclick: () => set(T.tags, T.mode === "all" ? "any" : "all") }, T.mode === "all" ? "all of" : "any of") : null,
+      T.tags.length ? h("button", { "data-op": "ui:tag-filter", class: "big", title: "clear the tag filter", onclick: () => set([]) }, "clear") : null,
+      na ? h("span", { class: "muted tagna", title: T.tags.length ? "the tag filter stays set for Board, Needs You, Stats and Compute" : "" }, "tags don't apply here") : null,
+    ].filter(Boolean));
+  }
 
   T.set = set;
   T.fromBoard = fromBoard;
   T.params = params;
-  T.picker = picker;
-  T.notHere = notHere;
+  T.renderBar = renderBar;
   T.on = (fn) => subs.add(fn);
   T.off = (fn) => subs.delete(fn);
   /** The settings default, applied once when the first state arrives and nothing in the URL set it. */
@@ -85,6 +94,7 @@
     set(prefs.default_tags, prefs.default_tag_mode);
   };
   globalThis.TagFilter = T;
+  renderBar();
 
   // A URL with ?tags= opens the Board filtered by them; a Board URL with tag:… tokens sets the shared value.
   if (typeof FILTER === "string") {
