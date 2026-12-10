@@ -16,15 +16,15 @@
 <body>
 <header>
   <nav id="nav" aria-label="Pages">
-    <a href="/" data-page="board"><kbd>1</kbd><span>Board</span></a>
-    <a href="/compute" data-page="compute"><kbd>2</kbd><span class="long">Compute</span><span class="short">Hosts</span></a>
-    <a href="/stats" data-page="stats"><kbd>3</kbd><span>Stats</span></a>
-    <a href="/secrets" data-page="secrets"><kbd>4</kbd><span class="long">Secrets</span><span class="short">Keys</span></a>
+    <a href="/" data-page="board" data-op="focus"><kbd>1</kbd><span>Board</span></a>
+    <a href="/compute" data-page="compute" data-op="compute"><kbd>2</kbd><span class="long">Compute</span><span class="short">Hosts</span></a>
+    <a href="/stats" data-page="stats" data-op="stats"><kbd>3</kbd><span>Stats</span></a>
+    <a href="/secrets" data-page="secrets" data-op="secret.list"><kbd>4</kbd><span class="long">Secrets</span><span class="short">Keys</span></a>
   </nav>
-  <button id="search-btn" class="big" title="Search (/ or ⌘K)" aria-label="Search"><span class="ic">⌕</span><span class="lbl"> Search</span> <kbd>⌘K</kbd></button>
-  <button id="theme-btn" class="big" title="Theme (Shift+T cycles)" aria-haspopup="dialog" aria-expanded="false" aria-controls="themepick">◐</button>
-  <button id="help-btn" class="big" title="Keyboard shortcuts (?)">?</button>
-  <a href="/settings" data-page="settings" id="settings-link" class="gear" title="Settings (,)" aria-label="Settings">⚙</a>
+  <button id="search-btn" data-op="search" class="big" title="Search (/ or ⌘K)" aria-label="Search"><span class="ic">⌕</span><span class="lbl"> Search</span> <kbd>⌘K</kbd></button>
+  <button id="theme-btn" data-op="settings.set" class="big" title="Theme (Shift+T cycles)" aria-haspopup="dialog" aria-expanded="false" aria-controls="themepick">◐</button>
+  <button id="help-btn" data-op="ui:help" class="big" title="Keyboard shortcuts (?)">?</button>
+  <a href="/settings" data-page="settings" data-op="settings.list" id="settings-link" class="gear" title="Settings (,)" aria-label="Settings">⚙</a>
   <span id="clock" class="muted"></span>
 </header>
 <main id="page-board" class="page">
@@ -32,7 +32,7 @@
   <section>
     <div class="sect-head">
       <h2>Focus <span class="muted">ranked</span></h2>
-      <form id="new-table" class="inline"><input name="name" placeholder="+ table" aria-label="New table name"></form>
+      <form id="new-table" class="inline"><input name="name" data-op="table.new" placeholder="+ table" aria-label="New table name"></form>
     </div>
     <div id="focus"></div>
   </section>
@@ -60,7 +60,7 @@
 <aside id="drawer" aria-label="Item details"></aside>
 <div id="palette" role="dialog" aria-label="Search">
   <div class="pbox">
-    <input placeholder="Search items, tables, panes, docs, secrets…  tag:a  is:needs  pane:&lt;name&gt;  table:&quot;Roadmap&quot;  state:draft  !123" aria-label="Search" autocomplete="off" spellcheck="false">
+    <input data-op="search" placeholder="Search items, tables, panes, docs, secrets…  tag:a  is:needs  pane:&lt;name&gt;  table:&quot;Roadmap&quot;  state:draft  !123" aria-label="Search" autocomplete="off" spellcheck="false">
     <div class="results"></div>
     <div class="foot muted"></div>
   </div>
@@ -68,7 +68,7 @@
 <div id="tagpick" role="dialog" aria-label="Tags">
   <div class="pbox small-box">
     <div class="ptitle muted"></div>
-    <input placeholder="tag: type to filter or create · Enter toggles · Esc closes" aria-label="Tag" autocomplete="off" spellcheck="false">
+    <input data-op="item.tag" placeholder="tag: type to filter or create · Enter toggles · Esc closes" aria-label="Tag" autocomplete="off" spellcheck="false">
     <div class="results"></div>
   </div>
 </div>
@@ -79,7 +79,7 @@
   <div class="hbox"><h2>Keyboard <span class="muted">? toggles this</span></h2><div class="hbody"></div></div>
 </div>
 <div id="themepick" role="dialog" aria-label="Theme"></div>
-<button id="focus-hint" hidden>Click here, then use keyboard shortcuts (? for help)</button>
+<button id="focus-hint" data-op="ui:focus" hidden>Click here, then use keyboard shortcuts (? for help)</button>
 <div id="toast" role="status"></div>
 <script src="/search-core.js"></script>
 <script src="/keymap.js"></script>

@@ -71,8 +71,8 @@ function row(s, showMachine) {
       s.used_by ? h("div", {}, s.used_by) : null,
       s.notes ? h("div", { class: "muted" }, s.notes) : null),
     h("td", { class: "sact" },
-      h("button", { class: "big open", disabled: !target, title: target ? (target.pane ? `focus pane ${target.pane}` : `open ${target.doc}`) : "no pane or doc set (board secret update <name> --pane …)", onclick: () => target && jump(target) }, "Open"),
-      h("button", { class: "big", disabled: !s.fix_command, title: s.fix_command || "no fix command set", onclick: () => copyFix(s) }, "📋 Copy fix")));
+      h("button", { "data-op": "open", class: "big open", disabled: !target, title: target ? (target.pane ? `focus pane ${target.pane}` : `open ${target.doc}`) : "no pane or doc set (board secret update <name> --pane …)", onclick: () => target && jump(target) }, "Open"),
+      h("button", { "data-op": "secret.show", class: "big", disabled: !s.fix_command, title: s.fix_command || "no fix command set", onclick: () => copyFix(s) }, "📋 Copy fix")));
 }
 
 function group(title, rows, opts = {}) {
@@ -98,8 +98,8 @@ function render() {
     h("h2", {}, "Secrets ", h("span", { class: "muted" }, "metadata only: where each credential lives, never its value")),
     h("div", { class: "sbar" },
       ...["expired", "expiring", "unknown", "ok"].map((st) => h("span", { class: `chip${st === "expired" && count(st) ? " hot" : ""}` }, h("b", {}, String(count(st))), ` ${st}`)),
-      h("input", { class: "sfilter", placeholder: "filter", "aria-label": "Filter secrets", value: filter, oninput: (e) => { filter = e.target.value; render(); } }),
-      h("button", { class: "big", disabled: checking, title: "Probe this machine: keychain item exists, gh/glab logged in, ssh-agent key, path exists. Each secret at most hourly; other machines show unknown.", onclick: checkNow }, checking ? "Checking…" : "Check now"),
+      h("input", { "data-op": "secret.list", class: "sfilter", placeholder: "filter", "aria-label": "Filter secrets", value: filter, oninput: (e) => { filter = e.target.value; render(); } }),
+      h("button", { "data-op": "secret.check", class: "big", disabled: checking, title: "Probe this machine: keychain item exists, gh/glab logged in, ssh-agent key, path exists. Each secret at most hourly; other machines show unknown.", onclick: checkNow }, checking ? "Checking…" : "Check now"),
       h("span", { class: "muted small" }, `last check ${when(data?.checked_at)}`)));
 
   const body = data?.error ? h("p", { class: "muted" }, `Couldn't load secrets: ${data.error}`)

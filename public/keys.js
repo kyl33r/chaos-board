@@ -103,19 +103,19 @@ function renderDrawer(d) {
     h("div", { class: "dhead" },
       h("span", { class: "kind" }, i.pinned ? "📌" : i.needs_you ? "⚠" : KIND[i.kind] ?? "○"),
       h("h2", {}, i.title),
-      h("button", { class: "x", title: "Close (Esc)", onclick: closeDrawer }, "✕")),
+      h("button", { "data-op": "ui:close", class: "x", title: "Close (Esc)", onclick: closeDrawer }, "✕")),
     h("div", { class: "cta" },
-      d.jump ? h("button", { class: "big open", title: d.jump.label, onclick: () => jump({ item: i.id }) }, d.jump.short) : null,
-      h("button", { class: "big", onclick: () => copyPrompt(i.id) }, "📋 Copy prompt"),
-      h("button", { class: "big", onclick: () => askMaster(i.id) }, "↗ Ask master"),
-      h("button", { class: "big", title: "Move to the top of its table (Home)", onclick: () => moveItem(i.id, "top") }, "⤒ Top"),
-      h("button", { class: "big", title: "Move to the bottom of its table (End)", onclick: () => moveItem(i.id, "bottom") }, "⤓ Bottom")),
+      d.jump ? h("button", { "data-op": "open", class: "big open", title: d.jump.label, onclick: () => jump({ item: i.id }) }, d.jump.short) : null,
+      h("button", { "data-op": "prompt", class: "big", onclick: () => copyPrompt(i.id) }, "📋 Copy prompt"),
+      h("button", { "data-op": "ask-master", class: "big", onclick: () => askMaster(i.id) }, "↗ Ask master"),
+      h("button", { "data-op": "item.move", class: "big", title: "Move to the top of its table (Home)", onclick: () => moveItem(i.id, "top") }, "⤒ Top"),
+      h("button", { "data-op": "item.move", class: "big", title: "Move to the bottom of its table (End)", onclick: () => moveItem(i.id, "bottom") }, "⤓ Bottom")),
     sect("Item", kv([
       ["Table", `${d.table} · ${d.place}`],
       ["Status", i.status], ["Flags", flags], ["Kind", i.kind],
       ["Owner pane", i.owner_pane || (p ? `${p.name} (inferred)` : "—")],
       ["Where", i.where], ["Note", i.note],
-      ["Link", i.link ? h("a", { href: i.link, target: "_blank", rel: "noreferrer" }, i.link) : ""],
+      ["Link", i.link ? h("a", { "data-op": "open", href: i.link, target: "_blank", rel: "noreferrer" }, i.link) : ""],
       ["Source", i.source], ["First seen", ago(i.created_at)], ["Last changed", ago(i.updated_at)],
     ])),
     d.pr ? sect("MR / PR (board-gen cache)", kv([
@@ -132,7 +132,7 @@ function renderDrawer(d) {
       ["Last compaction", p.transcript?.compact ? ago(p.transcript.compact) : "none in the last 4 MB"],
       ["Autocompact", p.autocompact ? `${p.autocompact.at} · ${p.autocompact.line}` : "never by pane-autocompact"],
       ["Last msg to master", p.transcript?.toMaster ? ago(p.transcript.toMaster) : "none in the last 4 MB"],
-      p.state !== "gone" ? ["", h("button", { class: "big open", onclick: () => jump({ pane: p.name }) }, `Open ${p.name}`)] : null,
+      p.state !== "gone" ? ["", h("button", { "data-op": "open", class: "big open", onclick: () => jump({ pane: p.name }) }, `Open ${p.name}`)] : null,
     ]) : h("p", { class: "muted" }, "not a known pane")) : null,
     sect("History", d.history.length
       ? h("ul", { class: "hist" }, d.history.map((e) => h("li", {}, h("span", { class: "muted" }, ago(e.at)), " ", e.what)))
@@ -202,7 +202,7 @@ function renderResults() {
       r.kind === "tracker" ? [PICON.tracker, `#${r.r.n} ${r.r.text}`, r.r.section] :
       r.kind === "secret" ? [PICON.secret, r.x.name, `${r.x.status} · ${r.x.kind} · ${r.x.machine || "?"}`] :
       [PICON.closed, r.c.title, "left the open list (merged or closed)"];
-    kids.push(h("div", { class: `hit${n === palSel ? " on" : ""}`, onmousemove: () => { if (palSel !== n) { palSel = n; markRes(); } }, onclick: (e) => choose(e.metaKey || e.ctrlKey) },
+    kids.push(h("div", { "data-op": r.kind === "tagsugg" ? "tag.list" : r.kind === "pane" || r.kind === "doc" ? "open" : r.kind === "secret" ? "secret.show" : "search", class: `hit${n === palSel ? " on" : ""}`, onmousemove: () => { if (palSel !== n) { palSel = n; markRes(); } }, onclick: (e) => choose(e.metaKey || e.ctrlKey) },
       r.kind === "tagsugg" ? h("span", { class: "ricon" }, h("span", { class: "tagdot", style: `--tag:${tagColor(r.tag.name)}` })) :
       h("span", { class: `ricon${r.kind === "pane" ? ` dot ${r.p.state}` : ""}` }, r.kind === "pane" ? "" : icon),
       h("span", { class: "rmain" }, main), h("span", { class: "rsub" }, sub)));
@@ -266,7 +266,7 @@ function helpSections() {
 }
 function renderHelp() {
   help.querySelector(".hbody").replaceChildren(
-    h("div", { class: "hplay" }, h("button", { class: "big open", onclick: () => globalThis.startTour?.() }, "▶ Play start guide")),
+    h("div", { class: "hplay" }, h("button", { "data-op": "onboarding.reset", class: "big open", onclick: () => globalThis.startTour?.() }, "▶ Play start guide")),
     h("section", { class: "hlegend" }, legendBody()),
     ...helpSections().map(([title, rows]) => h("section", {}, h("h3", {}, title),
       h("dl", { class: "keys" }, rows.flatMap(([ks, v]) => [h("dt", {}, ks.map((k) => h("kbd", {}, k))), h("dd", {}, v)])))));
@@ -274,7 +274,7 @@ function renderHelp() {
 renderHelp();
 document.addEventListener("settingschange", renderHelp);
 help.addEventListener("mousedown", (e) => { if (e.target === help) help.classList.remove("open"); });
-help.querySelector(".hbox h2").append(" ", h("button", { class: "big", onclick: () => openTagManager() }, "# Tags…"));
+help.querySelector(".hbox h2").append(" ", h("button", { "data-op": "tag.list", class: "big", onclick: () => openTagManager() }, "# Tags…"));
 
 document.getElementById("search-btn").addEventListener("click", () => openPalette());
 document.getElementById("help-btn").addEventListener("click", () => help.classList.toggle("open"));
@@ -392,7 +392,7 @@ function renderPick() {
   pickRows = rows;
   if (menu.create && q && /^[a-z0-9][a-z0-9._-]{0,39}$/.test(q) && !all.some((t) => t.name === q)) pickRows.unshift({ name: q, create: true });
   pickSel = Math.min(pickSel, Math.max(0, pickRows.length - 1));
-  pickList.replaceChildren(...(pickRows.length ? pickRows.map((r, n) => h("div", { class: `hit${n === pickSel ? " on" : ""}`, onmousemove: () => { if (pickSel !== n) { pickSel = n; markPick(); } }, onclick: () => { pickSel = n; togglePick(); } },
+  pickList.replaceChildren(...(pickRows.length ? pickRows.map((r, n) => h("div", { "data-op": menu.op ?? "item.tag", class: `hit${n === pickSel ? " on" : ""}`, onmousemove: () => { if (pickSel !== n) { pickSel = n; markPick(); } }, onclick: () => { pickSel = n; togglePick(); } },
     h("span", { class: "ricon" }, r.create ? "+" : h("span", { class: `check${r.on ? " on" : ""}` }, r.on ? "✓" : "")),
     r.create ? h("span", { class: "rmain" }, `create tag ‹${r.name}›`) : h("span", { class: "rmain" }, h("span", { class: "tagdot", style: `--tag:${r.color || tagColor(r.name)}` }), ` ${r.name}`),
     h("span", { class: "rsub" }, r.create ? "" : `· ${r.items}`)))
@@ -432,7 +432,7 @@ function openTagPicker(it) {
 function openFilterTagMenu(anchor) {
   const active = () => new Set((BoardSearch.parseQuery(FILTER).f.tags ?? []).flat());
   openTagMenu({
-    title: "Filter by tag", create: false, anchor,
+    title: "Filter by tag", create: false, anchor, op: "focus",
     selected: active,
     onPick: (name, on) => (on ? dropTagFilter(name) : addTagFilter(name)),
     onBackspace: () => { const a = [...active()]; if (a.length) dropTagFilter(a.at(-1)); },
@@ -455,10 +455,10 @@ function renderTagManager() {
     ...tags.map((t) => h("tr", {},
       h("td", {}, tagChip(t.name, () => { tagman.classList.remove("open"); showPage?.("board", true); addTagFilter(t.name); })),
       h("td", { class: "num" }, String(t.items)),
-      h("td", {}, h("input", { type: "color", value: t.color || getComputedStyle(document.documentElement).getPropertyValue(`--tag-${tagSlot(t.name)}`).trim(), title: "colour", onchange: (e) => op("tag.color", { name: t.name, color: e.target.value }).then(renderTagManager) }),
-        t.color ? h("button", { title: "clear colour", onclick: () => op("tag.color", { name: t.name, color: "" }).then(renderTagManager) }, "✕") : null),
-      h("td", {}, h("input", { value: t.name, size: 14, "aria-label": `rename ${t.name}`, onkeydown: (e) => { if (e.key === "Enter" && e.target.value.trim() && e.target.value.trim() !== t.name) op("tag.rename", { name: t.name, to: e.target.value.trim() }).then(renderTagManager); } })),
-      h("td", {}, h("select", { "aria-label": `merge ${t.name} into`, onchange: (e) => { if (e.target.value) op("tag.merge", { name: t.name, into: e.target.value }).then(renderTagManager); } },
+      h("td", {}, h("input", { "data-op": "tag.color", type: "color", value: t.color || getComputedStyle(document.documentElement).getPropertyValue(`--tag-${tagSlot(t.name)}`).trim(), title: "colour", onchange: (e) => op("tag.color", { name: t.name, color: e.target.value }).then(renderTagManager) }),
+        t.color ? h("button", { "data-op": "tag.color", title: "clear colour", onclick: () => op("tag.color", { name: t.name, color: "" }).then(renderTagManager) }, "✕") : null),
+      h("td", {}, h("input", { "data-op": "tag.rename", value: t.name, size: 14, "aria-label": `rename ${t.name}`, onkeydown: (e) => { if (e.key === "Enter" && e.target.value.trim() && e.target.value.trim() !== t.name) op("tag.rename", { name: t.name, to: e.target.value.trim() }).then(renderTagManager); } })),
+      h("td", {}, h("select", { "data-op": "tag.merge", "aria-label": `merge ${t.name} into`, onchange: (e) => { if (e.target.value) op("tag.merge", { name: t.name, into: e.target.value }).then(renderTagManager); } },
         h("option", { value: "" }, "—"), ...names.filter((n) => n !== t.name).map((n) => h("option", { value: n }, n)))))))
     : h("p", { class: "muted" }, "no tags yet · press # on an item to create one"));
 }

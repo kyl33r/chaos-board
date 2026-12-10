@@ -29,7 +29,7 @@
 
   function seg(name, options, value, set) {
     return h("div", { class: "seg", role: "group", "aria-label": name },
-      options.map(([v, label]) => h("button", { class: v === value ? "on" : "", "aria-pressed": String(v === value), onclick: () => set(v) }, label)));
+      options.map(([v, label]) => h("button", { "data-op": "stats", class: v === value ? "on" : "", "aria-pressed": String(v === value), onclick: () => set(v) }, label)));
   }
 
   const ATTR = {

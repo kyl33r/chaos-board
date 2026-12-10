@@ -39,10 +39,10 @@
         h("h3", { id: "tour-title" }),
         h("p", {}),
         h("div", { class: "tour-btns" },
-          h("button", { class: "big", "data-act": "skip" }, "Skip"),
+          h("button", { "data-op": "onboarding.done", class: "big", "data-act": "skip" }, "Skip"),
           h("span", { class: "spacer" }),
-          h("button", { class: "big", "data-act": "back" }, "Back"),
-          h("button", { class: "big open", "data-act": "next" }, "Next"))));
+          h("button", { "data-op": "ui:tour", class: "big", "data-act": "back" }, "Back"),
+          h("button", { "data-op": "ui:tour", class: "big open", "data-act": "next" }, "Next"))));
     root.addEventListener("click", (e) => {
       const act = e.target.closest("[data-act]")?.dataset.act;
       if (act === "next") go(1); else if (act === "back") go(-1); else if (act === "skip") finish();

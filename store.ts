@@ -1,4 +1,6 @@
 import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { DB_PATH as CONFIG_DB, LEGACY_CONFIG, currentDb, useDatabase } from "./config";
 import { migrateLegacyConfig } from "./settings";
 import { seedIfEmpty } from "./seed";
@@ -68,6 +70,7 @@ export const UI: Ctx = { actor: "ui", role: "owner" };
 export const IMPORT: Ctx = { actor: "import", role: "import" };
 
 export function open(path = DB_PATH): Database {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true }); // a fresh install's data folder
   const db = new Database(path, { create: true });
   db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000; PRAGMA foreign_keys = ON;");
   db.exec(`

@@ -4,6 +4,7 @@
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { BY_NAME, COMMANDS, opsMarkdown } from "../api";
+import { UI_ONLY } from "./ui-only";
 
 const root = `${import.meta.dir}/..`;
 const read = (p: string) => readFileSync(`${root}/${p}`, "utf8");
@@ -26,6 +27,7 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/secrets/check": ["secret.check"],
   "/api/secrets/copy": ["secret.show"], // the CLI shows the fix command; the server copies it
   "/api/import": [], // `chaos import`, a CLI built-in
+  "/api/ops": ["ops.list"],
 };
 
 test("every op the UI calls is registered", () => {
@@ -59,4 +61,36 @@ test("AGENTS.md lists every op (run `chaos docs` after changing the registry)", 
   const md = read("AGENTS.md");
   const section = /<!-- ops:begin[^>]*-->\n([\s\S]*?)\n<!-- ops:end -->/.exec(md)?.[1];
   expect(section).toBe(opsMarkdown());
+});
+
+// ---- every UI control names the op that does the same from the CLI ----
+
+const validOp = (op: string) => BY_NAME.has(op) || op in UI_ONLY;
+
+test("every control in the UI source carries data-op", () => {
+  const files = ["public", "public/pages"].flatMap((d) => readdirSync(`${root}/${d}`).filter((f) => f.endsWith(".js")).map((f) => `${d}/${f}`));
+  const missing: string[] = [];
+  for (const f of files)
+    read(f).split("\n").forEach((line, n) => {
+      for (const m of line.matchAll(/\b(?:h|el)\("(button|input|select|textarea|a)", \{([^}]*)/g))
+        if (!/"data-op"/.test(m[2])) missing.push(`${f}:${n + 1} ${m[1]}`);
+    });
+  for (const m of read("public/index.html").matchAll(/<(button|input|select|textarea|a)\b([^>]*)>/g))
+    if (!/data-op=/.test(m[2])) missing.push(`index.html <${m[1]}${m[2].slice(0, 40)}>`);
+  expect(missing).toEqual([]);
+});
+
+test("every data-op names a registry op (with a CLI form) or an allowlisted UI-only control", () => {
+  const src = [...readdirSync(`${root}/public`).filter((f) => f.endsWith(".js")).map((f) => read(`public/${f}`)),
+    ...readdirSync(`${root}/public/pages`).filter((f) => f.endsWith(".js")).map((f) => read(`public/pages/${f}`)), read("public/index.html")].join("\n");
+  const ops = new Set([...src.matchAll(/data-op"?[:=] ?"([a-z.:-]+)"/g)].map((m) => m[1]));
+  expect(ops.size).toBeGreaterThan(20);
+  expect([...ops].filter((o) => !validOp(o))).toEqual([]);
+});
+
+test("every keyboard action names an op", async () => {
+  await import("../public/keymap.js");
+  const K = (globalThis as any).Keymap;
+  const bad = K.ACTIONS.filter((a: any) => !a.op || !validOp(a.op)).map((a: any) => a.id);
+  expect(bad).toEqual([]);
 });

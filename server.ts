@@ -1,5 +1,5 @@
 import { open, BoardError, UI, auditTags } from "./store";
-import { call, errorOut, boardState, PAGES } from "./api";
+import { call, errorOut, boardState, PAGES, COMMANDS } from "./api";
 import { masterSurface } from "./jump";
 import { CONFIG, PRODUCT } from "./config";
 import { runImport, syncPanes } from "./importer";
@@ -90,6 +90,7 @@ export function serve(port: number) {
         }
       }
       if (url.pathname === "/api/index") return Response.json(searchIndex(db));
+      if (url.pathname === "/api/ops") return Response.json({ ops: COMMANDS.map((c) => c.name) });
       if (url.pathname === "/api/op" && req.method === "POST") {
         const { op, args } = (await req.json()) as { op: string; args: any };
         try {

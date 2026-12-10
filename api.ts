@@ -4,7 +4,7 @@
 import type { Database } from "bun:sqlite";
 import { BoardError, INBOX, auditTags, item, itemByKey, ops, state, table, tagsOf, type Ctx, type Item, type Kind, type Position } from "./store";
 import { itemDetail, searchIndex } from "./detail";
-import { askMaster, perform, resolveItem, masterSurface } from "./jump";
+import { askMaster, perform, resolveDoc, resolveItem, resolvePane, masterSurface } from "./jump";
 import { itemPrompt } from "./prompt";
 import { getSetting, listSettings, resetSetting, setSetting } from "./settings";
 import "./public/search-core.js";
@@ -187,6 +187,7 @@ export const COMMANDS: Command[] = [
       needs: bool("only the needs-you queue: a flat list in board order (ranked tables, then parked, then Inbox)"),
       sort: str("order items inside each table: manual (default), created, updated, title, priority, needs, tokens", ["manual", "created", "updated", "title", "priority", "needs", "tokens"]),
       desc: bool("reverse the sort"),
+      group: str("group each table's items by tag (an item with several tags is listed under each)", ["none", "tag"]),
       status: str("only items in this state: running, needs, blocked, queued, unowned, parked", ["running", "needs", "blocked", "queued", "unowned", "parked"]),
       limit: int("with needs: how many (default 5)"),
     },
@@ -210,6 +211,7 @@ export const COMMANDS: Command[] = [
           id: t.id, name: t.name,
           items: shown.map((i) => pick(itemOut(db, i, names, items.indexOf(i) + 1), a.fields)),
           ...(keep ? { matched: shown.length, total: items.length } : {}),
+          ...(a.group === "tag" ? { groups: Object.entries(shown.reduce((g: Record<string, number[]>, i: any) => { for (const t of i.tags?.length ? i.tags : [""]) (g[t] ??= []).push(i.id); return g; }, {})).map(([tag, ids]) => ({ tag: tag || null, ids })) } : {}),
           panes: t.panes.map((p) => p.name),
         };
       };
@@ -481,6 +483,11 @@ export const COMMANDS: Command[] = [
     run: (db, a, ctx) => ({ reset: resetSetting(db, ctx, a.key) }),
   },
   {
+    name: "ops.list", tool: "ops_list", summary: "Every operation in the registry with its CLI usage (what the UI and the CLI share).",
+    props: {},
+    run: () => ({ ops: COMMANDS.map((c) => ({ name: c.name, usage: usage(c), write: !!c.write })) }),
+  },
+  {
     name: "onboarding.reset", tool: "onboarding_reset", summary: "Show the first-run guide again on the next visit (same as Start guide in ? help).",
     props: { reason: P.reason }, write: true,
     run: (db, _a, ctx) => ({ done: setSetting(db, ctx, "onboarding.done", false) }),
@@ -491,12 +498,15 @@ export const COMMANDS: Command[] = [
     run: (db, _a, ctx) => ({ done: setSetting(db, ctx, "onboarding.done", true) }),
   },
   {
-    name: "open", summary: "Jump the owner's cmux to the item's pane, doc or PR (what the Open button does).",
-    props: { id: P.id }, required: ["id"], positional: ["id"],
+    name: "open", summary: "Where the Open button would jump for an item, a pane or a doc (pane, doc, link, master); --go performs the jump in the owner's cmux.",
+    props: { id: P.id, pane: str("a pane by name instead of an item"), doc: str("a doc path (relative to the data dir) instead of an item"), go: bool("perform the jump (default: just say where)") },
+    positional: ["id"],
     run: async (db, a) => {
-      const j = resolveItem(db, item(db, a.id));
-      if (!j) throw new BoardError("no pane for this item", "not_found", "set an owner: board item update <id> --owner <pane>");
-      return { label: j.label, did: await perform(j) };
+      const j = a.pane ? resolvePane(db, a.pane) : a.doc ? resolveDoc(a.doc) : a.id !== undefined ? resolveItem(db, item(db, a.id)) : null;
+      if (a.id === undefined && !a.pane && !a.doc) throw new BoardError("open needs an item id, --pane or --doc", "invalid", "chaos open 12 [--go]");
+      if (!j) throw new BoardError("nowhere to jump for this", "not_found", "set an owner: chaos item update <id> --owner <pane>");
+      const target = { label: j.label, short: j.short, pane: j.pane?.name ?? null, surface: j.pane?.surface ?? null, doc: j.doc ?? null, link: j.link ?? null, master: !!j.master };
+      return a.go ? { ...target, did: await perform(j) } : { ...target, did: [] };
     },
   },
   {

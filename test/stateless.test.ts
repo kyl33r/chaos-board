@@ -28,7 +28,7 @@ test("no deployment literals in product code (only defaults.ts may hold neutral 
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-stateless-`);
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-const env = { ...process.env, CHAOS_DB: `${dir}/chaos.db`, CHAOS_CONFIG: "/nonexistent", CHAOS_DATA_DIR: dir, CHAOS_CLAUDE_DIR: dir };
+const env = { ...process.env, CHAOS_DB: `${dir}/fresh/nested/chaos.db`, CHAOS_CONFIG: "/nonexistent", CHAOS_DATA_DIR: dir, CHAOS_CLAUDE_DIR: dir };
 for (const k of Object.keys(env)) if (/^(FOCUS_|OM_PANE$|CMUX_|BOARD_DB$)/.test(k)) delete (env as any)[k];
 const cli = (...args: string[]) => JSON.parse(Bun.spawnSync(["bun", `${root}/cli.ts`, ...args, "--json"], { env }).stdout.toString());
 

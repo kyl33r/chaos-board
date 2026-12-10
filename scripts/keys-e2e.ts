@@ -3,7 +3,8 @@
 // browser headless, and sends real key events through the DevTools input pipeline (not synthetic
 // DOM events). Asserts j, Enter, Esc, /, Ctrl-K and ? each take effect.
 // Usage: bun scripts/keys-e2e.ts [browser-binary]   (default: CHAOS_BROWSER, then common install paths)
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { UI_ONLY } from "../test/ui-only";
 import { tmpdir } from "node:os";
 
 const CANDIDATES = [
@@ -18,7 +19,8 @@ if (!BROWSER) { console.error("no Chromium-family browser found; pass its path")
 
 const PORT = 4796, CDP = 9333;
 const dir = mkdtempSync(`${tmpdir()}/chaos-keys-`);
-const env = { ...process.env, CHAOS_DB: `${dir}/board.db`, CHAOS_CONFIG: "/nonexistent", CHAOS_DATA_DIR: dir, CHAOS_PORT: String(PORT) };
+// CHAOS_CLAUDE_DIR isolates the test board from this machine's real agent sessions and panes.
+const env = { ...process.env, CHAOS_DB: `${dir}/board.db`, CHAOS_CONFIG: "/nonexistent", CHAOS_DATA_DIR: dir, CHAOS_CLAUDE_DIR: dir, CHAOS_PORT: String(PORT) };
 for (const k of Object.keys(env)) if (/^(FOCUS_|OM_PANE$|CMUX_)/.test(k)) delete (env as any)[k];
 const cli = (args: string[]) => Bun.spawnSync(["bun", `${import.meta.dir}/../cli.ts`, ...args], { env });
 cli(["table", "new", "Roadmap"]);
@@ -131,6 +133,59 @@ try {
     await check(`${width}px: 15 tags clamp to 2 lines + "+N"`, `(() => { const row = [...document.querySelectorAll('.item')].find((r) => r.querySelector('.title').textContent.includes('many long tags')); const vis = [...row.querySelectorAll('.tagpills .tag:not(.more)')].filter((p) => !p.hidden); const more = row.querySelector('.tagpills .more'); const tops = new Set([...vis, more].map((p) => p.offsetTop)); return more && more.textContent.startsWith('+') && tops.size <= 2; })()`);
     if (process.env.DEBUG) console.log(await evaluate(`(() => { const row = [...document.querySelectorAll('.item')].find((r) => r.querySelector('.title').textContent.includes('many long tags')); const p = [...row.querySelectorAll('.tagpills .tag')]; return JSON.stringify({ n: p.length, hidden: p.filter((x) => x.hidden).length, tops: [...new Set(p.filter((x) => !x.hidden).map((x) => x.offsetTop))], more: row.querySelector('.more')?.textContent }); })()`));
     await check(`${width}px: every title is visible and at least a line tall`, "[...document.querySelectorAll('.item > .title')].every((t) => { const b = t.getBoundingClientRect(); return b.width >= Math.min(160, innerWidth * 0.4) && b.height >= 12; })");
+  }
+
+  // ---- UI → CLI audit on the live DOM: every interactive element names a registry op or an allowlisted UI-only reason ----
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  const ops: string[] = (await (await fetch(`http://127.0.0.1:${PORT}/api/ops`)).json()).ops;
+  const allow = Object.keys(UI_ONLY);
+  const COLLECT = `(() => { const sel = 'button, a[href], input:not([type=hidden]), select, textarea, [role=menuitem], [role=menuitemradio], .item, .hit, .pane[draggable]';
+    return [...document.querySelectorAll(sel)].filter((e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0; })
+      .map((e) => ({ op: e.getAttribute('data-op') || '', drag: e.getAttribute('data-drag-op') || '', tag: e.tagName.toLowerCase(), label: (e.getAttribute('aria-label') || e.getAttribute('title') || e.getAttribute('placeholder') || e.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60) })); })()`;
+  const states: [string, string][] = [
+    ["Board", "showPage('board', true); 1"],
+    ["Board: row menu", "document.querySelector('.item .more-btn').click(); 1"],
+    ["Board: drawer", "document.getElementById('rowmenu')?.remove(); select({ type: 'item', id: 1 }); openDrawer(); 1"],
+    ["Search palette", "closeDrawer(); openPalette('tag:'); 1"],
+    ["Help", "closePalette(); help.classList.add('open'); 1"],
+    ["Tag menu (#)", "help.classList.remove('open'); openTagPicker(selItem()); 1"],
+    ["Tags manager", "closeTagMenu(); openTagManager(); 1"],
+    ["Theme picker", "tagman.classList.remove('open'); document.getElementById('theme-btn').click(); 1"],
+    ["Compute", "document.getElementById('theme-btn').click(); showPage('compute', true); 1"],
+    ["Stats", "showPage('stats', true); 1"],
+    ["Secrets", "showPage('secrets', true); 1"],
+    ["Settings", "showPage('settings', true); 1"],
+  ];
+  const rows: { state: string; label: string; tag: string; op: string; drag: string }[] = [];
+  for (const [state, js] of states) {
+    await evaluate(js);
+    await sleep(700);
+    for (const c of (await evaluate(COLLECT)) as any[]) rows.push({ state, ...c });
+  }
+  const bad = rows.filter((r) => !r.op || (!ops.includes(r.op) && !allow.includes(r.op)) || (r.drag && !ops.includes(r.drag)));
+  if (bad.length) console.log(bad.slice(0, 12).map((b) => `  ${b.state}: <${b.tag}> "${b.label}" op=${b.op || "(none)"}`).join("\n"));
+  results.push([`UI audit: ${rows.length} controls on ${states.length} screens all name an op`, !bad.length]);
+  console.log(`${bad.length ? "FAIL" : "ok  "} UI audit: ${rows.length} controls on ${states.length} screens all name an op`);
+  if (process.env.WRITE_PARITY) {
+    // One row per screen and op: how many controls, and a few example labels.
+    const groups = new Map<string, { state: string; op: string; drag: Set<string>; n: number; labels: Set<string> }>();
+    for (const r of rows) {
+      const k = `${r.state}|${r.op}`;
+      const g = groups.get(k) ?? groups.set(k, { state: r.state, op: r.op, drag: new Set(), n: 0, labels: new Set() }).get(k)!;
+      g.n++;
+      if (r.drag) g.drag.add(r.drag);
+      if (r.label && g.labels.size < 3) g.labels.add(r.label.replace(/\|/g, "/").slice(0, 40));
+    }
+    const allOps = new Set(rows.map((r) => r.op));
+    const cli = (op: string) => (op.startsWith("ui:") ? `— ${UI_ONLY[op]}` : `\`chaos ${op.split(".").join(" ")}\``);
+    const md = ["# UI → CLI parity", "", "Generated by `WRITE_PARITY=1 bun scripts/keys-e2e.ts` from the live DOM of every screen. Do not edit by hand.", "",
+      `${rows.length} interactive controls on ${states.length} screens, using ${allOps.size} ops (${[...allOps].filter((o) => o.startsWith("ui:")).length} of them UI-only, each with its reason).`,
+      "Each control's `data-op` names the registry op that does the same from the CLI; the browser audit and test/parity.test.ts fail on a control without one. JSON shapes: AGENTS.md and `chaos help <op>`.", "",
+      "| Screen | Controls | Op | CLI | Examples | Tested |", "| --- | --- | --- | --- | --- | --- |",
+      ...[...groups.values()].map((g) => `| ${g.state} | ${g.n} | \`${g.op}\`${g.drag.size ? ` (drag: ${[...g.drag].map((d) => `\`${d}\``).join(", ")})` : ""} | ${cli(g.op)} | ${[...g.labels].join("; ")} | browser audit |`),
+      "", "## Keyboard", "", "Every keymap action (public/keymap.js) names an op; test/parity.test.ts checks each against the registry and the UI-only list.", ""].join("\n");
+    writeFileSync(`${import.meta.dir}/../docs/agent-parity.md`, md + "\n");
+    console.log(`wrote docs/agent-parity.md (${groups.size} rows)`);
   }
 } finally {
   try { ws!?.close(); } catch {}

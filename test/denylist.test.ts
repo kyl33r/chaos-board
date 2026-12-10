@@ -5,7 +5,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { ROOT } from "./helpers";
 
-const files = Bun.spawnSync(["git", "ls-files", "-z"], { cwd: ROOT }).stdout.toString().split("\0").filter(Boolean);
+// Tracked files plus new, not-ignored files: a generated doc must not slip past the check before it is added.
+const files = [
+  ...Bun.spawnSync(["git", "ls-files", "-z"], { cwd: ROOT }).stdout.toString().split("\0"),
+  ...Bun.spawnSync(["git", "ls-files", "-z", "--others", "--exclude-standard"], { cwd: ROOT }).stdout.toString().split("\0"),
+].filter(Boolean);
 const texts = files
   .map((f) => ({ f, buf: readFileSync(`${ROOT}/${f}`) }))
   .filter(({ buf }) => !buf.subarray(0, 8000).includes(0)) // skip binary files

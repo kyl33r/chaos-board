@@ -77,7 +77,7 @@ function tagSlot(name) { let h = 0; for (const ch of String(name)) h = (h * 31 +
 function tagChip(name, onclick, extra) {
   const c = tagColor(name);
   const shown = visibleName(name);
-  return h("button", { class: `tag${extra ? " " + extra : ""}`, title: `#${shown} · click to filter`, "aria-label": `tag ${shown}`, style: c ? `--tag:${c}` : undefined, onclick }, `#${shown}`);
+  return h("button", { "data-op": "focus", class: `tag${extra ? " " + extra : ""}`, title: `#${shown} · click to filter`, "aria-label": `tag ${shown}`, style: c ? `--tag:${c}` : undefined, onclick }, `#${shown}`);
 }
 /** Remove one tag from the filter's tag: tokens. */
 function dropTagFilter(name) {
@@ -235,6 +235,7 @@ function itemRow(i, tableName, hideTag) {
     "div",
     {
       class: `item${i.needs_you ? " needs" : ""}${i.jump ? " jumps" : ""}`,
+      "data-op": "show", "data-drag-op": "item.move",
       draggable: "true",
       title: [i.title, i.meta, i.owner_pane && `pane: ${i.owner_pane}`, "click or Enter: details", `o: ${i.jump ?? "no pane for this item"}`].filter(Boolean).join("\n"),
       "data-id": i.id,
@@ -258,9 +259,9 @@ function itemRow(i, tableName, hideTag) {
       i.pinned ? h("span", { class: "kd", title: "pinned", "aria-label": "pinned", role: "img" }, "📌") : i.kind !== "task" && i.kind !== "needs-you" ? h("span", { class: "kd", title: KIND_LABEL[i.kind] ?? i.kind, "aria-label": KIND_LABEL[i.kind] ?? i.kind, role: "img" }, KIND[i.kind] ?? "") : null),
     h("div", { class: "title" }, i.title),
     h("span", { class: "acts" },
-      h("button", { class: i.pinned ? "on" : "", title: i.pinned ? "Unpin" : "Pin", onclick: () => op("item.pin", { id: i.id, on: !i.pinned }) }, "pin"),
-      h("button", { title: "Mark done", onclick: () => confirmed("done", `Mark done: ${i.title}?`) && op("item.done", { id: i.id, on: true }) }, "done"),
-      h("button", { class: "more-btn", title: "More", "aria-label": "More actions", "aria-haspopup": "menu", onclick: (e) => { e.stopPropagation(); rowMenu(e.currentTarget, i); } }, "⋯"),
+      h("button", { "data-op": "item.pin", class: i.pinned ? "on" : "", title: i.pinned ? "Unpin" : "Pin", onclick: () => op("item.pin", { id: i.id, on: !i.pinned }) }, "pin"),
+      h("button", { "data-op": "item.done", title: "Mark done", onclick: () => confirmed("done", `Mark done: ${i.title}?`) && op("item.done", { id: i.id, on: true }) }, "done"),
+      h("button", { "data-op": "ui:menu", class: "more-btn", title: "More", "aria-label": "More actions", "aria-haspopup": "menu", onclick: (e) => { e.stopPropagation(); rowMenu(e.currentTarget, i); } }, "⋯"),
     ),
     brief ? h("div", { class: "brief", title: brief }, brief) : null,
     h("div", { class: "foot" },
@@ -268,9 +269,9 @@ function itemRow(i, tableName, hideTag) {
       h("span", { class: "tagpills" }, orderTags(i.tags ?? []).filter((t) => t !== hideTag).map((t) => tagChip(t, (e) => { e.stopPropagation(); addTagFilter(t); }))),
       ...statePills(i)),
     h("span", { class: "cta" },
-      i.open ? h("button", { class: "big open", title: `Click: ${i.jump}`, "aria-label": i.open, onclick: () => jump({ item: i.id }) }, h("span", { class: "ic" }, "↗"), h("span", { class: "lbl" }, i.open)) : h("span", { class: "slot", title: "no pane for this item" }),
-      h("button", { class: "big", title: "Copy a self-contained prompt about this item", "aria-label": "Copy prompt", onclick: () => copyPrompt(i.id) }, h("span", { class: "ic" }, "📋"), h("span", { class: "lbl" }, " Copy prompt")),
-      h("button", { class: "big", title: "Paste this prompt into the master pane's composer (you press Enter)", "aria-label": "Ask master", onclick: () => askMaster(i.id) }, h("span", { class: "ic" }, "✉"), h("span", { class: "lbl" }, " Ask master")),
+      i.open ? h("button", { "data-op": "open", class: "big open", title: `Click: ${i.jump}`, "aria-label": i.open, onclick: () => jump({ item: i.id }) }, h("span", { class: "ic" }, "↗"), h("span", { class: "lbl" }, i.open)) : h("span", { class: "slot", title: "no pane for this item" }),
+      h("button", { "data-op": "prompt", class: "big", title: "Copy a self-contained prompt about this item", "aria-label": "Copy prompt", onclick: () => copyPrompt(i.id) }, h("span", { class: "ic" }, "📋"), h("span", { class: "lbl" }, " Copy prompt")),
+      h("button", { "data-op": "ask-master", class: "big", title: "Paste this prompt into the master pane's composer (you press Enter)", "aria-label": "Ask master", onclick: () => askMaster(i.id) }, h("span", { class: "ic" }, "✉"), h("span", { class: "lbl" }, " Ask master")),
     ),
     ),
   );
@@ -282,6 +283,7 @@ function paneChip(p) {
     "div",
     {
       class: `pane${p.state === "gone" ? " gone" : ""}`,
+      "data-op": "pane.tag",
       draggable: "true",
       title: `${p.name} · ${p.state}${p.workspace ? ` · ${p.workspace}` : ""}\nclick: jump to this pane`,
       ondragstart: (e) => { dragging = { type: "pane", name: p.name }; e.dataTransfer.effectAllowed = "move"; },
@@ -290,7 +292,7 @@ function paneChip(p) {
     h("span", { class: `dot ${p.state}`, title: p.state === "busy" ? "busy: working now" : p.state, "aria-label": `pane ${p.state}` }),
     h("span", { class: "pname" }, p.name),
     p.state === "busy" ? h("span", { class: "st st-running", title: "working now", "aria-label": "working now" }, "▶") : null,
-    h("button", { class: "big open", title: `Click: focus pane ${p.name}`, onclick: (e) => { e.stopPropagation(); jump({ pane: p.name }); } }, "Open"),
+    h("button", { "data-op": "open", class: "big open", title: `Click: focus pane ${p.name}`, onclick: (e) => { e.stopPropagation(); jump({ pane: p.name }); } }, "Open"),
   );
 }
 
@@ -322,7 +324,7 @@ function addForm(tableName) {
       op("item.add", { table: tableName, title, needs_you: needs });
       input.value = "";
     },
-  }, h("input", { name: "title", placeholder: "+ item (start with ! if it needs you)", "aria-label": `Add item to ${tableName}` }));
+  }, h("input", { "data-op": "item.add", name: "title", placeholder: "+ item (start with ! if it needs you)", "aria-label": `Add item to ${tableName}` }));
 }
 
 function tableCard(t, rank, isInbox) {
@@ -335,7 +337,7 @@ function tableCard(t, rank, isInbox) {
     title: isInbox ? "" : "Double-click to rename",
     ondblclick: () => {
       if (isInbox) return;
-      const input = h("input", { value: t.name, "aria-label": "Rename table" });
+      const input = h("input", { "data-op": "table.rename", value: t.name, "aria-label": "Rename table" });
       const done = (save) => { if (save && input.value.trim() && input.value.trim() !== t.name) op("table.rename", { name: t.name, to: input.value.trim() }); else refresh(true); };
       input.addEventListener("keydown", (e) => { if (e.key === "Enter") done(true); if (e.key === "Escape") done(false); });
       input.addEventListener("blur", () => done(true));
@@ -349,12 +351,12 @@ function tableCard(t, rank, isInbox) {
     name,
     h("span", { class: "count" }, keep ? `${shown.length} of ${t.items.length} match` : `${t.items.length} item${t.items.length === 1 ? "" : "s"}`),
     needs ? h("span", { class: "badge" }, `${needs} need${needs === 1 ? "s" : ""} you`) : null,
-    running ? h("button", { class: "badge run", title: "show only running items", onclick: () => addFilterToken("is:running") }, `▶ ${running} running`) : null,
+    running ? h("button", { "data-op": "focus", class: "badge run", title: "show only running items", onclick: () => addFilterToken("is:running") }, `▶ ${running} running`) : null,
     h("span", { class: "spacer" }),
     isInbox ? null : [
-      h("button", { title: "Rank up", onclick: () => op("table.rank", { name: t.name, to: "up" }) }, "▲"),
-      h("button", { title: "Rank down", onclick: () => op("table.rank", { name: t.name, to: "down" }) }, "▼"),
-      h("button", { onclick: () => confirmed("park", `Park ${t.name}?`) && op("table.park", { name: t.name }) }, "park"),
+      h("button", { "data-op": "table.rank", title: "Rank up", onclick: () => op("table.rank", { name: t.name, to: "up" }) }, "▲"),
+      h("button", { "data-op": "table.rank", title: "Rank down", onclick: () => op("table.rank", { name: t.name, to: "down" }) }, "▼"),
+      h("button", { "data-op": "table.park", onclick: () => confirmed("park", `Park ${t.name}?`) && op("table.park", { name: t.name }) }, "park"),
     ],
   );
   const paneByTag = (tag) => [...(S.tagPanes ?? [])].filter((p) => p.tags.includes(tag));
@@ -365,7 +367,7 @@ function tableCard(t, rank, isInbox) {
           h("span", { class: "count" }, `${rows.length}`),
           ...paneByTag(tag).map((p) => h("span", { class: `pane mini${p.state === "gone" ? " gone" : ""}`, title: `${p.name} · ${p.state}` },
             h("span", { class: `dot ${p.state}` }), h("span", { class: "pname" }, p.name),
-            p.state !== "gone" ? h("button", { class: "big open", onclick: (e) => { e.stopPropagation(); jump({ pane: p.name }); } }, "Open") : null))),
+            p.state !== "gone" ? h("button", { "data-op": "open", class: "big open", onclick: (e) => { e.stopPropagation(); jump({ pane: p.name }); } }, "Open") : null))),
         ...rows.map(({ i, dup, others }) => {
           const el = itemRow(i, t.name, tag);
           if (dup) { el.classList.add("dup"); el.dataset.dupOf = el.dataset.id; el.removeAttribute("data-id"); el.title = `also listed above · ${el.title}`; }
@@ -398,7 +400,7 @@ function render(s) {
     dropZone(h("div", { class: "ptable", "data-parked": t.name, title: t.items.map((i) => i.title).join("\n") },
       h("span", { class: "tname" }, t.name),
       h("span", { class: "count" }, `${t.items.length} items${t.panes.length ? ` · ${t.panes.map((p) => p.name).join(", ")}` : ""}`),
-      h("button", { onclick: () => op("table.unpark", { name: t.name }) }, "unpark")),
+      h("button", { "data-op": "table.unpark", onclick: () => op("table.unpark", { name: t.name }) }, "unpark")),
     (id) => op("item.move", { id, table: t.name }), (pane) => op("pane.tag", { pane, table: t.name }))));
   document.getElementById("parked-sect").classList.toggle("empty", !s.parked.length);
   document.getElementById("inbox").replaceChildren(tableCard(s.inbox, 0, true));
@@ -453,26 +455,26 @@ function renderFilterBar() {
     const other = FILTER.split(/\s+/).filter((tok) => !/^tag:/i.test(tok));
     setFilter([...other, ...(any ? [`tag:${active.join(",")}`] : active.map((t) => `tag:${t}`))].join(" "));
   };
-  const input = h("input", { id: "filter-input", value: FILTER, placeholder: "filter: tag:a tag:b · tag:a,b · -tag:x · is:needs · pane:<name> · words", "aria-label": "Filter the board",
+  const input = h("input", { "data-op": "focus", id: "filter-input", value: FILTER, placeholder: "filter: tag:a tag:b · tag:a,b · -tag:x · is:needs · pane:<name> · words", "aria-label": "Filter the board",
     onkeydown: (e) => { if (e.key === "Enter") { setFilter(e.target.value); e.target.blur(); } } });
   bar.replaceChildren(...[
     h("div", { class: "frow" },
       input,
-      h("button", { class: "big", title: "pick a tag to filter by (every tag, with counts)", onclick: (e) => openFilterTagMenu(e.currentTarget) }, "+ tag"),
-      h("button", { class: "big", title: "all tags: rename, merge, colour (g)", onclick: () => openTagManager() }, "# Tags"),
+      h("button", { "data-op": "tag.list", class: "big", title: "pick a tag to filter by (every tag, with counts)", onclick: (e) => openFilterTagMenu(e.currentTarget) }, "+ tag"),
+      h("button", { "data-op": "tag.list", class: "big", title: "all tags: rename, merge, colour (g)", onclick: () => openTagManager() }, "# Tags"),
       active.length > 1 && (single || anyMode) ? h("span", { class: "mode" },
-        h("button", { class: anyMode ? "" : "on", title: "items with all of these tags", onclick: () => setMode(false) }, "all"),
-        h("button", { class: anyMode ? "on" : "", title: "items with any of these tags", onclick: () => setMode(true) }, "any")) : null,
+        h("button", { "data-op": "focus", class: anyMode ? "" : "on", title: "items with all of these tags", onclick: () => setMode(false) }, "all"),
+        h("button", { "data-op": "focus", class: anyMode ? "on" : "", title: "items with any of these tags", onclick: () => setMode(true) }, "any")) : null,
       h("span", { class: "mode", title: "group items inside each table" },
         h("span", { class: "mlabel muted" }, "group"),
-        h("button", { class: GROUP === "tag" ? "on" : "", onclick: () => setGroup("tag") }, "tag"),
-        h("button", { class: GROUP === "tag" ? "" : "on", onclick: () => setGroup("none") }, "none")),
+        h("button", { "data-op": "focus", class: GROUP === "tag" ? "on" : "", onclick: () => setGroup("tag") }, "tag"),
+        h("button", { "data-op": "focus", class: GROUP === "tag" ? "" : "on", onclick: () => setGroup("none") }, "none")),
       h("span", { class: "mode", title: "sort items inside each table (s cycles)" },
         h("span", { class: "mlabel muted" }, "sort"),
-        h("select", { "aria-label": "Sort items", onchange: (e) => setSort(e.target.value) },
+        h("select", { "data-op": "focus", "aria-label": "Sort items", onchange: (e) => setSort(e.target.value) },
           ...BoardSearch.SORT_KEYS.map((k) => h("option", { value: k, ...(k === sortKey() ? { selected: true } : {}) }, SORT_LABEL[k] ?? k))),
-        h("button", { class: DESC ? "on" : "", title: "reverse", "aria-label": "Reverse sort", onclick: () => setSort(sortKey(), !DESC) }, DESC ? "↑" : "↓")),
-      FILTER ? h("button", { class: "big", onclick: () => setFilter("") }, "✕ clear") : null),
+        h("button", { "data-op": "focus", class: DESC ? "on" : "", title: "reverse", "aria-label": "Reverse sort", onclick: () => setSort(sortKey(), !DESC) }, DESC ? "↑" : "↓")),
+      FILTER ? h("button", { "data-op": "focus", class: "big", onclick: () => setFilter("") }, "✕ clear") : null),
     active.length || f.notTags?.length ? h("div", { class: "frow chips" },
       ...active.map((t) => tagChip(t, () => drop(t), "on")),
       ...(f.notTags ?? []).map((t) => h("span", { class: "tag not" }, `-#${t}`))) : null,
@@ -506,7 +508,7 @@ async function refreshPanes() {
       h("td", { class: "muted" }, p.table ?? "–"),
       h("td", {}, h("span", { class: "tags" }, p.tags.map((t) => tagChip(t, () => addTagFilter(t))))),
       h("td", { class: `num${p.context > 400000 ? " hot" : ""}`, title: p.context_at ? `as of ${new Date(p.context_at * 1000).toLocaleTimeString()}` : "" }, fmtK(p.context)),
-      h("td", {}, h("button", { class: "big open", onclick: () => jump({ pane: p.name }) }, "Open"))))));
+      h("td", {}, h("button", { "data-op": "open", class: "big open", onclick: () => jump({ pane: p.name }) }, "Open"))))));
 }
 refreshPanes();
 setInterval(refreshPanes, 15_000);
@@ -522,7 +524,7 @@ function clampPills() {
     pills.forEach((p) => (p.hidden = false));
     const id = Number(row.dataset.id ?? row.dataset.dupOf);
     if (pills.length < 2 || expandedPills.has(id)) {
-      if (expandedPills.has(id) && pills.length) box.append(h("button", { class: "tag more", title: "show fewer", onclick: (e) => { e.stopPropagation(); expandedPills.delete(id); clampPills(); } }, "−"));
+      if (expandedPills.has(id) && pills.length) box.append(h("button", { "data-op": "ui:display", class: "tag more", title: "show fewer", onclick: (e) => { e.stopPropagation(); expandedPills.delete(id); clampPills(); } }, "−"));
       continue;
     }
     const tops = [...new Set(pills.map((p) => p.offsetTop))].sort((a, b) => a - b);
@@ -530,7 +532,7 @@ function clampPills() {
     const limit = tops[1];
     let hidden = pills.filter((p) => p.offsetTop > limit);
     hidden.forEach((p) => (p.hidden = true));
-    const more = h("button", { class: "tag more", "aria-expanded": "false", onclick: (e) => { e.stopPropagation(); expandedPills.add(id); clampPills(); } }, `+${hidden.length}`);
+    const more = h("button", { "data-op": "ui:display", class: "tag more", "aria-expanded": "false", onclick: (e) => { e.stopPropagation(); expandedPills.add(id); clampPills(); } }, `+${hidden.length}`);
     box.append(more);
     // make room for "+N" on line 2
     const visible = pills.filter((p) => !p.hidden);
@@ -561,11 +563,11 @@ function rowMenu(anchor, i) {
   document.getElementById("rowmenu")?.remove();
   const close = () => { m.remove(); removeEventListener("mousedown", away, true); };
   const away = (e) => { if (!m.contains(e.target)) close(); };
-  const item = (label, fn) => h("button", { role: "menuitem", onclick: () => { close(); fn(); } }, label);
+  const item = (label, opName, fn) => h("button", { "data-op": opName, role: "menuitem", onclick: () => { close(); fn(); } }, label);
   const m = h("div", { id: "rowmenu", role: "menu" },
-    item("Move to top", () => moveItem(i.id, "top")),
-    item("Move to bottom", () => moveItem(i.id, "bottom")),
-    item("Details", () => { select({ type: "item", id: i.id }); openDrawer(); }),
+    item("Move to top", "item.move", () => moveItem(i.id, "top")),
+    item("Move to bottom", "item.move", () => moveItem(i.id, "bottom")),
+    item("Details", "show", () => { select({ type: "item", id: i.id }); openDrawer(); }),
   );
   const b = anchor.getBoundingClientRect();
   m.style.cssText = `top:${b.bottom + scrollY + 4}px;left:${Math.max(8, Math.min(b.right - 160, innerWidth - 168)) + scrollX}px`;

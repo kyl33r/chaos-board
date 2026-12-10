@@ -54,10 +54,10 @@ showPage(ROUTES[location.pathname] ?? "board", false);
       el("b"), el("b"), el("i"), el("i"), el("i"));
   };
   globalThis.ThemeSwatch = swatch; // the Settings page shows the same swatches
-  const glowBox = el("input", { type: "checkbox" });
+  const glowBox = el("input", { type: "checkbox", "data-op": "settings.set" });
   const glowRow = el("label", { class: "tglow" }, glowBox, "Neon glow on accent text");
   const opts = Themes.CHOICES.map((t) => {
-    const b = el("button", { class: "topt", "data-id": t.id, role: "menuitemradio" }, swatch(t), t.name);
+    const b = el("button", { class: "topt", "data-op": "settings.set", "data-id": t.id, role: "menuitemradio" }, swatch(t), t.name);
     b.addEventListener("click", () => { Themes.apply(t.id); saveSetting("ui.theme", t.id); });
     return b;
   });

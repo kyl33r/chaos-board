@@ -32,7 +32,7 @@ function field(key, o = {}) {
   const id = `set-${key.replace(/\W/g, "-")}`;
   const err = h("div", { class: "serr", role: "alert", id: `${id}-err` });
   const note = h("span", { class: "sok" });
-  const resetBtn = h("button", { class: "big", type: "button", title: `Reset to default (${show(s.default)})` }, "Reset");
+  const resetBtn = h("button", { "data-op": "settings.reset", class: "big", type: "button", title: `Reset to default (${show(s.default)})` }, "Reset");
   let input;
   const fail = (msg) => { err.textContent = msg; input.setAttribute("aria-invalid", "true"); note.textContent = ""; };
   const mark = () => {
@@ -59,17 +59,17 @@ function field(key, o = {}) {
     else if (s.kind === "string[]") input.value = (v ?? []).join(", ");
     else input.value = v ?? "";
   };
-  if (s.kind === "bool") input = h("input", { type: "checkbox", id, onchange: (e) => save(e.target.checked) });
-  else if (s.kind === "enum") input = h("select", { id, onchange: (e) => save(e.target.value) }, s.values.map((v) => h("option", { value: v }, v)));
-  else if (s.kind === "int") input = h("input", { type: "number", id, min: s.min, max: s.max, step: 1, inputmode: "numeric", onchange: (e) => save(e.target.value) });
-  else if (s.kind === "string[]") input = h("input", { id, placeholder: "comma-separated", onchange: (e) => save(e.target.value.split(",").map((x) => x.trim()).filter(Boolean)) });
+  if (s.kind === "bool") input = h("input", { "data-op": "settings.set", type: "checkbox", id, onchange: (e) => save(e.target.checked) });
+  else if (s.kind === "enum") input = h("select", { "data-op": "settings.set", id, onchange: (e) => save(e.target.value) }, s.values.map((v) => h("option", { value: v }, v)));
+  else if (s.kind === "int") input = h("input", { "data-op": "settings.set", type: "number", id, min: s.min, max: s.max, step: 1, inputmode: "numeric", onchange: (e) => save(e.target.value) });
+  else if (s.kind === "string[]") input = h("input", { "data-op": "settings.set", id, placeholder: "comma-separated", onchange: (e) => save(e.target.value.split(",").map((x) => x.trim()).filter(Boolean)) });
   else if (["record", "lines", "command?"].includes(s.kind)) {
-    input = h("textarea", { id, rows: 3, spellcheck: "false", onchange: (e) => {
+    input = h("textarea", { "data-op": "settings.set", id, rows: 3, spellcheck: "false", onchange: (e) => {
       let v;
       try { v = JSON.parse(e.target.value || "null"); } catch (x) { return fail(`${key}: not valid JSON (${x.message})`); }
       save(v);
     } });
-  } else input = h("input", { id, placeholder: s.kind === "string?" ? "none" : "", onchange: (e) => save(e.target.value.trim()) });
+  } else input = h("input", { "data-op": "settings.set", id, placeholder: s.kind === "string?" ? "none" : "", onchange: (e) => save(e.target.value.trim()) });
   input.setAttribute("aria-describedby", `${id}-help ${id}-err`);
   resetBtn.addEventListener("click", async () => {
     err.textContent = "";
@@ -96,7 +96,7 @@ function confirmField() {
   if (!s) return null;
   const err = h("div", { class: "serr", role: "alert" });
   const boxes = ["done", "park", "delete"].map((a) => h("label", { class: "sinline" },
-    h("input", { type: "checkbox", value: a, checked: (s.value ?? []).includes(a), onchange: async () => {
+    h("input", { "data-op": "settings.set", type: "checkbox", value: a, checked: (s.value ?? []).includes(a), onchange: async () => {
       const v = boxes.map((b) => b.querySelector("input")).filter((x) => x.checked).map((x) => x.value);
       err.textContent = "";
       const r = await saveSetting(key, v);
@@ -142,8 +142,8 @@ function keysSection() {
     h("p", { class: "muted" }, "One keymap drives every shortcut and the ? overlay. Click a key, then press the new one (Esc cancels). ",
       h("span", { class: "spref" }, "owner's preference")),
     h("div", { class: "srow" }, h("span", { class: "muted" }, "Presets"),
-      ...Object.entries(Keymap.PRESETS).map(([id, p]) => h("button", { class: "big", type: "button", "data-preset": id, onclick: () => saveKeymap(Keymap.normalize(p.overrides)) }, p.name)),
-      h("button", { class: "big", type: "button", onclick: async () => { keysErr.textContent = ""; const r = await op("settings.reset", { key: "ui.keymap" }, Q); if (!r.ok) keysErr.textContent = r.error; SETTINGS["ui.keymap"] = {}; settingsChanged(); renderKeys(); } }, "Reset all")),
+      ...Object.entries(Keymap.PRESETS).map(([id, p]) => h("button", { "data-op": "settings.set", class: "big", type: "button", "data-preset": id, onclick: () => saveKeymap(Keymap.normalize(p.overrides)) }, p.name)),
+      h("button", { "data-op": "settings.reset", class: "big", type: "button", onclick: async () => { keysErr.textContent = ""; const r = await op("settings.reset", { key: "ui.keymap" }, Q); if (!r.ok) keysErr.textContent = r.error; SETTINGS["ui.keymap"] = {}; settingsChanged(); renderKeys(); } }, "Reset all")),
     keysErr, box);
   return sec;
 }
@@ -162,16 +162,16 @@ function renderKeys() {
       const rec = recording === a.id;
       return h("tr", { class: custom ? "custom" : "" },
         h("td", { class: "klabel" }, a.label),
-        h("td", {}, h("button", { class: `kbind${rec ? " rec" : ""}`, type: "button", "aria-label": `${a.label}: ${map[a.id] ? Keymap.display(map[a.id]) : "unbound"}. Click to rebind`,
+        h("td", {}, h("button", { "data-op": "settings.set", class: `kbind${rec ? " rec" : ""}`, type: "button", "aria-label": `${a.label}: ${map[a.id] ? Keymap.display(map[a.id]) : "unbound"}. Click to rebind`,
           onclick: () => { recording = rec ? null : a.id; keysErr.textContent = ""; renderKeys(); } },
           rec ? "press a key… (Esc cancels)" : map[a.id] ? h("kbd", {}, Keymap.display(map[a.id])) : h("span", { class: "muted" }, "unbound"))),
         h("td", { class: "kacts" },
-          custom ? h("button", { type: "button", title: `default: ${Keymap.display(Keymap.DEFAULTS[a.id])}`, onclick: () => {
+          custom ? h("button", { "data-op": "settings.set", type: "button", title: `default: ${Keymap.display(Keymap.DEFAULTS[a.id])}`, onclick: () => {
             const r = Keymap.reset(ov, a.id);
             if (!r.ok) { keysErr.textContent = r.error; return; }
             saveKeymap(r.overrides);
           } }, "reset") : null,
-          map[a.id] ? h("button", { type: "button", title: "remove this key", onclick: () => saveKeymap(Keymap.rebind(ov, a.id, Keymap.NONE).overrides) }, "unbind") : null));
+          map[a.id] ? h("button", { "data-op": "settings.set", type: "button", title: "remove this key", onclick: () => saveKeymap(Keymap.rebind(ov, a.id, Keymap.NONE).overrides) }, "unbind") : null));
     }))));
 }
 
@@ -180,7 +180,7 @@ function themeChoices() {
   const box = h("div", { class: "sthemes", role: "radiogroup", "aria-label": "Theme" });
   const paint = () => box.replaceChildren(...Themes.CHOICES.map((t) => {
     const on = Themes.current() === t.id;
-    return h("button", { type: "button", class: `topt${on ? " on" : ""}`, role: "radio", "aria-checked": String(on), onclick: async () => {
+    return h("button", { "data-op": "settings.set", type: "button", class: `topt${on ? " on" : ""}`, role: "radio", "aria-checked": String(on), onclick: async () => {
       Themes.apply(t.id);
       const r = await saveSetting("ui.theme", t.id);
       if (!r.ok) toast(r.error);
@@ -198,7 +198,7 @@ function backupsBlock() {
   const list = backups.backups.length
     ? h("table", { class: "stbl" }, h("tr", {}, h("th", {}, "Backup"), h("th", {}, "Size"), h("th", {}, "Taken"), h("th", {}, "")),
         ...backups.backups.map((b) => h("tr", {}, h("td", {}, h("code", {}, b.name)), h("td", { class: "num" }, bytes(b.size)), h("td", {}, when(b.at)),
-          h("td", {}, h("button", { class: "big", type: "button", onclick: async () => {
+          h("td", {}, h("button", { "data-op": "backup.restore", class: "big", type: "button", onclick: async () => {
             if (!confirm(`Replace the whole board with ${b.name}? A safety backup is taken first.`)) return;
             const r = await op("backup.restore", { name: b.name, confirm: true }, Q);
             if (!r.ok) { err.textContent = r.error; return; }
@@ -211,7 +211,7 @@ function backupsBlock() {
   return h("div", { class: "sblock" },
     h("h3", {}, "Backups"),
     h("p", { class: "muted" }, "Folder: ", h("code", {}, backups.dir || "—"), " (setting data.backup_dir below)"),
-    h("div", { class: "srow" }, h("button", { class: "big", type: "button", onclick: async () => {
+    h("div", { class: "srow" }, h("button", { "data-op": "backup.create", class: "big", type: "button", onclick: async () => {
       const r = await op("backup.create", {}, Q);
       if (!r.ok) { err.textContent = r.error; return; }
       toast(`backup ${r.result.backup.name}`);
@@ -234,7 +234,7 @@ function exportImportBlock() {
       h("p", {}, applied ? "Imported: " : "Dry run: ", `${rows.length} change${rows.length === 1 ? "" : "s"}, ${d.unchanged} unchanged${d.errors.length ? `, ${d.errors.length} problem${d.errors.length === 1 ? "" : "s"}` : ""}.`),
       d.errors.length ? h("ul", { class: "serr" }, d.errors.map((e) => h("li", {}, e))) : null,
       rows.length ? h("table", { class: "stbl" }, rows.map(([what, act, ch]) => h("tr", {}, h("td", {}, what), h("td", {}, act), h("td", { class: "muted" }, ch ?? "")))) : null,
-      !applied && rows.length && !d.errors.length ? h("button", { class: "big", type: "button", onclick: async () => {
+      !applied && rows.length && !d.errors.length ? h("button", { "data-op": "import.json", class: "big", type: "button", onclick: async () => {
         const r = await op("import.json", { data: importText, apply: true }, Q);
         if (!r.ok) { err.textContent = r.error; return; }
         showDiff(r.result, true);
@@ -242,7 +242,7 @@ function exportImportBlock() {
         await refresh(true);
       } }, `Apply ${rows.length} change${rows.length === 1 ? "" : "s"}`) : null);
   };
-  const file = h("input", { type: "file", accept: "application/json,.json", "aria-label": "Import a JSON export", onchange: async (e) => {
+  const file = h("input", { "data-op": "import.json", type: "file", accept: "application/json,.json", "aria-label": "Import a JSON export", onchange: async (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
     err.textContent = "";
@@ -256,10 +256,10 @@ function exportImportBlock() {
     h("h3", {}, "Export and import"),
     h("p", { class: "muted" }, "JSON with tables, tags, items and changed settings. Import upserts tables and tags by name, items by key (else table and title), settings by key. It shows a dry run first."),
     h("div", { class: "srow" },
-      h("button", { class: "big", type: "button", onclick: async () => {
+      h("button", { "data-op": "export", class: "big", type: "button", onclick: async () => {
         const r = await op("export", {}, Q);
         if (!r.ok) { err.textContent = r.error; return; }
-        const a = h("a", { href: URL.createObjectURL(new Blob([JSON.stringify(r.result, null, 2)], { type: "application/json" })), download: `${r.result.format}-${r.result.exported_at.slice(0, 10)}.json` });
+        const a = h("a", { "data-op": "export", href: URL.createObjectURL(new Blob([JSON.stringify(r.result, null, 2)], { type: "application/json" })), download: `${r.result.format}-${r.result.exported_at.slice(0, 10)}.json` });
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       } }, "Export JSON"),
@@ -272,7 +272,7 @@ function resetAllBlock() {
   return h("div", { class: "sblock" },
     h("h3", {}, "Reset settings"),
     h("p", { class: "muted" }, "Every setting back to its default (items, tables and tags stay)."),
-    h("button", { class: "big danger", type: "button", onclick: async () => {
+    h("button", { "data-op": "settings.reset", class: "big danger", type: "button", onclick: async () => {
       if (!confirm("Reset every setting to its default?")) return;
       const r = await op("settings.reset", {}, Q);
       if (!r.ok) { err.textContent = r.error; return; }
@@ -295,7 +295,7 @@ function sectionBody(id) {
       h("div", { class: "sblock" }, h("h3", {}, "MCP server"),
         h("p", { class: "muted" }, "Not registered by default; the CLI is the agent surface. To register it anyway:"),
         h("div", { class: "scopy" }, h("code", {}, about?.mcp_line ?? "—"),
-          h("button", { class: "big", type: "button", onclick: async () => {
+          h("button", { "data-op": "ui:copy-text", class: "big", type: "button", onclick: async () => {
             try { await navigator.clipboard.writeText(about?.mcp_line ?? ""); toast("copied"); } catch { toast("copy failed: select the line instead"); }
           } }, "Copy"))),
     ];
@@ -305,7 +305,7 @@ function sectionBody(id) {
         actors.length ? h("table", { class: "stbl" }, h("tr", {}, h("th", {}, "Actor"), h("th", {}, "Last write"), h("th", {}, "Writes")),
           ...actors.map((a) => h("tr", {}, h("td", {}, h("code", {}, a.actor)), h("td", {}, when(a.last_at)), h("td", { class: "num" }, String(a.writes)))))
           : h("p", { class: "muted" }, "No writes yet."),
-        h("p", {}, "Rules for agents: ", h("a", { href: "/AGENTS.md", target: "_blank", rel: "noreferrer" }, "AGENTS.md"))),
+        h("p", {}, "Rules for agents: ", h("a", { "data-op": "ui:doc-link", href: "/AGENTS.md", target: "_blank", rel: "noreferrer" }, "AGENTS.md"))),
     ];
     case "data": return [
       h("div", { class: "sblock" }, h("h3", {}, "Database"),
@@ -333,7 +333,7 @@ function sectionBody(id) {
 function render() {
   const scrollY = root.scrollTop;
   const nav = h("nav", { class: "snav", "aria-label": "Settings sections" },
-    SECTIONS.map(([id, title]) => h("a", { href: `#set-${id}`, onclick: (e) => { e.preventDefault(); root.querySelector(`#set-${id}`)?.scrollIntoView({ block: "start" }); } }, title)));
+    SECTIONS.map(([id, title]) => h("a", { "data-op": "ui:section-nav", href: `#set-${id}`, onclick: (e) => { e.preventDefault(); root.querySelector(`#set-${id}`)?.scrollIntoView({ block: "start" }); } }, title)));
   const body = h("div", { class: "sbody" },
     SECTIONS.map(([id, title]) => h("section", { id: `set-${id}`, class: "ssect", "aria-labelledby": `set-${id}-h` }, h("h2", { id: `set-${id}-h` }, title), ...sectionBody(id))));
   root.replaceChildren(h("div", { class: "settings" }, nav, body));
