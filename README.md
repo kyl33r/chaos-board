@@ -2,6 +2,10 @@
 
 Un-chaos all the chaos that is agents in the era of agents
 
+![Chaos Board: the board, an agent writing through the CLI, and the board updating live](docs/media/demo-teaser.gif)
+
+▶ **[Watch the 70-second demo](docs/media/demo.mp4)**
+
 A local web app for keeping many coding agents and their work in one place. Work items live in a
 few tables (kinds of work, such as Work, Backlog and Personal) and are grouped by tags. The order
 inside a table is your priority. Next to them: the agent panes working on them, what each one is
@@ -26,6 +30,22 @@ chaos help agents      # the short guide for agents
 ```
 
 A fresh board starts with one table, "Work". Everything else is set up from the UI or the CLI.
+
+## Screenshots
+
+All screenshots and the demo video come from a fictional demo board (a small team building a
+weather app); see [scripts/media/README.md](scripts/media/README.md) to regenerate them.
+
+|   |   |
+| --- | --- |
+| <a href="docs/media/01-board.png"><img src="docs/media/01-board.png" alt="The board: tables in priority order, items with briefs, tags and status, panes on the right" width="420"></a><br><sub>The board: tables in priority order, items with briefs, tags and status, panes on the right</sub> | <a href="docs/media/02-board-columns.png"><img src="docs/media/02-board-columns.png" alt="Columns view: one column per table" width="420"></a><br><sub>Columns view: one column per table</sub> |
+| <a href="docs/media/03-board-split.png"><img src="docs/media/03-board-split.png" alt="Split view: the item's brief, pane and history beside the list" width="420"></a><br><sub>Split view: the item's brief, pane and history beside the list</sub> | <a href="docs/media/04-search.png"><img src="docs/media/04-search.png" alt="⌘K search with filters such as tag:radar and is:needs" width="420"></a><br><sub>⌘K search with filters such as <code>tag:radar</code> and <code>is:needs</code></sub> |
+| <a href="docs/media/05-tag-picker.png"><img src="docs/media/05-tag-picker.png" alt="Filter by tag, with counts" width="420"></a><br><sub>Filter by tag, with counts</sub> | <a href="docs/media/09-needs-you.png"><img src="docs/media/09-needs-you.png" alt="Needs You: your choices, and denied tool calls in a batch review" width="420"></a><br><sub>Needs You: your choices, and denied tool calls in a batch review</sub> |
+| <a href="docs/media/06-compute.png"><img src="docs/media/06-compute.png" alt="Compute: hosts, runners, running and queued jobs, load" width="420"></a><br><sub>Compute: hosts, runners, running and queued jobs, load</sub> | <a href="docs/media/07-stats.png"><img src="docs/media/07-stats.png" alt="Stats: token use per pane, table and item" width="420"></a><br><sub>Stats: token use per pane, table and item</sub> |
+| <a href="docs/media/08-secrets.png"><img src="docs/media/08-secrets.png" alt="Secrets: where each credential lives and when it expires (never values)" width="420"></a><br><sub>Secrets: where each credential lives and when it expires (never values)</sub> | <a href="docs/media/10-settings.png"><img src="docs/media/10-settings.png" alt="Settings: every setting, the keymap, backups" width="420"></a><br><sub>Settings: every setting, the keymap, backups</sub> |
+| <a href="docs/media/11-help.png"><img src="docs/media/11-help.png" alt="? help: the status legend and keys" width="420"></a><br><sub><kbd>?</kbd> help: the status legend and keys</sub> | <a href="docs/media/12-start-guide.png"><img src="docs/media/12-start-guide.png" alt="The first-run start guide" width="420"></a><br><sub>The first-run start guide</sub> |
+| <a href="docs/media/13-theme-night-owl.png"><img src="docs/media/13-theme-night-owl.png" alt="Night Owl theme" width="420"></a><br><sub>Night Owl theme</sub> | <a href="docs/media/14-theme-light.png"><img src="docs/media/14-theme-light.png" alt="Light theme" width="420"></a><br><sub>Light theme</sub> |
+| <a href="docs/media/15-theme-tokyo-night.png"><img src="docs/media/15-theme-tokyo-night.png" alt="Tokyo Night theme (Stats page)" width="420"></a><br><sub>Tokyo Night theme (Stats page)</sub> |  |
 
 ## State and settings
 

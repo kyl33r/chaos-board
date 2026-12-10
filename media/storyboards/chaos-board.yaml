@@ -1,0 +1,191 @@
+# The Chaos Board demo video. Render from the repo root:
+#   reel render media/storyboards/chaos-board.yaml
+# Every frame comes from the fictional demo board (scripts/media/seed-demo.ts): a small team building
+# "Skyline", a weather app. See scripts/media/README.md.
+name: chaos-board
+out: ../../docs/media/demo
+size: [1920, 1080]
+fps: 30
+transition: 0.5
+theme:
+  bg: "#0f0b1e"
+  accent: "#ff7edb"
+seed:
+  cwd: ../..
+  run: bun scripts/media/seed-demo.ts --serve
+  ready: http://127.0.0.1:4797/api/state
+  env:
+    CHAOS_DB: /tmp/chaos-demo/board.db
+    CHAOS_CONFIG: /nonexistent
+    CHAOS_DATA_DIR: /tmp/chaos-demo/data
+    CHAOS_CLAUDE_DIR: /tmp/chaos-demo/claude
+baseUrl: http://127.0.0.1:4797
+# The Compute page shows the coordinator's OS facts (hostname, load, memory); this swaps in demo ones.
+rewrite: ../../scripts/media/scrub.ts
+# A headless page never has focus, so the board's "click here for shortcuts" hint would show.
+css: "#focus-hint { display: none !important; }"
+teaser: { from: 9, seconds: 9, width: 960, fps: 12 }
+# The private denylist comes from REEL_DENYLIST (scripts/media/make.sh passes CHAOS_DENYLIST).
+safety:
+  frames: 16
+
+scenes:
+  - name: problem
+    duration: 4
+    card:
+      title: "Eight agents. Thirty tabs."
+      subtitle: "Who is doing what? What is stuck? What is waiting on you?"
+
+  - name: title
+    duration: 3.5
+    card:
+      title: "Chaos Board"
+      subtitle: "One board for all your coding agents and their work"
+
+  - name: board
+    caption: "Every agent's work on one ranked board"
+    browser:
+      url: /
+      steps:
+        - wait: 600
+        - drift: 0.06
+          ms: 2600
+        - zoom: reset
+          ms: 700
+        - hover: ".item[data-id='1'] .title"
+        - wait: 500
+        - caption: "Tables are kinds of work; order is priority"
+        - zoom: "#focus .table .tname"
+          scale: 1.6
+          ms: 1100
+        - wait: 1300
+        - zoom: reset
+          ms: 900
+
+  - name: needs-chip
+    caption: "What needs you comes first"
+    browser:
+      url: /
+      steps:
+        - wait: 500
+        - click: ".schip.st-needs"
+          zoom: 1.5
+        - wait: 1200
+        - zoom: reset
+          ms: 900
+        - wait: 900
+
+  - name: search
+    caption: "⌘K finds anything: items, panes, tags"
+    browser:
+      url: /
+      steps:
+        - wait: 500
+        - key: Control+k
+        - wait: 500
+        - type: "tag:radar "
+        - wait: 1000
+        - type: "is:needs"
+        - wait: 1500
+        - key: Escape
+        - wait: 300
+
+  - name: views
+    caption: "List, columns, or split with the brief beside it"
+    browser:
+      url: /
+      steps:
+        - wait: 400
+        - click: ".mode button:has-text('columns')"
+        - wait: 1700
+        - click: ".mode button:has-text('split')"
+        - wait: 700
+        - click: ".item[data-id='3'] .title"
+        - wait: 2000
+
+  - name: agents
+    caption: "Agents use the same board through the chaos CLI"
+    split:
+      ratio: 0.43
+      left:
+        title: forecast-api
+        fontSize: 21
+        typingSpeed: 28
+        setup:
+          - "alias chaos='bun cli.ts'"
+          - "export OM_PANE=forecast-api; set +H"
+        tape: |
+          Sleep 600ms
+          Type `chaos item add Work 'PR: fix the midnight rollover' --owner forecast-api | jq -c '{ok, id: .item.id}'`
+          Sleep 250ms
+          Enter
+          Sleep 2200ms
+          Type `chaos item done 1 'merged, CI green' --reason 'rollover test passes' | jq -c .ok`
+          Sleep 250ms
+          Enter
+          Sleep 3000ms
+      right:
+        url: "/board?table=Work&f=pane%3Aforecast-api"
+        steps:
+          - zoom: "#focus .table .tname"
+            scale: 1.3
+            ms: 700
+          - wait: 3600
+          - caption: "Every write lands live, logged with who and why"
+
+  - name: denied
+    caption: "Denied tool calls wait for your yes"
+    browser:
+      url: /needs
+      steps:
+        - wait: 700
+        - zoom: ".dcmd:has-text('git push origin main')"
+          scale: 1.45
+          ms: 900
+        - spotlight: ".dcmd:has-text('git push origin main')"
+        - wait: 2000
+        - spotlight: "off"
+        - zoom: reset
+          ms: 700
+
+  - name: stats
+    caption: "Token use per pane, table and item"
+    browser:
+      url: /stats
+      steps:
+        - wait: 500
+        - drift: 0.07
+          ms: 3600
+
+  - name: compute
+    caption: "Hosts, runners and jobs at a glance"
+    browser:
+      url: /compute
+      steps:
+        - wait: 500
+        - drift: 0.07
+          ms: 3600
+
+  - name: themes
+    caption: "Six themes, light and dark"
+    browser:
+      url: /
+      steps:
+        - wait: 900
+        - drift: 0.05
+          ms: 400
+        - eval: "Themes.apply('night-owl')"
+        - wait: 1300
+        - eval: "Themes.apply('light')"
+        - wait: 1300
+        - eval: "Themes.apply('tokyo-night')"
+        - wait: 1200
+        - eval: "Themes.apply('synthwave84')"
+        - wait: 700
+
+  - name: end
+    duration: 5.5
+    card:
+      title: "Un-chaos all the chaos that is agents in the era of agents"
+      subtitle: "Chaos Board · open source · MIT"
+      footer: "github.com/kyl33r/chaos-board"
