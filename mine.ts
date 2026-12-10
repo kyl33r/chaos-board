@@ -12,6 +12,8 @@ import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
 import { needsList } from "./needs";
 import { FILTER_PROPS, fromFlags, keep, serialize } from "./filter";
+import { askOf } from "./ask";
+export { askOf } from "./ask";
 
 export interface MineEntry {
   rank: number;
@@ -25,35 +27,12 @@ export interface MineEntry {
   why: string;
 }
 
-/**
- * The one-line ask from an item's note (or title): a leading "run:" or "say …" wins; else the first one
- * in the text (say "…", a `command`, or a run: line). Null when there is none.
- */
-export function askOf(note: string | null | undefined): string | null {
-  const n = String(note ?? "").trim();
-  const say = (m: RegExpExecArray) => `say "${m[1].trim()}"`;
-  const cmd = (s: string) => `run: ${s.replace(/^`|`$/g, "").trim()}`;
-  // A leading ask is the ask.
-  let m = /^run:\s*`([^`]+)`/i.exec(n) ?? /^run:\s*([^·\n]+)/i.exec(n);
-  if (m) return cmd(m[1]);
-  m = /^say[:\s]+[“"]([^”"]+)[”"]/i.exec(n);
-  if (m) return say(m);
-  // Else the first one in the text.
-  const found = [
-    [/\bsay[:\s]+[“"]([^”"]+)[”"]/i, say],
-    [/\bsay[:\s]+'([^']+)'/i, say],
-    [/`([^`]{3,})`/, (x: RegExpExecArray) => cmd(x[1])],
-    [/\b(?:run|command|cmd):\s*([^·\n]+)/i, (x: RegExpExecArray) => cmd(x[1])],
-  ].map(([re, f]) => { const x = (re as RegExp).exec(n); return x ? { at: x.index, ask: (f as (x: RegExpExecArray) => string)(x) } : null; }).filter(Boolean) as { at: number; ask: string }[];
-  return found.sort((a, b) => a.at - b.at)[0]?.ask ?? null;
-}
-
 export function mineList(db: Database, a: Record<string, unknown> = {}): { entries: MineEntry[]; total: number; filter?: string } {
   const st = fromFlags(a);
   const rows = keep("needs", needsList(db, { sort: "created", desc: false }), st);
   const now = Math.floor(Date.now() / 1000);
   const place = new Map(db.query<{ id: number; trank: number; parked: number; inbox: number; pinned: number; priority: number | null; pos: number; ask: string | null }, []>(
-    `SELECT i.id, t.rank AS trank, t.parked, (t.rank = -1) AS inbox, i.pinned, i.priority, i.pos, NULL AS ask
+    `SELECT i.id, t.rank AS trank, t.parked, (t.rank = -1) AS inbox, i.pinned, i.priority, i.pos, NULLIF(i.ask, '') AS ask
      FROM items i JOIN tables t ON t.id = i.table_id WHERE i.status = 'open'`).all().map((r) => [r.id, r]));
   const scored = rows.map((r) => {
     const p = r.id !== null ? place.get(r.id) : undefined;

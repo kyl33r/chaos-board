@@ -80,3 +80,13 @@ test("migration: a master set as a surface:N ref becomes the session id of the p
   expect(JSON.parse(db.query<{ value: string }, []>("SELECT value FROM settings WHERE key = 'cmux.master_session'").get()!.value)).toBe("sess-master");
   expect(db.query<{ actor: string }, []>("SELECT actor FROM events WHERE what LIKE 'cmux.master_surface%'").get()!.actor).toBe("system");
 });
+
+test("the CLI's caller: CMUX_SURFACE_ID (a UUID) finds its pane; the pane running the master's session is the master", async () => {
+  const { actorFor } = await import("../api");
+  setSetting(db, UI, "cmux.master_session", "sess-master");
+  const NEW = db.query<{ surface: string }, []>("SELECT surface FROM panes WHERE name = 'master'").get()!.surface;
+  expect(await actorFor(db, "cli", { env: { CMUX_SURFACE_ID: NEW } })).toEqual({ actor: "cli:master", role: "master" });
+  expect(await actorFor(db, "cli", { env: { CMUX_SURFACE_ID: WORKER } })).toEqual({ actor: "cli:worker", role: "agent" });
+  expect(await actorFor(db, "cli", { env: { OM_PANE: "master" } })).toEqual({ actor: "cli:master", role: "master" }); // by session
+  expect(await actorFor(db, "cli", { env: {} })).toEqual({ actor: "cli", role: "owner" });
+});

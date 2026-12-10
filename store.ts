@@ -37,6 +37,8 @@ export interface Item {
   priority?: number | null;
   claimed_by?: string | null;
   run_state?: string;
+  ask?: string;
+  rev?: number;
 }
 
 export interface Pane {
@@ -156,6 +158,14 @@ export function open(path = DB_PATH): Database {
     db.exec("ALTER TABLE items ADD COLUMN priority INTEGER"); // agent urgency P0-P3 (null = none); distinct from manual order
   const itemCols = new Set(db.query<{ name: string }, []>("PRAGMA table_info(items)").all().map((c) => c.name));
   if (!itemCols.has("claimed_by")) db.exec("ALTER TABLE items ADD COLUMN claimed_by TEXT"); // pane working on it now (chaos claim)
+  // An item's ask (the exact action the master will take once the owner approves) and its revision:
+  // an approval binds to both, so editing the ask voids it (approvals.ts).
+  if (!itemCols.has("ask")) db.exec("ALTER TABLE items ADD COLUMN ask TEXT NOT NULL DEFAULT ''");
+  if (!itemCols.has("rev")) db.exec("ALTER TABLE items ADD COLUMN rev INTEGER NOT NULL DEFAULT 1");
+  db.exec(`CREATE TABLE IF NOT EXISTS approvals (id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL, decision TEXT NOT NULL, ask_text TEXT NOT NULL,
+    item_rev INTEGER NOT NULL, actor TEXT NOT NULL, at INTEGER NOT NULL DEFAULT (unixepoch()), reason TEXT NOT NULL DEFAULT '',
+    closed_at INTEGER, void_at INTEGER)`);
+  db.exec("CREATE INDEX IF NOT EXISTS approvals_item ON approvals (item_id, at)");
   // What the importer last wrote, so it never overwrites a field someone edited since (see importer upsert).
   for (const [c, t] of [["imp_title", "TEXT"], ["imp_meta", "TEXT"], ["imp_needs", "INTEGER"], ["imp_link", "TEXT"]] as const)
     if (!itemCols.has(c)) db.exec(`ALTER TABLE items ADD COLUMN ${c} ${t}`);
@@ -250,9 +260,10 @@ export interface ItemFields {
   source?: string;
   key?: string | null;
   meta?: string;
+  ask?: string;
 }
 
-const EDITABLE = ["title", "kind", "link", "owner_pane", "needs_you", "meta"] as const;
+const EDITABLE = ["title", "kind", "link", "owner_pane", "needs_you", "meta", "ask"] as const;
 
 export const TAG_RULE = "tag names are 1–24 chars: a–z, 0–9, - _ . (one separator between letters or digits)";
 const TAG_RE = /^[a-z0-9]+(?:[-_.][a-z0-9]+)*$/;
@@ -512,8 +523,8 @@ export const ops = {
     if (!title.trim()) throw new BoardError("item title is empty", "invalid", 'chaos item add "Table" "What to do"');
     const pos = db.query<{ p: number }, [number]>("SELECT COALESCE(MAX(pos), 0) + 1 AS p FROM items WHERE table_id = ?").get(t.id)!.p;
     const r = db.run(
-      "INSERT INTO items (table_id, title, kind, link, owner_pane, needs_you, pinned, source, key, meta, pos) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      [t.id, title, f.kind ?? (f.needs_you ? "needs-you" : "task"), f.link ?? "", f.owner_pane ?? "", f.needs_you ?? 0, f.pinned ?? 0, f.source ?? "manual", f.key ?? null, f.meta ?? "", pos],
+      "INSERT INTO items (table_id, title, kind, link, owner_pane, needs_you, pinned, source, key, meta, pos, ask) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      [t.id, title, f.kind ?? (f.needs_you ? "needs-you" : "task"), f.link ?? "", f.owner_pane ?? "", f.needs_you ?? 0, f.pinned ?? 0, f.source ?? "manual", f.key ?? null, f.meta ?? "", pos, f.ask ?? ""],
     );
     const id = Number(r.lastInsertRowid);
     logEvent(db, ctx, { item: id, table: t.id }, `added to ${t.name}${f.source && f.source !== "manual" ? ` (${f.source})` : ""}`);
@@ -531,7 +542,12 @@ export const ops = {
       changed.push("kind");
     }
     if (!changed.length) return [];
-    db.run(`UPDATE items SET ${changed.map((k) => `${k} = ?`).join(", ")}, updated_at = unixepoch() WHERE id = ?`, [...changed.map((k) => f[k] as string | number), id]);
+    db.run(`UPDATE items SET ${changed.map((k) => `${k} = ?`).join(", ")}${changed.includes("ask") ? ", rev = rev + 1" : ""}, updated_at = unixepoch() WHERE id = ?`, [...changed.map((k) => f[k] as string | number), id]);
+    // An approval binds to the exact ask: a new ask voids it, and the item needs the owner again.
+    if (changed.includes("ask")) {
+      const v = db.run("UPDATE approvals SET void_at = unixepoch() WHERE item_id = ? AND closed_at IS NULL AND void_at IS NULL", [id]);
+      if (v.changes) logEvent(db, ctx, { item: id, table: cur.table_id }, "approval void: the ask changed");
+    }
     const label = (k: string) => (k === "meta" ? "note" : k === "owner_pane" ? "owner" : k === "needs_you" ? (f.needs_you ? "needs you on" : "needs you off") : k);
     logEvent(db, ctx, { item: id, table: cur.table_id }, `edited ${changed.map(label).join(", ")}`);
     return changed.map((k) => (k === "meta" ? "note" : k === "owner_pane" ? "owner" : k));
@@ -574,6 +590,8 @@ export const ops = {
     db.run(`UPDATE items SET ${field} = ?, updated_at = unixepoch() WHERE id = ?`, [value, id]);
     const what = field === "pinned" ? (value ? "pinned" : "unpinned") : value === "done" ? "marked done" : value === "open" ? "reopened" : `status → ${value}`;
     logEvent(db, ctx, { item: id, table: cur.table_id }, evidence ? `${what}: ${evidence}` : what);
+    // Done closes the item's open approval: the master acted on it.
+    if (field === "status" && value === "done") db.run("UPDATE approvals SET closed_at = unixepoch() WHERE item_id = ? AND closed_at IS NULL AND void_at IS NULL", [id]);
     return true;
   },
   paneTag(db: Database, ctx: Ctx, pane: string, tableName_: string | null) {

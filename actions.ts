@@ -21,9 +21,10 @@ import { askMaster, masterSurface, pasteAndFocus, perform, resolveItem, focusSur
 import { itemPrompt } from "./prompt";
 import { approveText, copyDenial, denialRow, dismiss, rowHooks, sendToPane } from "./denials";
 import { replyCheck, submitReply } from "./submit";
+import { decide, decideCheck } from "./approvals";
 import type { Command } from "./api";
 
-export type ActionId = "open" | "paste" | "submit" | "copy" | "ask-master" | "done" | "dismiss";
+export type ActionId = "open" | "paste" | "submit" | "copy" | "ask-master" | "done" | "dismiss" | "approve" | "decline";
 export type RowRef = { kind: "item"; id: number } | { kind: "denial"; id: number } | { kind: "pane"; pane: string };
 export interface Avail { ok: boolean; why?: string; note?: string }
 
@@ -145,6 +146,16 @@ export const ACTIONS: Record<ActionId, Action> = {
     guard: (db, ref) => need(ref.kind === "item" && item(db, ref.id).status === "open", "already done"),
     run: async (db, ctx, ref) => ({ changed: ops.itemSet(db, ctx, (ref as { id: number }).id, "status", "done") }),
   },
+  approve: {
+    label: "Approve", owner: true, kinds: ["item"],
+    guard: (db, ref) => { const c = decideCheck(db, (ref as { id: number }).id); return c.ok ? { ok: true } : need(false, c.why); },
+    run: async (db, ctx, ref) => decide(db, ctx, (ref as { id: number }).id, "approved"),
+  },
+  decline: {
+    label: "Decline", owner: true, kinds: ["item"],
+    guard: (db, ref) => { const c = decideCheck(db, (ref as { id: number }).id); return c.ok ? { ok: true } : need(false, c.why); },
+    run: async (db, ctx, ref, _t, a) => decide(db, ctx, (ref as { id: number }).id, "declined", a.text ?? ""),
+  },
   dismiss: {
     label: "Dismiss", owner: true, kinds: ["denial"],
     guard: (db, ref) => need(ref.kind === "denial" && denialRow(db, ref.id).state !== "dismissed", "already dismissed"),
@@ -165,8 +176,8 @@ export function availability(db: Database, ref: RowRef, ids: ActionId[]): Record
 
 /** The declared actions of each kind of row (the page renders exactly these, in this order). */
 export const ROW_ACTIONS: Record<string, ActionId[]> = {
-  item: ["open", "paste", "submit", "copy", "ask-master", "done"],
-  choice: ["open", "paste", "submit", "copy", "ask-master", "done"],
+  item: ["open", "paste", "submit", "copy", "ask-master", "done", "approve", "decline"],
+  choice: ["open", "paste", "submit", "copy", "ask-master", "done", "approve", "decline"],
   pane: ["open", "submit"],
   denial: ["open", "paste", "submit", "copy", "dismiss"],
 };

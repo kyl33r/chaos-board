@@ -17,6 +17,9 @@ import * as livePage from "./live";
 import * as needsPage from "./needs";
 import * as actionsPage from "./actions";
 import * as minePage from "./mine";
+import * as approvalsPage from "./approvals";
+import { askFor } from "./ask";
+import { approvalOf } from "./approvals";
 import * as adminPage from "./admin";
 import * as denialsPage from "./denials";
 import { CONFIG, PRODUCT } from "./config";
@@ -63,7 +66,8 @@ export function itemOut(db: Database, i: Item, names = tableNames(db), position?
   return {
     id: i.id, title: i.title, table: names.get(i.table_id) ?? "?", position: position === undefined ? positionOf(db, i) : position,
     kind: i.kind, status: i.status, needs_you: !!i.needs_you, pinned: !!i.pinned, owner: i.owner_pane, link: i.link,
-    priority: i.priority == null ? null : `P${i.priority}`, run_state: i.run_state ?? "unowned", closed_owner: (i as any).closed_owner || null, claimed_by: i.claimed_by ?? null, note: i.meta, tags: (i as Item & { tags?: string[] }).tags ?? tagsOf(db, i.id), key: i.key, updated_at: i.updated_at,
+    priority: i.priority == null ? null : `P${i.priority}`, run_state: i.run_state ?? "unowned", closed_owner: (i as any).closed_owner || null,
+    ask: askFor(i), revision: i.rev ?? 1, approval: approvalOf(db, i), claimed_by: i.claimed_by ?? null, note: i.meta, tags: (i as Item & { tags?: string[] }).tags ?? tagsOf(db, i.id), key: i.key, updated_at: i.updated_at,
   };
 }
 
@@ -96,6 +100,8 @@ export function boardState(db: Database) {
       (i as any).owner_states = i.owner_pane ? (paneStates.get(i.owner_pane) ?? []) : [];
       (i as any).handoff = (i as any).closed_owner ? handoffFor(db, (i as any).closed_owner) : null;
       (i as any).actions = actionsPage.availability(db, { kind: "item", id: i.id }, actionsPage.ROW_ACTIONS.item);
+      (i as any).ask = askFor(i);
+      (i as any).approval = approvalOf(db, i);
     }
   // The board's display defaults from settings (the UI's starting sort, grouping and filter).
   (s as any).prefs = {
@@ -179,11 +185,12 @@ const ITEM_FIELDS = {
   owner: str("owner pane name (the pane that works on it)"),
   kind: str("item kind", KINDS),
   needs_you: bool("true if the owner must act (needs-you items can only be marked done by the owner or the master)"),
+  ask: str('the exact action you will take once the owner approves, e.g. "merge eval !512 at sha 232e7a10" (editing it voids an approval)'),
 };
 
 function fieldsIn(a: any) {
   return {
-    title: a.title, meta: a.note, link: a.link, owner_pane: a.owner, kind: a.kind,
+    title: a.title, meta: a.note, link: a.link, owner_pane: a.owner, kind: a.kind, ask: a.ask,
     needs_you: a.needs_you === undefined ? undefined : a.needs_you ? 1 : 0,
   };
 }
@@ -567,7 +574,7 @@ export const COMMANDS: Command[] = [
 ];
 
 /** Page modules add their own commands (and HTTP routes, see server.ts). */
-export const PAGES = [computePage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, actionsPage, minePage];
+export const PAGES = [computePage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, actionsPage, minePage, approvalsPage];
 COMMANDS.push(...PAGES.flatMap((p) => p.COMMANDS));
 
 /**
@@ -660,11 +667,11 @@ export function errorOut(e: unknown) {
 
 async function cmuxSurface(): Promise<string | null> {
   try {
-    const p = Bun.spawn(["cmux", "identify", "--json"], { stdout: "pipe", stderr: "ignore", env: { ...process.env, CMUX_QUIET: "1" } });
+    const p = Bun.spawn(["cmux", "identify", "--json", "--id-format", "both"], { stdout: "pipe", stderr: "ignore", env: { ...process.env, CMUX_QUIET: "1" } });
     const t = setTimeout(() => p.kill(), 3000);
     const j = JSON.parse(await new Response(p.stdout).text());
     clearTimeout(t);
-    return j.caller?.surface_ref ?? null;
+    return j.caller?.surface_id ?? j.caller?.surface_ref ?? null; // the UUID when cmux gives it
   } catch {
     return null;
   }
@@ -684,12 +691,20 @@ export async function actorFor(db: Database, via: "cli" | "mcp", opts: { as?: st
   let pane = env.OM_PANE || "";
   let surface: string | null = null;
   if (!pane && env.CMUX_SURFACE_ID) {
-    surface = await cmuxSurface();
-    if (surface) pane = db.query<{ name: string }, [string]>("SELECT name FROM panes WHERE surface = ?").get(surface)?.name ?? surface;
+    // CMUX_SURFACE_ID is the surface UUID, which is what panes store; older cmux gave a ref to look up.
+    const byId = db.query<{ name: string; surface: string }, [string]>("SELECT name, surface FROM panes WHERE surface = ? ORDER BY (state = 'gone')").get(env.CMUX_SURFACE_ID);
+    if (byId) { surface = byId.surface; pane = byId.name; }
+    else {
+      surface = await cmuxSurface();
+      if (surface) pane = db.query<{ name: string }, [string]>("SELECT name FROM panes WHERE surface = ?").get(surface)?.name ?? surface;
+    }
   }
   // A plain shell is the human owner; an MCP client is always an agent session, named or not.
   if (!pane) return via === "mcp" ? { actor: "mcp:unknown", role: "agent" } : { actor: via, role: "owner" };
-  const master = (!!MASTER_SURFACE && surface === MASTER_SURFACE) || (!!masterName && pane === masterName);
+  // The master: the pane on the master's surface, or the pane running the master's session.
+  const masterSession = CONFIG.masterSession;
+  const session = db.query<{ session_id: string | null }, [string]>("SELECT session_id FROM panes WHERE name = ?").get(pane)?.session_id ?? null;
+  const master = (!!MASTER_SURFACE && surface === MASTER_SURFACE) || (!!masterName && pane === masterName) || (!!masterSession && session === masterSession);
   return { actor: `${via}:${pane}`, role: master ? "master" : "agent" };
 }
 
