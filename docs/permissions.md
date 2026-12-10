@@ -43,7 +43,7 @@ Each row offers explicit options. Each option shows its exact effect before conf
 
 | Option | Effect | Default |
 | --- | --- | --- |
-| **Send to pane** | Pastes `Approved by the owner: <exact command or action>` into that pane's composer (paste, no Enter). The person presses Enter in the pane. Nothing runs from the board. | available |
+| **Send to pane** | One click, no confirmation: pastes `Approved by the owner: <exact command or action>` into that pane's composer (paste, no Enter) and focuses the pane. The person reads it and presses Enter there. Nothing runs from the board. | available |
 | **Copy** | Copies the exact command (Bash) or action description to the clipboard, so it can be run by hand. | available |
 | **Allow rule** | Shows the narrowest permission rule that allows exactly this call (for example `Bash(<the exact command>)`, never a wildcard), the target file (project `.claude/settings.local.json` or user settings), and a diff of that file. **Proposed default:** copy the rule, and the person adds it themselves (or via `/permissions`). **Opt-in:** the board writes that one rule (with a backup) only if the setting `denials.allow_rule_writes` is on. That setting is off by default and can only be changed from the UI. | copy only |
 
@@ -54,18 +54,18 @@ Hard rules:
    `call()` can't reach it. The parity test lists this as an explicit exemption, with the reason "a
    person approves their own agents' denied actions; agents must not approve themselves".
    `chaos denials` is read-only.
-2. **Bulk, in batches.** Rows have checkboxes. "Review N selected" pages through the selection in batches
-   (setting `denials.batch_size`, default 5, max 10). Each batch shows its items in full (exact command,
-   diff or rule, chosen option, risk), and the person confirms that batch before the next one appears.
-   High-risk items keep their own extra confirmation inside the batch. There is no approve-all that
-   skips the batches. The allow-rule option is never bulk-applied: each rule is shown and confirmed on
-   its own.
+2. **Bulk send.** Rows have checkboxes. "Send N" pastes each selected call into its own pane at once
+   (paste, no Enter); rows without a live pane are skipped and counted. There are no batches and no
+   per-batch confirmation: the person still presses Enter in each pane, which is the approval. The
+   allow-rule option is never bulk-applied: each rule is shown and confirmed on its own.
 3. **Never offered.** Changing the permission mode, turning off the classifier or hooks, wildcard or
    prefix rules (`Bash(*)`, `Bash(git push:*)`), and rules for tools other than the denied one.
 4. **High risk.** Merges, pushes, deletes (`rm`, `git branch -D`, `DROP`), anything touching credentials
    (the secrets value-shape check, keychains, `.env*`, auth files), and publishing (`npm publish`,
-   `unpublish`, releases) are flagged red and need a second confirmation that names the risk. An
-   allow rule for a high-risk item is copy only, even when rule writes are on.
+   `unpublish`, releases) are flagged with a red label on the row. Sending one takes no extra
+   click (the person reads the pasted text before pressing Enter); copying one, or its allow rule, still
+   asks to confirm the risk by name. An allow rule for a high-risk item is copy only, even when rule
+   writes are on.
 5. **Logging.** Every action logs an event with what was approved (the redacted command), the option
    (send, copy or rule), the target pane or settings file, and the actor.
 
@@ -111,8 +111,7 @@ carries no token, so it can't change it either.
 - No CLI path to approve. The parity exemption is documented. An agent actor calling the approve endpoint gets 403.
 - Rule proposal is exact (no wildcards). With rule writes off, nothing is written. With them on, exactly
   one rule is added, a backup is made, and the diff shown matches the write.
-- Bulk confirm pages in batches of `denials.batch_size` (5 by default, at most 10), each batch shows its items in full,
-  the next batch appears only after confirming, and there's no approve path that skips a batch.
+- Send is one click with no confirmation; bulk "Send N" pastes each selected row into its own pane and skips rows without a live pane. There is no batch setting.
 - Responsive: no overflow at 360 px and 200% zoom.
 
 ## Decisions (approved by the owner)

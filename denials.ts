@@ -313,12 +313,14 @@ export function refresh(db: Database, o: DenialOpts = defaultOpts(db)): ScanResu
 interface Row {
   id: number; session_id: string; agent_id: string; tool: string; kind: DenialKind; reason: string; command: string; description: string;
   path: string; diff: string; args: string; redacted: number; risk: string; hash: string; cwd: string; first_at: number; last_at: number;
-  count: number; succeeded_later: number; state: string; state_at: number | null; pane: string | null;
+  count: number; succeeded_later: number; state: string; state_at: number | null; pane: string | null; live: number;
 }
 
 const PANE = `COALESCE((SELECT p.name FROM panes p WHERE p.session_id = d.session_id LIMIT 1),
   (SELECT p.name FROM stats_sessions s JOIN panes p ON p.name = s.name WHERE s.session_id = d.session_id))`;
-const SELECT = `SELECT d.*, ${PANE} AS pane FROM denials d`;
+// live: a pane runs this very session now, so Send to pane can reach it (a pane reusing the name can't).
+const LIVE = `EXISTS (SELECT 1 FROM panes p WHERE p.session_id = d.session_id AND p.state != 'gone')`;
+const SELECT = `SELECT d.*, ${PANE} AS pane, ${LIVE} AS live FROM denials d`;
 
 export function getRow(db: Database, id: number): Row {
   ensureSchema(db);
@@ -332,7 +334,7 @@ const out = (r: Row) => ({
   id: r.id, at: r.last_at, first_at: r.first_at, session: r.session_id, subagent: !!r.agent_id, pane: r.pane, tool: r.tool, kind: r.kind,
   input: r.tool === "Bash" ? { command: r.command, description: r.description } : r.path ? { path: r.path, diff: r.diff } : { args: r.args },
   reason: r.reason, risk: r.risk ? r.risk.split(",") : [], redacted: !!r.redacted, count: r.count, succeeded_later: !!r.succeeded_later,
-  state: r.state, state_at: r.state_at,
+  state: r.state, state_at: r.state_at, live: !!r.live,
 });
 
 /** "30m", "24h", "7d", epoch seconds or an ISO date → epoch seconds. */
@@ -503,7 +505,7 @@ const logLine = (r: Row) => clip(`${r.tool} ${approveText(r)}`.replace(/\s+/g, "
 
 /** Seams for tests: the pane paste and the server-side clipboard. */
 export const deps = {
-  paste: (surface: string, text: string, title?: string) => pasteAndFocus(surface, text, title),
+  paste: (surface: string, text: string) => pasteAndFocus(surface, text),
   copy: async (text: string) => {
     const p = Bun.spawn(["/usr/bin/pbcopy"], { stdin: "pipe" });
     p.stdin.write(text);
@@ -512,24 +514,25 @@ export const deps = {
   },
 };
 
-export async function sendToPane(db: Database, ctx: Ctx, id: number, confirmRisk?: unknown) {
+/** One click from the page: no risk confirmation (the person still presses Enter in the pane). */
+export async function sendToPane(db: Database, ctx: Ctx, id: number, _confirmRisk?: unknown) {
   const r = getRow(db, id);
-  needRisk(r, confirmRisk);
   if (r.redacted) throw new BoardError("this call holds a credential the board never stores, so it can't be pasted as it was", "forbidden", "run it by hand");
   if (!r.pane) throw new BoardError("no pane is known for this session", "not_found", "copy it instead");
-  const surface = db.query<{ surface: string }, [string]>("SELECT surface FROM panes WHERE name = ? AND state != 'gone'").get(r.pane)?.surface;
-  if (!surface) throw new BoardError(`pane ${r.pane} is not live, so there is nowhere to paste`, "not_found", "copy it instead");
+  // Only the pane running this very session: a pane reusing the name runs another session.
+  const surface = db.query<{ surface: string }, [string, string]>("SELECT surface FROM panes WHERE name = ? AND session_id = ? AND state != 'gone'").get(r.pane, r.session_id)?.surface;
+  if (!surface) throw new BoardError(`the session that was denied has ended${db.query("SELECT 1 FROM panes WHERE name = ? AND state != 'gone'").get(r.pane) ? `; pane ${r.pane} now runs another session` : ""}`, "not_found", "copy it instead");
   const text = `Approved by the owner: ${approveText(r)}`;
   // Paste first, then focus the pane (even when the paste is refused), so the person lands there.
-  const { sent, focused } = await deps.paste(surface, text, r.pane);
+  const { sent, focused, why } = await deps.paste(surface, text);
   if (!sent) {
     const copied = await deps.copy(text);
     logEvent(db, ctx, {}, `denial #${id} send refused by ${r.pane} (composer busy); ${copied ? "copied to the clipboard" : "copy failed"}`);
-    return { sent: false, copied, focused, pane: r.pane, text, message: `${r.pane}'s composer is busy: the text is on your clipboard${focused ? " and the pane is focused" : ""}` };
+    return { sent: false, copied, focused, pane: r.pane, text, message: `${r.pane}'s composer is busy: the text is on your clipboard${focused ? " and the pane is focused" : `; couldn't focus ${r.pane}: ${why}`}` };
   }
   setState(db, id, "sent");
   logEvent(db, ctx, {}, `denial #${id} send: ${logLine(r)} → pane ${r.pane}`);
-  return { sent: true, focused, pane: r.pane, text, message: focused ? `pasted into ${r.pane} and focused it: press Enter there` : `pasted into ${r.pane}, but couldn't focus it (pane ${r.pane} not found in cmux)` };
+  return { sent: true, focused, pane: r.pane, text, message: focused ? `pasted into ${r.pane} and focused it: press Enter there` : `pasted into ${r.pane}, but couldn't focus ${r.pane}: ${why}` };
 }
 
 export async function copyDenial(db: Database, ctx: Ctx, id: number, confirmRisk?: unknown, serverClipboard = false) {
@@ -594,7 +597,7 @@ export async function handle(db: Database, url: URL, req: Request): Promise<Resp
       if (Date.now() - lastScan > 10_000) { refresh(db); lastScan = Date.now(); }
       if (url.searchParams.get("count")) return Response.json(counts(db));
       const q = (k: string) => url.searchParams.get(k) || undefined;
-      return Response.json({ ...listDenials(db, { pane: q("pane"), tool: q("tool"), since: q("since"), risk: q("risk"), state: q("state") }), batch_size: getSetting(db, "denials.batch_size"), allow_rule_writes: getSetting(db, "denials.allow_rule_writes") });
+      return Response.json({ ...listDenials(db, { pane: q("pane"), tool: q("tool"), since: q("since"), risk: q("risk"), state: q("state") }), allow_rule_writes: getSetting(db, "denials.allow_rule_writes") });
     }
     if (req.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
     if (!fromBrowserUi(req)) return forbidden();

@@ -9,9 +9,7 @@ import { uiToken } from "../gate";
 import { classifyRisk, copyDenial, denialRow, deps, describe as describeCall, dismiss, exactRule, handle, lineDiff, listDenials, planRule, refresh, sendToPane, writeRule, type DenialOpts } from "../denials";
 import { HUMAN_ONLY } from "./ui-only";
 import { run, tempBoard } from "./helpers";
-import "../public/denials-core.js";
 
-const DenialsCore = (globalThis as any).DenialsCore;
 const ROOT = `${import.meta.dir}/../tmp/denials-test-${process.pid}`;
 const NOW = Math.floor(Date.now() / 1000);
 const iso = (t: number) => new Date(t * 1000).toISOString();
@@ -257,7 +255,7 @@ describe("human only", () => {
     expect(setSetting(db, BROWSER, "denials.allow_rule_writes", true)).toBe(true);
   });
 
-  test("send pastes the exact approval (no Enter), logs it with actor ui; high risk needs its name confirmed", async () => {
+  test("send is one click: pastes the exact approval (no Enter), logs it with actor ui; high risk needs no extra step", async () => {
     transcript("s5", denied(NOW - 30, "Bash", { command: "git push origin main" }));
     refresh(db, o);
     db.run("INSERT INTO panes (name, state, surface, session_id) VALUES ('builder', 'idle', 'surf-9', 's4'), ('shipper', 'idle', 'surf-8', 's5')");
@@ -268,8 +266,7 @@ describe("human only", () => {
       await sendToPane(db, BROWSER, byCmd("git status --short").id, undefined);
       expect(pasted).toEqual([["surf-9", "Approved by the owner: git status --short"]]);
       const push = byCmd("git push origin main");
-      await expect(sendToPane(db, BROWSER, push.id, undefined)).rejects.toThrow(/high risk \(push\)/);
-      await sendToPane(db, BROWSER, push.id, "push");
+      await sendToPane(db, BROWSER, push.id, undefined);
       expect(pasted.length).toBe(2);
     } finally { deps.paste = orig; }
     const ev = db.query<{ what: string; actor: string }, []>("SELECT what, actor FROM events WHERE what LIKE 'denial%' ORDER BY id").all();
@@ -366,46 +363,11 @@ describe("allow-rule writes", () => {
   });
 });
 
-// ---- batching ----
+// ---- no batches ----
 
-describe("bulk review in batches", () => {
-  const items = (k: number, risky: number[] = []) => Array.from({ length: k }, (_, i) => ({ id: i + 1, risk: risky.includes(i + 1) ? ["push"] : [] }));
-
-  test("batch size: setting default 5, max 10", () => {
-    expect(getSetting(db, "denials.batch_size")).toBe(5);
-    expect(() => setSetting(db, UI, "denials.batch_size", 11)).toThrow(/must be 1-10/);
-    expect(setSetting(db, UI, "denials.batch_size", 10)).toBe(10);
-    expect([DenialsCore.batchSize(undefined), DenialsCore.batchSize(0), DenialsCore.batchSize(7), DenialsCore.batchSize(50), DenialsCore.batchSize("x")]).toEqual([5, 5, 7, 10, 5]);
-  });
-
-  test("pages through the selection; the next batch appears only after confirming this one", () => {
-    const r = DenialsCore.review(items(12), undefined);
-    expect(r.total).toBe(3);
-    expect(r.current().map((x: any) => x.id)).toEqual([1, 2, 3, 4, 5]);
-    expect(r.current().map((x: any) => x.id)).toEqual([1, 2, 3, 4, 5]); // looking doesn't advance
-    expect(r.confirm().map((x: any) => x.id)).toEqual([1, 2, 3, 4, 5]);
-    expect(r.current().map((x: any) => x.id)).toEqual([6, 7, 8, 9, 10]);
-    r.confirm();
-    expect(r.current().map((x: any) => x.id)).toEqual([11, 12]);
-    r.confirm();
-    expect(r.done()).toBe(true);
-    expect(() => r.confirm()).toThrow();
-    expect(Object.keys(r).filter((k) => /skip|all|next|jump/i.test(k))).toEqual([]);
-    expect(DenialsCore.review(items(25), 10).total).toBe(3);
-    expect(DenialsCore.review(items(25), 99).current().length).toBe(10);
-  });
-
-  test("a high-risk item in the batch needs its own confirmation before the batch confirms", () => {
-    const r = DenialsCore.review(items(7, [2, 6]), 5);
-    expect(() => r.confirm()).toThrow(/confirm the risk of 1 high-risk item/);
-    r.ack(6); // not in this batch: ignored
-    expect(r.unacked().map((x: any) => x.id)).toEqual([2]);
-    r.ack(2);
-    r.confirm();
-    expect(() => r.confirm()).toThrow(/high-risk/);
-    r.ack(6);
-    expect(r.confirm().map((x: any) => x.id)).toEqual([6, 7]);
-  });
+test("bulk send has no batch setting: approvals are one click each, still human only", () => {
+  expect(() => getSetting(db, "denials.batch_size")).toThrow(/unknown setting/);
+  expect(existsSync(`${import.meta.dir}/../public/denials-core.js`)).toBe(false);
 });
 
 // ---- CLI ----

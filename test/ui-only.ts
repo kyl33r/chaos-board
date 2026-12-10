@@ -17,7 +17,6 @@ export const UI_ONLY: Record<string, string> = {
   "ui:denial-rule": "shows, copies or (when the owner turned writes on) writes one exact allow rule; human only, never an op (docs/permissions.md)",
   "ui:denial-dismiss": "hides a denied row (logged); human only, like approve (docs/permissions.md)",
   "ui:denial-select": "ticks denied rows for bulk review (display only)",
-  "ui:denial-review": "pages through the selected denied rows in batches, each confirmed by the person (docs/permissions.md)",
 };
 
 /** Endpoints a person uses and no agent may (docs/permissions.md): no registry op, and each refuses any non-UI actor with 403 (test/denials.test.ts). */

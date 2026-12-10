@@ -80,6 +80,8 @@ export function resolvePane(db: Database, name: string): Jump | null {
 export const cmux = {
   run: (cmd: string[]) => run(cmd),
   tree: () => sh(["cmux", "tree", "--all", "--json"]),
+  /** The surface that has keyboard focus right now (cmux identify's "focused"). */
+  focused: async (): Promise<string | null> => { try { return JSON.parse(await sh(["cmux", "identify", "--json"])).focused?.surface_ref ?? null; } catch { return null; } },
 };
 
 async function run(cmd: string[]): Promise<boolean> {
@@ -103,17 +105,27 @@ async function liveSurfaces(): Promise<{ all: Where[]; active?: Where }> {
   return { all, active: a && all.find((x) => x.surface === a.surface_ref) };
 }
 
-/** Switch cmux to a surface: select its workspace, then focus the surface. Falls back to a title match. */
-async function focusSurface(surface: string, title?: string): Promise<string | null> {
+export interface Focus { focused: string | null; why?: string }
+
+/**
+ * Switch cmux to exactly this surface: its window (when another one has focus), its workspace, then the
+ * panel. Never matches by title (several panes can share one). Afterwards it checks which surface really
+ * has focus (cmux identify), retries once, and reports why when it still isn't the target.
+ */
+export async function focusSurface(surface: string): Promise<Focus> {
   const { all, active } = await liveSurfaces();
-  const hit = all.find((x) => x.surface === surface) ?? (title ? all.find((x) => x.title === title) : undefined);
-  if (!hit) return null;
-  // Another window: bring it forward first, then its workspace, then the panel.
-  if (active && active.window !== hit.window) await cmux.run(["cmux", "focus-window", "--window", hit.window]);
-  const ok =
-    (await cmux.run(["cmux", "workspace", "select", "--workspace", hit.workspace, "--window", hit.window])) &&
-    (await cmux.run(["cmux", "focus-panel", "--panel", hit.surface, "--workspace", hit.workspace, "--window", hit.window]));
-  return ok ? `${hit.surface} in ${hit.workspace}` : null;
+  const hit = all.find((x) => x.surface === surface);
+  if (!hit) return { focused: null, why: `${surface} is not in cmux any more` };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!active || active.window !== hit.window || attempt) await cmux.run(["cmux", "focus-window", "--window", hit.window]);
+    const ok =
+      (await cmux.run(["cmux", "workspace", "select", "--workspace", hit.workspace, "--window", hit.window])) &&
+      (await cmux.run(["cmux", "focus-panel", "--panel", hit.surface, "--workspace", hit.workspace, "--window", hit.window]));
+    const now = await cmux.focused();
+    if (ok && now === hit.surface) return { focused: `${hit.surface} in ${hit.workspace}` };
+    if (attempt) return { focused: null, why: ok ? `focus went to ${now ?? "nothing"}, not ${hit.surface}` : "cmux refused the focus command" };
+  }
+  return { focused: null, why: "unreachable" };
 }
 
 /**
@@ -121,10 +133,9 @@ async function focusSurface(surface: string, title?: string): Promise<string | n
  * pane with the text waiting. Focus happens even when the paste is refused (a draft or dialog is open):
  * the caller then offers the clipboard. focused is null when the pane can't be found.
  */
-export async function pasteAndFocus(surface: string, text: string, title?: string): Promise<{ sent: boolean; focused: string | null }> {
+export async function pasteAndFocus(surface: string, text: string): Promise<{ sent: boolean } & Focus> {
   const sent = await pasteTo(surface, text);
-  const focused = await focusSurface(surface, title);
-  return { sent, focused };
+  return { sent, ...(await focusSurface(surface)) };
 }
 
 /**
@@ -132,7 +143,7 @@ export async function pasteAndFocus(surface: string, text: string, title?: strin
  * `--paste` keeps newlines as newlines (typed keystrokes would press Enter at each one). Without
  * `--force`, cmux refuses when the composer already holds a draft or a dialog is open.
  */
-export async function askMaster(text: string): Promise<{ sent: boolean; focused: string | null }> {
+export async function askMaster(text: string): Promise<{ sent: boolean } & Focus> {
   const MASTER_SURFACE = masterSurface();
   if (!MASTER_SURFACE) return { sent: false, focused: null };
   return pasteAndFocus(MASTER_SURFACE, text);
@@ -148,8 +159,8 @@ export async function perform(j: Jump): Promise<string[]> {
   const did: string[] = [];
   if (j.link && /^https:\/\//.test(j.link) && (await run(["/usr/bin/open", j.link]))) did.push("opened link");
   if (j.pane) {
-    const r = await focusSurface(j.pane.surface, j.pane.name);
-    if (r) did.push(`focused pane ${j.pane.name} (${r})`);
+    const r = await focusSurface(j.pane.surface);
+    did.push(r.focused ? `focused pane ${j.pane.name} (${r.focused})` : `couldn't focus ${j.pane.name}: ${r.why}`);
   } else if (j.doc) {
     // Open the viewer in the workspace the person is looking at (the board's own), not the server's.
     const { active } = await liveSurfaces();
@@ -158,7 +169,7 @@ export async function perform(j: Jump): Promise<string[]> {
     if ((await p.exited) === 0) did.push(`opened ${j.doc.replace(dataDir() + "/", "")}`);
   } else if (j.master && masterSurface()) {
     const r = await focusSurface(masterSurface()!);
-    if (r) did.push(`focused master pane (${r})`);
+    did.push(r.focused ? `focused master pane (${r.focused})` : `couldn't focus the master pane: ${r.why}`);
   }
   return did;
 }

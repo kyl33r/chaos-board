@@ -245,11 +245,9 @@ try {
     await until(async () => (await evaluate("document.querySelectorAll('.denied .drow').length")) === 3 && (await evaluate("innerWidth")) === width);
     await evaluate("document.querySelector('.dbar .dfilter input[type=checkbox]').click(); 1");
     await sleep(200);
-    await evaluate("[...document.querySelectorAll('.dbar button')].find((b) => b.textContent.startsWith('Review')).click(); 1");
-    await sleep(300);
     if (process.env.DEBUG) console.log(await evaluate("JSON.stringify({ risky: document.querySelectorAll('.denied .drow.risky .drisk').length, h3: document.querySelector('.dreview h3')?.textContent, dis: document.querySelector('.dreview .dacts button')?.disabled, sel: [...document.querySelectorAll('.dsel')].map((x) => x.checked) })"));
     if (width <= 640) await check(`/needs @ ${width}px: the tables stack, Permission denied first`, "document.querySelector('.ndenied').getBoundingClientRect().bottom <= document.querySelector('.nchoice').getBoundingClientRect().top + 1");
-    await check(`/needs @ ${width}px: 3 denied rows grouped by pane, risky one labelled red, review shows batch 1 of 1`, "document.querySelectorAll('.denied .drow.risky .drisk').length === 1 && /Batch 1 of 1/.test(document.querySelector('.dreview h3').textContent) && document.querySelector('.dreview .dacts button').disabled");
+    await check(`/needs @ ${width}px: 3 denied rows grouped by pane, risky one labelled red, ticking all offers Send 3 (no batches)`, "document.querySelectorAll('.denied .drow.risky .drisk').length === 1 && [...document.querySelectorAll('.dbar button')].some((b) => b.textContent === 'Send 3' && !b.disabled) && !document.querySelector('.dreview')");
     await check(`/needs @ ${width}px: no horizontal overflow`, "document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.needs *')].every((e) => { const b = e.getBoundingClientRect(); return !b.width || b.right <= innerWidth + 1 || e.closest('.ddiff, .dcmd'); })");
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
