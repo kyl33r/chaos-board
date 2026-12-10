@@ -292,6 +292,10 @@ try {
   await check("markdown renders as elements, and HTML in a doc stays text", "(() => { const n = Markdown.render('# T\\n\\n<script>window.__x = 1</script> **bold** [l](javascript:alert(1))'); const box = document.createElement('div'); box.append(...n); return !box.querySelector('script') && !!box.querySelector('strong') && !box.querySelector('a') && box.textContent.includes('<script>'); })()");
   await evaluate("closeDrawer(); 1");
 
+  // ---- a stale page token (the server restarted): the page fetches a fresh one and retries, silently ----
+  await check("an action with a stale token still works: the page refreshes its token and retries", "(async () => { UI_TOKEN = 'stale-from-before-a-restart'; const d = (await (await fetch('/api/denials')).json()).denials[0]; const r = await Actions.run('dismiss', { kind: 'denial', id: d.id }); return !!r && UI_TOKEN !== 'stale-from-before-a-restart'; })()");
+  await check("no UI text talks about the gate", "!/human only/i.test(document.body.innerText)");
+
   // ---- UI → CLI audit on the live DOM: every interactive element names a registry op or an allowlisted UI-only reason ----
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   const ops: string[] = (await (await fetch(`http://127.0.0.1:${PORT}/api/ops`)).json()).ops;

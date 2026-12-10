@@ -133,6 +133,6 @@ describe("contract", () => {
       expect([f, /\/api\/(act|ask|copy|prompt|needs\/reply|denials\/(send|copy|dismiss|approve))\b/.test(s)]).toEqual([f, false]);
       expect([f, /copyPrompt\(|askMaster\(/.test(s)]).toEqual([f, false]);
     }
-    expect(/fetch\("\/api\/act"/.test(src("public/rows.js"))).toBe(true);
+    expect(/uiFetch\("\/api\/act"/.test(src("public/rows.js"))).toBe(true); // through the page's token-refreshing fetch
   });
 });

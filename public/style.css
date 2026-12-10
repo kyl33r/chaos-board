@@ -460,3 +460,6 @@ button.spill.handoff { cursor: pointer; background: none; color: var(--accent); 
 .md pre { overflow-x: auto; background: var(--bg); padding: 0.5rem; border-radius: 6px; font-size: 0.75rem; }
 .md blockquote { border-left: 3px solid var(--border); padding-left: 0.5rem; color: var(--muted); }
 .md.collapsed { mask-image: linear-gradient(to bottom, #000 80%, transparent); }
+
+/* a refused action: looks disabled, still clickable so a click toasts why */
+button.off { opacity: 0.45; cursor: not-allowed; }

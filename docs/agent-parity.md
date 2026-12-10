@@ -276,7 +276,7 @@ Each control's `data-op` names the registry op that does the same from the CLI; 
 | Denied | 1 | `compute` | `chaos compute` | 2ComputeHosts | browser audit |
 | Denied | 1 | `stats` | `chaos stats` | 3Stats | browser audit |
 | Denied | 1 | `secret.list` | `chaos secret list` | 4SecretsKeys | browser audit |
-| Denied | 1 | `needs` | `chaos needs` | Needs You: 1 choice, 3 new denied calls | browser audit |
+| Denied | 1 | `needs` | `chaos needs` | Needs You: 1 choice, 2 new denied calls | browser audit |
 | Denied | 2 | `view.url` | `chaos view url` | Pop out this view; Pop out this item | browser audit |
 | Denied | 1 | `search` | `chaos search` | Search | browser audit |
 | Denied | 1 | `settings.set` | `chaos settings set` | Theme (Shift+T cycles) | browser audit |
@@ -291,7 +291,7 @@ Each control's `data-op` names the registry op that does the same from the CLI; 
 | Denied: review and rule | 1 | `compute` | `chaos compute` | 2ComputeHosts | browser audit |
 | Denied: review and rule | 1 | `stats` | `chaos stats` | 3Stats | browser audit |
 | Denied: review and rule | 1 | `secret.list` | `chaos secret list` | 4SecretsKeys | browser audit |
-| Denied: review and rule | 1 | `needs` | `chaos needs` | Needs You: 1 choice, 3 new denied calls | browser audit |
+| Denied: review and rule | 1 | `needs` | `chaos needs` | Needs You: 1 choice, 2 new denied calls | browser audit |
 | Denied: review and rule | 2 | `view.url` | `chaos view url` | Pop out this view; Pop out this item | browser audit |
 | Denied: review and rule | 1 | `search` | `chaos search` | Search | browser audit |
 | Denied: review and rule | 1 | `settings.set` | `chaos settings set` | Theme (Shift+T cycles) | browser audit |

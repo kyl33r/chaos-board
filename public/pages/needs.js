@@ -52,7 +52,8 @@
     // Each choice is the one Row; its buttons are its declared pane actions (rows.js / actions.ts).
     const body = shown.length ? shown.map((r, n) => {
       const ref = r.id !== null ? { kind: "item", id: r.id } : { kind: "pane", pane: r.pane };
-      const declared = r.id !== null ? ["open", "submit", "paste", "copy", "ask-master", "done"] : ["open", "submit"];
+      // No owner pane: no Continue / Yes / No (there's nowhere to submit); Ask master stays.
+      const declared = r.id !== null ? [...(r.pane ? ["open", "submit", "paste"] : []), "copy", "ask-master", "done"] : ["open", "submit"];
       const el = Row({
         cls: `nrow${r.status === "needs" || r.source !== "pane" ? " needs" : ""}${focusSide === "choice" && n === selChoice ? " sel" : ""}`,
         attrs: { "data-n": n },
@@ -108,10 +109,10 @@
     if (!step && act !== "item.details") return;
     e.preventDefault(); e.stopImmediatePropagation();
     if (focusSide === "choice") {
-      if (!step) { choice.querySelectorAll(".nrow")[selChoice]?.querySelector('button[data-act="open"]:not(:disabled)')?.click(); return; } // Enter opens
+      if (!step) { choice.querySelectorAll(".nrow")[selChoice]?.querySelector('button[data-act="open"]:not(.off)')?.click(); return; } // Enter opens
       selChoice = Math.max(0, Math.min(shown.length - 1, selChoice + step));
     } else {
-      if (!step) { denied.querySelectorAll(".drow")[selDenied]?.querySelector('button[data-act="open"]:not(:disabled)')?.click(); return; } // Enter opens the row's pane
+      if (!step) { denied.querySelectorAll(".drow")[selDenied]?.querySelector('button[data-act="open"]:not(.off)')?.click(); return; } // Enter opens the row's pane
       selDenied = Math.max(0, Math.min(denied.querySelectorAll(".drow").length - 1, selDenied + step));
     }
     paint();

@@ -125,17 +125,34 @@ function toast(msg) {
   setTimeout(() => t.classList.remove("show"), 2500);
 }
 
-/** This page's token (gate.ts): marks requests from the board page in a browser, for human-only actions and UI-only settings. */
-const UI_TOKEN = document.querySelector('meta[name="ui-token"]')?.content ?? "";
+/** This page's token (gate.ts): marks requests from the board page in a browser. Refreshed on demand. */
+let UI_TOKEN = document.querySelector('meta[name="ui-token"]')?.content ?? "";
+
+/**
+ * A request from the page (with its token). If the server refuses the token (it restarted, or the token
+ * rotated), fetch a fresh one and retry once, silently. Returns the response; `gone` means the page
+ * itself is out of date (reload).
+ */
+async function uiFetch(url, init = {}) {
+  const send = () => fetch(url, { ...init, headers: { ...(init.headers ?? {}), "x-chaos-ui": UI_TOKEN } });
+  let r = await send();
+  if (r.status !== 403) return r;
+  try { const t = await (await fetch("/api/ui-token")).json(); if (t.token) UI_TOKEN = t.token; } catch {}
+  r = await send();
+  if (r.status === 403) r.gone = true;
+  return r;
+}
+const RELOAD = "the board restarted: reload the page (⌘R)";
 
 /** Run a registry op. Returns { ok, result } or { ok: false, error }. quiet: no toast on error; refresh: false skips the board reload. */
 async function op(name, args, o = {}) {
   let j = {};
   let ok = false;
   try {
-    const r = await fetch("/api/op", { method: "POST", headers: { "content-type": "application/json", "x-chaos-ui": UI_TOKEN }, body: JSON.stringify({ op: name, args }) });
+    const r = await uiFetch("/api/op", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: name, args }) });
     j = await r.json().catch(() => ({}));
     ok = r.ok;
+    if (r.gone) j = { error: RELOAD };
   } catch { j = { error: "offline" }; }
   if (!ok && !o.quiet) toast(j.error ?? "failed");
   if (o.refresh !== false) await refresh(true);
@@ -299,7 +316,7 @@ function itemRow(i, tableName, hideTag) {
     ],
     brief: i.kind === "pr" ? "" : i.meta,
     pills: [h("span", { class: "tagpills" }, orderTags(i.tags ?? []).filter((t) => t !== hideTag).map((t) => tagLink(t))), ...statePills(i)],
-    cta: Actions.buttons(ref, i.actions, ["open", "paste", "submit", "copy", "ask-master"], { compact: true, labels: { open: i.open ?? "Open" } }),
+    cta: Actions.buttons(ref, i.actions, ["open", "paste", "submit", "copy", "ask-master"], { compact: true, reason: false, labels: { open: i.open ?? "Open" } }), // Board rows: reasons on hover and click (inline on Needs You)
   });
   return row;
 }

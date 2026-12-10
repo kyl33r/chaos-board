@@ -5,7 +5,7 @@
 //   Actions         the client half of the server's action registry (actions.ts): it renders a row's
 //                   declared actions as buttons, disabled with the server's reason, and runs them through
 //                   the one endpoint, POST /api/act. Pages never call the pane endpoints themselves.
-// Uses h(), toast(), confirmed() and UI_TOKEN from app.js.
+// Uses h(), toast(), confirmed() and uiFetch() from app.js.
 (() => {
   const LABEL = { open: "Open", paste: "Paste", submit: "Submit", copy: "Copy", "ask-master": "Ask master", done: "Done", dismiss: "Dismiss" };
   const ICON = { open: "↗", paste: "⎘", submit: "⏎", copy: "📋", "ask-master": "✉", done: "✓", dismiss: "✕" };
@@ -24,22 +24,24 @@
   /** Run one action on one row; resolves to the server's JSON, or null after a toast. */
   async function run(action, ref, extra = {}) {
     if (action === "done" && !confirmed("done", "Mark this done?")) return null;
-    const post = (more = {}) => fetch("/api/act", { method: "POST", headers: { "content-type": "application/json", "x-chaos-ui": UI_TOKEN }, body: JSON.stringify({ action, ...refBody(ref), ...extra, ...more }) });
+    const post = (more = {}) => uiFetch("/api/act", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, ...refBody(ref), ...extra, ...more }) });
     try {
       if (action === "copy") {
         // Start the clipboard write inside the click (WebKit allows it then); fall back to the server's pbcopy.
-        const text = post().then((r) => r.json()).then((j) => { if (!j.ok) throw new Error(j.error); return j.text; });
+        const text = post().then((r) => (r.gone ? { ok: false, error: RELOAD } : r.json())).then((j) => { if (!j.ok) throw new Error(j.error); return j.text; });
         try {
           if (!window.ClipboardItem) throw new Error("no ClipboardItem");
           await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })) })]);
         } catch {
-          const j = await (await post({ pbcopy: true })).json();
+          const r2 = await post({ pbcopy: true });
+          const j = r2.gone ? { ok: false, error: RELOAD } : await r2.json();
           if (!j.ok) { toast(j.error ?? "copy failed"); return null; }
         }
         toast("copied");
         return { ok: true };
       }
       const r = await post();
+      if (r.gone) { toast(RELOAD); return null; } // never a gate message: the person is clearly the one clicking
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { toast(j.error ?? `${LABEL[action]} failed`); return null; }
       toast(j.note ?? j.message ?? (
@@ -67,18 +69,18 @@
         const input = h("input", { "data-op": "ui:quick-reply", class: "nreply", placeholder: "reply…", "aria-label": `Reply in ${o.pane ?? "the pane"}`, disabled: !a.ok, title: a.ok ? "submitted with Enter" : a.why ?? "",
           onkeydown: (e) => { if (e.key === "Enter" && e.target.value.trim()) { e.preventDefault(); run("submit", ref, { text: e.target.value }).then((x) => { if (x) { e.target.value = ""; after(); } }); } } });
         out.push(h("span", { class: "nqr", title: a.ok ? "" : a.why ?? "" },
-          ...(o.quick ?? []).map((q) => h("button", { "data-op": "ui:quick-reply", "data-act": "submit", class: "big", disabled: !a.ok, title: a.ok ? `submit "${q.text}"` : a.why ?? "", onclick: () => run("submit", ref, { text: q.text }).then((x) => x && after()) }, q.label)),
+          ...(o.quick ?? []).map((q) => h("button", { "data-op": "ui:quick-reply", "data-act": "submit", class: `big${a.ok ? "" : " off"}`, "aria-disabled": String(!a.ok), title: a.ok ? `submit "${q.text}"` : a.why ?? "", onclick: () => (a.ok ? run("submit", ref, { text: q.text }).then((x) => x && after()) : toast(`${q.label}: ${a.why ?? "not possible now"}`)) }, q.label)),
           input,
-          h("button", { "data-op": "ui:quick-reply", "data-act": "submit", class: "big", disabled: !a.ok, title: a.ok ? "submit the reply" : a.why ?? "", onclick: () => input.value.trim() && run("submit", ref, { text: input.value }).then((x) => { if (x) { input.value = ""; after(); } }) }, "Submit")));
+          h("button", { "data-op": "ui:quick-reply", "data-act": "submit", class: `big${a.ok ? "" : " off"}`, "aria-disabled": String(!a.ok), title: a.ok ? "submit the reply" : a.why ?? "", onclick: () => (!a.ok ? toast(`Submit: ${a.why ?? "not possible now"}`) : input.value.trim() && run("submit", ref, { text: input.value }).then((x) => { if (x) { input.value = ""; after(); } })) }, "Submit")));
         continue;
       }
-      out.push(h("button", { "data-op": "ui:act", "data-act": id, class: `big${id === "open" ? " open" : ""}`, type: "button", disabled: !a.ok,
+      out.push(h("button", { "data-op": "ui:act", "data-act": id, class: `big${id === "open" ? " open" : ""}${a.ok ? "" : " off"}`, type: "button", "aria-disabled": String(!a.ok),
         title: a.ok ? `${TITLE[id]}${a.note ? ` (${a.note})` : ""}` : a.why ?? "", "aria-label": label,
-        onclick: (e) => { e.stopPropagation(); run(id, ref).then((x) => { if (x && a.note && id === "open") toast(a.note); if (x) after(); }); },
+        onclick: (e) => { e.stopPropagation(); if (!a.ok) return toast(`${label}: ${a.why ?? "not possible now"}`); run(id, ref).then((x) => { if (x && a.note && id === "open") toast(a.note); if (x) after(); }); },
       }, o.compact ? h("span", { class: "ic" }, ICON[id]) : null, h("span", { class: "lbl" }, o.compact ? ` ${label}` : label)));
     }
     const why = declared.map((id) => avail?.[id]).find((a) => a && !a.ok && a.why);
-    if (o.reason && why) out.push(h("span", { class: "muted small rwhy" }, why.why));
+    if (o.reason !== false && why) out.push(h("span", { class: "muted small rwhy" }, why.why));
     return out;
   }
 
