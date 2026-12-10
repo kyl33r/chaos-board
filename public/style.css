@@ -20,7 +20,7 @@ button.on { color: var(--accent); }
 
 .table { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; margin-bottom: 10px; }
 .table.drop, .pane-col.drop { outline: 2px dashed var(--accent); background: var(--select); }
-.thead { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.thead { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); min-width: 0; }
 .rank { font-weight: 700; color: var(--accent); width: 18px; }
 .tname { font-weight: 600; font-size: 14px; cursor: text; }
 .count { color: var(--muted); }
