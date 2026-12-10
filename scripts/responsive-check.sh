@@ -4,7 +4,7 @@
 # Usage: scripts/responsive-check.sh <surface> [base-url] [out-dir]
 S=${1:?surface}; BASE=${2:-http://127.0.0.1:4790}; OUT=${3:-shots/responsive}; mkdir -p "$OUT"
 fail=0
-for page in "" compute stats secrets; do
+for page in "" compute stats secrets settings; do
   for w in 360 480 640 768 853 1024 1440; do  # 640, 853 and 1024 are 200%, 150% and 125% zoom at 1280
     cmux browser "$S" viewport $w 900 >/dev/null
     cmux browser "$S" navigate "$BASE/$page?theme=dark" >/dev/null; sleep 2.5
