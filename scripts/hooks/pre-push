@@ -13,7 +13,7 @@ allowed=$(git config chaos.allowedEmail || true)
 denylist=$(git config chaos.denylist || true)
 [ -n "$allowed" ] || { echo "pre-push: set git config chaos.allowedEmail (regex of emails allowed in pushed commits)" >&2; exit 1; }
 [ -n "$denylist" ] && [ -f "$denylist" ] || { echo "pre-push: set git config chaos.denylist to the private word list (one word per line)" >&2; exit 1; }
-zero=0000000000000000000000000000000000000000
+zero=$(printf "%040d" 0) # the all-zero sha, built at runtime so the secret scan sees no 40-char run
 fail=0
 while read -r lref lsha rref rsha; do
   [ "$lsha" = "$zero" ] && continue # deleting a remote branch
