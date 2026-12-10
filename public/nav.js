@@ -1,9 +1,9 @@
 // Page router: the pages share one shell (nav, search, help, toast). Each page file registers
 // Pages.<name> = { mount(el), unmount() }; the board page is app.js + keys.js and is always loaded.
-// URLs: / /compute /stats /secrets /settings (bookmarkable); the keymap's page.* keys switch
-// (1–4, and , for Settings, the gear at the right of the header).
+// URLs: / /compute /stats /secrets /denied /settings (bookmarkable); the keymap's page.* keys switch
+// (1–5, and , for Settings, the gear at the right of the header). Denied (5) carries a badge counting new rows.
 const Pages = (globalThis.Pages ??= {});
-const ROUTES = { "/": "board", "/board": "board", "/compute": "compute", "/stats": "stats", "/secrets": "secrets", "/settings": "settings" };
+const ROUTES = { "/": "board", "/board": "board", "/compute": "compute", "/stats": "stats", "/secrets": "secrets", "/settings": "settings", "/denied": "denied" };
 let page = null;
 const PRODUCT_NAME = document.querySelector("title").textContent;
 
@@ -38,6 +38,20 @@ document.addEventListener("keydown", (e) => {
   if (n && Object.values(ROUTES).includes(n)) { e.preventDefault(); e.stopImmediatePropagation(); showPage(n, true); }
 }, true);
 showPage(ROUTES[location.pathname] ?? (/^\/item\/\d+$/.test(location.pathname) ? "board" : "board"), false);
+
+/** The Denied link's badge: new (unreviewed) denied tool calls; red when one is high risk. */
+async function refreshDeniedBadge() {
+  const b = document.getElementById("denied-badge");
+  try {
+    const c = await (await fetch("/api/denials?count=1")).json();
+    b.hidden = !c.new;
+    b.textContent = c.new > 99 ? "99+" : String(c.new ?? "");
+    b.classList.toggle("risky", !!c.new_risky);
+    document.getElementById("denied-link").setAttribute("aria-label", `Denied tool calls${c.new ? `: ${c.new} new` : ""}`);
+  } catch {}
+}
+refreshDeniedBadge();
+setInterval(refreshDeniedBadge, 60_000);
 
 // Theme picker: ◐ lists the themes (public/themes.js) with a preview swatch; a click applies at once.
 // The theme.cycle key (Shift+T) cycles them anywhere except while typing. The choice is saved to the

@@ -3,7 +3,7 @@
 // browser headless, and sends real key events through the DevTools input pipeline (not synthetic
 // DOM events). Asserts j, Enter, Esc, /, Ctrl-K and ? each take effect.
 // Usage: bun scripts/keys-e2e.ts [browser-binary]   (default: CHAOS_BROWSER, then common install paths)
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { UI_ONLY } from "../test/ui-only";
 import { tmpdir } from "node:os";
 
@@ -28,6 +28,22 @@ cli(["item", "add", "Roadmap", "first item"]);
 cli(["item", "add", "Roadmap", "second item"]);
 cli(["item", "add", "Roadmap", "item with many long tags", "--note", "a brief that should stay readable at any width"]);
 cli(["item", "tag", "3", Array.from({ length: 15 }, (_, n) => `+long-topic-name-${String(n).padStart(2, "0")}`).join(" ")]);
+// Synthetic denied tool calls for /denied (docs/permissions.md): a risky push, a long command, a wide Write diff.
+{
+  const t = Date.now() - 600_000;
+  let k = 0;
+  const pair = (name: string, input: object, text: string) => {
+    const id = `toolu_e2e${++k}`, at = new Date(t + k * 1000).toISOString();
+    return JSON.stringify({ type: "assistant", cwd: dir, timestamp: at, message: { content: [{ type: "tool_use", id, name, input }] } }) + "\n"
+      + JSON.stringify({ type: "user", timestamp: at, message: { content: [{ type: "tool_result", tool_use_id: id, content: text, is_error: true }] } }) + "\n";
+  };
+  const no = "Permission for this action has been denied by the auto mode classifier. Reason: synthetic.";
+  mkdirSync(`${dir}/projects/p`, { recursive: true });
+  writeFileSync(`${dir}/projects/p/s-e2e.jsonl`,
+    pair("Bash", { command: "git push origin main", description: "Push" }, no)
+    + pair("Bash", { command: `bun run build -- ${"--flag value ".repeat(24)}`, description: "A long command that must wrap" }, no)
+    + pair("Write", { file_path: `${dir}/notes.md`, content: `${"a wide line ".repeat(40)}\nsecond line\n` }, "Blocked by the PreToolUse hook: denied"));
+}
 const server = Bun.spawn(["bun", `${import.meta.dir}/../cli.ts`, "serve"], { env, stdout: "ignore", stderr: "ignore" });
 const browser = Bun.spawn([BROWSER, "--headless=new", `--remote-debugging-port=${CDP}`, `--user-data-dir=${dir}/profile`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdout: "ignore", stderr: "ignore" });
 
@@ -178,6 +194,31 @@ try {
   await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });
   await until(async () => (await evaluate("document.querySelectorAll('.item').length")) >= 2);
 
+  // ---- Denied page: rows render, key 5 opens it, no overflow at 360 px and 200% zoom (640 px at 1280) ----
+  await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });
+  await until(async () => (await evaluate("document.querySelectorAll('.item').length")) >= 2);
+  await check("the Denied nav link shows a badge of new rows", "(async () => { await refreshDeniedBadge(); const b = document.getElementById('denied-badge'); return !b.hidden && b.textContent === '3' && b.classList.contains('risky'); })()");
+  await evaluate("document.querySelector('main.page:not([hidden])').focus()");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "5", code: "Digit5", windowsVirtualKeyCode: 53, text: "5" });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "5", code: "Digit5", windowsVirtualKeyCode: 53 });
+  await sleep(300);
+  await check("5 opens Denied", "location.pathname === '/denied' && !document.getElementById('page-denied').hidden");
+  for (const width of [360, 640, 1440]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/denied` });
+    await until(async () => (await evaluate("document.querySelectorAll('.denied .drow').length")) === 3 && (await evaluate("innerWidth")) === width);
+    await evaluate("document.querySelector('.dbar .dfilter input[type=checkbox]').click(); 1");
+    await sleep(200);
+    await evaluate("[...document.querySelectorAll('.dbar button')].find((b) => b.textContent.startsWith('Review')).click(); 1");
+    await sleep(300);
+    if (process.env.DEBUG) console.log(await evaluate("JSON.stringify({ risky: document.querySelectorAll('.denied .drow.risky .drisk').length, h3: document.querySelector('.dreview h3')?.textContent, dis: document.querySelector('.dreview .dacts button')?.disabled, sel: [...document.querySelectorAll('.dsel')].map((x) => x.checked) })"));
+    await check(`/denied @ ${width}px: 3 rows grouped by pane, risky one labelled red, review shows batch 1 of 1`, "document.querySelectorAll('.denied .drow.risky .drisk').length === 1 && /Batch 1 of 1/.test(document.querySelector('.dreview h3').textContent) && document.querySelector('.dreview .dacts button').disabled");
+    await check(`/denied @ ${width}px: no horizontal overflow`, "document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.denied *')].every((e) => { const b = e.getBoundingClientRect(); return !b.width || b.right <= innerWidth + 1 || e.closest('.ddiff, .dcmd'); })");
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });
+  await until(async () => (await evaluate("document.querySelectorAll('.item').length")) >= 2);
+
   // ---- UI → CLI audit on the live DOM: every interactive element names a registry op or an allowlisted UI-only reason ----
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   const ops: string[] = (await (await fetch(`http://127.0.0.1:${PORT}/api/ops`)).json()).ops;
@@ -198,6 +239,8 @@ try {
     ["Stats", "showPage('stats', true); 1"],
     ["Secrets", "showPage('secrets', true); 1"],
     ["Settings", "showPage('settings', true); 1"],
+    ["Denied", "showPage('denied', true); 1"],
+    ["Denied: review and rule", "document.querySelector('.drow .dsel').click(); [...document.querySelectorAll('.dbar button')].find((b) => b.textContent.startsWith('Review')).click(); document.querySelectorAll('.drow .dacts button')[2].click(); 1"],
   ];
   const rows: { state: string; label: string; tag: string; op: string; drag: string }[] = [];
   for (const [state, js] of states) {

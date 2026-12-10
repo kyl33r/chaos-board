@@ -5,7 +5,7 @@ import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { BoardError, INBOX, logEvent, ops, tagName, tagsOf, type Ctx, type Item } from "./store";
-import { getSetting, listSettings, setSetting, validateSetting, expand } from "./settings";
+import { getSetting, listSettings, setSetting, validateSetting, expand, SCHEMA } from "./settings";
 import { DEFAULTS } from "./defaults";
 import { PRODUCT } from "./config";
 import type { Command } from "./api";
@@ -130,7 +130,7 @@ export function exportBoard(db: Database): Export {
       key: i.key, title: i.title, table: names.get(i.table_id) ?? INBOX, kind: i.kind, status: i.status, pinned: !!i.pinned,
       needs_you: !!i.needs_you, link: i.link, owner: i.owner_pane, note: i.meta, tags: tagsOf(db, i.id),
     })),
-    settings: Object.fromEntries(listSettings(db).filter((s) => !s.is_default).map((s) => [s.key, s.value])),
+    settings: Object.fromEntries(listSettings(db).filter((s) => !s.is_default && !s.ui_only).map((s) => [s.key, s.value])),
   };
 }
 
@@ -222,6 +222,7 @@ export function importBoard(db: Database, ctx: Ctx, data: unknown, apply: boolea
 
   const settings = d.settings && typeof d.settings === "object" && !Array.isArray(d.settings) ? d.settings : {};
   for (const [key, value] of Object.entries(settings)) {
+    if (SCHEMA[key]?.uiOnly) continue; // changed only on the Settings page, never by import
     let v: unknown;
     try { v = validateSetting(key, value); } catch (e) { out.errors.push((e as Error).message); continue; }
     const from = getSetting(db, key);

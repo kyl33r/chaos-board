@@ -1,4 +1,5 @@
 import { open, BoardError, UI, auditTags } from "./store";
+import { fromBrowserUi, uiToken } from "./gate";
 import { call, errorOut, boardState, PAGES, COMMANDS } from "./api";
 import { masterSurface } from "./jump";
 import { CONFIG, PRODUCT } from "./config";
@@ -95,7 +96,8 @@ export function serve(port: number) {
       if (url.pathname === "/api/op" && req.method === "POST") {
         const { op, args } = (await req.json()) as { op: string; args: any };
         try {
-          return Response.json({ ok: true, result: await call(db, op, args ?? {}, UI) });
+          // The page in a browser is marked, so UI-only settings (settings.ts) accept it and nothing else.
+          return Response.json({ ok: true, result: await call(db, op, args ?? {}, fromBrowserUi(req) ? { ...UI, browser: true } : UI) });
         } catch (e) {
           const out = errorOut(e);
           return Response.json({ ...out, error: out.error.message, code: out.error.code, fix: out.error.fix }, { status: 400 });
@@ -103,7 +105,7 @@ export function serve(port: number) {
       }
       if (url.pathname === "/api/import" && req.method === "POST") return Response.json(await runImport(db));
       if (url.pathname === "/AGENTS.md") return new Response(Bun.file(`${import.meta.dir}/AGENTS.md`), { headers: { "content-type": "text/plain; charset=utf-8", ...NO_CACHE } });
-      const path = ["/", "/board", "/compute", "/stats", "/secrets", "/settings"].includes(url.pathname) || /^\/item\/\d+$/.test(url.pathname) ? "/index.html" : url.pathname;
+      const path = ["/", "/board", "/compute", "/stats", "/secrets", "/settings", "/denied"].includes(url.pathname) || /^\/item\/\d+$/.test(url.pathname) ? "/index.html" : url.pathname;
       if (path.includes("..")) return new Response("no", { status: 400 });
       const f = Bun.file(PUBLIC + path);
       if (!(await f.exists())) return new Response("not found", { status: 404 });
@@ -111,7 +113,7 @@ export function serve(port: number) {
         // Tag every local asset with the build so a tab never runs stale JS or CSS; the page itself is never cached.
         const html = (await f.text())
           .replace(/(<(?:script|link)[^>]+(?:src|href)="\/[^"?]+\.(?:js|css))"/g, `$1?v=${BUILD}"`)
-          .replace("</head>", `<meta name="build" content="${BUILD}">\n</head>`);
+          .replace("</head>", `<meta name="build" content="${BUILD}">\n<meta name="ui-token" content="${uiToken()}">\n</head>`);
         return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", ...NO_CACHE } });
       }
       return new Response(f, { headers: NO_CACHE });

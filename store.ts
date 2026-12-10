@@ -65,6 +65,8 @@ export interface Ctx {
   actor: string;
   role: "owner" | "master" | "agent" | "import";
   reason?: string;
+  /** Set by the server only for a request from the board page in a browser (gate.ts). */
+  browser?: boolean;
 }
 export const UI: Ctx = { actor: "ui", role: "owner" };
 export const IMPORT: Ctx = { actor: "import", role: "import" };

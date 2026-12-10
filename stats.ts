@@ -121,7 +121,7 @@ export function parseCall(l: string): Call | null {
 interface FileRow { path: string; session_id: string; agent_id: string; offset: number; mtime: number; last_msg: string; last_usage: string }
 
 /** Every transcript: [path, session id, agent id ("" for the main chain)]. */
-function transcripts(projects: string): [string, string, string][] {
+export function transcripts(projects: string): [string, string, string][] {
   const out: [string, string, string][] = [];
   if (!existsSync(projects)) return out;
   for (const p of readdirSync(projects, { withFileTypes: true })) {

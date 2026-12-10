@@ -21,6 +21,7 @@ const ALIASES: Alias[] = [
   { words: "item link", command: "item.update", positional: ["id", "link"], summary: "Set an item's link (PR, doc, run)." },
   { words: "item owner", command: "item.update", positional: ["id", "owner"], summary: "Set an item's owner pane." },
   { words: "item edit", command: "item.update", positional: ["id"], summary: "Edit fields: item edit <id> --title … --kind … --note …" },
+  { words: "denials", command: "denials.list", positional: [], summary: "Denied tool calls, read-only: denials [--pane --tool --since --risk --state]." },
   { words: "table create", command: "table.new", positional: ["name"], summary: "Same as table new." },
 ];
 

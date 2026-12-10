@@ -11,10 +11,10 @@ describe("defaults", () => {
     for (const a of Keymap.ACTIONS) expect(Keymap.validKey(a.key)).toBe(true);
     expect(Keymap.conflicts(Keymap.resolve({}))).toEqual([]);
   });
-  test("page keys 1-4 and , for Settings; 5 is left free", () => {
+  test("page keys 1-5 (5 = Denied) and , for Settings", () => {
     const m = Keymap.resolve({});
-    expect([m["page.board"], m["page.compute"], m["page.stats"], m["page.secrets"], m["page.settings"]]).toEqual(["1", "2", "3", "4", ","]);
-    expect(Object.values(m)).not.toContain("5");
+    expect([m["page.board"], m["page.compute"], m["page.stats"], m["page.secrets"], m["page.denied"], m["page.settings"]]).toEqual(["1", "2", "3", "4", "5", ","]);
+    expect(Object.values(m).filter((k) => k === "5").length).toBe(1);
   });
 });
 
