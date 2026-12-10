@@ -159,6 +159,7 @@ async function main(argv: string[]) {
     case "up": case "down": case "status": {
       // Run the board from anywhere: chaos up [--port N] [--open] [--watch] · chaos down · chaos status
       const u = await import("./up");
+      open(); // settings (server.port, server.bind) live in the database: read them, not the schema defaults
       const port = Number(flags.port ?? CONFIG.port);
       try {
         if (words[0] === "down") { const p = await u.down(port); return console.log(p.length ? `stopped ${p.join(", ")} on port ${port}` : `no board server on port ${port}`); }

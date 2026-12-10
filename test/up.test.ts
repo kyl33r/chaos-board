@@ -21,10 +21,18 @@ test("up starts it detached and is idempotent; status reports it; down stops it"
   expect(b.out).toMatch(/already up: pid \d+/);
   expect(b.out).toContain(String(h.pid));
   const s = JSON.parse(cli("status", "--json").out);
+  expect(s.log).toBe(`${dir}/logs/serve.log`); // next to the database
   expect(s).toMatchObject({ ok: true, up: true, pid: h.pid, port });
   expect(cli("down").out).toContain(`stopped ${h.pid}`);
   expect(JSON.parse(cli("status", "--json").out).up).toBe(false);
 }, 30000);
+
+test("without --port, up and status read server.port from the database", async () => {
+  const set = Bun.spawnSync(["bun", `${ROOT}/cli.ts`, "settings", "set", "server.port", String(port), "--json"], { env });
+  expect(set.exitCode).toBe(0);
+  const p = Bun.spawnSync(["bun", `${ROOT}/cli.ts`, "status", "--json"], { env });
+  expect(JSON.parse(p.stdout.toString())).toMatchObject({ port, url: `http://127.0.0.1:${port}/` });
+});
 
 test("up replaces a stale board server that holds the port but doesn't answer health", async () => {
   // A wedged server: our cli.ts serve on the port, stopped (SIGSTOP), so health times out.

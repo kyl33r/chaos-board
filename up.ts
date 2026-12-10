@@ -8,12 +8,15 @@
 //   down    stop the board servers on the port.
 //   status  health, pid, port, database, log, uptime, and whether it can drive cmux.
 import { existsSync, mkdirSync, openSync } from "node:fs";
+import { dirname } from "node:path";
+import { DEFAULTS } from "./defaults";
 import { CONFIG, DB_PATH } from "./config";
 
 const sh = (cmd: string[]) => { const p = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "ignore" }); return p.exitCode === 0 ? p.stdout.toString() : ""; };
-const host = () => (CONFIG.bind === "0.0.0.0" ? "127.0.0.1" : CONFIG.bind);
+const host = () => (CONFIG.bind === "0.0.0.0" ? DEFAULTS.bind : CONFIG.bind); // a wildcard bind is reached on the loopback
 export const urlOf = (port: number) => `http://${host()}:${port}/`;
-export const logPath = () => `${CONFIG.dataDir}/logs/serve.log`;
+// The log sits next to the database (CHAOS_DB), whatever the data folder is.
+export const logPath = () => `${dirname(DB_PATH)}/logs/serve.log`;
 
 export interface Health { ok: boolean; product?: string; pid?: number; port?: number; db?: string; started_at?: number; cmux?: boolean | null }
 
@@ -41,7 +44,7 @@ export async function down(port: number) {
 }
 
 function start(port: number) {
-  mkdirSync(`${CONFIG.dataDir}/logs`, { recursive: true });
+  mkdirSync(dirname(logPath()), { recursive: true });
   const fd = openSync(logPath(), "a");
   const env = { ...process.env, CHAOS_DB: DB_PATH };
   delete (env as Record<string, string | undefined>).CHAOS_PARENT_PID; // detached: outlives this command
@@ -86,11 +89,12 @@ export async function status(port: number) {
 }
 
 /** chaos up --watch: keep the board up, checking every few seconds (run it in its own cmux pane). */
-export async function watch(port: number, everyMs = 5000) {
+const WATCH_EVERY_MS = 5_000, WATCH_TIMEOUT_MS = 3_000;
+export async function watch(port: number, everyMs = WATCH_EVERY_MS) {
   await up(port);
   for (;;) {
     await Bun.sleep(everyMs);
-    if (!(await health(port, 3000))) {
+    if (!(await health(port, WATCH_TIMEOUT_MS))) {
       console.log(`${new Date().toISOString()} board not answering on ${port}: restarting`);
       try { await up(port); } catch (e) { console.error(String((e as Error).message)); }
     }
