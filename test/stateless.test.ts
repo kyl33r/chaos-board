@@ -28,15 +28,17 @@ test("no deployment literals in product code (only defaults.ts may hold neutral 
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-stateless-`);
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
-const env = { ...process.env, CHAOS_DB: `${dir}/fresh/nested/chaos.db`, CHAOS_CONFIG: "/nonexistent", CHAOS_DATA_DIR: dir, CHAOS_CLAUDE_DIR: dir };
+const env = { ...process.env, CHAOS_DB: `${dir}/fresh/nested/chaos.db`, CHAOS_CONFIG: "/nonexistent", CHAOS_DATA_DIR: dir, CHAOS_CLAUDE_DIR: dir, CHAOS_PARENT_PID: String(process.pid) }; // servers die with this run
 for (const k of Object.keys(env)) if (/^(FOCUS_|OM_PANE$|CMUX_|BOARD_DB$)/.test(k)) delete (env as any)[k];
 const cli = (...args: string[]) => JSON.parse(Bun.spawnSync(["bun", `${root}/cli.ts`, ...args, "--json"], { env }).stdout.toString());
 
 const freePort = () => { const s = Bun.serve({ port: 0, fetch: () => new Response() }); const p = s.port; s.stop(true); return p; };
+const spawned: { kill(): void }[] = [];
+afterAll(() => { for (const p of spawned) try { p.kill(); } catch {} });
 async function serve(port: number) {
   const p = Bun.spawn(["bun", `${root}/cli.ts`, "serve", "--port", String(port)], { env, stdout: "ignore", stderr: "ignore" });
   for (let i = 0; i < 60; i++) {
-    try { if ((await fetch(`http://127.0.0.1:${port}/api/state`)).ok) return p; } catch {}
+    try { if ((await fetch(`http://127.0.0.1:${port}/api/state`)).ok) { spawned.push(p); return p; } } catch {}
     await Bun.sleep(100);
   }
   throw new Error("server did not start");

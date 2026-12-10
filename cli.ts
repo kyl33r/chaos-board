@@ -44,7 +44,7 @@ const BOOL_LIT = /^(true|false|on|off|yes|no|1|0)$/i;
 const BOOLEANS = (() => {
   const types = new Map<string, Set<string>>();
   for (const c of COMMANDS) for (const [k, p] of Object.entries(propsOf(c))) (types.get(k) ?? types.set(k, new Set()).get(k)!).add(p.type);
-  return new Set([...types].filter(([, t]) => t.size === 1 && t.has("boolean")).map(([k]) => k).concat(["help", "print"]));
+  return new Set([...types].filter(([, t]) => t.size === 1 && t.has("boolean")).map(([k]) => k).concat(["help", "print", "open", "watch"]));
 })();
 
 function parse(argv: string[]) {
@@ -119,7 +119,7 @@ function overview() {
     "",
     ...[...groups.values()].map((l) => l.join("\n")),
     "",
-    `  ${B} serve [--port N] | import | seed | docs | help agents | help <command>`,
+    `  ${B} up [--open] [--watch] | down | status | serve [--port N] | import | seed | docs | help agents | help <command>`,
   ].join("\n");
 }
 
@@ -155,6 +155,17 @@ async function main(argv: string[]) {
     case "serve": {
       const { serve } = await import("./server");
       return serve(Number(flags.port ?? CONFIG.port));
+    }
+    case "up": case "down": case "status": {
+      // Run the board from anywhere: chaos up [--port N] [--open] [--watch] · chaos down · chaos status
+      const u = await import("./up");
+      const port = Number(flags.port ?? CONFIG.port);
+      try {
+        if (words[0] === "down") { const p = await u.down(port); return console.log(p.length ? `stopped ${p.join(", ")} on port ${port}` : `no board server on port ${port}`); }
+        if (words[0] === "status") { const s = await u.status(port); if (flags.json) return console.log(JSON.stringify({ ok: true, ...s })); return console.log(s.up ? `up · ${s.url} · pid ${s.pid} · ${Math.round((s.uptime_s ?? 0) / 60)} min · db ${s.db} · log ${s.log}${s.cmux === false ? " · can't drive cmux (start it from a cmux pane)" : ""}` : `down · ${s.url}${s.stale_servers.length ? ` · stale servers: ${s.stale_servers.join(", ")}` : ""} · log ${s.log}`); }
+        if (flags.watch) return await u.watch(port);
+        return await u.up(port, { open: !!flags.open });
+      } catch (e) { console.error(`${B}: ${(e as Error).message}`); process.exitCode = 1; return; }
     }
     case "import": {
       if (words.length > 1) break; // `import json …` is a registry op

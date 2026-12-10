@@ -1,7 +1,7 @@
 import { open, BoardError, UI, auditTags } from "./store";
 import { fromBrowserUi, uiToken } from "./gate";
 import { call, errorOut, boardState, PAGES, COMMANDS } from "./api";
-import { CONFIG, PRODUCT } from "./config";
+import { CONFIG, DB_PATH, PRODUCT } from "./config";
 import { runImport, syncPanes } from "./importer";
 import { resources, type Resources } from "./resources";
 import { resolveDoc, resolveHandoff, perform } from "./jump";
@@ -23,6 +23,14 @@ const NO_CACHE = { "cache-control": "no-cache" };
 
 export function serve(port: number) {
   const db = open();
+  const startedAt = Math.floor(Date.now() / 1000);
+  // A server a test (or chaos up --watch) started dies with its parent, so it can never be orphaned
+  // holding a port.
+  const parent = Number(process.env.CHAOS_PARENT_PID || 0);
+  if (parent) setInterval(() => { try { process.kill(parent, 0); } catch { process.exit(0); } }, 1000);
+  // Can this server drive cmux? (Its socket only accepts processes started inside cmux.)
+  let cmuxOk: boolean | null = null;
+  Bun.spawn(["cmux", "identify", "--json"], { stdout: "ignore", stderr: "ignore" }).exited.then((c) => (cmuxOk = c === 0)).catch(() => (cmuxOk = false));
   for (const b of auditTags(db)) console.warn(`tag audit: ${b.shown}: ${b.problem} (rename with: chaos tag rename)`);
   let res: Resources = { hosts: [], status: { lines: [], at: null }, at: 0 };
   const refreshRes = () => resources().then((r) => (res = r)).catch(() => {});
@@ -38,6 +46,8 @@ export function serve(port: number) {
     idleTimeout: 30, // SSE streams ping every 8 s
     async fetch(req) {
       const url = new URL(req.url);
+      // chaos up / status: is this the board, and is it well?
+      if (url.pathname === "/api/health") return Response.json({ ok: true, product: PRODUCT.name, pid: process.pid, port, db: DB_PATH, started_at: startedAt, build: BUILD, cmux: cmuxOk }, { headers: NO_CACHE });
       if (url.pathname.startsWith("/api/")) {
         for (const p of PAGES) {
           const r = await p.handle(db, url, req);

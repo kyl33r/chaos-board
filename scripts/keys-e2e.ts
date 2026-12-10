@@ -17,10 +17,11 @@ const CANDIDATES = [
 const BROWSER = CANDIDATES.find((p) => existsSync(p));
 if (!BROWSER) { console.error("no Chromium-family browser found; pass its path"); process.exit(2); }
 
-const PORT = 4796, CDP = 9333;
+// A free port, never the live board's (test/ports.test.ts guards this).
+const PORT = (() => { const s = Bun.serve({ port: 0, fetch: () => new Response() }); const p = s.port; s.stop(true); return p; })(), CDP = 9333;
 const dir = mkdtempSync(`${tmpdir()}/chaos-keys-`);
 // CHAOS_CLAUDE_DIR isolates the test board from this machine's real agent sessions and panes.
-const env = { ...process.env, CHAOS_DB: `${dir}/board.db`, CHAOS_CONFIG: "/nonexistent", CHAOS_DATA_DIR: dir, CHAOS_CLAUDE_DIR: dir, CHAOS_PORT: String(PORT) };
+const env = { ...process.env, CHAOS_DB: `${dir}/board.db`, CHAOS_CONFIG: "/nonexistent", CHAOS_DATA_DIR: dir, CHAOS_CLAUDE_DIR: dir, CHAOS_PORT: String(PORT), CHAOS_PARENT_PID: String(process.pid) }; // the server dies with this run
 for (const k of Object.keys(env)) if (/^(FOCUS_|OM_PANE$|CMUX_)/.test(k)) delete (env as any)[k];
 const cli = (args: string[]) => Bun.spawnSync(["bun", `${import.meta.dir}/../cli.ts`, ...args], { env });
 cli(["table", "new", "Roadmap"]);
