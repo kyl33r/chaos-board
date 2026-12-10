@@ -15,7 +15,7 @@ import * as secretsPage from "./secrets";
 import * as panesPage from "./panes";
 import * as livePage from "./live";
 import * as needsPage from "./needs";
-import * as replyPage from "./reply";
+import * as actionsPage from "./actions";
 import * as adminPage from "./admin";
 import * as denialsPage from "./denials";
 import { CONFIG, PRODUCT } from "./config";
@@ -94,6 +94,7 @@ export function boardState(db: Database) {
       i.open = j?.short ?? null;
       (i as any).owner_states = i.owner_pane ? (paneStates.get(i.owner_pane) ?? []) : [];
       (i as any).handoff = (i as any).closed_owner ? handoffFor(db, (i as any).closed_owner) : null;
+      (i as any).actions = actionsPage.availability(db, { kind: "item", id: i.id }, actionsPage.ROW_ACTIONS.item);
     }
   // The board's display defaults from settings (the UI's starting sort, grouping and filter).
   (s as any).prefs = {
@@ -555,7 +556,7 @@ export const COMMANDS: Command[] = [
 ];
 
 /** Page modules add their own commands (and HTTP routes, see server.ts). */
-export const PAGES = [computePage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, replyPage];
+export const PAGES = [computePage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, actionsPage];
 COMMANDS.push(...PAGES.flatMap((p) => p.COMMANDS));
 
 /**

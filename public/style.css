@@ -438,3 +438,15 @@ button.spill.handoff { cursor: pointer; background: none; color: var(--accent); 
 
 /* pills never push a row wider than the screen (long PR states shorten with an ellipsis) */
 .item .spill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+
+/* rows with a body (a denied command, a diff): it sits between the brief and the foot */
+.item.hasbody { grid-template-areas: "kind title acts" ". brief brief" ". body body" ". foot foot"; }
+.item > .rbody { grid-area: body; min-width: 0; }
+.item .rwhy { flex-basis: 100%; text-align: right; }
+.item .nqr { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; min-width: 0; }
+.item .nreply { width: 9rem; max-width: 100%; min-width: 0; }
+
+/* the action group wraps inside narrow rows (Needs You columns, phones) */
+.item > .foot > .cta { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.25rem; min-width: 0; max-width: 100%; }
+.item > .foot > .cta > * { min-width: 0; }
+.item .rwhy { overflow-wrap: anywhere; }

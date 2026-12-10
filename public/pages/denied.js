@@ -29,58 +29,10 @@ async function load() {
   if (root) render();
 }
 
-/** POST a human-only action. Returns the JSON, or null after a toast. */
-async function act(what, body) {
-  try {
-    const r = await fetch(`/api/denials/${what}`, { method: "POST", headers: { "content-type": "application/json", "x-chaos-ui": UI_TOKEN }, body: JSON.stringify(body) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) { toast(r.status === 403 && !j.code ? "reload the page (the server restarted)" : j.error ?? "failed"); return null; }
-    return j;
-  } catch { toast("offline"); return null; }
-}
-
 const risky = (d) => d.risk.length > 0;
 const when = (t) => new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const actionText = (d) => (d.tool === "Bash" ? d.input.command : d.input.path ? `${d.tool} ${d.input.path} (the change you proposed)` : `${d.tool} ${d.input.args}`);
-const canSend = (d) => d.live && !d.redacted;
-
-
-async function writeClipboard(text, d) {
-  try { await navigator.clipboard.writeText(text); return true; } catch {}
-  return !!(await act("copy", { id: d.id, pbcopy: true }));
-}
-
-/** One click: paste "Approved by the owner: …" into the pane (no Enter) and focus it. */
-async function send(d) {
-  const r = await act("send", { id: d.id });
-  if (r) toast(r.message ?? (r.sent ? `pasted into ${r.pane}: press Enter there to approve` : `${r.pane}'s composer is busy: copied to your clipboard`));
-  load();
-}
-
-/** Open: jump to the row's pane (the same jump-by-pane path as Panes Open, with the focus post-check). */
-async function openPane(pane, note) {
-  if (!pane) return;
-  await jump({ pane });
-  if (note) toast(note);
-}
-
-/** Approve & continue: the approval submitted (paste + Enter) into the denied session's pane. */
-async function approveContinue(d) {
-  const r = await act("approve", { id: d.id });
-  if (r) toast(`approved in ${r.pane}: it continues`);
-  load();
-}
-
-async function copy(d) {
-  const r = await act("copy", { id: d.id });
-  if (r && (await writeClipboard(r.text, d))) toast("copied");
-  load();
-}
-
-async function dismiss(d) {
-  if (await act("dismiss", { id: d.id })) toast("dismissed");
-  load();
-}
+const ref = (d) => ({ kind: "denial", id: d.id });
 
 // ---- rendering ----
 
@@ -98,24 +50,26 @@ function riskLabels(d) {
   return d.risk.map((k) => h("span", { class: "drisk", title: "high risk: read it before you press Enter in the pane" }, `high risk: ${RISK_LABEL[k] ?? k}`));
 }
 
+/** A denied call: the one Row; its buttons are its declared pane actions (rows.js / actions.ts). */
 function row(d) {
   const on = sel.has(d.id);
-  return h("div", { class: `drow${risky(d) ? " risky" : ""}${on ? " on" : ""}`, "data-id": d.id },
-    h("input", { "data-op": "ui:denial-select", type: "checkbox", class: "dsel", checked: on, "aria-label": `select denial ${d.id}`, onchange: (e) => { e.target.checked ? sel.add(d.id) : sel.delete(d.id); render(); } }),
-    h("div", { class: "dmeta" },
-      h("span", { class: "dtime" }, when(d.at)), h("b", { class: "dtool" }, d.tool), h("span", { class: "dkind" }, KIND_LABEL[d.kind] ?? d.kind),
+  return Row({
+    cls: `drow${risky(d) ? " risky" : ""}${on ? " on" : ""}`,
+    attrs: { "data-id": d.id },
+    lead: [h("input", { "data-op": "ui:denial-select", type: "checkbox", class: "dsel", checked: on, "aria-label": `select denial ${d.id}`, onchange: (e) => { e.target.checked ? sel.add(d.id) : sel.delete(d.id); render(); } })],
+    title: [h("b", { class: "dtool" }, d.tool), " ", h("span", { class: "dkind muted small" }, KIND_LABEL[d.kind] ?? d.kind)],
+    body: [inputBlock(d), h("div", { class: "dreason muted small" }, `reason: ${d.reason}`)],
+    pills: [
+      h("span", { class: "dtime muted small" }, when(d.at)),
       ...riskLabels(d),
       h("span", { class: `dstate st-${d.state}` }, STATE_LABEL[d.state] ?? d.state),
       d.count > 1 ? h("span", { class: "muted small", title: "identical retries in this session" }, `×${d.count}`) : null,
       d.succeeded_later ? h("span", { class: "dlater small", title: "an identical call in the same session succeeded later" }, "succeeded later") : null,
-      d.subagent ? h("span", { class: "muted small" }, "subagent") : null),
-    h("div", { class: "dbody" }, inputBlock(d), h("div", { class: "dreason muted small" }, `reason: ${d.reason}`)),
-    h("div", { class: "dacts" },
-      h("button", { "data-op": "ui:denial-send", class: "big", type: "button", disabled: !canSend(d), title: !d.live ? (d.pane ? `the denied session has ended (pane ${d.pane} runs another session or is closed)` : "no pane is known for this session") : d.redacted ? "holds a credential the board never stores" : `paste "Approved by the owner: …" into ${d.pane} (no Enter)`, onclick: () => send(d) }, "Send to pane"),
-      h("button", { "data-op": "open", "data-act": "open", class: "big open", type: "button", disabled: !d.open?.ok, title: d.open?.ok ? `focus ${d.pane}${d.open.note ? ` (${d.open.note})` : ""}` : d.open?.why ?? "", onclick: () => openPane(d.pane, d.open?.note) }, "Open"),
-      h("button", { "data-op": "ui:denial-approve-continue", class: "big", type: "button", disabled: !d.approve?.ok, title: d.approve?.ok ? `submit "Approved by the owner: …. Go ahead." into ${d.pane} with Enter` : d.approve?.why ?? "", onclick: () => approveContinue(d) }, "Approve & continue"),
-      h("button", { "data-op": "ui:denial-copy", class: "big", type: "button", title: "copy the exact command or action", onclick: () => copy(d) }, "Copy"),
-      d.state !== "dismissed" ? h("button", { "data-op": "ui:denial-dismiss", class: "big", type: "button", onclick: () => dismiss(d) }, "Dismiss") : null));
+      d.subagent ? h("span", { class: "muted small" }, "subagent") : null,
+    ],
+    cta: Actions.buttons(ref(d), d.actions, d.state === "dismissed" ? ["open", "paste", "submit", "copy"] : ["open", "paste", "submit", "copy", "dismiss"],
+      { labels: { paste: "Send to pane", submit: "Approve & continue" }, reason: true, after: load }),
+  });
 }
 
 function select(label, key, values) {
@@ -128,12 +82,12 @@ function select(label, key, values) {
 
 async function sendSelected() {
   const rows = (data?.denials ?? []).filter((d) => sel.has(d.id));
-  const ok = rows.filter(canSend);
+  const ok = rows.filter((d) => d.actions?.paste?.ok);
   if (!ok.length) return toast("none of the selected rows has a live pane to send to");
   busy = true; render();
   let sent = 0, busyPanes = 0;
   for (const d of ok) {
-    const r = await act("send", { id: d.id });
+    const r = await Actions.run("paste", ref(d));
     if (r?.sent) sent++; else if (r) busyPanes++;
     sel.delete(d.id);
   }
@@ -164,10 +118,9 @@ function render() {
       h("button", { "data-op": "ui:denial-send", class: "big", type: "button", disabled: !sel.size || busy, title: "paste each selected call into its own pane (no Enter); rows without a live pane are skipped", onclick: sendSelected }, busy ? "Sending…" : `Send ${sel.size}`)));
   const groups = panes.map((p) => {
     const rows = shown.filter((d) => (d.pane ?? "other") === p);
-    const o = rows[0]?.open;
     return rows.length ? h("div", { class: "table dgroup" }, h("div", { class: "thead" }, h("span", { class: "tname" }, p), h("span", { class: "count" }, String(rows.length)),
       h("span", { class: "spacer" }),
-      h("button", { "data-op": "open", class: "big open", type: "button", disabled: !o?.ok, title: o?.ok ? `focus ${p}` : o?.why ?? "", onclick: () => openPane(rows[0].pane, o?.note) }, `Open ${p}`)), rows.map(row)) : null;
+      ...Actions.buttons(ref(rows[0]), rows[0].actions, ["open"], { labels: { open: `Open ${p}` } })), rows.map(row)) : null;
   });
   const body = data?.error ? h("p", { class: "muted" }, `Couldn't load denials: ${data.error}`)
     : !data ? h("p", { class: "muted" }, "Loading…")

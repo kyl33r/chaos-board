@@ -1,14 +1,11 @@
 import { open, BoardError, UI, auditTags } from "./store";
 import { fromBrowserUi, uiToken } from "./gate";
 import { call, errorOut, boardState, PAGES, COMMANDS } from "./api";
-import { masterSurface } from "./jump";
 import { CONFIG, PRODUCT } from "./config";
 import { runImport, syncPanes } from "./importer";
 import { resources, type Resources } from "./resources";
-import { resolveItem, resolvePane, resolveDoc, resolveHandoff, perform, askMaster } from "./jump";
+import { resolveDoc, resolveHandoff, perform } from "./jump";
 import { itemDetail, searchIndex } from "./detail";
-import { item } from "./store";
-import { itemPrompt } from "./prompt";
 import { getSetting } from "./settings";
 
 const PUBLIC = `${import.meta.dir}/public`;
@@ -51,37 +48,16 @@ export function serve(port: number) {
         const s = boardState(db);
         return Response.json({ ...s, resources: res, build: BUILD }, { headers: NO_CACHE });
       }
-      if (url.pathname === "/api/prompt" || ((url.pathname === "/api/copy" || url.pathname === "/api/ask") && req.method === "POST")) {
-        const id = url.pathname !== "/api/prompt" ? ((await req.json()) as { item: number }).item : Number(url.searchParams.get("item"));
-        let text: string;
-        try {
-          text = itemPrompt(db, item(db, id));
-        } catch (e) {
-          return Response.json({ error: e instanceof BoardError ? e.message : String(e) }, { status: 400 });
-        }
-        if (url.pathname === "/api/prompt") return new Response(text, { headers: { "content-type": "text/plain; charset=utf-8" } });
-        if (url.pathname === "/api/ask" && !masterSurface()) return Response.json({ ok: false, error: "no master pane configured" }, { status: 400 });
-        let focused: string | null = null, why: string | undefined;
-        if (url.pathname === "/api/ask") {
-          const r = await askMaster(text); // pastes, then focuses the master pane either way
-          if (r.sent) return Response.json({ ok: true, focused: r.focused, why: r.why });
-          focused = r.focused; why = r.why;
-        }
-        const p = Bun.spawn(["/usr/bin/pbcopy"], { stdin: "pipe" });
-        p.stdin.write(text);
-        p.stdin.end();
-        if ((await p.exited) !== 0) return Response.json({ error: "pbcopy failed" }, { status: 500 });
-        return Response.json(url.pathname === "/api/ask" ? { ok: false, copied: true, focused, error: `master composer busy, prompt copied to clipboard instead${focused ? "; the master pane is focused" : `; couldn't focus the master pane: ${why}`}` } : { ok: true });
-      }
       if (url.pathname === "/api/focus" && req.method === "POST") {
-        const a = (await req.json()) as { item?: number; pane?: string; doc?: string; handoff?: string };
+        // Docs and handoff notes; items and panes open through the action registry (POST /api/act).
+        const a = (await req.json()) as { doc?: string; handoff?: string };
         let j;
         try {
-          j = a.item != null ? resolveItem(db, item(db, a.item)) : a.pane ? resolvePane(db, a.pane) : a.doc ? resolveDoc(a.doc) : a.handoff ? resolveHandoff(db, a.handoff) : null;
+          j = a.doc ? resolveDoc(a.doc) : a.handoff ? resolveHandoff(db, a.handoff) : null;
         } catch (e) {
           return Response.json({ error: e instanceof BoardError ? e.message : String(e) }, { status: 400 });
         }
-        if (!j) return Response.json({ error: a.pane ? `no pane ${a.pane}` : a.handoff ? `no handoff note for ${a.handoff}` : "no pane for this item" }, { status: 404 });
+        if (!j) return Response.json({ error: a.handoff ? `no handoff note for ${a.handoff}` : "no such doc" }, { status: 404 });
         const did = await perform(j);
         const cmuxPart = j.pane || j.doc || j.master;
         if (cmuxPart && !did.length && !j.link) return Response.json({ error: `could not reach ${j.label}` }, { status: 502 });

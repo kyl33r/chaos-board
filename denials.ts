@@ -14,14 +14,12 @@ import type { Command } from "./api";
 import { CONFIG } from "./config";
 import { BoardError, logEvent, type Ctx } from "./store";
 import { EMPTY, FILTER_PROPS, fromFlags, keep, paneFacts, type FilterState } from "./filter";
-import { replyCheck } from "./submit";
 import { redact } from "./prompt";
 import { valueReason } from "./secrets";
 import { getSetting } from "./settings";
 import { mapSessions, ensureSchema as statsSchema, transcripts } from "./stats";
 import { liveSessions } from "./importer";
 import { pasteAndFocus } from "./jump";
-import { fromBrowserUi } from "./gate";
 
 // ---- options ----
 
@@ -502,7 +500,8 @@ export const COMMANDS: Command[] = [
 // ---- HTTP ----
 
 let lastScan = 0;
-const forbidden = () => Response.json({ error: "human only: approving, copying and dismissing happen on the Denied page in the browser; agents must not approve themselves", code: "forbidden" }, { status: 403 });
+/** Set by the action registry: each row's actions and whether they can run now. */
+export const rowHooks = { decorate: (_db: Database, rows: any[]) => rows };
 
 export async function handle(db: Database, url: URL, req: Request): Promise<Response | null> {
   const p = url.pathname;
@@ -512,34 +511,12 @@ export async function handle(db: Database, url: URL, req: Request): Promise<Resp
       if (Date.now() - lastScan > 10_000) { refresh(db); lastScan = Date.now(); }
       if (url.searchParams.get("count")) return Response.json(counts(db));
       const q = (k: string) => url.searchParams.get(k) || undefined;
-      // Unfiltered by the shared filters: the page hands the rows to the filter module. Each row says
-      // whether Approve & continue can submit into its session's pane now (and why not).
+      // Unfiltered by the shared filters (the page hands the rows to the filter module); each row carries
+      // its pane actions' availability from the action registry (actions.ts sets rowHooks.decorate).
       const l = listDenials(db, { tool: q("tool"), state: q("state"), include_closed: q("closed") === "1", limit: 5000 });
-      // Open: the pane, if its surface still exists (even when another session now runs there).
-      const paneRow = db.query<{ state: string; in_tree: number; session_name: string | null }, [string]>("SELECT state, in_tree, session_name FROM panes WHERE name = ?");
-      const openOf = (d: any) => {
-        if (!d.pane) return { ok: false, why: "no pane is known for this session" };
-        const p = paneRow.get(d.pane);
-        if (!p || (p.state === "gone" && !p.in_tree)) return { ok: false, why: `pane ${d.pane} is closed` };
-        return d.live ? { ok: true } : { ok: true, note: `the denied session ended; this pane now runs ${p.state === "gone" ? "a shell" : p.session_name || d.pane}` };
-      };
-      return Response.json({ ...l, denials: l.denials.map((d0: any) => {
-        const d = { ...d0, open: openOf(d0) };
-        if (!d.live || !d.pane) return { ...d, approve: { ok: false, why: "the session that was denied has ended" } };
-        if (d.redacted) return { ...d, approve: { ok: false, why: "holds a credential the board never stores" } };
-        const c = replyCheck(db, { pane: d.pane, session_id: d.session });
-        return { ...d, approve: c.ok ? { ok: true } : { ok: false, why: c.why } };
-      }) });
+      return Response.json({ ...l, denials: rowHooks.decorate(db, l.denials) });
     }
-    if (req.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
-    if (!fromBrowserUi(req)) return forbidden();
-    const ctx: Ctx = { actor: "ui", role: "owner", browser: true };
-    const a = (await req.json().catch(() => ({}))) as { id?: unknown; pbcopy?: unknown };
-    if (typeof a.id !== "number" || !Number.isInteger(a.id)) return Response.json({ error: "one denial id per call (there is no bulk path)", code: "invalid" }, { status: 400 });
-    const ok = (v: unknown) => Response.json({ ok: true, ...(v as object) });
-    if (p === "/api/denials/send") return ok(await sendToPane(db, ctx, a.id));
-    if (p === "/api/denials/copy") return ok(await copyDenial(db, ctx, a.id, a.pbcopy === true));
-    if (p === "/api/denials/dismiss") return ok(dismiss(db, ctx, a.id));
+    return null; // acting on a denial (send, copy, approve, dismiss) is POST /api/act (actions.ts)
   } catch (e) {
     if (e instanceof BoardError) return Response.json({ error: e.message, code: e.code, fix: e.fix }, { status: e.code === "forbidden" ? 403 : e.code === "not_found" ? 404 : e.code === "conflict" ? 409 : 400 });
     return Response.json({ error: String((e as Error)?.message ?? e) }, { status: 500 });

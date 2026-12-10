@@ -49,65 +49,46 @@
       h("span", { class: "spacer" }),
       h("select", { "data-op": "needs", "aria-label": "Sort your choices", onchange: (e) => { const [k, d] = e.target.value.split(":"); st.sort = k; st.desc = d === "desc"; syncUrl(); load(); } },
         ...[["created:desc", "newest first"], ["created:asc", "oldest first"], ["updated:desc", "recently updated"], ["updated:asc", "least recently updated"]].map(([v, t]) => h("option", { value: v, ...(v === `${st.sort}:${st.desc ? "desc" : "asc"}` ? { selected: true } : {}) }, t))));
-    const body = shown.length ? shown.map((r, n) => h("div", { class: `nrow${focusSide === "choice" && n === selChoice ? " sel" : ""}`, "data-n": n },
-      h("div", { class: "ntop" },
-        h("span", { class: `nsrc src-${r.source}` }, SRC[r.source]),
-        h("span", { class: "ntitle" }, r.title),
-        h("span", { class: "muted nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at))),
-      r.brief ? h("div", { class: "nbrief" }, r.brief) : null,
-      h("div", { class: "nfoot" },
-        r.pane ? h("span", { class: "muted" }, `pane ${r.pane}`) : null,
-        r.closed_owner ? ownerClosed(r.closed_owner, r.handoff) : null,
-        r.table ? h("span", { class: "muted" }, r.table) : null,
-        ...(r.tags ?? []).slice(0, 4).map((t) => h("span", { class: "tag" }, `#${t}`)),
-        h("span", { class: "spacer" }),
-        r.pane ? h("button", { "data-op": "open", class: "big open", onclick: () => jump({ pane: r.pane }) }, `Open ${r.pane}`) : null,
-        ...replyControls(r),
-        r.id ? h("button", { "data-op": "prompt", class: "big", title: "Copy prompt", "aria-label": "Copy prompt", onclick: () => copyPrompt(r.id) }, "📋") : null,
-        r.id ? h("button", { "data-op": "ask-master", class: "big", title: "Ask master", "aria-label": "Ask master", onclick: () => askMaster(r.id) }, "✉") : null,
-        r.id ? h("button", { "data-op": "item.done", class: "big", title: "Done: clears it from your choices (yours only)", onclick: async () => { if (confirmed("done", `Done: ${r.title}?`)) { await op("item.done", { id: r.id, on: true }); load(); } } }, "✓ Done") : null)))
+    // Each choice is the one Row; its buttons are its declared pane actions (rows.js / actions.ts).
+    const body = shown.length ? shown.map((r, n) => {
+      const ref = r.id !== null ? { kind: "item", id: r.id } : { kind: "pane", pane: r.pane };
+      const declared = r.id !== null ? ["open", "submit", "paste", "copy", "ask-master", "done"] : ["open", "submit"];
+      const el = Row({
+        cls: `nrow${r.status === "needs" || r.source !== "pane" ? " needs" : ""}${focusSide === "choice" && n === selChoice ? " sel" : ""}`,
+        attrs: { "data-n": n },
+        lead: [
+          h("input", { "data-op": "ui:quick-reply", type: "checkbox", "aria-label": `Tick ${r.title} for ${QR[0]?.label ?? "Continue"} N`, checked: picked.has(keyOf(r)), disabled: !r.actions?.submit?.ok, onchange: (e) => { e.target.checked ? picked.add(keyOf(r)) : picked.delete(keyOf(r)); renderChoice(); } }),
+        ],
+        title: [h("span", { class: `nsrc src-${r.source}` }, SRC[r.source]), " ", r.title],
+        brief: r.brief,
+        pills: [
+          h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)),
+          r.pane ? h("span", { class: "muted small" }, `pane ${r.pane}`) : null,
+          r.closed_owner ? ownerClosed(r.closed_owner, r.handoff) : null,
+          r.table ? h("span", { class: "muted small" }, r.table) : null,
+          ...(r.tags ?? []).slice(0, 4).map((t) => h("span", { class: "tag" }, `#${t}`)),
+        ],
+        cta: Actions.buttons(ref, r.actions, declared, { quick: QR, pane: r.pane, reason: true, labels: { open: r.pane ? `Open ${r.pane}` : "Open" }, after: load }),
+      });
+      return el;
+    })
       : [h("p", { class: "muted pad" }, rows.length ? "Nothing matches the filters." : "Nothing waits on you.")];
     choice.replaceChildren(h("div", { class: `table ntable${focusSide === "choice" ? " focused" : ""}` }, head, h("div", { class: "items" }, body)));
   }
 
-  // ---- quick replies: paste + Enter into the row's pane, only when it's idle at its prompt ----
-  async function submit(r, text) {
-    try {
-      const res = await fetch("/api/needs/reply", { method: "POST", headers: { "content-type": "application/json", "x-chaos-ui": UI_TOKEN }, body: JSON.stringify(r.id ? { item: r.id, text } : { pane: r.pane, text }) });
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok) { toast(j.error ?? "not submitted"); return { ok: false, why: j.error ?? "not submitted" }; }
-      toast(`sent to ${j.pane}: "${j.text.slice(0, 60)}"`);
-      return { ok: true };
-    } catch { toast("offline"); return { ok: false, why: "offline" }; }
-  }
-  function replyControls(r) {
-    if (!r.pane) return [];
-    const ok = !!r.reply?.ok, why = r.reply?.why ?? "";
-    const input = h("input", { "data-op": "ui:quick-reply", class: "nreply", placeholder: "reply…", "aria-label": `Reply to ${r.pane}`, disabled: !ok, title: ok ? `submitted into ${r.pane} with Enter` : why,
-      onkeydown: (e) => { if (e.key === "Enter" && e.target.value.trim()) { e.preventDefault(); submit(r, e.target.value).then((x) => { if (x.ok) { e.target.value = ""; load(); } }); } } });
-    return [
-      h("span", { class: "nqr", title: ok ? `quick reply: pasted and submitted into ${r.pane}` : why },
-        h("input", { "data-op": "ui:quick-reply", type: "checkbox", "aria-label": `Tick ${r.title} for Continue N`, checked: picked.has(keyOf(r)), disabled: !ok, onchange: (e) => { e.target.checked ? picked.add(keyOf(r)) : picked.delete(keyOf(r)); renderChoice(); } }),
-        ...QR.map((q) => h("button", { "data-op": "ui:quick-reply", class: "big", disabled: !ok, onclick: () => submit(r, q.text).then((x) => x.ok && load()) }, q.label)),
-        input,
-        h("button", { "data-op": "ui:quick-reply", class: "big", disabled: !ok, onclick: () => input.value.trim() && submit(r, input.value).then((x) => { if (x.ok) { input.value = ""; load(); } }) }, "Submit")),
-      ok ? null : h("span", { class: "muted small nwhy" }, why),
-    ];
-  }
   /** Continue N: the first quick reply into each ticked row's pane; rows that aren't safe now are skipped. */
   async function continueAll() {
-    const text = QR[0]?.text;
-    if (!text) return toast("no quick replies set (needs.quick_replies)");
-    const list = rows.filter((r) => picked.has(keyOf(r)));
+    const q = QR[0];
+    if (!q) return toast("no quick replies set (needs.quick_replies)");
     const skipped = [];
     let sent = 0;
-    for (const r of list) {
-      if (!r.reply?.ok) { skipped.push(`${r.pane ?? r.title}: ${r.reply?.why ?? "no pane"}`); continue; }
-      const x = await submit(r, text);
-      if (x.ok) sent++; else skipped.push(`${r.pane}: ${x.why}`);
+    for (const r of rows.filter((x) => picked.has(keyOf(x)))) {
       picked.delete(keyOf(r));
+      if (!r.actions?.submit?.ok) { skipped.push(`${r.pane ?? r.title}: ${r.actions?.submit?.why ?? "no pane"}`); continue; }
+      const x = await Actions.run("submit", r.id !== null ? { kind: "item", id: r.id } : { kind: "pane", pane: r.pane }, { text: q.text });
+      if (x) sent++; else skipped.push(`${r.pane}: not submitted`);
     }
-    toast(`${QR[0].label}: sent to ${sent}${skipped.length ? `; skipped ${skipped.length} (${skipped.join("; ")})` : ""}`);
+    toast(`${q.label}: sent to ${sent}${skipped.length ? `; skipped ${skipped.length} (${skipped.join("; ")})` : ""}`);
     load();
   }
 
@@ -127,7 +108,7 @@
     if (!step && act !== "item.details") return;
     e.preventDefault(); e.stopImmediatePropagation();
     if (focusSide === "choice") {
-      if (!step) { const r = shown[selChoice]; if (r?.pane) jump({ pane: r.pane }); return; }
+      if (!step) { choice.querySelectorAll(".nrow")[selChoice]?.querySelector('button[data-act="open"]:not(:disabled)')?.click(); return; } // Enter opens
       selChoice = Math.max(0, Math.min(shown.length - 1, selChoice + step));
     } else {
       if (!step) { denied.querySelectorAll(".drow")[selDenied]?.querySelector('button[data-act="open"]:not(:disabled)')?.click(); return; } // Enter opens the row's pane

@@ -217,33 +217,15 @@ function startLive() {
 // Jump to where an item lives (cmux pane, doc viewer, master pane). A drag never fires click,
 // so click jumps and drag moves.
 async function jump(target) {
+  // Items and panes open through the action registry (actions.ts); docs and handoff notes here.
+  if (target.item != null) return Actions.run("open", { kind: "item", id: target.item });
+  if (target.pane) return Actions.run("open", { kind: "pane", pane: target.pane });
   const r = await fetch("/api/focus", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(target) });
   const j = await r.json();
   if (!r.ok) toast(j.error ?? "no pane for this item");
   else if (j.did.length) toast(j.did.join("; "));
 }
 
-// Copy a self-contained prompt about the item. The clipboard write starts inside the click (the
-// ClipboardItem takes a promise), so WebKit allows it; if it still fails, the server runs pbcopy.
-async function copyPrompt(id) {
-  const text = fetch(`/api/prompt?item=${id}`).then((r) => r.text());
-  try {
-    if (!window.ClipboardItem) throw new Error("no ClipboardItem");
-    await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })) })]);
-  } catch {
-    const r = await fetch("/api/copy", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ item: id }) });
-    if (!r.ok) return toast((await r.json()).error ?? "copy failed");
-  }
-  toast("copied");
-}
-
-// Paste the prompt into the master pane's composer (not submitted). If the composer is busy, the
-// server copies it to the clipboard instead.
-async function askMaster(id) {
-  const r = await fetch("/api/ask", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ item: id }) });
-  const j = await r.json();
-  toast(j.ok ? (j.focused ? "prompt in the master composer (focused): review, then Enter" : `prompt in the master composer, but couldn't focus the master pane: ${j.why ?? "unknown"}`) : j.error ?? "ask failed");
-}
 
 /** Item status (derived on the server): shape + colour, readable without colour too. */
 const STATUS = {
@@ -282,18 +264,16 @@ function statePills(i) {
   return out;
 }
 
+/** The Board's item row: the one Row, with the Board's drag, select and pin parts. */
 function itemRow(i, tableName, hideTag) {
-  const brief = i.kind === "pr" ? "" : i.meta;
-  const row = h(
-    "div",
-    {
-      class: `item${i.needs_you ? " needs" : ""}${i.jump ? " jumps" : ""}`,
-      "data-op": "show", "data-drag-op": "item.move",
-      draggable: "true",
+  const ref = { kind: "item", id: i.id };
+  const row = Row({
+    cls: `${i.needs_you ? "needs" : ""}${i.jump ? " jumps" : ""}`,
+    attrs: {
+      "data-op": "show", "data-drag-op": "item.move", draggable: "true", "data-id": i.id,
       title: [i.title, i.meta, i.owner_pane && `pane: ${i.owner_pane}`, "click or Enter: details", `o: ${i.jump ?? "no pane for this item"}`].filter(Boolean).join("\n"),
-      "data-id": i.id,
       onclick: (e) => {
-        if (e.target.closest("button, input, form")) return;
+        if (e.target.closest("button, input, form, a")) return;
         select({ type: "item", id: i.id });
         if (SETTINGS["board.click"] === "jump" && i.jump) jump({ item: i.id }); else openDrawer();
       },
@@ -307,27 +287,20 @@ function itemRow(i, tableName, hideTag) {
         dragging = null;
       },
     },
-    h("span", { class: "kind" },
+    lead: [
       h("span", { class: `st st-${i.run_state ?? "unowned"}`, title: STATUS[i.run_state]?.label ?? i.run_state, "aria-label": STATUS[i.run_state]?.label ?? i.run_state, role: "img" }, STATUS[i.run_state]?.icon ?? "○"),
-      i.pinned ? h("span", { class: "kd", title: "pinned", "aria-label": "pinned", role: "img" }, "📌") : i.kind !== "task" && i.kind !== "needs-you" ? h("span", { class: "kd", title: KIND_LABEL[i.kind] ?? i.kind, "aria-label": KIND_LABEL[i.kind] ?? i.kind, role: "img" }, KIND[i.kind] ?? "") : null),
-    h("div", { class: "title" }, i.title),
-    h("span", { class: "acts" },
+      i.pinned ? h("span", { class: "kd", title: "pinned", "aria-label": "pinned", role: "img" }, "📌") : i.kind !== "task" && i.kind !== "needs-you" ? h("span", { class: "kd", title: KIND_LABEL[i.kind] ?? i.kind, "aria-label": KIND_LABEL[i.kind] ?? i.kind, role: "img" }, KIND[i.kind] ?? "") : null,
+    ].filter(Boolean),
+    title: i.title,
+    acts: [
       h("button", { "data-op": "item.pin", class: i.pinned ? "on" : "", title: i.pinned ? "Unpin" : "Pin", onclick: () => op("item.pin", { id: i.id, on: !i.pinned }) }, "pin"),
-      h("button", { "data-op": "item.done", title: "Mark done", onclick: () => confirmed("done", `Mark done: ${i.title}?`) && op("item.done", { id: i.id, on: true }) }, "done"),
+      h("button", { "data-op": "ui:act", "data-act": "done", title: "Mark done", onclick: () => Actions.run("done", ref) }, "done"),
       h("button", { "data-op": "ui:menu", class: "more-btn", title: "More", "aria-label": "More actions", "aria-haspopup": "menu", onclick: (e) => { e.stopPropagation(); rowMenu(e.currentTarget, i); } }, "⋯"),
-    ),
-    brief ? h("div", { class: "brief", title: brief }, brief) : null,
-    h("div", { class: "foot" },
-    h("div", { class: "pills" },
-      h("span", { class: "tagpills" }, orderTags(i.tags ?? []).filter((t) => t !== hideTag).map((t) => tagLink(t))),
-      ...statePills(i)),
-    h("span", { class: "cta" },
-      i.open ? h("button", { "data-op": "open", class: "big open", title: `Click: ${i.jump}`, "aria-label": i.open, onclick: () => jump({ item: i.id }) }, h("span", { class: "ic" }, "↗"), h("span", { class: "lbl" }, i.open)) : h("span", { class: "slot", title: "no pane for this item" }),
-      h("button", { "data-op": "prompt", class: "big", title: "Copy a self-contained prompt about this item", "aria-label": "Copy prompt", onclick: () => copyPrompt(i.id) }, h("span", { class: "ic" }, "📋"), h("span", { class: "lbl" }, " Copy prompt")),
-      h("button", { "data-op": "ask-master", class: "big", title: "Paste this prompt into the master pane's composer (you press Enter)", "aria-label": "Ask master", onclick: () => askMaster(i.id) }, h("span", { class: "ic" }, "✉"), h("span", { class: "lbl" }, " Ask master")),
-    ),
-    ),
-  );
+    ],
+    brief: i.kind === "pr" ? "" : i.meta,
+    pills: [h("span", { class: "tagpills" }, orderTags(i.tags ?? []).filter((t) => t !== hideTag).map((t) => tagLink(t))), ...statePills(i)],
+    cta: Actions.buttons(ref, i.actions, ["open", "paste", "submit", "copy", "ask-master"], { compact: true, labels: { open: i.open ?? "Open" } }),
+  });
   return row;
 }
 
@@ -653,7 +626,7 @@ function rowMenu(anchor, i) {
     item("Move to bottom", "item.move", () => moveItem(i.id, "bottom")),
     item("Details", "show", () => { select({ type: "item", id: i.id }); openDrawer(); }),
     item(i.pinned ? "Unpin" : "Pin", "item.pin", () => op("item.pin", { id: i.id, on: !i.pinned })),
-    item("Mark done", "item.done", () => confirmed("done", `Mark done: ${i.title}?`) && op("item.done", { id: i.id, on: true })),
+    item("Mark done", "ui:act", () => Actions.run("done", { kind: "item", id: i.id })),
   );
   const b = anchor.getBoundingClientRect();
   m.style.cssText = `top:${b.bottom + scrollY + 4}px;left:${Math.max(8, Math.min(b.right - 160, innerWidth - 168)) + scrollX}px`;

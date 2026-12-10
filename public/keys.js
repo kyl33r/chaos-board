@@ -1,5 +1,5 @@
 // Keyboard, selection, detail drawer, search palette and help overlay. Loaded after app.js and
-// shares its globals (S, h, op, jump, copyPrompt, askMaster, toast, refresh).
+// shares its globals (S, h, op, jump, toast, refresh).
 
 // ---- selection over a flat list: focus tables' items, parked tables, inbox items ----
 let nav = []; // [{type: "item", id, group} | {type: "parked", name, group}]
@@ -94,6 +94,9 @@ function kv(rows) {
 }
 function sect(title, ...kids) { return h("section", {}, h("h3", {}, title), ...kids); }
 
+/** The item as the board state has it (with its actions' availability). */
+const boardItem = (id) => (S ? [...S.focus, ...S.parked, S.inbox].flatMap((t) => t.items).find((x) => x.id === id) : null);
+
 function renderDrawer(d) {
   if (d.error) { drawer.replaceChildren(h("div", { class: "dbody" }, d.error)); return; }
   const i = d.item;
@@ -106,9 +109,8 @@ function renderDrawer(d) {
       h("button", { "data-op": "view.url", class: "x popout", title: "Open this item in its own window", "aria-label": "Pop out this item", onclick: () => popOut(`${location.origin}/item/${i.id}`) }, "↗"),
       h("button", { "data-op": "ui:close", class: "x", title: "Close (Esc)", onclick: closeDrawer }, "✕")),
     h("div", { class: "cta" },
-      d.jump ? h("button", { "data-op": "open", class: "big open", title: d.jump.label, onclick: () => jump({ item: i.id }) }, d.jump.short) : null,
-      h("button", { "data-op": "prompt", class: "big", onclick: () => copyPrompt(i.id) }, "📋 Copy prompt"),
-      h("button", { "data-op": "ask-master", class: "big", onclick: () => askMaster(i.id) }, "↗ Ask master"),
+      // The item's pane actions, from the action registry (rows.js / actions.ts), as on its row.
+      ...Actions.buttons({ kind: "item", id: i.id }, boardItem(i.id)?.actions, ["open", "paste", "submit", "copy", "ask-master", "done"], { compact: true, labels: { open: d.jump?.short ?? "Open" } }),
       h("button", { "data-op": "item.move", class: "big", title: "Move to the top of its table (Home)", onclick: () => moveItem(i.id, "top") }, "⤒ Top"),
       h("button", { "data-op": "item.move", class: "big", title: "Move to the bottom of its table (End)", onclick: () => moveItem(i.id, "bottom") }, "⤓ Bottom")),
     sect("Item", kv([
@@ -333,14 +335,14 @@ document.addEventListener("keydown", (e) => {
     "table.next": () => stepGroup(1), "table.prev": () => stepGroup(-1),
     "item.details": () => openDrawer(),
     close: () => { if (drawerOpen()) closeDrawer(); else if (Filter.query()) Filter.setFilter(""); },
-    "item.open": () => need() && jump({ item: it.id }),
-    "item.copy": () => need() && copyPrompt(it.id),
-    "item.ask": () => need() && askMaster(it.id),
+    "item.open": () => need() && Actions.run("open", { kind: "item", id: it.id }),
+    "item.copy": () => need() && Actions.run("copy", { kind: "item", id: it.id }),
+    "item.ask": () => need() && Actions.run("ask-master", { kind: "item", id: it.id }),
     "item.pin": () => need() && op("item.pin", { id: it.id, on: !it.pinned }),
     "item.done": () => {
-      if (!need() || !confirmed("done", `Mark done: ${it.title}?`)) return;
+      if (!need()) return;
       const i = selIndex(); const next = nav[i + 1] ?? nav[i - 1];
-      op("item.done", { id: it.id, on: true }).then(() => { select(next); toast("done"); });
+      Actions.run("done", { kind: "item", id: it.id }).then((x) => x && select(next)); // confirms per board.confirm
     },
     "item.move": () => { if (!need()) return; movePending = true; toast(`move to: ${S.focus.slice(0, 9).map((t, n) => `${n + 1} ${t.name}`).join(" · ")}`); },
     "table.park": () => {

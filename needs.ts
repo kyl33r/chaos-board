@@ -5,7 +5,8 @@ import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
 import { derivePaneStates, releaseGoneOwners, tagsOf } from "./store";
 import { FILTER_PROPS, fromFlags, keep, paneFacts, serialize } from "./filter";
-import { quickReplies, replyCheck } from "./submit";
+import { quickReplies } from "./submit";
+import { availability, ROW_ACTIONS } from "./actions";
 import { handoffFor } from "./jump";
 
 export interface NeedRow {
@@ -20,7 +21,7 @@ export interface NeedRow {
   status: "running" | "queued" | "blocked" | "needs" | "unowned" | "parked";
   pane_tags: string[];
   pane_states: string[];
-  reply?: { ok: boolean; why?: string }; // can a quick reply be submitted into its pane now
+  actions?: Record<string, { ok: boolean; why?: string; note?: string }>; // the row's pane actions, now
   tags: string[];
   link: string;
   created_at: number;
@@ -72,11 +73,9 @@ export async function handle(db: Database, url: URL): Promise<Response | null> {
   if (url.pathname !== "/api/needs") return null;
   const q = url.searchParams;
   // Unfiltered: the page hands these to the filter module (public/filterbar.js), which decides what shows.
-  // Each row says whether a quick reply can go into its pane now (and why not).
-  const rows = needsList(db, { sort: q.get("sort") ?? undefined, desc: q.get("desc") !== "0" }).map((r) => {
-    if (!r.pane) return { ...r, reply: { ok: false, why: r.closed_owner ? `${r.closed_owner} is closed` : "no pane owns this" } };
-    const c = replyCheck(db, { pane: r.pane, session_id: null });
-    return { ...r, reply: c.ok ? { ok: true } : { ok: false, why: c.why } };
-  });
+  // Each row carries its pane actions from the action registry (actions.ts), each ok or why not.
+  const rows = needsList(db, { sort: q.get("sort") ?? undefined, desc: q.get("desc") !== "0" }).map((r) => ({
+    ...r, actions: r.id !== null ? availability(db, { kind: "item", id: r.id }, ROW_ACTIONS.choice) : availability(db, { kind: "pane", pane: r.pane! }, ROW_ACTIONS.pane),
+  }));
   return Response.json({ needs: rows, total: rows.length, quick_replies: quickReplies(db) });
 }

@@ -13,15 +13,10 @@
 .denied .dfilter { display: inline-flex; align-items: center; gap: 0.25rem; min-width: 0; }
 .denied .dfilter select { max-width: 11rem; min-width: 0; }
 
-.denied .drow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "sel meta acts" ". body body"; gap: 0.25rem 0.625rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); min-width: 0; }
 .denied .drow:last-child { border-bottom: 0; }
+.denied .drow > .title { font-weight: 600; }
 .denied .drow.on { background: var(--select); }
 .denied .drow.risky { box-shadow: inset 3px 0 0 var(--bad); }
-.denied .dsel { grid-area: sel; margin-top: 0.25rem; }
-.denied .dmeta { grid-area: meta; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; min-width: 0; }
-.denied .dbody { grid-area: body; min-width: 0; }
-.denied .drow > .dacts { grid-area: acts; }
-.denied .dacts { display: flex; flex-wrap: wrap; gap: 0.375rem; align-items: center; justify-content: flex-end; min-width: 0; }
 .denied .dtime { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .denied .dkind { color: var(--muted); font-size: 0.75rem; }
 .denied .drisk { display: inline-block; border-radius: 999px; padding: 0 0.5rem; font-size: 0.6875rem; font-weight: 700; color: var(--card); background: var(--bad); border: 1px solid var(--bad); white-space: nowrap; }
@@ -41,8 +36,6 @@
 
 
 @media (max-width: 760px) {
-  .denied .drow { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "sel meta" "body body" "acts acts"; }
-  .denied .drow > .dacts { justify-content: flex-start; }
 }
 .denied .dhead > h2 { flex: 1 1 100%; margin-bottom: 0.25rem; }
 .denied .dhead > h2 .muted { font-size: 0.75rem; letter-spacing: 0; text-transform: none; }

@@ -1,0 +1,223 @@
+// The pane-action registry: every button that acts on a row's pane (Board items, Your choice rows,
+// waiting panes, Permission denied rows) is one of these actions. Each declares what it needs, its guard
+// (shown as the disabled button's reason) and runs through one endpoint, POST /api/act. Rows reach their
+// pane through one target resolver: row → session → surface, the same exact-session rule as Send.
+//
+//   action      needs                          who            runs
+//   open        a surface (or an item's link/doc) anyone       focus the pane (post-checked), or open the link/doc
+//   paste       a live session, the row's text  owner          paste (no Enter), then focus
+//   submit      a session idle at its prompt    owner          paste + Enter (submit.ts guards); a text, or the row's
+//   copy        the row's text                  anyone         returns it (the page writes the clipboard; pbcopy fallback)
+//   ask-master  an item, a master pane          owner          paste the item's prompt into the master, then focus
+//   done        an open item                    owner          item.done (needs-you items: owner or master only)
+//   dismiss     a denied call                   owner          hide it
+//
+// Owner actions are human only: the page's nonce plus same-origin (gate.ts); agents get 403. The CLI's
+// `chaos act` runs the agent-safe ones (copy, open as a dry run) from this same registry.
+import type { Database } from "bun:sqlite";
+import { BoardError, item, logEvent, ops, type Ctx } from "./store";
+import { fromBrowserUi } from "./gate";
+import { askMaster, masterSurface, pasteAndFocus, perform, resolveItem, focusSurface } from "./jump";
+import { itemPrompt } from "./prompt";
+import { approveText, copyDenial, denialRow, dismiss, rowHooks, sendToPane } from "./denials";
+import { replyCheck, submitReply } from "./submit";
+import type { Command } from "./api";
+
+export type ActionId = "open" | "paste" | "submit" | "copy" | "ask-master" | "done" | "dismiss";
+export type RowRef = { kind: "item"; id: number } | { kind: "denial"; id: number } | { kind: "pane"; pane: string };
+export interface Avail { ok: boolean; why?: string; note?: string }
+
+/** The one target resolver: a row → its pane, the session it is about, and that pane's surface. */
+export interface Target { pane: string | null; session_id: string | null; surface: string | null; live: boolean; why?: string; note?: string }
+export function resolveTarget(db: Database, ref: RowRef): Target {
+  const row = (name: string) => db.query<{ name: string; surface: string; session_id: string | null; state: string; in_tree: number; session_name: string | null }, [string]>(
+    "SELECT name, surface, session_id, state, in_tree, session_name FROM panes WHERE name = ?").get(name);
+  if (ref.kind === "pane") {
+    const p = row(ref.pane);
+    if (!p || (p.state === "gone" && !p.in_tree)) return { pane: ref.pane, session_id: null, surface: null, live: false, why: `pane ${ref.pane} is closed` };
+    return { pane: p.name, session_id: p.session_id, surface: p.surface, live: p.state !== "gone", why: p.state === "gone" ? `${p.name} has no Claude session` : undefined };
+  }
+  if (ref.kind === "item") {
+    const i = item(db, ref.id);
+    const name = i.owner_pane || resolveItem(db, i)?.pane?.name || null;
+    if (!name) return { pane: null, session_id: null, surface: null, live: false, why: i.closed_owner ? `${i.closed_owner} is closed` : "no pane owns this item" };
+    const p = row(name);
+    if (!p || p.state === "gone") return { pane: name, session_id: null, surface: p?.in_tree ? p.surface : null, live: false, why: `${name} is not live` };
+    return { pane: p.name, session_id: p.session_id, surface: p.surface, live: true };
+  }
+  const d = denialRow(db, ref.id);
+  const live = db.query<{ name: string; surface: string }, [string]>("SELECT name, surface FROM panes WHERE session_id = ? AND state != 'gone'").get(d.session_id);
+  if (live) return { pane: live.name, session_id: d.session_id, surface: live.surface, live: true };
+  const p = d.pane ? row(d.pane) : null;
+  if (!p || (p.state === "gone" && !p.in_tree)) return { pane: d.pane, session_id: d.session_id, surface: null, live: false, why: d.pane ? `pane ${d.pane} is closed` : "no pane is known for this session" };
+  return { pane: p.name, session_id: d.session_id, surface: p.surface, live: false, why: "the session that was denied has ended", note: `the denied session ended; this pane now runs ${p.state === "gone" ? "a shell" : p.session_name || p.name}` };
+}
+
+/** The text a row hands to paste / submit / copy. */
+function textOf(db: Database, ref: RowRef, action: ActionId): string | null {
+  if (ref.kind === "item") return itemPrompt(db, item(db, ref.id));
+  if (ref.kind === "denial") { const t = approveText(denialRow(db, ref.id)); return action === "submit" ? `Approved by the owner: ${t}. Go ahead.` : action === "paste" ? `Approved by the owner: ${t}` : t; }
+  return null;
+}
+
+interface Action {
+  label: string;
+  owner: boolean; // human only (the page's nonce); false = agent-safe, also on the CLI
+  kinds: RowRef["kind"][];
+  guard(db: Database, ref: RowRef, t: Target): Avail;
+  run(db: Database, ctx: Ctx, ref: RowRef, t: Target, a: { text?: string; pbcopy?: boolean }): Promise<Record<string, unknown>>;
+}
+
+const need = (ok: boolean, why?: string): Avail => (ok ? { ok: true } : { ok: false, why });
+
+export const ACTIONS: Record<ActionId, Action> = {
+  open: {
+    label: "Open", owner: false, kinds: ["item", "pane", "denial"],
+    guard: (db, ref, t) => {
+      if (ref.kind === "item") { const j = resolveItem(db, item(db, ref.id)); return need(!!j || !!t.surface, t.why ?? "no pane, doc or link for this item"); }
+      return t.surface ? { ok: true, ...(t.note ? { note: t.note } : {}) } : need(false, t.why);
+    },
+    run: async (db, _ctx, ref, t) => {
+      if (ref.kind === "item") { const j = resolveItem(db, item(db, ref.id)); if (j) return { did: await perform(j) }; }
+      const f = await focusSurface(t.surface!);
+      return f.focused ? { did: [`focused pane ${t.pane}`], note: t.note } : Promise.reject(new BoardError(`couldn't focus ${t.pane}: ${f.why}`, "conflict", "open it by hand"));
+    },
+  },
+  paste: {
+    label: "Paste", owner: true, kinds: ["item", "denial"],
+    guard: (db, ref, t) => {
+      if (ref.kind === "denial" && denialRow(db, ref.id).redacted) return need(false, "holds a credential the board never stores");
+      return need(t.live && !!t.surface, t.why);
+    },
+    run: async (db, ctx, ref, t) => {
+      if (ref.kind === "denial") return sendToPane(db, ctx, ref.id);
+      const text = textOf(db, ref, "paste")!;
+      const r = await pasteAndFocus(t.surface!, text);
+      logEvent(db, ctx, { item: ref.kind === "item" ? ref.id : undefined }, `prompt pasted into ${t.pane}${r.sent ? "" : " (refused: composer busy)"}`);
+      if (!r.sent) throw new BoardError(`${t.pane}'s composer is busy (a draft or a dialog): nothing was pasted${r.focused ? "; the pane is focused" : ""}`, "conflict", "use Copy instead");
+      return { pane: t.pane, focused: r.focused };
+    },
+  },
+  submit: {
+    label: "Submit", owner: true, kinds: ["item", "pane", "denial"],
+    guard: (db, ref, t) => {
+      if (ref.kind === "denial" && denialRow(db, ref.id).redacted) return need(false, "holds a credential the board never stores");
+      if (!t.pane || !t.live) return need(false, t.why);
+      const c = replyCheck(db, { pane: t.pane, session_id: t.session_id });
+      return c.ok ? { ok: true } : need(false, c.why);
+    },
+    run: async (db, ctx, ref, t, a) => {
+      const text = a.text?.trim() ? a.text : textOf(db, ref, "submit");
+      if (!text) throw new BoardError("nothing to submit", "invalid", "type a reply first");
+      const what = ref.kind === "denial" ? `denial #${ref.id} approve & continue` : ref.kind === "item" ? `reply to item #${ref.id}` : "reply";
+      const r = await submitReply(db, ctx, { pane: t.pane!, session_id: t.session_id }, text, what);
+      if (ref.kind === "denial") db.run("UPDATE denials SET state = 'sent', state_at = unixepoch() WHERE id = ?", [ref.id]);
+      return r;
+    },
+  },
+  copy: {
+    label: "Copy", owner: false, kinds: ["item", "denial"],
+    guard: () => ({ ok: true }),
+    run: async (db, ctx, ref, _t, a) => {
+      if (ref.kind === "denial") return copyDenial(db, ctx, ref.id, a.pbcopy === true);
+      const text = textOf(db, ref, "copy")!;
+      if (a.pbcopy) {
+        const p = Bun.spawn(["/usr/bin/pbcopy"], { stdin: "pipe" });
+        p.stdin.write(text);
+        p.stdin.end();
+        if ((await p.exited) !== 0) throw new BoardError("clipboard copy failed", "conflict", "select the text and copy it");
+      }
+      return { text };
+    },
+  },
+  "ask-master": {
+    label: "Ask master", owner: true, kinds: ["item"],
+    guard: () => need(!!masterSurface(), "no master pane configured (cmux.master_surface)"),
+    run: async (db, ctx, ref) => {
+      const r = await askMaster(textOf(db, ref, "copy")!);
+      logEvent(db, ctx, { item: ref.kind === "item" ? ref.id : undefined }, `asked the master${r.sent ? "" : " (composer busy)"}`);
+      if (!r.sent) throw new BoardError(`the master's composer is busy${r.focused ? "; the master pane is focused" : ""}`, "conflict", "use Copy instead");
+      return { focused: r.focused, why: r.why };
+    },
+  },
+  done: {
+    label: "Done", owner: true, kinds: ["item"],
+    guard: (db, ref) => need(ref.kind === "item" && item(db, ref.id).status === "open", "already done"),
+    run: async (db, ctx, ref) => ({ changed: ops.itemSet(db, ctx, (ref as { id: number }).id, "status", "done") }),
+  },
+  dismiss: {
+    label: "Dismiss", owner: true, kinds: ["denial"],
+    guard: (db, ref) => need(ref.kind === "denial" && denialRow(db, ref.id).state !== "dismissed", "already dismissed"),
+    run: async (db, ctx, ref) => dismiss(db, ctx, (ref as { id: number }).id),
+  },
+};
+
+/** What a row may do now: each declared action → ok, or the reason it's disabled. */
+export function availability(db: Database, ref: RowRef, ids: ActionId[]): Record<string, Avail> {
+  let t: Target;
+  try { t = resolveTarget(db, ref); } catch (e) { return Object.fromEntries(ids.map((id) => [id, need(false, (e as Error).message)])); }
+  return Object.fromEntries(ids.map((id) => {
+    const a = ACTIONS[id];
+    if (!a.kinds.includes(ref.kind)) return [id, need(false, `${id} doesn't apply to this row`)];
+    try { return [id, a.guard(db, ref, t)]; } catch (e) { return [id, need(false, (e as Error).message)]; }
+  }));
+}
+
+/** The declared actions of each kind of row (the page renders exactly these, in this order). */
+export const ROW_ACTIONS: Record<string, ActionId[]> = {
+  item: ["open", "paste", "submit", "copy", "ask-master", "done"],
+  choice: ["open", "paste", "submit", "copy", "ask-master", "done"],
+  pane: ["open", "submit"],
+  denial: ["open", "paste", "submit", "copy", "dismiss"],
+};
+
+rowHooks.decorate = (db, rows) => rows.map((d) => ({ ...d, actions: availability(db, { kind: "denial", id: d.id }, ROW_ACTIONS.denial) }));
+
+/** Run one action on one row (one target per call; there is no bulk path). */
+export async function runAction(db: Database, ctx: Ctx, id: ActionId, ref: RowRef, a: { text?: string; pbcopy?: boolean } = {}) {
+  const act = ACTIONS[id];
+  if (!act) throw new BoardError(`no action ${id}`, "invalid", `one of: ${Object.keys(ACTIONS).join(", ")}`);
+  if (!act.kinds.includes(ref.kind)) throw new BoardError(`${id} doesn't apply to a ${ref.kind}`, "invalid", "");
+  const t = resolveTarget(db, ref);
+  const g = act.guard(db, ref, t);
+  if (!g.ok) throw new BoardError(g.why ?? `${id} isn't possible now`, "conflict", "open the pane and act there");
+  return { action: id, pane: t.pane, ...(await act.run(db, ctx, ref, t, a)) };
+}
+
+const refOf = (a: Record<string, unknown>): RowRef | null =>
+  typeof a.item === "number" ? { kind: "item", id: a.item } : typeof a.denial === "number" ? { kind: "denial", id: a.denial } : typeof a.pane === "string" ? { kind: "pane", pane: a.pane } : null;
+
+export async function handle(db: Database, url: URL, req: Request): Promise<Response | null> {
+  if (url.pathname !== "/api/act") return null;
+  if (req.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
+  const a = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const id = a.action as ActionId, ref = refOf(a);
+  if (!ACTIONS[id] || !ref) return Response.json({ error: "one action on one row: { action, item | denial | pane }", code: "invalid" }, { status: 400 });
+  if (ACTIONS[id].owner && !fromBrowserUi(req)) return Response.json({ error: `human only: ${id} happens on the board page in the browser; agents must not act for the owner`, code: "forbidden" }, { status: 403 });
+  const ctx: Ctx = fromBrowserUi(req) ? { actor: "ui", role: "owner", browser: true } : { actor: "ui", role: "owner" };
+  try {
+    return Response.json({ ok: true, ...(await runAction(db, ctx, id, ref, { text: typeof a.text === "string" ? a.text : undefined, pbcopy: a.pbcopy === true })) });
+  } catch (e) {
+    if (e instanceof BoardError) return Response.json({ error: e.message, code: e.code, fix: e.fix }, { status: e.code === "forbidden" ? 403 : e.code === "not_found" ? 404 : e.code === "invalid" ? 400 : 409 });
+    return Response.json({ error: String((e as Error)?.message ?? e) }, { status: 500 });
+  }
+}
+
+/** The CLI: the agent-safe actions from the same registry (copy returns the text; open is a dry run). */
+export const COMMANDS: Command[] = [
+  {
+    name: "act", tool: "act", summary: "Run an agent-safe row action from the board's action registry: copy (the row's prompt or command text) or open (where it would jump; a dry run). Owner actions (paste, submit, ask-master, done, dismiss) are the owner's, on the page.",
+    props: {
+      action: { type: "string", description: "copy or open", enum: ["copy", "open"] },
+      item: { type: "integer", description: "an item id" }, denial: { type: "integer", description: "a denied call's id" }, pane: { type: "string", description: "a pane name" },
+    },
+    required: ["action"], positional: ["action"],
+    run: async (db, a, ctx) => {
+      const ref = refOf(a);
+      if (!ref) throw new BoardError("which row? --item, --denial or --pane", "invalid", "chaos act copy --item 12");
+      if (ACTIONS[a.action as ActionId]?.owner !== false) throw new BoardError(`${a.action} is the owner's, on the page`, "forbidden", "copy or open only");
+      if (a.action === "open") { const t = resolveTarget(db, ref); const g = ACTIONS.open.guard(db, ref, t); return { action: "open", pane: t.pane, surface: t.surface, ok: g.ok, why: g.why, note: g.note }; }
+      return runAction(db, ctx, "copy", ref);
+    },
+  },
+];

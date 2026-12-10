@@ -1,0 +1,138 @@
+// The pane-action registry (actions.ts) and the one row (public/rows.js): every row kind on every page
+// renders through Row and Actions; each action's guard; submit = paste + Enter into exactly that session,
+// never into a dialog, mid-turn or over a draft; owner actions are human only; pages never call the
+// pane endpoints themselves.
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { closeDb, open, UI } from "../store";
+import { call } from "../api";
+import { deps, quickReplies, replyCheck } from "../submit";
+import { ACTIONS, availability, handle, resolveTarget, ROW_ACTIONS } from "../actions";
+import { uiToken } from "../gate";
+import { ensureSchema } from "../denials";
+import { ensureSchema as statsSchema } from "../stats";
+import { setSetting } from "../settings";
+
+const ROOT = `${import.meta.dir}/..`;
+const dir = mkdtempSync(`${tmpdir()}/chaos-actions-`);
+const db = open(`${dir}/t.db`);
+ensureSchema(db);
+statsSchema(db);
+const orig = { ...deps };
+afterAll(() => { Object.assign(deps, orig); closeDb(db); rmSync(dir, { recursive: true, force: true }); });
+let calls: string[] = [], status: Record<number, string> = {}, pasteOk = true;
+beforeEach(() => {
+  calls = []; pasteOk = true;
+  deps.status = (pid) => status[pid] ?? null;
+  deps.paste = async (s, t) => { calls.push(`paste ${s} ${t}`); return pasteOk; };
+  deps.enter = async (s) => { calls.push(`enter ${s}`); return true; };
+  deps.focus = async (s) => { calls.push(`focus ${s}`); return { focused: s }; };
+});
+db.run("INSERT INTO panes (name, state, surface, seen_at, session_id, pid) VALUES ('api', 'idle', 'surface:1', unixepoch(), 's1', 101), ('ops', 'waiting', 'surface:2', unixepoch(), 's2', 102)");
+db.run("INSERT INTO panes (name, state, surface, seen_at, session_id, pid, in_tree) VALUES ('gone-pane', 'gone', 'surface:9', unixepoch(), 's9', 109, 0)");
+const PAGE = { "x-chaos-ui": uiToken(), "sec-fetch-site": "same-origin" };
+const post = (body: object, h: Record<string, string> = PAGE) => handle(db, new URL("http://x/api/act"), new Request("http://x/api/act", { method: "POST", headers: { "content-type": "application/json", ...h }, body: JSON.stringify(body) }));
+
+describe("one target resolver: row → session → surface", () => {
+  test("an item reaches its owner pane's live session; a denial its own session; a closed pane nothing", async () => {
+    const id = ((await call(db, "item.add", { table: "Work", title: "ship", owner: "api" }, UI)) as any).item.id;
+    expect(resolveTarget(db, { kind: "item", id })).toMatchObject({ pane: "api", session_id: "s1", surface: "surface:1", live: true });
+    db.run("INSERT INTO denials (session_id, tool, kind, command, hash, first_at, last_at) VALUES ('s-old', 'Bash', 'classifier', 'ls', 'h0', unixepoch(), unixepoch())");
+    db.run("INSERT INTO stats_sessions (session_id, name, source, at) VALUES ('s-old', 'api', 'name', unixepoch())");
+    const old = db.query<{ id: number }, []>("SELECT id FROM denials WHERE session_id = 's-old'").get()!.id;
+    expect(resolveTarget(db, { kind: "denial", id: old })).toMatchObject({ pane: "api", live: false, surface: "surface:1", note: "the denied session ended; this pane now runs api" });
+    expect(resolveTarget(db, { kind: "pane", pane: "gone-pane" })).toMatchObject({ surface: null, why: "pane gone-pane is closed" });
+  });
+});
+
+describe("guards", () => {
+  test("submit: only idle at its prompt; a dialog, a turn or a command refuse, each with its reason", () => {
+    for (const [s, why] of [["waiting", /a dialog is open in api: answer it there/], ["busy", /busy \(mid-turn\)/], ["shell", /running a command/]] as const) {
+      status[101] = s;
+      expect(availability(db, { kind: "pane", pane: "api" }, ["submit"]).submit).toMatchObject({ ok: false, why: expect.stringMatching(why) });
+    }
+    status[101] = "idle";
+    expect(availability(db, { kind: "pane", pane: "api" }, ["submit"]).submit).toEqual({ ok: true });
+    expect(replyCheck(db, { pane: "ops", session_id: null })).toEqual({ ok: false, why: "a dialog is open in ops: answer it there" });
+  });
+  test("open needs a surface; paste a live session; ask-master a master; done an open item; dismiss a live row", async () => {
+    expect(availability(db, { kind: "pane", pane: "gone-pane" }, ["open"]).open).toMatchObject({ ok: false });
+    const id = ((await call(db, "item.add", { table: "Work", title: "orphan" }, UI)) as any).item.id;
+    const a = availability(db, { kind: "item", id }, ["paste", "ask-master", "done", "copy"]);
+    expect(a.paste).toMatchObject({ ok: false, why: "no pane owns this item" });
+    expect(a["ask-master"]).toMatchObject({ ok: false, why: expect.stringMatching(/no master pane/) });
+    expect(a.done).toEqual({ ok: true });
+    expect(a.copy).toEqual({ ok: true });
+    expect(availability(db, { kind: "item", id }, ["dismiss"]).dismiss).toMatchObject({ ok: false, why: "dismiss doesn't apply to this row" });
+  });
+});
+
+describe("submit = paste, then Enter, into the exact session", () => {
+  test("paste then Enter; logged with the text and target", async () => {
+    status[101] = "idle";
+    const r = await post({ action: "submit", pane: "api", text: "Continue" });
+    expect(r!.status).toBe(200);
+    expect(calls).toEqual(["paste surface:1 Continue", "enter surface:1"]);
+    expect(db.query<{ what: string; actor: string }, []>("SELECT what, actor FROM events WHERE what LIKE 'reply submitted%'").get()).toEqual({ what: "reply submitted to api: Continue", actor: "ui" });
+  });
+  test("a draft in the composer (cmux refuses the paste): no Enter", async () => {
+    status[101] = "idle";
+    pasteOk = false;
+    expect((await post({ action: "submit", pane: "api", text: "Yes" }))!.status).toBe(409);
+    expect(calls).toEqual(["paste surface:1 Yes"]);
+  });
+  test("a dialog: refused before any paste", async () => {
+    status[101] = "waiting";
+    expect((await post({ action: "submit", pane: "api", text: "Yes" }))!.status).toBe(409);
+    expect(calls).toEqual([]);
+  });
+  test("Approve & continue on a denial submits the approval into that session's pane", async () => {
+    status[101] = "idle";
+    db.run("INSERT INTO denials (session_id, tool, kind, command, hash, first_at, last_at) VALUES ('s1', 'Bash', 'classifier', 'git status', 'h1', unixepoch(), unixepoch())");
+    const id = db.query<{ id: number }, []>("SELECT id FROM denials WHERE hash = 'h1'").get()!.id;
+    expect((await post({ action: "submit", denial: id }))!.status).toBe(200);
+    expect(calls).toEqual(["paste surface:1 Approved by the owner: git status. Go ahead.", "enter surface:1"]);
+  });
+  test("focus after submit is a setting (off by default); quick replies come from settings", async () => {
+    status[101] = "idle";
+    setSetting(db, UI, "needs.focus_after_submit", true);
+    await post({ action: "submit", pane: "api", text: "No" });
+    expect(calls.at(-1)).toBe("focus surface:1");
+    setSetting(db, UI, "needs.focus_after_submit", false);
+    expect(quickReplies(db).map((q) => q.label)).toEqual(["Continue", "Yes", "No"]);
+  });
+});
+
+describe("who may act", () => {
+  test("owner actions are human only; copy and open are agent-safe, also the act op", async () => {
+    status[101] = "idle";
+    for (const action of Object.keys(ACTIONS).filter((k) => ACTIONS[k as keyof typeof ACTIONS].owner))
+      expect([action, (await post({ action, pane: "api", text: "x" }, {}))!.status]).toEqual([action, 403]);
+    expect(calls).toEqual([]);
+    const id = ((await call(db, "item.add", { table: "Work", title: "for copy", owner: "api" }, UI)) as any).item.id;
+    expect(((await call(db, "act", { action: "copy", item: id }, UI)) as any).text).toContain("for copy");
+    await expect(call(db, "act", { action: "submit", item: id }, UI)).rejects.toThrow(/one of copy, open/); // owner actions have no CLI path
+  });
+});
+
+describe("contract", () => {
+  const src = (f: string) => readFileSync(`${ROOT}/${f}`, "utf8");
+  const pages = readdirSync(`${ROOT}/public/pages`).filter((f) => f.endsWith(".js")).map((f) => `public/pages/${f}`);
+  test("every row kind renders through Row and the action registry", () => {
+    expect(Object.keys(ROW_ACTIONS).sort()).toEqual(["choice", "denial", "item", "pane"]);
+    const fn = (file: string, start: string) => { const s = src(file); const i = s.indexOf(start); return s.slice(i, s.indexOf("\n}\n", i)); };
+    for (const [file, start] of [["public/app.js", "function itemRow("], ["public/pages/denied.js", "function row(d)"], ["public/pages/needs.js", "  function renderChoice()"]] as const) {
+      const body = fn(file, start);
+      expect([file, /\bRow\(/.test(body), /Actions\.buttons\(/.test(body)]).toEqual([file, true, true]);
+    }
+  });
+  test("pages never call the pane endpoints: only rows.js posts /api/act", () => {
+    for (const f of ["public/app.js", "public/keys.js", ...pages]) {
+      const s = src(f);
+      expect([f, /\/api\/(act|ask|copy|prompt|needs\/reply|denials\/(send|copy|dismiss|approve))\b/.test(s)]).toEqual([f, false]);
+      expect([f, /copyPrompt\(|askMaster\(/.test(s)]).toEqual([f, false]);
+    }
+    expect(/fetch\("\/api\/act"/.test(src("public/rows.js"))).toBe(true);
+  });
+});

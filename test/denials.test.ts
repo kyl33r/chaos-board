@@ -8,6 +8,7 @@ import { getSetting, setSetting } from "../settings";
 import { uiToken } from "../gate";
 import { classifyRisk, copyDenial, denialRow, deps, describe as describeCall, dismiss, handle, listDenials, refresh, sendToPane, type DenialOpts, showDenial } from "../denials";
 import { HUMAN_ONLY } from "./ui-only";
+import { handle as actHandle } from "../actions";
 import { run, tempBoard } from "./helpers";
 
 const ROOT = `${import.meta.dir}/../tmp/denials-test-${process.pid}`;
@@ -197,7 +198,7 @@ describe("risk classification", () => {
 // ---- human only ----
 
 const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
-  handle(db, new URL(`http://board.test${path}`), new Request(`http://board.test${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }));
+  (path === "/api/act" ? actHandle : handle)(db, new URL(`http://board.test${path}`), new Request(`http://board.test${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }));
 const PAGE = () => ({ "x-chaos-ui": uiToken(), "sec-fetch-site": "same-origin" });
 
 describe("human only", () => {
@@ -206,20 +207,21 @@ describe("human only", () => {
   test("every human-only endpoint refuses a non-UI actor with 403 and changes nothing", async () => {
     const id = rows()[0].id;
     const agentish = [{}, { "x-chaos-actor": "cli:builder" }, { "x-chaos-ui": "guess", "sec-fetch-site": "same-origin" }, { "x-chaos-ui": uiToken() }, { ...PAGE(), "x-chaos-actor": "mcp:unknown" }];
-    for (const path of HUMAN_ONLY.filter((x) => x.startsWith("/api/denials/") && x !== "/api/denials/approve")) // approve and replies: test/reply.test.ts
-      for (const h of agentish) {
-        const res = (await post(path, { id, action: "copy" }, h))!;
-        expect([path, res.status]).toEqual([path, 403]);
-      }
+    for (const path of HUMAN_ONLY)
+      for (const action of ["paste", "submit", "dismiss"])
+        for (const h of agentish) {
+          const res = (await post(path, { action, denial: id }, h))!;
+          expect([path, action, res.status]).toEqual([path, action, 403]);
+        }
     expect(rows()[0].state).toBe("new");
     expect(db.query("SELECT COUNT(*) n FROM events WHERE what LIKE 'denial%'").get()).toEqual({ n: 0 });
-    const res = (await post("/api/denials/dismiss", { id }, PAGE()))!;
+    const res = (await post("/api/act", { action: "dismiss", denial: id }, PAGE()))!;
     expect(res.status).toBe(200);
     expect(rows()[0].state).toBe("dismissed");
   });
 
   test("one id per call: no bulk path", async () => {
-    const res = (await post("/api/denials/dismiss", { id: [rows()[0].id] }, PAGE()))!;
+    const res = (await post("/api/act", { action: "dismiss", denial: [rows()[0].id] }, PAGE()))!;
     expect(res.status).toBe(400);
   });
 
@@ -233,7 +235,7 @@ describe("human only", () => {
       }
     } finally { b.cleanup(); }
     expect(() => getSetting(db, "denials.allow_rule_writes")).toThrow(/unknown setting/);
-    expect((await post("/api/denials/rule", { id: rows()[0].id, action: "preview" }, PAGE()))!.status).toBe(404);
+    expect(await post("/api/denials/rule", { id: rows()[0].id, action: "preview" }, PAGE())).toBeNull(); // no such route (the server answers 404)
     expect(Object.keys(showDenial(db, rows()[0].id))).not.toContain("rule");
   });
 
