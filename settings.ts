@@ -24,6 +24,8 @@ interface Spec {
   display?: boolean;
   /** Old config-file field this key migrates from. */
   legacy?: string;
+  /** Changeable only from the board page in a browser (never the CLI, MCP or an agent). */
+  uiOnly?: boolean;
 }
 
 const home = homedir();
@@ -56,6 +58,9 @@ export const SCHEMA: Record<string, Spec> = {
   "voice.needs_limit": { kind: "int", default: 5, min: 1, max: 20, group: "integrations", help: "how many needs-you items `focus --needs` returns by default" },
   "secrets.local_names": { kind: "string[]", default: [], group: "integrations", help: "machine names in the Secrets list that mean this machine (its hostname always does)" },
   "agents.require_reason": { kind: "bool", default: true, group: "agents", help: "agent panes must pass --reason for owner's calls (rank, park, cross-table moves)" },
+  "denials.keep_days": { kind: "int", default: 14, min: 1, max: 90, group: "agents", help: "days a denied tool call stays on the Denied page" },
+  "denials.batch_size": { kind: "int", default: 5, min: 1, max: 10, group: "agents", help: "Denied page bulk review: rows per batch; each batch is confirmed before the next appears" },
+  "denials.allow_rule_writes": { kind: "bool", default: false, group: "agents", uiOnly: true, help: "let the Denied page write one exact allow rule (with a backup) into a Claude settings file; off = copy the rule only. High-risk items are always copy only. Changeable only on this page" },
   "server.port": { kind: "int", default: DEFAULTS.port, min: DEFAULTS.portMin, max: DEFAULTS.portMax, group: "server", help: "web UI port", legacy: "port" },
   "server.bind": { kind: "string", default: DEFAULTS.bind, group: "server", help: "address the web UI binds to" },
   "onboarding.done": { kind: "bool", default: false, group: "appearance", help: "the first-run guide has been finished or skipped (reset to show it again)" },
@@ -131,7 +136,15 @@ export function getSetting<T = unknown>(db: Database, key: string): T {
   return (r ? JSON.parse(r.value) : s.default) as T;
 }
 
+/** A UI-only setting can be changed only by the board page in a browser (gate.ts sets ctx.browser). */
+const fromUi = (ctx: Ctx) => ctx.actor === "ui" && ctx.browser === true;
+function guardUiOnly(ctx: Ctx, key: string) {
+  if (SCHEMA[key]?.uiOnly && !fromUi(ctx))
+    throw new BoardError(`${key} can only be changed on the Settings page in the browser`, "forbidden", "open Settings → Agents in the board");
+}
+
 export function setSetting(db: Database, ctx: Ctx, key: string, raw: unknown) {
+  guardUiOnly(ctx, key);
   const v = check(key, parseValue(key, raw));
   const before = getSetting(db, key);
   db.run(
@@ -143,7 +156,9 @@ export function setSetting(db: Database, ctx: Ctx, key: string, raw: unknown) {
 }
 
 export function resetSetting(db: Database, ctx: Ctx, key?: string) {
-  const keys = key ? [key] : db.query<{ key: string }, []>("SELECT key FROM settings").all().map((r) => r.key);
+  if (key) guardUiOnly(ctx, key);
+  // Reset-all from anywhere but the page leaves UI-only settings alone.
+  const keys = key ? [key] : db.query<{ key: string }, []>("SELECT key FROM settings").all().map((r) => r.key).filter((k) => fromUi(ctx) || !SCHEMA[k]?.uiOnly);
   for (const k of keys) {
     if (!SCHEMA[k] && key) throw new BoardError(`unknown setting "${k}"`, "not_found", "chaos settings list");
     db.run("DELETE FROM settings WHERE key = ?", [k]);
@@ -159,7 +174,7 @@ export function listSettings(db: Database) {
     return {
       key, group: s.group, value: r ? JSON.parse(r.value) : s.default, default: s.default, is_default: !r,
       kind: s.kind, help: s.help, ...(s.values ? { values: s.values } : {}), ...(s.min !== undefined ? { min: s.min, max: s.max } : {}),
-      display: !!s.display, updated_at: r?.updated_at ?? null, updated_by: r?.updated_by ?? null,
+      display: !!s.display, ui_only: !!s.uiOnly, updated_at: r?.updated_at ?? null, updated_by: r?.updated_by ?? null,
     };
   });
 }

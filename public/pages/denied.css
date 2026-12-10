@@ -1,0 +1,59 @@
+/* Denied page and its nav badge. Colors come from style.css variables, so every theme works.
+   Rows are a grid: one line of facts with the options at the right on wide screens, stacked cards on
+   narrow ones. Commands wrap; diffs scroll inside their own box. */
+#nav a#denied-link > span:not(.nbadge) { overflow: hidden; text-overflow: ellipsis; }
+.nbadge { flex: none; display: inline-block; min-width: 1.125rem; padding: 0 0.3125rem; border-radius: 999px; font-size: 0.6875rem; font-weight: 700; line-height: 1.125rem; text-align: center; background: var(--muted); color: var(--surface); }
+.nbadge.risky { background: var(--bad); }
+.nbadge[hidden] { display: none; }
+
+.denied .small { font-size: 0.75rem; }
+.denied .dhead { flex-wrap: wrap; gap: 0.5rem; }
+.denied .dhead h2 { min-width: 0; overflow-wrap: anywhere; }
+.denied .dbar { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; min-width: 0; }
+.denied .dfilter { display: inline-flex; align-items: center; gap: 0.25rem; min-width: 0; }
+.denied .dfilter select { max-width: 11rem; min-width: 0; }
+
+.denied .drow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "sel meta acts" ". body body"; gap: 0.25rem 0.625rem; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--line); min-width: 0; }
+.denied .drow:last-child { border-bottom: 0; }
+.denied .drow.on { background: var(--select); }
+.denied .drow.risky { box-shadow: inset 3px 0 0 var(--bad); }
+.denied .dsel { grid-area: sel; margin-top: 0.25rem; }
+.denied .dmeta { grid-area: meta; display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; min-width: 0; }
+.denied .dbody { grid-area: body; min-width: 0; }
+.denied .drow > .dacts { grid-area: acts; }
+.denied .dacts { display: flex; flex-wrap: wrap; gap: 0.375rem; align-items: center; justify-content: flex-end; min-width: 0; }
+.denied .dtime { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.denied .dkind { color: var(--muted); font-size: 0.75rem; }
+.denied .drisk { display: inline-block; border-radius: 999px; padding: 0 0.5rem; font-size: 0.6875rem; font-weight: 700; color: var(--card); background: var(--bad); border: 1px solid var(--bad); white-space: nowrap; }
+.denied .dstate { display: inline-block; border-radius: 999px; padding: 0 0.5rem; font-size: 0.6875rem; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.denied .dstate.st-new { color: var(--accent); border-color: var(--accent); }
+.denied .dlater { color: var(--ok); }
+.denied .dinput { min-width: 0; }
+.denied pre, .denied code { font: 0.75rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.denied .dcmd { margin: 0.25rem 0; padding: 0.375rem 0.5rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14rem; overflow: auto; }
+.denied .dpath { display: block; margin: 0.25rem 0 0; overflow-wrap: anywhere; }
+.denied .ddiff { margin: 0.25rem 0; padding: 0.375rem 0.5rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); white-space: pre; overflow: auto; max-width: 100%; max-height: 16rem; }
+.denied .ddiff .add { color: var(--ok); }
+.denied .ddiff .del { color: var(--bad); }
+.denied .dcode { overflow-wrap: anywhere; padding: 0 0.25rem; border-radius: 4px; background: var(--bg); }
+.denied .dreason { margin-top: 0.125rem; overflow-wrap: anywhere; }
+.denied .drule { margin-top: 0.5rem; padding: 0.5rem; border: 1px dashed var(--line); border-radius: 8px; display: grid; gap: 0.375rem; min-width: 0; }
+.denied .drule-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.denied .drule-head select { max-width: 100%; }
+.denied .drule .dacts { justify-content: flex-start; }
+.denied button.big:disabled { opacity: .4; cursor: default; }
+
+.denied .dreview { margin: 0 0 0.75rem; padding: 0.75rem; border: 2px solid var(--accent); border-radius: 10px; background: var(--surface); display: grid; gap: 0.5rem; min-width: 0; }
+.denied .drev-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.denied .drev-head h3 { margin: 0; min-width: 0; }
+.denied .drev-item { padding: 0.5rem; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.denied .drev-item.risky { border-color: var(--bad); }
+.denied .drev-opts { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; }
+.denied .drev-opts select { max-width: 100%; }
+.denied .drev-ack { color: var(--bad); font-weight: 600; }
+.denied .dreview > .dacts { justify-content: flex-start; }
+
+@media (max-width: 760px) {
+  .denied .drow { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "sel meta" "body body" "acts acts"; }
+  .denied .drow > .dacts { justify-content: flex-start; }
+}

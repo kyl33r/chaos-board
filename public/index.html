@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="/pages/stats.css">
 <link rel="stylesheet" href="/pages/secrets.css">
 <link rel="stylesheet" href="/pages/settings.css">
+<link rel="stylesheet" href="/pages/denied.css">
 <script src="/themes.js"></script>
 <script src="/appearance.js"></script>
 </head>
@@ -20,6 +21,7 @@
     <a href="/compute" data-page="compute" data-op="compute"><kbd>2</kbd><span class="long">Compute</span><span class="short">Hosts</span></a>
     <a href="/stats" data-page="stats" data-op="stats"><kbd>3</kbd><span>Stats</span></a>
     <a href="/secrets" data-page="secrets" data-op="secret.list"><kbd>4</kbd><span class="long">Secrets</span><span class="short">Keys</span></a>
+    <a href="/denied" data-page="denied" data-op="denials.list" id="denied-link" title="Denied tool calls: yours to approve" aria-label="Denied tool calls"><kbd>5</kbd><span>Denied</span><span id="denied-badge" class="nbadge" hidden></span></a>
   </nav>
   <button id="popout-btn" class="big" data-op="view.url" title="Open this view in a new window" aria-label="Pop out this view">⧉</button>
   <button id="search-btn" data-op="search" class="big" title="Search (/ or ⌘K)" aria-label="Search"><span class="ic">⌕</span><span class="lbl"> Search</span> <kbd>⌘K</kbd></button>
@@ -58,6 +60,7 @@
 <main id="page-stats" class="page" hidden></main>
 <main id="page-secrets" class="page" hidden></main>
 <main id="page-settings" class="page" hidden></main>
+<main id="page-denied" class="page" hidden></main>
 <aside id="drawer" aria-label="Item details"></aside>
 <div id="palette" role="dialog" aria-label="Search">
   <div class="pbox">
@@ -90,6 +93,8 @@
 <script src="/pages/stats.js"></script>
 <script src="/pages/secrets.js"></script>
 <script src="/pages/settings.js"></script>
+<script src="/denials-core.js"></script>
+<script src="/pages/denied.js"></script>
 <script src="/nav.js"></script>
 <script src="/tour.js"></script>
 </body>

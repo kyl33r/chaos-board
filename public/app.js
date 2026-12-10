@@ -143,12 +143,15 @@ function toast(msg) {
   setTimeout(() => t.classList.remove("show"), 2500);
 }
 
+/** This page's token (gate.ts): marks requests from the board page in a browser, for human-only actions and UI-only settings. */
+const UI_TOKEN = document.querySelector('meta[name="ui-token"]')?.content ?? "";
+
 /** Run a registry op. Returns { ok, result } or { ok: false, error }. quiet: no toast on error; refresh: false skips the board reload. */
 async function op(name, args, o = {}) {
   let j = {};
   let ok = false;
   try {
-    const r = await fetch("/api/op", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: name, args }) });
+    const r = await fetch("/api/op", { method: "POST", headers: { "content-type": "application/json", "x-chaos-ui": UI_TOKEN }, body: JSON.stringify({ op: name, args }) });
     j = await r.json().catch(() => ({}));
     ok = r.ok;
   } catch { j = { error: "offline" }; }

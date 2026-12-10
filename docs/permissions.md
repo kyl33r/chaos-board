@@ -1,6 +1,6 @@
 # Denied actions page (design)
 
-Status: proposal, not built.
+Status: built (denials.ts, public/pages/denied.js, public/denials-core.js, gate.ts). The owner approved both open decisions below.
 
 ## Goal
 
@@ -23,15 +23,17 @@ For each denied call:
 | tool | the `tool_use` block's `name` |
 | input | the `tool_use` input. For Bash: `command` and `description`. For Edit/Write: `file_path`, plus a diff preview built from `old_string`/`new_string` (Edit) or the first lines of `content` (Write). For other tools: the arguments, truncated |
 | reason | the matching `tool_result` with `is_error` whose text marks a denial: the classifier's denial message, "The user doesn't want to proceed", or a hook block |
-| later | whether an equivalent call (same tool, same normalised input) succeeded later in the same session |
+| later | whether an equivalent call (same tool, same normalised input) succeeded later in the same session (compared by hash; successful calls are never stored) |
+| project | the `cwd` of the tool_use entry, only to name the project settings file for an allow rule |
 
 Rules:
 
 - **Redaction.** Every field passes through the same credential redaction as prompts before storage
   and before display. Inputs that redact to nothing useful show as "[redacted]".
 - **Retries.** Identical calls (same session, tool and normalised input) collapse into one row with a count.
-- **Storage.** Rows live in a `denials` table (append-only; scan offsets in the existing stats offsets table),
-  kept 14 days by default (setting `denials.keep_days`).
+- **Storage.** Rows live in a `denials` table, kept 14 days by default (setting `denials.keep_days`). Scan
+  offsets live in `denial_files` (same pattern as the stats offsets, a separate table because the two scans
+  move independently); `denial_pending` holds only tool_use ids and byte offsets whose result is not yet written.
 - **Privacy.** The page is for the owner. Agents can list denials read-only (`chaos denials --json`) because
   that is useful for self-correction, and they see the same redacted text.
 
@@ -69,8 +71,8 @@ Hard rules:
 
 ## Page
 
-- Its place: "Denied", under the gear menu (not a numbered page, to keep 1–5 for daily pages). Its
-  header shows a count when there are unreviewed rows.
+- Its place: "5 Denied" in the page nav (key 5, keymap action `page.denied`, route `/denied`). A badge counts
+  new rows, red when one is high risk.
 - List: time · pane · tool · the command or diff (monospace, wraps, redacted) · reason · state (new,
   sent, copied, rule copied, rule written, dismissed) · options.
 - Filters: pane, tool, risk, time window, state. Group by pane. "Dismiss" hides a row (logged).
@@ -86,6 +88,13 @@ Hard rules:
 | `denials.dismiss` | UI only | exempt, like approve |
 | approve (send, copy, rule) | UI only | exempt; human only |
 
+The human-only actions are `POST /api/denials/{send,copy,rule,dismiss}`, one id per call. Each refuses with
+403 any request that is not from the board page in a browser (gate.ts: the page's per-process token plus the
+browser's `Sec-Fetch-Site: same-origin`; any `x-chaos-actor` other than `ui` is refused). A high-risk row
+also needs its risk confirmed by name (`confirm_risk`). `denials.allow_rule_writes` is a UI-only setting:
+`settings set` from the CLI or MCP, import and reset-all leave it alone. A request to `/api/op` from a shell
+carries no token, so it can't change it either.
+
 ## Tests
 
 - Synthetic transcripts covering all three denial kinds, an Edit diff, a Write, a retried-then-succeeded
@@ -99,8 +108,8 @@ Hard rules:
   the next batch appears only after confirming, and there's no approve path that skips a batch.
 - Responsive: no overflow at 360 px and 200% zoom.
 
-## Needs the owner's decision before building
+## Decisions (approved by the owner)
 
-- Reading tool-call content from transcripts (above). The board has avoided it so far.
-- Whether the board may ever write permission files (`denials.allow_rule_writes`), or only show and
-  copy the rule. The proposed default is copy only.
+- Reading the denied tool-call inputs from transcripts, redacted (above).
+- Allow rules are copy only by default. Board writes sit behind `denials.allow_rule_writes` (off by
+  default, changeable only from the UI). High-risk items are always copy only.

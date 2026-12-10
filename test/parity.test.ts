@@ -4,7 +4,7 @@
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { BY_NAME, COMMANDS, opsMarkdown } from "../api";
-import { UI_ONLY } from "./ui-only";
+import { HUMAN_ONLY, UI_ONLY } from "./ui-only";
 
 const root = `${import.meta.dir}/..`;
 const read = (p: string) => readFileSync(`${root}/${p}`, "utf8");
@@ -29,7 +29,21 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/import": [], // `chaos import`, a CLI built-in
   "/api/ops": ["ops.list"],
   "/api/events": ["events"],
+  "/api/denials": ["denials.list", "denials.show"],
+  // Human-only (docs/permissions.md): no registry op on purpose; agents get 403. See HUMAN_ONLY below.
+  "/api/denials/send": [],
+  "/api/denials/copy": [],
+  "/api/denials/rule": [],
+  "/api/denials/dismiss": [],
 };
+
+test("approving a denial has no registry op, so no CLI, MCP or agent path", () => {
+  expect(COMMANDS.filter((c) => c.name.startsWith("denials.")).map((c) => c.name).sort()).toEqual(["denials.list", "denials.show"]);
+  expect(COMMANDS.filter((c) => /approve|allow|dismiss|denial.*(send|copy|rule)/.test(c.name))).toEqual([]);
+  for (const c of COMMANDS.filter((c) => c.name.startsWith("denials."))) expect(!!c.write).toBe(false);
+  for (const k of ["ui:denial-approve", "ui:denial-send", "ui:denial-copy", "ui:denial-rule", "ui:denial-dismiss"]) expect(UI_ONLY[k]).toMatch(/human only|agents must not approve themselves/);
+  for (const e of HUMAN_ONLY) expect(ENDPOINT_OPS[e]).toEqual([]);
+});
 
 test("every op the UI calls is registered", () => {
   const called = [...new Set([...ui.matchAll(/\bop\("([a-z.-]+)"/g)].map((m) => m[1]))];
@@ -44,7 +58,7 @@ test("every endpoint the UI fetches maps to registered ops", () => {
 });
 
 test("the server has no /api route outside the map", () => {
-  const src = ["server.ts", "compute.ts", "stats.ts", "secrets.ts", "panes.ts", "admin.ts"].map(read).join("\n");
+  const src = ["server.ts", "compute.ts", "stats.ts", "secrets.ts", "panes.ts", "admin.ts", "denials.ts"].map(read).join("\n");
   const routes = [...new Set([...src.matchAll(/["'`](\/api\/[a-z/-]+)["'`]/g)].map((m) => m[1].replace(/\/$/, "")))];
   expect(routes.filter((r) => !(r in ENDPOINT_OPS) && r !== "/api/")).toEqual([]);
 });

@@ -116,8 +116,13 @@ async function focusSurface(surface: string, title?: string): Promise<string | n
 export async function askMaster(text: string): Promise<{ sent: boolean; focused: string | null }> {
   const MASTER_SURFACE = masterSurface();
   if (!MASTER_SURFACE) return { sent: false, focused: null };
-  const sent = await run(["cmux", "send", "--paste", "--surface", MASTER_SURFACE, "--", text]);
+  const sent = await pasteTo(MASTER_SURFACE, text);
   return { sent, focused: sent ? await focusSurface(MASTER_SURFACE) : null };
+}
+
+/** Paste text into a pane's composer (`--paste`, never Enter): the person reads it and submits it. */
+export function pasteTo(surface: string, text: string): Promise<boolean> {
+  return run(["cmux", "send", "--paste", "--surface", surface, "--", text]);
 }
 
 /** Carry out a jump. Returns what it did. */
