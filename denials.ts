@@ -14,6 +14,7 @@ import type { Command } from "./api";
 import { CONFIG } from "./config";
 import { BoardError, logEvent, type Ctx } from "./store";
 import { EMPTY, FILTER_PROPS, fromFlags, keep, paneFacts, type FilterState } from "./filter";
+import { replyCheck } from "./submit";
 import { redact } from "./prompt";
 import { valueReason } from "./secrets";
 import { getSetting } from "./settings";
@@ -511,8 +512,24 @@ export async function handle(db: Database, url: URL, req: Request): Promise<Resp
       if (Date.now() - lastScan > 10_000) { refresh(db); lastScan = Date.now(); }
       if (url.searchParams.get("count")) return Response.json(counts(db));
       const q = (k: string) => url.searchParams.get(k) || undefined;
-      // Unfiltered by the shared filters: the page hands the rows to the filter module.
-      return Response.json(listDenials(db, { tool: q("tool"), state: q("state"), include_closed: q("closed") === "1", limit: 5000 }));
+      // Unfiltered by the shared filters: the page hands the rows to the filter module. Each row says
+      // whether Approve & continue can submit into its session's pane now (and why not).
+      const l = listDenials(db, { tool: q("tool"), state: q("state"), include_closed: q("closed") === "1", limit: 5000 });
+      // Open: the pane, if its surface still exists (even when another session now runs there).
+      const paneRow = db.query<{ state: string; in_tree: number; session_name: string | null }, [string]>("SELECT state, in_tree, session_name FROM panes WHERE name = ?");
+      const openOf = (d: any) => {
+        if (!d.pane) return { ok: false, why: "no pane is known for this session" };
+        const p = paneRow.get(d.pane);
+        if (!p || (p.state === "gone" && !p.in_tree)) return { ok: false, why: `pane ${d.pane} is closed` };
+        return d.live ? { ok: true } : { ok: true, note: `the denied session ended; this pane now runs ${p.state === "gone" ? "a shell" : p.session_name || d.pane}` };
+      };
+      return Response.json({ ...l, denials: l.denials.map((d0: any) => {
+        const d = { ...d0, open: openOf(d0) };
+        if (!d.live || !d.pane) return { ...d, approve: { ok: false, why: "the session that was denied has ended" } };
+        if (d.redacted) return { ...d, approve: { ok: false, why: "holds a credential the board never stores" } };
+        const c = replyCheck(db, { pane: d.pane, session_id: d.session });
+        return { ...d, approve: c.ok ? { ok: true } : { ok: false, why: c.why } };
+      }) });
     }
     if (req.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
     if (!fromBrowserUi(req)) return forbidden();

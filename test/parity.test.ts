@@ -34,6 +34,8 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/denials": ["denials.list", "denials.show"],
   // Human-only (docs/permissions.md): no registry op on purpose; agents get 403. See HUMAN_ONLY below.
   "/api/denials/send": [],
+  "/api/denials/approve": [], // human only: Approve & continue
+  "/api/needs/reply": [], // human only: quick replies
   "/api/denials/copy": [],
   "/api/denials/dismiss": [],
 };

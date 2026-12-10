@@ -206,7 +206,7 @@ describe("human only", () => {
   test("every human-only endpoint refuses a non-UI actor with 403 and changes nothing", async () => {
     const id = rows()[0].id;
     const agentish = [{}, { "x-chaos-actor": "cli:builder" }, { "x-chaos-ui": "guess", "sec-fetch-site": "same-origin" }, { "x-chaos-ui": uiToken() }, { ...PAGE(), "x-chaos-actor": "mcp:unknown" }];
-    for (const path of HUMAN_ONLY)
+    for (const path of HUMAN_ONLY.filter((x) => x.startsWith("/api/denials/") && x !== "/api/denials/approve")) // approve and replies: test/reply.test.ts
       for (const h of agentish) {
         const res = (await post(path, { id, action: "copy" }, h))!;
         expect([path, res.status]).toEqual([path, 403]);

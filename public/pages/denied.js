@@ -57,6 +57,20 @@ async function send(d) {
   load();
 }
 
+/** Open: jump to the row's pane (the same jump-by-pane path as Panes Open, with the focus post-check). */
+async function openPane(pane, note) {
+  if (!pane) return;
+  await jump({ pane });
+  if (note) toast(note);
+}
+
+/** Approve & continue: the approval submitted (paste + Enter) into the denied session's pane. */
+async function approveContinue(d) {
+  const r = await act("approve", { id: d.id });
+  if (r) toast(`approved in ${r.pane}: it continues`);
+  load();
+}
+
 async function copy(d) {
   const r = await act("copy", { id: d.id });
   if (r && (await writeClipboard(r.text, d))) toast("copied");
@@ -98,6 +112,8 @@ function row(d) {
     h("div", { class: "dbody" }, inputBlock(d), h("div", { class: "dreason muted small" }, `reason: ${d.reason}`)),
     h("div", { class: "dacts" },
       h("button", { "data-op": "ui:denial-send", class: "big", type: "button", disabled: !canSend(d), title: !d.live ? (d.pane ? `the denied session has ended (pane ${d.pane} runs another session or is closed)` : "no pane is known for this session") : d.redacted ? "holds a credential the board never stores" : `paste "Approved by the owner: …" into ${d.pane} (no Enter)`, onclick: () => send(d) }, "Send to pane"),
+      h("button", { "data-op": "open", "data-act": "open", class: "big open", type: "button", disabled: !d.open?.ok, title: d.open?.ok ? `focus ${d.pane}${d.open.note ? ` (${d.open.note})` : ""}` : d.open?.why ?? "", onclick: () => openPane(d.pane, d.open?.note) }, "Open"),
+      h("button", { "data-op": "ui:denial-approve-continue", class: "big", type: "button", disabled: !d.approve?.ok, title: d.approve?.ok ? `submit "Approved by the owner: …. Go ahead." into ${d.pane} with Enter` : d.approve?.why ?? "", onclick: () => approveContinue(d) }, "Approve & continue"),
       h("button", { "data-op": "ui:denial-copy", class: "big", type: "button", title: "copy the exact command or action", onclick: () => copy(d) }, "Copy"),
       d.state !== "dismissed" ? h("button", { "data-op": "ui:denial-dismiss", class: "big", type: "button", onclick: () => dismiss(d) }, "Dismiss") : null));
 }
@@ -148,7 +164,10 @@ function render() {
       h("button", { "data-op": "ui:denial-send", class: "big", type: "button", disabled: !sel.size || busy, title: "paste each selected call into its own pane (no Enter); rows without a live pane are skipped", onclick: sendSelected }, busy ? "Sending…" : `Send ${sel.size}`)));
   const groups = panes.map((p) => {
     const rows = shown.filter((d) => (d.pane ?? "other") === p);
-    return rows.length ? h("div", { class: "table dgroup" }, h("div", { class: "thead" }, h("span", { class: "tname" }, p), h("span", { class: "count" }, String(rows.length))), rows.map(row)) : null;
+    const o = rows[0]?.open;
+    return rows.length ? h("div", { class: "table dgroup" }, h("div", { class: "thead" }, h("span", { class: "tname" }, p), h("span", { class: "count" }, String(rows.length)),
+      h("span", { class: "spacer" }),
+      h("button", { "data-op": "open", class: "big open", type: "button", disabled: !o?.ok, title: o?.ok ? `focus ${p}` : o?.why ?? "", onclick: () => openPane(rows[0].pane, o?.note) }, `Open ${p}`)), rows.map(row)) : null;
   });
   const body = data?.error ? h("p", { class: "muted" }, `Couldn't load denials: ${data.error}`)
     : !data ? h("p", { class: "muted" }, "Loading…")
