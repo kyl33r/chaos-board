@@ -1,17 +1,16 @@
 // Denied page (docs/permissions.md): tool calls the agents were refused, redacted, grouped by pane.
-// Every action here is the person's: send to pane (paste, never Enter), copy, allow rule, dismiss. They
+// Every action here is the person's: send to pane (paste, never Enter), copy, dismiss. They
 // go to /api/denials/* with the page's token; agents get 403 and have no registry op for them.
 // Send to pane is one click (paste, then focus the pane; the person presses Enter there). Bulk: tick
 // rows, then "Send N" pastes each into its own pane at once. High risk shows as a red label on the row.
 // Uses h(), toast() and UI_TOKEN from app.js.
 (() => {
 const RISK_LABEL = { merge: "merge", push: "push", delete: "delete", credentials: "credentials", publish: "publish" };
-const STATE_LABEL = { new: "new", sent: "sent", copied: "copied", rule_copied: "rule copied", rule_written: "rule written", dismissed: "dismissed" };
+const STATE_LABEL = { new: "new", sent: "sent", copied: "copied", dismissed: "dismissed" };
 const KIND_LABEL = { classifier: "classifier", safety: "safety check", user: "you said no", hook: "hook" };
 let root = null, timer = null, data = null, busy = false;
 const f = { pane: "", tool: "", risk: "", since: "7d", state: "", sort: "last", desc: true };
 const sel = new Set();
-const rules = new Map(); // id → { target, plan } while a row's Allow rule panel is open
 
 async function load() {
   const q = new URLSearchParams(Object.entries({ tool: f.tool, risk: f.risk, since: f.since, state: f.state }).filter(([, v]) => v));
@@ -72,32 +71,6 @@ async function dismiss(d) {
   load();
 }
 
-async function openRule(d, target = rules.get(d.id)?.target ?? "project") {
-  const r = await act("rule", { id: d.id, target, action: "preview" });
-  if (!r) return;
-  rules.set(d.id, { target, plan: r });
-  render();
-}
-
-async function copyRule(d) {
-  const st = rules.get(d.id);
-  if (!st?.plan.rule || !riskOk(d, "Copy the allow rule for")) return;
-  const r = await act("rule", { id: d.id, target: st.target, action: "copy", confirm_risk: d.risk.join(",") || undefined });
-  if (r) {
-    try { await navigator.clipboard.writeText(r.rule); toast(`rule copied: add it to ${r.file} (or with /permissions)`); } catch { toast("couldn't reach the clipboard; select the rule and copy it"); }
-  }
-  load();
-}
-
-async function writeRule(d) {
-  const st = rules.get(d.id);
-  if (!st?.plan.writable) return;
-  if (!confirm(`Write one rule into ${st.plan.file}?\n\n${st.plan.rule}\n\nA backup is made first. The diff shown is exactly what is written.`)) return;
-  const r = await act("rule", { id: d.id, target: st.target, action: "write", before_sha: st.plan.before_sha });
-  if (r) { toast(`rule written${r.backup ? `; backup ${r.backup}` : ""}`); rules.delete(d.id); }
-  load();
-}
-
 // ---- rendering ----
 
 function diffBox(text) {
@@ -111,26 +84,7 @@ function inputBlock(d) {
 }
 
 function riskLabels(d) {
-  return d.risk.map((k) => h("span", { class: "drisk", title: "high risk: read it before you press Enter in the pane; allow rules are copy only" }, `high risk: ${RISK_LABEL[k] ?? k}`));
-}
-
-function rulePanel(d) {
-  const st = rules.get(d.id);
-  if (!st) return null;
-  const p = st.plan;
-  return h("div", { class: "drule" },
-    h("div", { class: "drule-head" },
-      h("label", {}, "Target ", h("select", { "data-op": "ui:denial-rule", onchange: (e) => openRule(d, e.target.value) },
-        h("option", { value: "project", selected: st.target === "project" }, "project .claude/settings.local.json"),
-        h("option", { value: "user", selected: st.target === "user" }, "user settings.json"))),
-      h("button", { "data-op": "ui:close", class: "big", type: "button", onclick: () => { rules.delete(d.id); render(); } }, "Close")),
-    p.rule ? h("div", {}, h("span", { class: "muted small" }, "exact rule (never a wildcard): "), h("code", { class: "dcode" }, p.rule)) : h("p", { class: "muted small" }, `No exact rule: ${p.why}`),
-    h("div", { class: "muted small" }, `file: ${p.file}${p.exists ? "" : " (new)"}`),
-    p.diff ? diffBox(p.diff) : p.already ? h("p", { class: "muted small" }, "Already in this file.") : null,
-    h("div", { class: "dacts" },
-      h("button", { "data-op": "ui:denial-rule", class: "big", type: "button", disabled: !p.rule, onclick: () => copyRule(d) }, "Copy rule"),
-      h("button", { "data-op": "ui:denial-rule", class: "big", type: "button", disabled: !p.writable, title: p.write_why ?? "writes this one rule after a backup", onclick: () => writeRule(d) }, "Write rule"),
-      p.write_why ? h("span", { class: "muted small" }, p.write_why) : null));
+  return d.risk.map((k) => h("span", { class: "drisk", title: "high risk: read it before you press Enter in the pane" }, `high risk: ${RISK_LABEL[k] ?? k}`));
 }
 
 function row(d) {
@@ -144,11 +98,10 @@ function row(d) {
       d.count > 1 ? h("span", { class: "muted small", title: "identical retries in this session" }, `×${d.count}`) : null,
       d.succeeded_later ? h("span", { class: "dlater small", title: "an identical call in the same session succeeded later" }, "succeeded later") : null,
       d.subagent ? h("span", { class: "muted small" }, "subagent") : null),
-    h("div", { class: "dbody" }, inputBlock(d), h("div", { class: "dreason muted small" }, `reason: ${d.reason}`), rulePanel(d)),
+    h("div", { class: "dbody" }, inputBlock(d), h("div", { class: "dreason muted small" }, `reason: ${d.reason}`)),
     h("div", { class: "dacts" },
       h("button", { "data-op": "ui:denial-send", class: "big", type: "button", disabled: !canSend(d), title: !d.live ? (d.pane ? `the denied session has ended (pane ${d.pane} runs another session or is closed)` : "no pane is known for this session") : d.redacted ? "holds a credential the board never stores" : `paste "Approved by the owner: …" into ${d.pane} (no Enter)`, onclick: () => send(d) }, "Send to pane"),
       h("button", { "data-op": "ui:denial-copy", class: "big", type: "button", title: "copy the exact command or action", onclick: () => copy(d) }, "Copy"),
-      h("button", { "data-op": "ui:denial-rule", class: "big", type: "button", title: "the narrowest exact allow rule, its file and diff", onclick: () => (rules.has(d.id) ? (rules.delete(d.id), render()) : openRule(d)) }, "Allow rule…"),
       d.state !== "dismissed" ? h("button", { "data-op": "ui:denial-dismiss", class: "big", type: "button", onclick: () => dismiss(d) }, "Dismiss") : null));
 }
 
@@ -227,7 +180,7 @@ function syncUrl() {
     root = el;
     render();
     load();
-    timer = setInterval(() => { if (!sel.size && !rules.size && !busy) load(); }, 30_000);
+    timer = setInterval(() => { if (!sel.size && !busy) load(); }, 30_000);
   },
   unmount() {
     clearInterval(timer);

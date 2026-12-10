@@ -6,7 +6,7 @@ import type { Database } from "bun:sqlite";
 import { open, UI, type Ctx } from "../store";
 import { getSetting, setSetting } from "../settings";
 import { uiToken } from "../gate";
-import { classifyRisk, copyDenial, denialRow, deps, describe as describeCall, dismiss, exactRule, handle, lineDiff, listDenials, planRule, refresh, sendToPane, writeRule, type DenialOpts } from "../denials";
+import { classifyRisk, copyDenial, denialRow, deps, describe as describeCall, dismiss, handle, listDenials, refresh, sendToPane, type DenialOpts, showDenial } from "../denials";
 import { HUMAN_ONLY } from "./ui-only";
 import { run, tempBoard } from "./helpers";
 
@@ -166,7 +166,6 @@ describe("redaction", () => {
     expect(gh).toMatchObject({ redacted: true, risk: ["credentials"] });
     expect(all.find((x: any) => x.tool === "Edit")!.input.diff).toContain("[redacted]");
     expect(all.find((x: any) => x.input.command === "[redacted]")).toBeTruthy(); // nothing useful left
-    expect("why" in exactRule({ tool: "Bash", command: gh.input.command, path: "", redacted: 1 })).toBe(true);
   });
 
   test("describe(): identical calls hash alike after whitespace normalisation; other tools are truncated", () => {
@@ -190,22 +189,6 @@ describe("risk classification", () => {
     expect(classifyRisk("Edit", { file_path: "/x/.env", old_string: "a", new_string: "b" })).toEqual(["credentials"]);
     expect(classifyRisk("Write", { file_path: "/x/auth.json", content: "{}" })).toEqual(["credentials"]);
     expect(classifyRisk("Write", { file_path: "/x/readme.md", content: "hello" })).toEqual([]);
-  });
-});
-
-// ---- exact rules ----
-
-describe("exact rules only", () => {
-  const r = (tool: string, command = "", path = "") => exactRule({ tool, command, path, redacted: 0 });
-  test("the narrowest rule for exactly this call, never a wildcard or a prefix", () => {
-    expect(r("Bash", "git push origin main")).toEqual({ rule: "Bash(git push origin main)" });
-    expect(r("Edit", "", "/repo/app.ts")).toEqual({ rule: "Edit(//repo/app.ts)" });
-    expect(r("Write", "", "/repo/new.md")).toEqual({ rule: "Write(//repo/new.md)" });
-    for (const bad of ["rm *.log", "git push:*", "echo a\necho b", "npm run:"]) expect("why" in r("Bash", bad)).toBe(true);
-    expect("why" in r("Edit", "", "/repo/*.ts")).toBe(true);
-    expect("why" in r("Edit", "", "relative.ts")).toBe(true);
-    expect("why" in r("WebFetch")).toBe(true);
-    expect("why" in r("mcp__srv__tool")).toBe(true);
   });
 });
 
@@ -238,7 +221,7 @@ describe("human only", () => {
     expect(res.status).toBe(400);
   });
 
-  test("the CLI has no approve path, and can't turn rule writes on", async () => {
+  test("the CLI has no approve path, and Allow rule is gone everywhere", async () => {
     const b = tempBoard();
     try {
       const env = { ...b.env, CHAOS_CLAUDE_DIR: claude };
@@ -246,13 +229,10 @@ describe("human only", () => {
         const r = await run(env, [...words, "--json"]);
         expect(r.code).not.toBe(0);
       }
-      const s = await run(env, ["settings", "set", "denials.allow_rule_writes", "true", "--json"]);
-      expect(s.out.error.code).toBe("forbidden");
-      const as = await run(env, ["settings", "set", "denials.allow_rule_writes", "true", "--as", "owner", "--json"]);
-      expect(as.out.error.code).toBe("forbidden");
     } finally { b.cleanup(); }
-    expect(() => setSetting(db, UI, "denials.allow_rule_writes", true)).toThrow(/only be changed on the Settings page/);
-    expect(setSetting(db, BROWSER, "denials.allow_rule_writes", true)).toBe(true);
+    expect(() => getSetting(db, "denials.allow_rule_writes")).toThrow(/unknown setting/);
+    expect((await post("/api/denials/rule", { id: rows()[0].id, action: "preview" }, PAGE()))!.status).toBe(404);
+    expect(Object.keys(showDenial(db, rows()[0].id))).not.toContain("rule");
   });
 
   test("send is one click: pastes the exact approval (no Enter), logs it with actor ui; high risk needs no extra step", async () => {
@@ -282,87 +262,6 @@ describe("human only", () => {
   });
 });
 
-// ---- allow-rule writes, against temp settings files only ----
-
-describe("allow-rule writes", () => {
-  const file = () => `${proj}/.claude/settings.local.json`;
-  const ORIGINAL = JSON.stringify({ permissions: { allow: ["Bash(ls)"], deny: [] }, env: { FOO: "bar" } }, null, 2) + "\n";
-  beforeEach(() => {
-    mkdirSync(`${proj}/.claude`, { recursive: true });
-    writeFileSync(file(), ORIGINAL);
-    transcript("s6", denied(NOW - 60, "Bash", { command: "bun run lint" }) + denied(NOW - 50, "Bash", { command: "git push origin main" }));
-    refresh(db, o);
-  });
-  const files = () => readdirSync(`${proj}/.claude`).sort();
-
-  test("writes off (the default): nothing is written", async () => {
-    expect(getSetting(db, "denials.allow_rule_writes")).toBe(false);
-    const d = byCmd("bun run lint");
-    const p = planRule(db, denialRow(db, d.id), "project");
-    expect(p).toMatchObject({ rule: "Bash(bun run lint)", writable: false, file: file() });
-    expect(p.write_why).toMatch(/rule writes are off/);
-    expect(() => writeRule(db, BROWSER, d.id, "project", p.before_sha)).toThrow(/rule writes are off/);
-    const res = (await post("/api/denials/rule", { id: d.id, action: "write", before_sha: p.before_sha }, PAGE()))!;
-    expect(res.status).toBe(403);
-    expect(readFileSync(file(), "utf8")).toBe(ORIGINAL);
-    expect(files()).toEqual(["settings.local.json"]);
-  });
-
-  test("writes on: exactly one rule plus a backup, and the diff shown matches the write", async () => {
-    setSetting(db, BROWSER, "denials.allow_rule_writes", true);
-    const d = byCmd("bun run lint");
-    const preview = await (await post("/api/denials/rule", { id: d.id, action: "preview" }, PAGE()))!.json();
-    expect(preview).toMatchObject({ ok: true, rule: "Bash(bun run lint)", writable: true, file: file() });
-    const res = (await post("/api/denials/rule", { id: d.id, action: "write", before_sha: preview.before_sha }, PAGE()))!;
-    expect(res.status).toBe(200);
-    const after = readFileSync(file(), "utf8");
-    const j = JSON.parse(after);
-    expect(j.permissions.allow).toEqual(["Bash(ls)", "Bash(bun run lint)"]);
-    expect(j.permissions.deny).toEqual([]);
-    expect(j.env).toEqual({ FOO: "bar" });
-    expect(lineDiff(ORIGINAL, after)).toBe(preview.diff);
-    const ind = "      "; // the file's own indent for allow entries
-    expect(preview.diff.split("\n").filter((l: string) => l.startsWith("+") || l.startsWith("-"))).toEqual([`- ${ind}"Bash(ls)"`, `+ ${ind}"Bash(ls)",`, `+ ${ind}"Bash(bun run lint)"`]);
-    const bak = files().filter((f) => f.startsWith("settings.local.json.bak-"));
-    expect(bak.length).toBe(1);
-    expect(readFileSync(`${proj}/.claude/${bak[0]}`, "utf8")).toBe(ORIGINAL);
-    expect(byCmd("bun run lint").state).toBe("rule_written");
-    expect(db.query<{ what: string; actor: string }, []>("SELECT what, actor FROM events WHERE what LIKE 'denial%'").get()).toMatchObject({ actor: "ui", what: expect.stringContaining("rule written: Bash(bun run lint) → ") });
-    // A second write of the same rule adds nothing.
-    const again = await (await post("/api/denials/rule", { id: d.id, action: "preview" }, PAGE()))!.json();
-    expect(again).toMatchObject({ already: true, writable: false });
-  });
-
-  test("writes on: a high-risk item stays copy only; a changed file needs a fresh diff", async () => {
-    setSetting(db, BROWSER, "denials.allow_rule_writes", true);
-    const push = byCmd("git push origin main");
-    const p = await (await post("/api/denials/rule", { id: push.id, action: "preview" }, PAGE()))!.json();
-    expect(p).toMatchObject({ rule: "Bash(git push origin main)", writable: false });
-    expect(p.write_why).toMatch(/high risk \(push\)/);
-    expect((await post("/api/denials/rule", { id: push.id, action: "write", before_sha: p.before_sha }, PAGE()))!.status).toBe(403);
-    expect((await post("/api/denials/rule", { id: push.id, action: "copy" }, PAGE()))!.status).toBe(409); // risk not confirmed
-    expect((await post("/api/denials/rule", { id: push.id, action: "copy", confirm_risk: "push" }, PAGE()))!.status).toBe(200);
-    const lint = byCmd("bun run lint");
-    const q = await (await post("/api/denials/rule", { id: lint.id, action: "preview" }, PAGE()))!.json();
-    writeFileSync(file(), ORIGINAL.replace("bar", "baz"));
-    expect((await post("/api/denials/rule", { id: lint.id, action: "write", before_sha: q.before_sha }, PAGE()))!.status).toBe(409);
-    expect(readFileSync(file(), "utf8")).toBe(ORIGINAL.replace("bar", "baz"));
-    expect(files()).toEqual(["settings.local.json"]);
-  });
-
-  test("user target: the settings file in the (temp) Claude dir", async () => {
-    setSetting(db, BROWSER, "denials.allow_rule_writes", true);
-    const d = byCmd("bun run lint");
-    const p = await (await post("/api/denials/rule", { id: d.id, target: "user", action: "preview" }, PAGE()))!.json();
-    expect(p.file).toBe(`${claude}/settings.json`);
-    expect(p.exists).toBe(false);
-    expect((await post("/api/denials/rule", { id: d.id, target: "user", action: "write", before_sha: p.before_sha }, PAGE()))!.status).toBe(200);
-    expect(JSON.parse(readFileSync(`${claude}/settings.json`, "utf8"))).toEqual({ permissions: { allow: ["Bash(bun run lint)"] } });
-    expect(existsSync(file())).toBe(true);
-    expect(readFileSync(file(), "utf8")).toBe(ORIGINAL);
-  });
-});
-
 // ---- no batches ----
 
 test("bulk send has no batch setting: approvals are one click each, still human only", () => {
@@ -383,7 +282,7 @@ test("chaos denials [--risk] --json and denials show <id>: read-only, from the t
     const risky = (await run(env, ["denials", "--risk", "push", "--since", "24h", "--json"])).out;
     expect(risky.denials.map((d: any) => d.input.command)).toEqual(["git push origin main"]);
     const one = (await run(env, ["denials", "show", String(risky.denials[0].id), "--json"])).out;
-    expect(one).toMatchObject({ ok: true, rule: "Bash(git push origin main)", approve_text: "git push origin main", risk: ["push"] });
+    expect(one).toMatchObject({ ok: true, approve_text: "git push origin main", risk: ["push"] });
   } finally { b.cleanup(); }
 });
 

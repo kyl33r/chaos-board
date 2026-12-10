@@ -8,8 +8,7 @@
 // hash only, to mark a denial "succeeded later"; nothing of them is stored. Every stored field passes
 // through redact() first, and risk is classified on the raw input before it is dropped.
 import type { Database } from "bun:sqlite";
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import type { Command } from "./api";
 import { CONFIG } from "./config";
@@ -35,7 +34,7 @@ export const defaultOpts = (db: Database): DenialOpts => ({ claudeDir: CONFIG.cl
 const nowOf = (o: { now?: number }) => o.now ?? Math.floor(Date.now() / 1000);
 
 export const RISKS = ["merge", "push", "delete", "credentials", "publish"] as const;
-export const STATES = ["new", "sent", "copied", "rule_copied", "rule_written", "dismissed"] as const;
+export const STATES = ["new", "sent", "copied", "dismissed"] as const;
 export type DenialKind = "classifier" | "safety" | "user" | "hook";
 
 // ---- schema ----
@@ -375,33 +374,11 @@ export function counts(db: Database) {
 
 export function showDenial(db: Database, id: number) {
   const r = getRow(db, id);
-  const rule = exactRule(r);
-  return { ...out(r), rule: "rule" in rule ? rule.rule : null, rule_why: "why" in rule ? rule.why : null, approve_text: approveText(r) };
+  return { ...out(r), approve_text: approveText(r) };
 }
 
-/** One stored row by id (for tests and the rule plan). */
+/** One stored row by id (for tests). */
 export const denialRow = getRow;
-
-// ---- exact rules ----
-
-const FILE_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
-
-/** The narrowest permission rule that allows exactly this call, or why there is none. Never a wildcard or a prefix. */
-export function exactRule(r: Pick<Row, "tool" | "command" | "path" | "redacted">): { rule: string } | { why: string } {
-  if (r.redacted) return { why: "the call holds a credential the board never stores, so no exact rule can be built" };
-  if (r.tool === "Bash") {
-    if (!r.command.trim()) return { why: "empty command" };
-    if (/[*\n\r]/.test(r.command)) return { why: "the command contains * or a line break, so any rule for it would be a pattern, not an exact match" };
-    if (/:\s*$/.test(r.command)) return { why: "the command ends in \":\", which reads as a prefix rule" };
-    return { rule: `Bash(${r.command})` };
-  }
-  if (FILE_TOOLS.has(r.tool)) {
-    if (!r.path.startsWith("/")) return { why: "the path is not absolute" };
-    if (/[*?[\]{}!\n]/.test(r.path)) return { why: "the path contains pattern characters, so the rule would match more than this file" };
-    return { rule: `${r.tool}(/${r.path})` }; // "//" = an absolute path in Claude Code rules
-  }
-  return { why: `no exact rule exists for ${r.tool}: a rule would allow every call of it, so send or copy it instead` };
-}
 
 /** What "Send to pane" and "Copy" carry: the exact command, or the action for a file or other tool. */
 export function approveText(r: Pick<Row, "tool" | "command" | "path" | "args">): string {
@@ -409,88 +386,6 @@ export function approveText(r: Pick<Row, "tool" | "command" | "path" | "args">):
   if (r.path) return `${r.tool} ${r.path} (the change you proposed)`;
   return `${r.tool} ${r.args}`;
 }
-
-// ---- allow rule: preview and write ----
-
-export type Target = "project" | "user";
-
-export function targetFile(r: Pick<Row, "cwd">, target: Target, claudeDir = CONFIG.claudeDir): string {
-  if (target === "user") return `${claudeDir}/settings.json`;
-  if (!r.cwd || !r.cwd.startsWith("/") || r.cwd.includes("[redacted]")) throw new BoardError("this call has no project folder recorded", "invalid", "pick the user settings target instead");
-  return `${r.cwd}/.claude/settings.local.json`;
-}
-
-/** A unified-style line diff with 3 lines of context, each line redacted. */
-export function lineDiff(a: string, b: string): string {
-  const A = a === "" ? [] : a.replace(/\n$/, "").split("\n"), B = b.replace(/\n$/, "").split("\n");
-  const n = A.length, m = B.length;
-  const L = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
-  const ops: [string, string][] = [];
-  let i = 0, j = 0;
-  while (i < n || j < m) {
-    if (i < n && j < m && A[i] === B[j]) { ops.push([" ", A[i]]); i++; j++; }
-    else if (i < n && (j >= m || L[i + 1][j] >= L[i][j + 1])) { ops.push(["-", A[i]]); i++; }
-    else { ops.push(["+", B[j]]); j++; }
-  }
-  const near = ops.map((_, k) => ops.slice(Math.max(0, k - 3), k + 4).some((o) => o[0] !== " "));
-  const outL: string[] = [];
-  ops.forEach((o, k) => { if (near[k]) outL.push(`${o[0]} ${redact(o[1])}`); else if (near[k - 1]) outL.push("  …"); });
-  return outL.join("\n");
-}
-
-const sha = (s: string) => createHash("sha256").update(s).digest("hex");
-
-export interface RulePlan {
-  rule: string | null; why: string | null; target: Target; file: string; exists: boolean; already: boolean;
-  diff: string; before_sha: string; after: string; writable: boolean; write_why: string | null;
-}
-
-/** The rule, its target file and the diff of adding it. Reads the target file; writes nothing. */
-export function planRule(db: Database, r: Row, target: Target, claudeDir = CONFIG.claudeDir): RulePlan {
-  const x = exactRule(r);
-  const file = targetFile(r, target, claudeDir);
-  const exists = existsSync(file);
-  const before = exists ? readFileSync(file, "utf8") : "";
-  let obj: any = {};
-  let bad: string | null = null;
-  if (before.trim()) {
-    try { obj = JSON.parse(before); } catch { bad = "the settings file is not valid JSON"; }
-    if (!bad && (!obj || typeof obj !== "object" || Array.isArray(obj))) bad = "the settings file is not a JSON object";
-  }
-  const rule = "rule" in x ? x.rule : null;
-  const allow: unknown = obj?.permissions?.allow;
-  if (!bad && allow !== undefined && !Array.isArray(allow)) bad = "permissions.allow in the file is not a list";
-  const already = !!rule && Array.isArray(allow) && allow.includes(rule);
-  let after = before;
-  if (rule && !bad && !already) {
-    const next = { ...obj, permissions: { ...(obj.permissions ?? {}), allow: [...((allow as string[] | undefined) ?? []), rule] } };
-    after = `${JSON.stringify(next, null, 2)}\n`;
-  }
-  const on = getSetting<boolean>(db, "denials.allow_rule_writes") === true;
-  const write_why = !rule ? ("why" in x ? x.why : "no rule") : bad ? bad : already ? "the rule is already in this file"
-    : r.risk ? `high risk (${r.risk.replace(/,/g, ", ")}): allow rules are copy only` : !on ? "rule writes are off (Settings → Agents → denials.allow_rule_writes)" : null;
-  return { rule, why: "why" in x ? x.why : bad, target, file, exists, already, diff: rule && !bad && !already ? lineDiff(before, after) : "", before_sha: sha(before), after, writable: !write_why, write_why };
-}
-
-/** Add exactly one rule to the target file, after a backup. Only with the setting on, never for high risk. */
-export function writeRule(db: Database, ctx: Ctx, id: number, target: Target, beforeSha: string, claudeDir = CONFIG.claudeDir, stamp = new Date()) {
-  const r = getRow(db, id);
-  const p = planRule(db, r, target, claudeDir);
-  if (!p.writable) throw new BoardError(p.write_why ?? "can't write this rule", "forbidden", "copy the rule and add it yourself (or with /permissions)");
-  if (p.before_sha !== beforeSha) throw new BoardError("the settings file changed since the diff was shown", "conflict", "review the new diff and confirm again");
-  let backup: string | null = null;
-  if (p.exists) {
-    backup = `${p.file}.bak-${stamp.toISOString().replace(/[:.]/g, "-")}`;
-    copyFileSync(p.file, backup);
-  } else mkdirSync(dirname(p.file), { recursive: true });
-  writeFileSync(p.file, p.after);
-  setState(db, id, "rule_written");
-  logEvent(db, ctx, {}, `denial #${id} rule written: ${clip(p.rule!, 300)} → ${p.file}${backup ? ` (backup ${backup.slice(p.file.length)})` : " (new file)"}`);
-  return { rule: p.rule, file: p.file, backup, diff: p.diff };
-}
-
-// ---- human-only actions (HTTP only; no registry op) ----
 
 function setState(db: Database, id: number, state: (typeof STATES)[number]) {
   db.run("UPDATE denials SET state = ?, state_at = unixepoch() WHERE id = ?", [state, id]);
@@ -545,15 +440,6 @@ export async function copyDenial(db: Database, ctx: Ctx, id: number, confirmRisk
   return { text };
 }
 
-export function copyRule(db: Database, ctx: Ctx, id: number, target: Target, confirmRisk?: unknown) {
-  const r = getRow(db, id);
-  needRisk(r, confirmRisk);
-  const p = planRule(db, r, target);
-  if (!p.rule) throw new BoardError(p.why ?? "no exact rule", "invalid", "send or copy the call instead");
-  setState(db, id, "rule_copied");
-  logEvent(db, ctx, {}, `denial #${id} rule copied: ${clip(p.rule, 300)} → ${p.file}`);
-  return { rule: p.rule, file: p.file };
-}
 
 export function dismiss(db: Database, ctx: Ctx, id: number) {
   const r = getRow(db, id);
@@ -578,7 +464,7 @@ export const COMMANDS: Command[] = [
     run: (db, a) => { const scan = refresh(db); return { ...listDenials(db, a), scan_ms: scan.ms }; },
   },
   {
-    name: "denials.show", tool: "board_denials_show", summary: "One denied tool call: redacted input, reason, risk, retries, whether it later succeeded, and the exact allow rule (if one exists).",
+    name: "denials.show", tool: "board_denials_show", summary: "One denied tool call: redacted input, reason, risk, retries, whether it later succeeded, and the exact text Send to pane and Copy carry.",
     props: { id: { type: "integer", description: "denial id (from chaos denials)" } }, required: ["id"], positional: ["id"],
     run: (db, a) => { refresh(db); return showDenial(db, a.id); },
   },
@@ -587,7 +473,7 @@ export const COMMANDS: Command[] = [
 // ---- HTTP ----
 
 let lastScan = 0;
-const forbidden = () => Response.json({ error: "human only: approving, copying, rules and dismissing happen on the Denied page in the browser; agents must not approve themselves", code: "forbidden" }, { status: 403 });
+const forbidden = () => Response.json({ error: "human only: approving, copying and dismissing happen on the Denied page in the browser; agents must not approve themselves", code: "forbidden" }, { status: 403 });
 
 export async function handle(db: Database, url: URL, req: Request): Promise<Response | null> {
   const p = url.pathname;
@@ -597,24 +483,17 @@ export async function handle(db: Database, url: URL, req: Request): Promise<Resp
       if (Date.now() - lastScan > 10_000) { refresh(db); lastScan = Date.now(); }
       if (url.searchParams.get("count")) return Response.json(counts(db));
       const q = (k: string) => url.searchParams.get(k) || undefined;
-      return Response.json({ ...listDenials(db, { pane: q("pane"), tool: q("tool"), since: q("since"), risk: q("risk"), state: q("state") }), allow_rule_writes: getSetting(db, "denials.allow_rule_writes") });
+      return Response.json({ ...listDenials(db, { pane: q("pane"), tool: q("tool"), since: q("since"), risk: q("risk"), state: q("state") }) });
     }
     if (req.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
     if (!fromBrowserUi(req)) return forbidden();
     const ctx: Ctx = { actor: "ui", role: "owner", browser: true };
-    const a = (await req.json().catch(() => ({}))) as { id?: unknown; target?: unknown; action?: unknown; before_sha?: unknown; confirm_risk?: unknown; pbcopy?: unknown };
+    const a = (await req.json().catch(() => ({}))) as { id?: unknown; confirm_risk?: unknown; pbcopy?: unknown };
     if (typeof a.id !== "number" || !Number.isInteger(a.id)) return Response.json({ error: "one denial id per call (there is no bulk path)", code: "invalid" }, { status: 400 });
-    const target: Target = a.target === "user" ? "user" : "project";
     const ok = (v: unknown) => Response.json({ ok: true, ...(v as object) });
     if (p === "/api/denials/send") return ok(await sendToPane(db, ctx, a.id, a.confirm_risk));
     if (p === "/api/denials/copy") return ok(await copyDenial(db, ctx, a.id, a.confirm_risk, a.pbcopy === true));
     if (p === "/api/denials/dismiss") return ok(dismiss(db, ctx, a.id));
-    if (p === "/api/denials/rule") {
-      if (a.action === "copy") return ok(copyRule(db, ctx, a.id, target, a.confirm_risk));
-      if (a.action === "write") return ok(writeRule(db, ctx, a.id, target, String(a.before_sha ?? "")));
-      const { after: _after, ...plan } = planRule(db, getRow(db, a.id), target);
-      return ok(plan);
-    }
   } catch (e) {
     if (e instanceof BoardError) return Response.json({ error: e.message, code: e.code, fix: e.fix }, { status: e.code === "forbidden" ? 403 : e.code === "not_found" ? 404 : e.code === "conflict" ? 409 : 400 });
     return Response.json({ error: String((e as Error)?.message ?? e) }, { status: 500 });

@@ -24,7 +24,6 @@ For each denied call:
 | input | the `tool_use` input. For Bash: `command` and `description`. For Edit/Write: `file_path`, plus a diff preview built from `old_string`/`new_string` (Edit) or the first lines of `content` (Write). For other tools: the arguments, truncated |
 | reason | the matching `tool_result` with `is_error` whose text marks a denial: the classifier's denial message, "The user doesn't want to proceed", or a hook block |
 | later | whether an equivalent call (same tool, same normalised input) succeeded later in the same session (compared by hash; successful calls are never stored) |
-| project | the `cwd` of the tool_use entry, only to name the project settings file for an allow rule |
 
 Rules:
 
@@ -39,13 +38,13 @@ Rules:
 
 ## Acting on a denial: human only
 
-Each row offers explicit options. Each option shows its exact effect before confirmation.
+Each row offers exactly three options: Send to pane, Copy and Dismiss. The page is for getting a denied
+call to its pane fast; it never changes permission rules or settings files.
 
 | Option | Effect | Default |
 | --- | --- | --- |
 | **Send to pane** | One click, no confirmation: pastes `Approved by the owner: <exact command or action>` into that pane's composer (paste, no Enter) and focuses the pane. The person reads it and presses Enter there. Nothing runs from the board. | available |
 | **Copy** | Copies the exact command (Bash) or action description to the clipboard, so it can be run by hand. | available |
-| **Allow rule** | Shows the narrowest permission rule that allows exactly this call (for example `Bash(<the exact command>)`, never a wildcard), the target file (project `.claude/settings.local.json` or user settings), and a diff of that file. **Proposed default:** copy the rule, and the person adds it themselves (or via `/permissions`). **Opt-in:** the board writes that one rule (with a backup) only if the setting `denials.allow_rule_writes` is on. That setting is off by default and can only be changed from the UI. | copy only |
 
 Hard rules:
 
@@ -56,18 +55,16 @@ Hard rules:
    `chaos denials` is read-only.
 2. **Bulk send.** Rows have checkboxes. "Send N" pastes each selected call into its own pane at once
    (paste, no Enter); rows without a live pane are skipped and counted. There are no batches and no
-   per-batch confirmation: the person still presses Enter in each pane, which is the approval. The
-   allow-rule option is never bulk-applied: each rule is shown and confirmed on its own.
-3. **Never offered.** Changing the permission mode, turning off the classifier or hooks, wildcard or
-   prefix rules (`Bash(*)`, `Bash(git push:*)`), and rules for tools other than the denied one.
+   per-batch confirmation: the person still presses Enter in each pane, which is the approval.
+3. **Never offered.** Changing the permission mode, turning off the classifier or hooks, or writing any
+   permission rule (an earlier Allow rule option was removed: it isn't what the page is for).
 4. **High risk.** Merges, pushes, deletes (`rm`, `git branch -D`, `DROP`), anything touching credentials
    (the secrets value-shape check, keychains, `.env*`, auth files), and publishing (`npm publish`,
    `unpublish`, releases) are flagged with a red label on the row. Sending one takes no extra
-   click (the person reads the pasted text before pressing Enter); copying one, or its allow rule, still
-   asks to confirm the risk by name. An allow rule for a high-risk item is copy only, even when rule
-   writes are on.
+   click (the person reads the pasted text before pressing Enter); copying one still asks to confirm the
+   risk by name.
 5. **Logging.** Every action logs an event with what was approved (the redacted command), the option
-   (send, copy or rule), the target pane or settings file, and the actor.
+   (send, copy or dismiss), the target pane, and the actor.
 
 ## Page
 
@@ -81,7 +78,7 @@ Hard rules:
   the keymap's `[`/`]` and j/k keys, so rebinding follows, and ? help lists them. Below 1100 px (narrow
   screens, zoom) the tables stack, Permission denied first.
 - List: time · pane · tool · the command or diff (monospace, wraps, redacted) · reason · state (new,
-  sent, copied, rule copied, rule written, dismissed) · options.
+  sent, copied, dismissed) · options (Send to pane, Copy, Dismiss).
 - Filters: pane, tool, risk, time window, state. Group by pane. "Dismiss" hides a row (logged).
 - Layout: the same responsive and zoom rules as other pages, with tables becoming cards at narrow
   widths and diffs scrolling inside their own box.
@@ -93,14 +90,12 @@ Hard rules:
 | `denials.list` | `chaos denials [--pane --tool --since --risk] --json` | read-only |
 | `denials.show` | `chaos denials show <id> --json` | read-only |
 | `denials.dismiss` | UI only | exempt, like approve |
-| approve (send, copy, rule) | UI only | exempt; human only |
+| approve (send, copy) | UI only | exempt; human only |
 
-The human-only actions are `POST /api/denials/{send,copy,rule,dismiss}`, one id per call. Each refuses with
+The human-only actions are `POST /api/denials/{send,copy,dismiss}`, one id per call. Each refuses with
 403 any request that is not from the board page in a browser (gate.ts: the page's per-process token plus the
 browser's `Sec-Fetch-Site: same-origin`; any `x-chaos-actor` other than `ui` is refused). A high-risk row
-also needs its risk confirmed by name (`confirm_risk`). `denials.allow_rule_writes` is a UI-only setting:
-`settings set` from the CLI or MCP, import and reset-all leave it alone. A request to `/api/op` from a shell
-carries no token, so it can't change it either.
+copied by Copy also needs its risk confirmed by name (`confirm_risk`).
 
 ## Tests
 
@@ -109,13 +104,12 @@ carries no token, so it can't change it either.
 - Redaction of tokens in commands. High-risk classification for merges, pushes, deletes, credentials and
   publishing.
 - No CLI path to approve. The parity exemption is documented. An agent actor calling the approve endpoint gets 403.
-- Rule proposal is exact (no wildcards). With rule writes off, nothing is written. With them on, exactly
-  one rule is added, a backup is made, and the diff shown matches the write.
+- Allow rule is gone: no setting, no endpoint (404), no rule in `denials show`.
 - Send is one click with no confirmation; bulk "Send N" pastes each selected row into its own pane and skips rows without a live pane. There is no batch setting.
 - Responsive: no overflow at 360 px and 200% zoom.
 
 ## Decisions (approved by the owner)
 
 - Reading the denied tool-call inputs from transcripts, redacted (above).
-- Allow rules are copy only by default. Board writes sit behind `denials.allow_rule_writes` (off by
-  default, changeable only from the UI). High-risk items are always copy only.
+- Send to pane is one click; bulk Send N has no batches (2026-12-10).
+- No Allow rule option: the page gets a denied call to its pane, nothing else (2026-12-10).

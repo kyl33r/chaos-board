@@ -61,7 +61,6 @@ export const SCHEMA: Record<string, Spec> = {
   "agents.require_reason": { kind: "bool", default: true, group: "agents", help: "agent panes must pass --reason for owner's calls (rank, park, cross-table moves)" },
   "denials.keep_days": { kind: "int", default: 14, min: 1, max: 90, group: "agents", help: "days a denied tool call stays on the Denied page" },
   "needs.sort": { kind: "enum", values: ["created", "updated"], default: "created", group: "agents", help: "Needs You page: the default sort of Your choice (newest first; the page's dropdown can flip it)" },
-  "denials.allow_rule_writes": { kind: "bool", default: false, group: "agents", uiOnly: true, help: "let the Denied page write one exact allow rule (with a backup) into a Claude settings file; off = copy the rule only. High-risk items are always copy only. Changeable only on this page" },
   "server.port": { kind: "int", default: DEFAULTS.port, min: DEFAULTS.portMin, max: DEFAULTS.portMax, group: "server", help: "web UI port", legacy: "port" },
   "server.bind": { kind: "string", default: DEFAULTS.bind, group: "server", help: "address the web UI binds to" },
   "onboarding.done": { kind: "bool", default: false, group: "appearance", help: "the first-run guide has been finished or skipped (reset to show it again)" },

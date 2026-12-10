@@ -37,21 +37,8 @@
 .denied .ddiff .del { color: var(--bad); }
 .denied .dcode { overflow-wrap: anywhere; padding: 0 0.25rem; border-radius: 4px; background: var(--bg); }
 .denied .dreason { margin-top: 0.125rem; overflow-wrap: anywhere; }
-.denied .drule { margin-top: 0.5rem; padding: 0.5rem; border: 1px dashed var(--line); border-radius: 8px; display: grid; gap: 0.375rem; min-width: 0; }
-.denied .drule-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
-.denied .drule-head select { max-width: 100%; }
-.denied .drule .dacts { justify-content: flex-start; }
 .denied button.big:disabled { opacity: .4; cursor: default; }
 
-.denied .dreview { margin: 0 0 0.75rem; padding: 0.75rem; border: 2px solid var(--accent); border-radius: 10px; background: var(--surface); display: grid; gap: 0.5rem; min-width: 0; }
-.denied .drev-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
-.denied .drev-head h3 { margin: 0; min-width: 0; }
-.denied .drev-item { padding: 0.5rem; border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
-.denied .drev-item.risky { border-color: var(--bad); }
-.denied .drev-opts { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; }
-.denied .drev-opts select { max-width: 100%; }
-.denied .drev-ack { color: var(--bad); font-weight: 600; }
-.denied .dreview > .dacts { justify-content: flex-start; }
 
 @media (max-width: 760px) {
   .denied .drow { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "sel meta" "body body" "acts acts"; }

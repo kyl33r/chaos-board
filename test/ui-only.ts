@@ -14,10 +14,9 @@ export const UI_ONLY: Record<string, string> = {
   "ui:denial-approve": "a person approves their own agents' denied actions; agents must not approve themselves (docs/permissions.md)",
   "ui:denial-send": "pastes \"Approved by the owner: …\" into the agent's pane for the person to submit; human only, no op, so agents can't approve themselves (docs/permissions.md)",
   "ui:denial-copy": "copies a denied command for the person to run by hand; human only (docs/permissions.md). `chaos denials show <id>` prints it",
-  "ui:denial-rule": "shows, copies or (when the owner turned writes on) writes one exact allow rule; human only, never an op (docs/permissions.md)",
   "ui:denial-dismiss": "hides a denied row (logged); human only, like approve (docs/permissions.md)",
   "ui:denial-select": "ticks denied rows for bulk review (display only)",
 };
 
 /** Endpoints a person uses and no agent may (docs/permissions.md): no registry op, and each refuses any non-UI actor with 403 (test/denials.test.ts). */
-export const HUMAN_ONLY = ["/api/denials/send", "/api/denials/copy", "/api/denials/rule", "/api/denials/dismiss"];
+export const HUMAN_ONLY = ["/api/denials/send", "/api/denials/copy", "/api/denials/dismiss"];

@@ -168,6 +168,6 @@ or endpoint the registry doesn't have, or when this file's op list is stale (`ch
 | `chaos export` | read | The board as JSON: tables, tags, items (with tags) and non-default settings. |
 | `chaos import json <data> [--apply --reason]` | write | Import an export: upserts tables and tags by name, items by key (else table + title), settings by key. Dry run unless apply=true. |
 | `chaos denials list [--pane --tool --since --risk --state --limit]` | read | Tool calls your agents were denied (classifier, the person's no, or a hook), redacted, newest first; identical retries collapse with a count. Read-only: approving is the person's, on the Denied page. |
-| `chaos denials show <id>` | read | One denied tool call: redacted input, reason, risk, retries, whether it later succeeded, and the exact allow rule (if one exists). |
+| `chaos denials show <id>` | read | One denied tool call: redacted input, reason, risk, retries, whether it later succeeded, and the exact text Send to pane and Copy carry. |
 | `chaos needs [--sort --desc --pane --tag --text --since]` | read | Everything waiting on the owner's choice: needs-you items and imported prompts, plus panes waiting for input. Read-only; clearing is the owner's. |
 <!-- ops:end -->
