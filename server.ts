@@ -5,7 +5,7 @@ import { masterSurface } from "./jump";
 import { CONFIG, PRODUCT } from "./config";
 import { runImport, syncPanes } from "./importer";
 import { resources, type Resources } from "./resources";
-import { resolveItem, resolvePane, resolveDoc, perform, askMaster } from "./jump";
+import { resolveItem, resolvePane, resolveDoc, resolveHandoff, perform, askMaster } from "./jump";
 import { itemDetail, searchIndex } from "./detail";
 import { item } from "./store";
 import { itemPrompt } from "./prompt";
@@ -73,14 +73,14 @@ export function serve(port: number) {
         return Response.json(url.pathname === "/api/ask" ? { ok: false, copied: true, focused, error: `master composer busy, prompt copied to clipboard instead${focused ? "; the master pane is focused" : `; couldn't focus the master pane: ${why}`}` } : { ok: true });
       }
       if (url.pathname === "/api/focus" && req.method === "POST") {
-        const a = (await req.json()) as { item?: number; pane?: string; doc?: string };
+        const a = (await req.json()) as { item?: number; pane?: string; doc?: string; handoff?: string };
         let j;
         try {
-          j = a.item != null ? resolveItem(db, item(db, a.item)) : a.pane ? resolvePane(db, a.pane) : a.doc ? resolveDoc(a.doc) : null;
+          j = a.item != null ? resolveItem(db, item(db, a.item)) : a.pane ? resolvePane(db, a.pane) : a.doc ? resolveDoc(a.doc) : a.handoff ? resolveHandoff(db, a.handoff) : null;
         } catch (e) {
           return Response.json({ error: e instanceof BoardError ? e.message : String(e) }, { status: 400 });
         }
-        if (!j) return Response.json({ error: a.pane ? `no pane ${a.pane}` : "no pane for this item" }, { status: 404 });
+        if (!j) return Response.json({ error: a.pane ? `no pane ${a.pane}` : a.handoff ? `no handoff note for ${a.handoff}` : "no pane for this item" }, { status: 404 });
         const did = await perform(j);
         const cmuxPart = j.pane || j.doc || j.master;
         if (cmuxPart && !did.length && !j.link) return Response.json({ error: `could not reach ${j.label}` }, { status: 502 });

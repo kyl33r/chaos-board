@@ -281,11 +281,17 @@ function orderTags(tags) {
   const info = new Map((S?.tags ?? []).map((t) => [t.name, t]));
   return [...tags].sort((a, b) => (info.get(b)?.priority ?? 0) - (info.get(a)?.priority ?? 0) || (info.get(b)?.items ?? 0) - (info.get(a)?.items ?? 0) || a.localeCompare(b));
 }
+/** "owner closed": the item's pane exited or closed, so the item is unowned now; links its handoff note. */
+function ownerClosed(pane, handoff) {
+  const chip = h("span", { class: "spill closed", title: `pane ${pane} closed; the item is unowned now${handoff ? "" : " (no handoff note found)"}` }, `owner closed: ${pane}`);
+  return handoff ? h("span", { class: "closedwrap" }, chip, h("button", { "data-op": "open", class: "spill handoff", title: `open ${pane}'s handoff note`, onclick: (e) => { e.stopPropagation(); jump({ handoff: pane }); } }, "handoff ↗")) : chip;
+}
 /** PR state and pipeline as pills; needs-you as a pill. */
 function statePills(i) {
   const out = [];
   if (i.priority != null) out.push(h("span", { class: `spill prio p${i.priority}`, title: "agent priority (urgency); manual order is the owner's" }, `P${i.priority}`));
   if (i.needs_you) out.push(h("span", { class: "spill needs" }, "needs you"));
+  if (i.closed_owner) out.push(ownerClosed(i.closed_owner, i.handoff));
   if (i.kind === "pr" && i.meta) {
     const [state, pipe] = i.meta.split(" · ");
     if (state) out.push(h("span", { class: `spill pr-${state}` }, state));

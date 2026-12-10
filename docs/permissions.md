@@ -60,11 +60,18 @@ Hard rules:
    permission rule (an earlier Allow rule option was removed: it isn't what the page is for).
 4. **High risk.** Merges, pushes, deletes (`rm`, `git branch -D`, `DROP`), anything touching credentials
    (the secrets value-shape check, keychains, `.env*`, auth files), and publishing (`npm publish`,
-   `unpublish`, releases) are flagged with a red label on the row. Sending one takes no extra
-   click (the person reads the pasted text before pressing Enter); copying one still asks to confirm the
-   risk by name.
+   `unpublish`, releases) are flagged with a red label on the row, and that is all: sending or copying
+   one takes no extra step (the person reads the text before pressing Enter or running it).
 5. **Logging.** Every action logs an event with what was approved (the redacted command), the option
    (send, copy or dismiss), the target pane, and the actor.
+6. **System cleanup** (applied on read, logged with actor `system`; never an approval):
+   - **closed:** a new row whose session ended (no pane recorded, the pane exited or closed, or another
+     session now runs in that pane) after a 10-minute grace. Closed rows are hidden unless "show closed
+     panes" is ticked, stay out of the badge, and can't be sent. A closed row reopens if its session runs
+     again (a resumed session keeps its id).
+   - **resolved:** a new row whose identical call later succeeded in the same session, after
+     `denials.resolve_after_minutes` (default 30). Hidden by default.
+   - Read side: `chaos denials --state closed|resolved`, `--include-closed`. Dismiss stays the person's.
 
 ## Page
 
@@ -78,8 +85,12 @@ Hard rules:
   the keymap's `[`/`]` and j/k keys, so rebinding follows, and ? help lists them. Below 1100 px (narrow
   screens, zoom) the tables stack, Permission denied first.
 - List: time · pane · tool · the command or diff (monospace, wraps, redacted) · reason · state (new,
-  sent, copied, dismissed) · options (Send to pane, Copy, Dismiss).
-- Filters: pane, tool, risk, time window, state. Group by pane. "Dismiss" hides a row (logged).
+  sent, copied, dismissed, closed, resolved) · options (Send to pane, Copy, Dismiss).
+- Filters: pane, tool, risk, time window, state, show closed panes. Group by pane. "Dismiss" hides a row (logged).
+- Related cleanup outside this page: exited panes leave the Panes list after `panes.exited_hide_hours`
+  (default 6; `chaos panes --include-exited` lists them, and Stats keeps them). An open item whose owner
+  pane closed becomes unowned and shows "owner closed: <pane>", with a link to the newest
+  `<anything>-<pane>.md` in the `panes.handoff_dir` setting when one exists.
 - Layout: the same responsive and zoom rules as other pages, with tables becoming cards at narrow
   widths and diffs scrolling inside their own box.
 
@@ -94,8 +105,8 @@ Hard rules:
 
 The human-only actions are `POST /api/denials/{send,copy,dismiss}`, one id per call. Each refuses with
 403 any request that is not from the board page in a browser (gate.ts: the page's per-process token plus the
-browser's `Sec-Fetch-Site: same-origin`; any `x-chaos-actor` other than `ui` is refused). A high-risk row
-copied by Copy also needs its risk confirmed by name (`confirm_risk`).
+browser's `Sec-Fetch-Site: same-origin`; any `x-chaos-actor` other than `ui` is refused). No action asks
+for a risk confirmation; high risk is a label.
 
 ## Tests
 

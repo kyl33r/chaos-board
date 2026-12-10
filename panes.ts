@@ -5,7 +5,7 @@ import type { Database } from "bun:sqlite";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { sessionFor } from "./importer";
 import { CONFIG } from "./config";
-import { cacheGet, cachePut, derivePaneStates, state } from "./store";
+import { exitedCutoff, cacheGet, cachePut, derivePaneStates, state } from "./store";
 import type { Command } from "./api";
 
 const TAIL = 256 * 1024;
@@ -56,12 +56,12 @@ async function contextOf(sid: string) {
   return { size, ctx, limited };
 }
 
-export async function panesView(db: Database) {
+export async function panesView(db: Database, includeExited = false) {
   const s = state(db);
   const tables = new Map([...s.focus, ...s.parked].map((t) => [t.id, t.name]));
-  const all = db.query<{ name: string; table_id: number | null; workspace: string; surface: string; state: string; seen_at: number; pstates: string; denied: number; limited: number }, []>(
-    "SELECT * FROM panes WHERE state != 'gone' OR (seen_at > unixepoch() - 86400 AND session_id IS NOT NULL) ORDER BY name",
-  ).all();
+  const all = db.query<{ name: string; table_id: number | null; workspace: string; surface: string; state: string; seen_at: number; pstates: string; denied: number; limited: number }, [number]>(
+    "SELECT * FROM panes WHERE state != 'gone' OR (seen_at > ? AND session_id IS NOT NULL) ORDER BY name",
+  ).all(includeExited ? 0 : exitedCutoff(db));
   const tagsBy = new Map([...(s.tagPanes ?? []), ...s.untagged].map((p: any) => [p.name, p.tags ?? []]));
   return Promise.all(all.map(async (p) => {
     const se = sessionFor(db, p.surface);
@@ -87,14 +87,18 @@ export function paneStateFilter(spec: string[] | undefined) {
 
 export const COMMANDS: Command[] = [
   {
-    name: "panes", tool: "panes", summary: "Claude panes (live, and exited in the last day): states (moving, waiting, denied, idle, paused, exited, limited), since when, table, tags, context size.",
-    props: { state: { type: "array", items: { type: "string" }, description: 'only panes in any of these states, e.g. "waiting,denied"' } },
+    name: "panes", tool: "panes", summary: "Claude panes (live, and exited within panes.exited_hide_hours; --include-exited for all): states (moving, waiting, denied, idle, paused, exited, limited), since when, table, tags, context size.",
+    props: {
+      state: { type: "array", items: { type: "string" }, description: 'only panes in any of these states, e.g. "waiting,denied"' },
+      include_exited: { type: "boolean", description: "also list panes that exited longer ago than panes.exited_hide_hours" },
+    },
     run: async (db, a) => {
       derivePaneStates(db);
       const keep = paneStateFilter(a.state);
-      const panes = (await panesView(db)).filter((p) => keep(p.states));
+      const view = await panesView(db, !!a.include_exited);
+      const panes = view.filter((p) => keep(p.states));
       const counts: Record<string, number> = {};
-      for (const p of await panesView(db)) for (const s of p.states) counts[s] = (counts[s] ?? 0) + 1;
+      for (const p of view) for (const s of p.states) counts[s] = (counts[s] ?? 0) + 1;
       return { panes, counts };
     },
   },

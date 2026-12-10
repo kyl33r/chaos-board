@@ -414,3 +414,8 @@ button.popout:hover { color: var(--accent); }
 .statusrow .ostate { display: inline-flex; align-items: center; gap: 0.25rem; margin-left: auto; font-size: 0.75rem; }
 .statusrow .ostate select { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 0.125rem 0.25rem; }
 #clock.live { color: var(--muted); }
+
+/* owner closed: the item's pane is gone */
+.spill.closed { color: var(--muted); border-style: dashed; }
+.closedwrap { display: inline-flex; gap: 0.25rem; align-items: center; }
+button.spill.handoff { cursor: pointer; background: none; color: var(--accent); border-color: var(--accent); }

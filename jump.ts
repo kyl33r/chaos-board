@@ -1,7 +1,8 @@
 // Click-to-jump: where an item (or pane chip) takes you in cmux. Only switches focus or opens a
 // viewer; never types into a pane.
 import type { Database } from "bun:sqlite";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { CONFIG } from "./config";
 import { INBOX, type Item, type Pane } from "./store";
 import { sh } from "./importer";
@@ -69,6 +70,26 @@ export function resolveItem(db: Database, i: Item): Jump | null {
 export function resolveDoc(rel: string): Jump | null {
   if (!docRe().test(rel) || /\.\./.test(rel) || !existsSync(`${dataDir()}/${rel}`)) return null;
   return { doc: `${dataDir()}/${rel}`, label: `open ${rel} in the markdown viewer`, short: "Open doc" };
+}
+
+/**
+ * The handoff note a closed pane left: the newest <anything>-<pane>.md in the panes.handoff_dir setting
+ * (names sort by their date prefix). Null when the setting is empty or no note exists.
+ */
+export function handoffFor(db: Database, pane: string): string | null {
+  if (!pane) return null;
+  const raw = String((require("./settings") as typeof import("./settings")).getSetting(db, "panes.handoff_dir") ?? "");
+  if (!raw) return null;
+  const dir = raw.replace(/^~(?=\/|$)/, homedir());
+  let names: string[];
+  try { names = readdirSync(dir); } catch { return null; }
+  const hit = names.filter((n) => n.endsWith(`-${pane}.md`)).sort().at(-1);
+  return hit ? `${dir}/${hit}` : null;
+}
+
+export function resolveHandoff(db: Database, pane: string): Jump | null {
+  const doc = handoffFor(db, pane);
+  return doc ? { doc, label: `open ${pane}'s handoff note in the markdown viewer`, short: "Handoff" } : null;
 }
 
 export function resolvePane(db: Database, name: string): Jump | null {

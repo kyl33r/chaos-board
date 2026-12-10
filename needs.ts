@@ -3,7 +3,8 @@
 // Read-only for agents (chaos needs); clearing an item stays the owner's (the board's done button).
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
-import { derivePaneStates, tagsOf } from "./store";
+import { derivePaneStates, releaseGoneOwners, tagsOf } from "./store";
+import { handoffFor } from "./jump";
 
 export interface NeedRow {
   source: "item" | "prompt" | "pane";
@@ -11,6 +12,8 @@ export interface NeedRow {
   title: string;
   brief: string;
   pane: string | null;
+  closed_owner: string | null; // the owner pane closed (the item is unowned now)
+  handoff: string | null; // that pane's handoff note, when one exists
   table: string | null;
   tags: string[];
   link: string;
@@ -19,12 +22,14 @@ export interface NeedRow {
 }
 
 export function needsList(db: Database, o: { sort?: string; desc?: boolean; pane?: string; tag?: string; text?: string; since?: number } = {}): NeedRow[] {
+  releaseGoneOwners(db);
   derivePaneStates(db);
-  const items = db.query<{ id: number; title: string; meta: string; owner_pane: string; source: string; link: string; created_at: number; updated_at: number; tname: string }, []>(
-    "SELECT i.id, i.title, i.meta, i.owner_pane, i.source, i.link, i.created_at, i.updated_at, t.name AS tname FROM items i JOIN tables t ON t.id = i.table_id WHERE i.status = 'open' AND i.needs_you = 1",
+  const items = db.query<{ id: number; title: string; meta: string; owner_pane: string; closed_owner: string; source: string; link: string; created_at: number; updated_at: number; tname: string }, []>(
+    "SELECT i.id, i.title, i.meta, i.owner_pane, i.closed_owner, i.source, i.link, i.created_at, i.updated_at, t.name AS tname FROM items i JOIN tables t ON t.id = i.table_id WHERE i.status = 'open' AND i.needs_you = 1",
   ).all();
   const rows: NeedRow[] = items.map((i) => ({
     source: i.source.startsWith("auto:needs:") ? "prompt" : "item", id: i.id, title: i.title, brief: i.meta, pane: i.owner_pane || null,
+    closed_owner: i.closed_owner || null, handoff: i.closed_owner ? handoffFor(db, i.closed_owner) : null,
     table: i.tname, tags: tagsOf(db, i.id), link: i.link, created_at: i.created_at, updated_at: i.updated_at,
   }));
   const owning = new Set(rows.map((r) => r.pane).filter(Boolean));
@@ -32,7 +37,7 @@ export function needsList(db: Database, o: { sort?: string; desc?: boolean; pane
   for (const p of db.query<{ name: string; status_at: number | null; seen_at: number; pstates: string }, []>("SELECT name, status_at, seen_at, pstates FROM panes WHERE state = 'waiting'").all()) {
     if (owning.has(p.name)) continue;
     const at = p.status_at ? Math.floor(p.status_at / 1000) : p.seen_at;
-    rows.push({ source: "pane", id: null, title: `${p.name} is waiting for your input`, brief: "a question, dialog or prompt is open in the pane", pane: p.name, table: null, tags: [], link: "", created_at: at, updated_at: at });
+    rows.push({ source: "pane", id: null, title: `${p.name} is waiting for your input`, brief: "a question, dialog or prompt is open in the pane", pane: p.name, closed_owner: null, handoff: null, table: null, tags: [], link: "", created_at: at, updated_at: at });
   }
   const text = (o.text ?? "").toLowerCase();
   const out = rows.filter((r) => (!o.pane || r.pane === o.pane) && (!o.tag || r.tags.includes(o.tag)) && (!o.since || r.updated_at >= o.since)

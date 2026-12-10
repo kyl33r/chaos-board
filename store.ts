@@ -153,6 +153,7 @@ export function open(path = DB_PATH): Database {
     db.exec("ALTER TABLE items ADD COLUMN priority INTEGER"); // agent urgency P0-P3 (null = none); distinct from manual order
   const itemCols = new Set(db.query<{ name: string }, []>("PRAGMA table_info(items)").all().map((c) => c.name));
   if (!itemCols.has("claimed_by")) db.exec("ALTER TABLE items ADD COLUMN claimed_by TEXT"); // pane working on it now (chaos claim)
+  if (!itemCols.has("closed_owner")) db.exec("ALTER TABLE items ADD COLUMN closed_owner TEXT NOT NULL DEFAULT ''"); // owner pane that closed (system cleanup)
   if (!itemCols.has("run_state")) db.exec("ALTER TABLE items ADD COLUMN run_state TEXT NOT NULL DEFAULT 'unowned'"); // derived, see deriveRunStates
   useDatabase(db);
   if (path === DB_PATH) migrateLegacyConfig(db, LEGACY_CONFIG);
@@ -653,7 +654,36 @@ export interface State {
   done: Item[];
 }
 
+/**
+ * System rule: an open item whose owner pane is gone (exited or closed, or never a pane, after a 10-minute
+ * grace) becomes unowned, remembering that owner as closed_owner for the "owner closed" chip and its
+ * handoff note. A new owner clears it. Idempotent; logs actor "system".
+ */
+export function releaseGoneOwners(db: Database, now = Math.floor(Date.now() / 1000)) {
+  const gone = db.query<{ id: number; owner_pane: string; table_id: number }, [number]>(
+    `SELECT id, owner_pane, table_id FROM items WHERE status = 'open' AND owner_pane != ''
+       AND owner_pane NOT IN (SELECT name FROM panes WHERE state != 'gone')
+       AND (owner_pane IN (SELECT name FROM panes) OR created_at <= ?)`,
+  ).all(now - 600);
+  const SYS: Ctx = { actor: "system", role: "import", reason: "cleanup rule" };
+  db.transaction(() => {
+    for (const i of gone) {
+      db.run("UPDATE items SET closed_owner = owner_pane, owner_pane = '', claimed_by = NULL WHERE id = ?", [i.id]);
+      logEvent(db, SYS, { item: i.id, table: i.table_id }, `owner pane ${i.owner_pane} closed: item is now unowned`);
+    }
+    db.run("UPDATE items SET closed_owner = '' WHERE owner_pane != '' AND closed_owner != ''");
+  })();
+  return gone.length;
+}
+
+/** Hours after which an exited pane leaves the lists (setting panes.exited_hide_hours). */
+export function exitedCutoff(db: Database, now = Math.floor(Date.now() / 1000)) {
+  const h = Number((require("./settings") as typeof import("./settings")).getSetting(db, "panes.exited_hide_hours")) || 6;
+  return now - h * 3600;
+}
+
 export function state(db: Database): State {
+  releaseGoneOwners(db);
   deriveRunStates(db);
   derivePaneStates(db, Number((require("./settings") as typeof import("./settings")).getSetting(db, "panes.denied_minutes")) || 60);
   const tables = db.query<Table, []>("SELECT * FROM tables ORDER BY parked, rank, id").all();
@@ -662,7 +692,8 @@ export function state(db: Database): State {
   const byItem = new Map<number, string[]>();
   for (const r of tagRows) (byItem.get(r.item_id) ?? byItem.set(r.item_id, []).get(r.item_id)!).push(r.name);
   for (const i of items) i.tags = byItem.get(i.id) ?? [];
-  const panes = db.query<Pane & { tags: string[] }, []>("SELECT * FROM panes WHERE state != 'gone' OR table_id IS NOT NULL OR name IN (SELECT pane FROM pane_tags) ORDER BY name").all();
+  // Exited panes stay listed for panes.exited_hide_hours, then only Stats keeps them.
+  const panes = db.query<Pane & { tags: string[] }, [number]>("SELECT * FROM panes WHERE state != 'gone' OR (seen_at > ? AND (table_id IS NOT NULL OR name IN (SELECT pane FROM pane_tags))) ORDER BY name").all(exitedCutoff(db));
   const ptags = db.query<{ pane: string; name: string }, []>("SELECT pt.pane, t.name FROM pane_tags pt JOIN tags t ON t.id = pt.tag_id ORDER BY t.name").all();
   for (const p of panes) p.tags = ptags.filter((r) => r.pane === p.name).map((r) => r.name);
   const view = (t: Table): TableView => ({

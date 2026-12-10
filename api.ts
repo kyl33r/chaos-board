@@ -4,7 +4,7 @@
 import type { Database } from "bun:sqlite";
 import { BoardError, INBOX, auditTags, item, itemByKey, ops, state, table, tagsOf, type Ctx, type Item, type Kind, type Position } from "./store";
 import { itemDetail, searchIndex } from "./detail";
-import { askMaster, perform, resolveDoc, resolveItem, resolvePane, masterSurface } from "./jump";
+import { askMaster, handoffFor, perform, resolveDoc, resolveItem, resolvePane, masterSurface } from "./jump";
 import { itemPrompt } from "./prompt";
 import { getSetting, listSettings, resetSetting, setSetting } from "./settings";
 import "./public/search-core.js";
@@ -23,6 +23,7 @@ const BoardSearch = (globalThis as any).BoardSearch as { run: (s: unknown, index
 // ---- shapes ----
 
 export interface ItemOut {
+  closed_owner?: string | null;
   id: number;
   title: string;
   table: string;
@@ -59,7 +60,7 @@ export function itemOut(db: Database, i: Item, names = tableNames(db), position?
   return {
     id: i.id, title: i.title, table: names.get(i.table_id) ?? "?", position: position === undefined ? positionOf(db, i) : position,
     kind: i.kind, status: i.status, needs_you: !!i.needs_you, pinned: !!i.pinned, owner: i.owner_pane, link: i.link,
-    priority: i.priority == null ? null : `P${i.priority}`, run_state: i.run_state ?? "unowned", claimed_by: i.claimed_by ?? null, note: i.meta, tags: (i as Item & { tags?: string[] }).tags ?? tagsOf(db, i.id), key: i.key, updated_at: i.updated_at,
+    priority: i.priority == null ? null : `P${i.priority}`, run_state: i.run_state ?? "unowned", closed_owner: (i as any).closed_owner || null, claimed_by: i.claimed_by ?? null, note: i.meta, tags: (i as Item & { tags?: string[] }).tags ?? tagsOf(db, i.id), key: i.key, updated_at: i.updated_at,
   };
 }
 
@@ -90,6 +91,7 @@ export function boardState(db: Database) {
       i.jump = j?.label ?? null;
       i.open = j?.short ?? null;
       (i as any).owner_states = i.owner_pane ? (paneStates.get(i.owner_pane) ?? []) : [];
+      (i as any).handoff = (i as any).closed_owner ? handoffFor(db, (i as any).closed_owner) : null;
     }
   // The board's display defaults from settings (the UI's starting sort, grouping and filter).
   (s as any).prefs = {

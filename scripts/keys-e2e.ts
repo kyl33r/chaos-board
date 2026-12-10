@@ -30,7 +30,7 @@ cli(["item", "add", "Roadmap", "item with many long tags", "--note", "a brief th
 cli(["item", "tag", "3", Array.from({ length: 15 }, (_, n) => `+long-topic-name-${String(n).padStart(2, "0")}`).join(" ")]);
 // Synthetic denied tool calls for /needs (docs/permissions.md): a risky push, a long command, a wide Write diff.
 {
-  const t = Date.now() - 600_000;
+  const t = Date.now() - 120_000; // inside the 10-minute grace, so the closed-session rule leaves them new
   let k = 0;
   const pair = (name: string, input: object, text: string) => {
     const id = `toolu_e2e${++k}`, at = new Date(t + k * 1000).toISOString();
@@ -243,7 +243,7 @@ try {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
     await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/needs` });
     await until(async () => (await evaluate("document.querySelectorAll('.denied .drow').length")) === 3 && (await evaluate("innerWidth")) === width);
-    await evaluate("document.querySelector('.dbar .dfilter input[type=checkbox]').click(); 1");
+    await evaluate("[...document.querySelectorAll('.dbar .dfilter')].find((l) => /all shown/.test(l.textContent)).querySelector('input').click(); 1");
     await sleep(200);
     if (process.env.DEBUG) console.log(await evaluate("JSON.stringify({ risky: document.querySelectorAll('.denied .drow.risky .drisk').length, h3: document.querySelector('.dreview h3')?.textContent, dis: document.querySelector('.dreview .dacts button')?.disabled, sel: [...document.querySelectorAll('.dsel')].map((x) => x.checked) })"));
     if (width <= 640) await check(`/needs @ ${width}px: the tables stack, Permission denied first`, "document.querySelector('.ndenied').getBoundingClientRect().bottom <= document.querySelector('.nchoice').getBoundingClientRect().top + 1");

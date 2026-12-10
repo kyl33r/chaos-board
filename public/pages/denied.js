@@ -6,14 +6,14 @@
 // Uses h(), toast() and UI_TOKEN from app.js.
 (() => {
 const RISK_LABEL = { merge: "merge", push: "push", delete: "delete", credentials: "credentials", publish: "publish" };
-const STATE_LABEL = { new: "new", sent: "sent", copied: "copied", dismissed: "dismissed" };
+const STATE_LABEL = { new: "new", sent: "sent", copied: "copied", closed: "closed: session ended", resolved: "resolved: succeeded later", dismissed: "dismissed" };
 const KIND_LABEL = { classifier: "classifier", safety: "safety check", user: "you said no", hook: "hook" };
 let root = null, timer = null, data = null, busy = false;
-const f = { pane: "", tool: "", risk: "", since: "7d", state: "", sort: "last", desc: true };
+const f = { pane: "", tool: "", risk: "", since: "7d", state: "", sort: "last", desc: true, closed: false };
 const sel = new Set();
 
 async function load() {
-  const q = new URLSearchParams(Object.entries({ tool: f.tool, risk: f.risk, since: f.since, state: f.state }).filter(([, v]) => v));
+  const q = new URLSearchParams(Object.entries({ tool: f.tool, risk: f.risk, since: f.since, state: f.state, closed: f.closed ? "1" : "" }).filter(([, v]) => v));
   try {
     const r = await fetch(`/api/denials?${q}`);
     data = await r.json();
@@ -37,19 +37,14 @@ async function act(what, body) {
 }
 
 const risky = (d) => d.risk.length > 0;
-const riskText = (d) => d.risk.map((k) => RISK_LABEL[k] ?? k).join(", ");
 const when = (t) => new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const actionText = (d) => (d.tool === "Bash" ? d.input.command : d.input.path ? `${d.tool} ${d.input.path} (the change you proposed)` : `${d.tool} ${d.input.args}`);
 const canSend = (d) => d.live && !d.redacted;
 
-/** The second confirmation of a high-risk item names the risk. */
-function riskOk(d, verb) {
-  return !risky(d) || confirm(`HIGH RISK: ${riskText(d)}.\n\n${verb} this anyway? It is yours to approve; the board never runs it.\n\n${actionText(d)}`);
-}
 
 async function writeClipboard(text, d) {
   try { await navigator.clipboard.writeText(text); return true; } catch {}
-  return !!(await act("copy", { id: d.id, confirm_risk: d.risk.join(",") || undefined, pbcopy: true }));
+  return !!(await act("copy", { id: d.id, pbcopy: true }));
 }
 
 /** One click: paste "Approved by the owner: …" into the pane (no Enter) and focus it. */
@@ -60,8 +55,7 @@ async function send(d) {
 }
 
 async function copy(d) {
-  if (risky(d) && !riskOk(d, "Copy")) return;
-  const r = await act("copy", { id: d.id, confirm_risk: d.risk.join(",") || undefined });
+  const r = await act("copy", { id: d.id });
   if (r && (await writeClipboard(r.text, d))) toast("copied");
   load();
 }
@@ -147,6 +141,7 @@ function render() {
       select("Time", "since", [["1h", "1 h"], ["24h", "24 h"], ["7d", "7 days"], ["14d", "14 days"], ["", "all kept"]]),
       h("label", { class: "dfilter" }, "Sort ", h("select", { "data-op": "denials.list", "aria-label": "Sort denied calls", onchange: (e) => { const [k, d] = e.target.value.split(":"); f.sort = k; f.desc = d === "desc"; syncUrl(); render(); } },
         ...[["last:desc", "latest first"], ["last:asc", "latest last"], ["first:desc", "first seen, newest"], ["first:asc", "first seen, oldest"]].map(([v, t]) => h("option", { value: v, ...(v === `${f.sort}:${f.desc ? "desc" : "asc"}` ? { selected: true } : {}) }, t)))),
+      h("label", { class: "dfilter", title: "also list calls whose session ended (pane exited or closed); they're archived, never approved" }, h("input", { "data-op": "denials.list", type: "checkbox", checked: f.closed, onchange: (e) => { f.closed = e.target.checked; sel.clear(); load(); } }), " show closed panes"),
       select("State", "state", [["", "all but dismissed"], ...Object.entries(STATE_LABEL).map(([k, t]) => [k, t]), ["all", "all"]]),
       h("label", { class: "dfilter" }, h("input", { "data-op": "ui:denial-select", type: "checkbox", checked: allOn, disabled: !shown.length, onchange: (e) => { for (const d of shown) e.target.checked ? sel.add(d.id) : sel.delete(d.id); render(); } }), " all shown"),
       h("button", { "data-op": "ui:denial-send", class: "big", type: "button", disabled: !sel.size || busy, title: "paste each selected call into its own pane (no Enter); rows without a live pane are skipped", onclick: sendSelected }, busy ? "Sending…" : `Send ${sel.size}`)));

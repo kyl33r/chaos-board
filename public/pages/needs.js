@@ -62,6 +62,7 @@
       r.brief ? h("div", { class: "nbrief" }, r.brief) : null,
       h("div", { class: "nfoot" },
         r.pane ? h("span", { class: "muted" }, `pane ${r.pane}`) : null,
+        r.closed_owner ? ownerClosed(r.closed_owner, r.handoff) : null,
         r.table ? h("span", { class: "muted" }, r.table) : null,
         ...(r.tags ?? []).slice(0, 4).map((t) => h("span", { class: "tag" }, `#${t}`)),
         h("span", { class: "spacer" }),

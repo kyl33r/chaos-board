@@ -34,7 +34,10 @@ export const defaultOpts = (db: Database): DenialOpts => ({ claudeDir: CONFIG.cl
 const nowOf = (o: { now?: number }) => o.now ?? Math.floor(Date.now() / 1000);
 
 export const RISKS = ["merge", "push", "delete", "credentials", "publish"] as const;
-export const STATES = ["new", "sent", "copied", "dismissed"] as const;
+export const STATES = ["new", "sent", "copied", "dismissed", "closed", "resolved"] as const;
+// closed and resolved are set by the system, never by a person or an agent (sweep below): closed = the
+// session that was denied has ended (its pane exited or closed, or another session now runs in it);
+// resolved = an identical call in that session succeeded later. Both are hidden by default.
 export type DenialKind = "classifier" | "safety" | "user" | "hook";
 
 // ---- schema ----
@@ -347,11 +350,39 @@ export function sinceOf(v: string | undefined, now: number): number | null {
   throw new BoardError(`since must be like 30m, 24h, 7d, epoch seconds or a date; got "${v}"`, "invalid", "e.g. --since 24h");
 }
 
-export interface ListFilter { pane?: string; tool?: string; since?: string; risk?: string; state?: string; limit?: number }
+export interface ListFilter { pane?: string; tool?: string; since?: string; risk?: string; state?: string; include_closed?: boolean; limit?: number }
 
-export function listDenials(db: Database, f: ListFilter = {}, now = nowOf({})) {
+/**
+ * The system rules, applied on read (idempotent; no timer): new rows whose session ended become closed
+ * (after a short grace, so a just-started session can be mapped), closed rows whose session runs again
+ * reopen, and new rows that later succeeded become resolved after denials.resolve_after_minutes. Each
+ * sweep that changes something logs one event with actor "system".
+ */
+export function sweep(db: Database, now = Math.floor(Date.now() / 1000)) {
   ensureSchema(db);
   statsSchema(db);
+  const mins = Number(getSetting(db, "denials.resolve_after_minutes")) || 30;
+  const ids = (sql: string, ...args: number[]) => db.query<{ id: number }, number[]>(sql).all(...args).map((r) => r.id);
+  const resolved = ids(`SELECT id FROM denials d WHERE state = 'new' AND succeeded_later = 1 AND last_at <= ?`, now - mins * 60);
+  const closed = ids(`SELECT id FROM denials d WHERE state = 'new' AND NOT ${LIVE} AND last_at <= ?`, now - 600);
+  const reopened = ids(`SELECT id FROM denials d WHERE state = 'closed' AND ${LIVE}`);
+  const SYS: Ctx = { actor: "system", role: "import", reason: "cleanup rule" };
+  const list = (xs: number[]) => xs.slice(0, 20).map((x) => `#${x}`).join(" ") + (xs.length > 20 ? ` … (+${xs.length - 20})` : "");
+  const set = (xs: number[], state: string) => { for (const id of xs) db.run("UPDATE denials SET state = ?, state_at = ? WHERE id = ?", [state, now, id]); };
+  db.transaction(() => {
+    set(resolved, "resolved");
+    set(closed.filter((x) => !resolved.includes(x)), "closed");
+    set(reopened, "new");
+    if (resolved.length) logEvent(db, SYS, {}, `denials resolved by system: ${resolved.length} (an identical call succeeded later): ${list(resolved)}`);
+    const c = closed.filter((x) => !resolved.includes(x));
+    if (c.length) logEvent(db, SYS, {}, `denials closed by system: ${c.length} (their session ended): ${list(c)}`);
+    if (reopened.length) logEvent(db, SYS, {}, `denials reopened by system: ${reopened.length} (their session runs again): ${list(reopened)}`);
+  })();
+  return { resolved: resolved.length, closed: closed.length, reopened: reopened.length };
+}
+
+export function listDenials(db: Database, f: ListFilter = {}, now = nowOf({})) {
+  sweep(db);
   const where: string[] = [], args: (string | number)[] = [];
   const from = sinceOf(f.since, now);
   if (from !== null) { where.push("d.last_at >= ?"); args.push(from); }
@@ -360,14 +391,14 @@ export function listDenials(db: Database, f: ListFilter = {}, now = nowOf({})) {
   else if (f.risk === "none") where.push("d.risk = ''");
   else if (f.risk) { where.push("(',' || d.risk || ',') LIKE ?"); args.push(`%,${f.risk},%`); }
   if (f.state && f.state !== "all") { where.push("d.state = ?"); args.push(f.state); }
-  else if (!f.state) where.push("d.state != 'dismissed'");
+  else if (!f.state) where.push(f.include_closed ? "d.state NOT IN ('dismissed', 'resolved')" : "d.state NOT IN ('dismissed', 'resolved', 'closed')");
   let rows = db.query<Row, any[]>(`${SELECT}${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY d.last_at DESC, d.id DESC`).all(...args);
   if (f.pane) rows = rows.filter((r) => (r.pane ?? "other") === f.pane);
   return { denials: rows.slice(0, f.limit ?? 200).map(out), total: rows.length, counts: counts(db) };
 }
 
 export function counts(db: Database) {
-  ensureSchema(db);
+  sweep(db);
   const c = db.query<{ n: number; risky: number }, []>("SELECT COUNT(*) n, COALESCE(SUM(risk != ''), 0) risky FROM denials WHERE state = 'new'").get()!;
   return { new: c.n, new_risky: c.risky };
 }
@@ -391,10 +422,6 @@ function setState(db: Database, id: number, state: (typeof STATES)[number]) {
   db.run("UPDATE denials SET state = ?, state_at = unixepoch() WHERE id = ?", [state, id]);
 }
 
-/** A high-risk row needs the person to confirm its risk by name (the second confirmation). */
-function needRisk(r: Row, confirm: unknown) {
-  if (r.risk && confirm !== r.risk) throw new BoardError(`high risk (${r.risk.replace(/,/g, ", ")}): confirm the risk by name first`, "conflict", "confirm the second prompt on the Denied page");
-}
 
 const logLine = (r: Row) => clip(`${r.tool} ${approveText(r)}`.replace(/\s+/g, " "), 300);
 
@@ -409,8 +436,8 @@ export const deps = {
   },
 };
 
-/** One click from the page: no risk confirmation (the person still presses Enter in the pane). */
-export async function sendToPane(db: Database, ctx: Ctx, id: number, _confirmRisk?: unknown) {
+/** One click from the page, no confirmation (the person still presses Enter in the pane). */
+export async function sendToPane(db: Database, ctx: Ctx, id: number) {
   const r = getRow(db, id);
   if (r.redacted) throw new BoardError("this call holds a credential the board never stores, so it can't be pasted as it was", "forbidden", "run it by hand");
   if (!r.pane) throw new BoardError("no pane is known for this session", "not_found", "copy it instead");
@@ -430,9 +457,8 @@ export async function sendToPane(db: Database, ctx: Ctx, id: number, _confirmRis
   return { sent: true, focused, pane: r.pane, text, message: focused ? `pasted into ${r.pane} and focused it: press Enter there` : `pasted into ${r.pane}, but couldn't focus ${r.pane}: ${why}` };
 }
 
-export async function copyDenial(db: Database, ctx: Ctx, id: number, confirmRisk?: unknown, serverClipboard = false) {
+export async function copyDenial(db: Database, ctx: Ctx, id: number, serverClipboard = false) {
   const r = getRow(db, id);
-  needRisk(r, confirmRisk);
   const text = approveText(r);
   if (serverClipboard && !(await deps.copy(text))) throw new BoardError("clipboard copy failed", "conflict", "select the text and copy it");
   setState(db, id, "copied");
@@ -458,7 +484,8 @@ export const COMMANDS: Command[] = [
     summary: "Tool calls your agents were denied (classifier, the person's no, or a hook), redacted, newest first; identical retries collapse with a count. Read-only: approving is the person's, on the Denied page.",
     props: {
       pane: S("only this pane (\"other\" = no known pane)"), tool: S("only this tool, e.g. Bash"), since: S("window: 30m, 24h, 7d, epoch seconds or a date"),
-      risk: S("only this risk (any = every high-risk row, none = no risk)", [...RISKS, "any", "none"]), state: S("only this state (default: all but dismissed)", [...STATES, "all"]),
+      risk: S("only this risk (any = every high-risk row, none = no risk)", [...RISKS, "any", "none"]), state: S("only this state (default: all but dismissed, closed and resolved)", [...STATES, "all"]),
+      include_closed: { type: "boolean", description: "also list rows whose session ended (state closed)" },
       limit: { type: "integer", description: "max rows (default 200)" },
     },
     run: (db, a) => { const scan = refresh(db); return { ...listDenials(db, a), scan_ms: scan.ms }; },
@@ -483,16 +510,16 @@ export async function handle(db: Database, url: URL, req: Request): Promise<Resp
       if (Date.now() - lastScan > 10_000) { refresh(db); lastScan = Date.now(); }
       if (url.searchParams.get("count")) return Response.json(counts(db));
       const q = (k: string) => url.searchParams.get(k) || undefined;
-      return Response.json({ ...listDenials(db, { pane: q("pane"), tool: q("tool"), since: q("since"), risk: q("risk"), state: q("state") }) });
+      return Response.json({ ...listDenials(db, { pane: q("pane"), tool: q("tool"), since: q("since"), risk: q("risk"), state: q("state"), include_closed: q("closed") === "1" }) });
     }
     if (req.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
     if (!fromBrowserUi(req)) return forbidden();
     const ctx: Ctx = { actor: "ui", role: "owner", browser: true };
-    const a = (await req.json().catch(() => ({}))) as { id?: unknown; confirm_risk?: unknown; pbcopy?: unknown };
+    const a = (await req.json().catch(() => ({}))) as { id?: unknown; pbcopy?: unknown };
     if (typeof a.id !== "number" || !Number.isInteger(a.id)) return Response.json({ error: "one denial id per call (there is no bulk path)", code: "invalid" }, { status: 400 });
     const ok = (v: unknown) => Response.json({ ok: true, ...(v as object) });
-    if (p === "/api/denials/send") return ok(await sendToPane(db, ctx, a.id, a.confirm_risk));
-    if (p === "/api/denials/copy") return ok(await copyDenial(db, ctx, a.id, a.confirm_risk, a.pbcopy === true));
+    if (p === "/api/denials/send") return ok(await sendToPane(db, ctx, a.id));
+    if (p === "/api/denials/copy") return ok(await copyDenial(db, ctx, a.id, a.pbcopy === true));
     if (p === "/api/denials/dismiss") return ok(dismiss(db, ctx, a.id));
   } catch (e) {
     if (e instanceof BoardError) return Response.json({ error: e.message, code: e.code, fix: e.fix }, { status: e.code === "forbidden" ? 403 : e.code === "not_found" ? 404 : e.code === "conflict" ? 409 : 400 });

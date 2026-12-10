@@ -92,6 +92,8 @@ describe("transcript scan", () => {
 
   test("finds all three denial kinds, Edit and Write, retries and later success, and keeps no other text", () => {
     fixture();
+    // Keep the fixture's sessions live, so the cleanup rule (closed = session ended) leaves them new.
+    for (const sid of ["s1", "s2", "s3"]) db.run("INSERT OR IGNORE INTO panes (name, state, surface, session_id) VALUES (?, 'idle', ?, ?)", [`live-${sid}`, `surf-${sid}`, sid]);
     const r = refresh(db, o);
     expect(r.denials).toBe(9); // 7 rows; the identical rm retries count once each
     const all = rows();
