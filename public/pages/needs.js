@@ -51,7 +51,7 @@
         ...[["created:desc", "newest first"], ["created:asc", "oldest first"], ["updated:desc", "recently updated"], ["updated:asc", "least recently updated"]].map(([v, t]) => h("option", { value: v, ...(v === `${st.sort}:${st.desc ? "desc" : "asc"}` ? { selected: true } : {}) }, t))));
     // Each choice is the one Row; its buttons are its declared pane actions (rows.js / actions.ts).
     const body = shown.length ? shown.map((r, n) => {
-      const ref = r.id !== null ? { kind: "item", id: r.id } : { kind: "pane", pane: r.pane };
+      const ref = r.id !== null ? { kind: "item", id: r.id, rev: r.revision } : { kind: "pane", pane: r.pane };
       // No owner pane: no Continue / Yes / No (there's nowhere to submit); Ask master stays.
       const declared = r.id !== null ? [...(r.pane ? ["open", "submit", "paste"] : []), "copy", "ask-master", "done"] : ["open", "submit"];
       const el = Row({

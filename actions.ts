@@ -22,10 +22,51 @@ import { itemPrompt } from "./prompt";
 import { approveText, copyDenial, denialRow, dismiss, rowHooks, sendToPane } from "./denials";
 import { cancelQueued, queuedFor, replyCheck, submitReply } from "./submit";
 import { decide, decideCheck } from "./approvals";
+import { askFor } from "./ask";
 import { getSetting } from "./settings";
 
 /** What an approval submits to a work pane (approvals.submit_text). */
 const approvalText = (db: Database) => String(getSetting(db, "approvals.submit_text") || "approve, go with recommended");
+
+const LABEL_MAX = 80;
+const clip80 = (s: string) => (s.length > LABEL_MAX ? `${s.slice(0, LABEL_MAX - 1)}…` : s);
+
+/**
+ * What an approval is about, in one short label (at most 80 characters): for a denied call the tool and
+ * its redacted command's first line, without the cd prefix and the output plumbing; for an item its ask,
+ * else its title.
+ */
+export function labelOf(db: Database, ref: RowRef): string {
+  if (ref.kind === "item") { const i = item(db, ref.id); return clip80((askFor(i) || i.title).split("\n")[0].trim()); }
+  if (ref.kind === "pane") return "";
+  const d = denialRow(db, ref.id);
+  if (d.tool !== "Bash") return clip80(`${d.tool} ${d.path || d.args}`.split("\n")[0].trim());
+  const line = d.command.split("\n")[0]
+    .replace(/^(\s*cd\s+\S+\s*&&\s*)+/, "") // cd <dir> && …
+    .replace(/\s+2>&1.*$/, "").replace(/\s+\|\s+(tail|head|tee|grep|less)\b.*$/, "") // output plumbing
+    .trim();
+  return clip80(line);
+}
+
+/** The text an approval sends: approvals.submit_template ("{submit_text}: {what}") filled in. */
+export function approvalMessage(db: Database, ref: RowRef): string {
+  const what = labelOf(db, ref);
+  const tpl = String(getSetting(db, "approvals.submit_template") || "{submit_text}: {what}");
+  const out = tpl.replaceAll("{submit_text}", approvalText(db)).replaceAll("{what}", what);
+  return what ? out : approvalText(db);
+}
+
+/**
+ * Stale: approving would answer something the pane has moved past. A denied call is current only while
+ * it's its session's latest denied call and no call of the same shape has succeeded since.
+ */
+export function staleWhy(db: Database, ref: RowRef, pane: string | null): string | null {
+  if (ref.kind !== "denial") return null;
+  const d = denialRow(db, ref.id);
+  const newer = db.query<{ n: number }, [string, number, number]>("SELECT COUNT(*) AS n FROM denials WHERE session_id = ? AND id != ? AND last_at > ?").get(d.session_id, d.id, d.last_at)!.n;
+  if (newer || d.succeeded_later) return `stale: ${pane ?? "the pane"} has moved on`;
+  return null;
+}
 import type { Command } from "./api";
 
 export type ActionId = "open" | "paste" | "submit" | "copy" | "ask-master" | "done" | "dismiss" | "approve" | "decline" | "unqueue";
@@ -66,7 +107,7 @@ function textOf(db: Database, ref: RowRef, action: ActionId): string | null {
   if (ref.kind === "item") return itemPrompt(db, item(db, ref.id));
   // An approval submits the brief approvals.submit_text (it answers whatever the pane asks now; a
   // stale command could be the wrong one). Paste and Copy still carry the exact command.
-  if (ref.kind === "denial") return action === "copy" ? approveText(denialRow(db, ref.id)) : approvalText(db); // only Copy carries the command
+  if (ref.kind === "denial") return action === "copy" ? approveText(denialRow(db, ref.id)) : approvalMessage(db, ref); // approval + a short label; Copy carries the command
   return null;
 }
 
@@ -97,10 +138,12 @@ export const ACTIONS: Record<ActionId, Action> = {
     label: "Paste", owner: true, kinds: ["item", "denial"],
     guard: (db, ref, t) => {
       if (ref.kind === "denial" && denialRow(db, ref.id).redacted) return need(false, "holds a credential the board never stores");
+      const st = staleWhy(db, ref, t.pane);
+      if (st) return { ok: false, lock: true, why: st };
       return need(t.live && !!t.surface, t.why);
     },
     run: async (db, ctx, ref, t) => {
-      if (ref.kind === "denial") return sendToPane(db, ctx, ref.id, approvalText(db));
+      if (ref.kind === "denial") return sendToPane(db, ctx, ref.id, approvalMessage(db, ref));
       const text = textOf(db, ref, "paste")!;
       const r = await pasteAndFocus(t.surface!, text);
       logEvent(db, ctx, { item: ref.kind === "item" ? ref.id : undefined }, `prompt pasted into ${t.pane}${r.sent ? "" : " (refused: composer busy)"}`);
@@ -113,6 +156,8 @@ export const ACTIONS: Record<ActionId, Action> = {
     guard: (db, ref, t) => {
       if (ref.kind === "denial" && denialRow(db, ref.id).redacted) return need(false, "holds a credential the board never stores");
       if (!t.pane || !t.live) return need(false, t.why);
+      const st = staleWhy(db, ref, t.pane);
+      if (st) return { ok: false, lock: true, why: st };
       const c = replyCheck(db, { pane: t.pane, session_id: t.session_id });
       return c.ok ? (c.busy ? { ok: true, note: `queued in ${t.pane}: it's busy, so it runs after the current turn` } : { ok: true }) : { ok: false, why: c.why, ...(c.lock ? { lock: true } : {}) };
     },
@@ -165,7 +210,7 @@ export const ACTIONS: Record<ActionId, Action> = {
       if (!t.pane || !t.live) return { ...d, sent: false, note: "approved (no pane to tell)" };
       const c = replyCheck(db, { pane: t.pane, session_id: t.session_id });
       if (!c.ok) return { ...d, sent: false, note: `approved; ${c.why}` };
-      try { return { ...d, ...(await submitReply(db, ctx, { pane: t.pane, session_id: t.session_id }, approvalText(db), `approval of item #${(ref as { id: number }).id}`, sourceOf(ref))) }; }
+      try { return { ...d, ...(await submitReply(db, ctx, { pane: t.pane, session_id: t.session_id }, approvalMessage(db, ref), `approval of item #${(ref as { id: number }).id}`, sourceOf(ref))) }; }
       catch (e) { return { ...d, sent: false, note: `approved; not sent: ${(e as Error).message}` }; }
     },
   },
@@ -211,10 +256,13 @@ export const ROW_ACTIONS: Record<string, ActionId[]> = {
 rowHooks.decorate = (db, rows) => rows.map((d) => ({ ...d, actions: availability(db, { kind: "denial", id: d.id }, ROW_ACTIONS.denial), queued: queuedOf(db, { kind: "denial", id: d.id }) }));
 
 /** Run one action on one row (one target per call; there is no bulk path). */
-export async function runAction(db: Database, ctx: Ctx, id: ActionId, ref: RowRef, a: { text?: string; pbcopy?: boolean } = {}) {
+export async function runAction(db: Database, ctx: Ctx, id: ActionId, ref: RowRef, a: { text?: string; pbcopy?: boolean; rev?: number } = {}) {
   const act = ACTIONS[id];
   if (!act) throw new BoardError(`no action ${id}`, "invalid", `one of: ${Object.keys(ACTIONS).join(", ")}`);
   if (!act.kinds.includes(ref.kind)) throw new BoardError(`${id} doesn't apply to a ${ref.kind}`, "invalid", "");
+  // The page acted on the item as it showed it: if its ask changed since, the click is about an old ask.
+  if (ref.kind === "item" && typeof a.rev === "number" && ["submit", "paste", "approve", "decline"].includes(id) && (item(db, ref.id).rev ?? 1) !== a.rev)
+    throw new BoardError("stale: the ask changed since this row was shown; look again", "conflict", "reload the row");
   const t = resolveTarget(db, ref);
   const g = act.guard(db, ref, t);
   if (!g.ok) throw new BoardError(g.why ?? `${id} isn't possible now`, "conflict", "open the pane and act there");
@@ -233,7 +281,7 @@ export async function handle(db: Database, url: URL, req: Request): Promise<Resp
   if (ACTIONS[id].owner && !fromBrowserUi(req)) return Response.json({ error: `human only: ${id} happens on the board page in the browser; agents must not act for the owner`, code: "forbidden" }, { status: 403 });
   const ctx: Ctx = fromBrowserUi(req) ? { actor: "ui", role: "owner", browser: true } : { actor: "ui", role: "owner" };
   try {
-    return Response.json({ ok: true, ...(await runAction(db, ctx, id, ref, { text: typeof a.text === "string" ? a.text : undefined, pbcopy: a.pbcopy === true })) });
+    return Response.json({ ok: true, ...(await runAction(db, ctx, id, ref, { text: typeof a.text === "string" ? a.text : undefined, pbcopy: a.pbcopy === true, rev: typeof a.rev === "number" ? a.rev : undefined })) });
   } catch (e) {
     if (e instanceof BoardError) return Response.json({ error: e.message, code: e.code, fix: e.fix }, { status: e.code === "forbidden" ? 403 : e.code === "not_found" ? 404 : e.code === "invalid" ? 400 : 409 });
     return Response.json({ error: String((e as Error)?.message ?? e) }, { status: 500 });

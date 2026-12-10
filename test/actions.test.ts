@@ -131,7 +131,7 @@ describe("submit = paste, then Enter, into the exact session", () => {
     db.run("INSERT INTO denials (session_id, tool, kind, command, hash, first_at, last_at) VALUES ('s1', 'Bash', 'classifier', 'git status', 'h1', unixepoch(), unixepoch())");
     const id = db.query<{ id: number }, []>("SELECT id FROM denials WHERE hash = 'h1'").get()!.id;
     expect((await post({ action: "submit", denial: id }))!.status).toBe(200);
-    expect(calls).toEqual(["paste surface:1 approve, go with recommended", "enter surface:1"]); // approvals.submit_text, never the stale command
+    expect(calls).toEqual(["paste surface:1 approve, go with recommended: git status", "enter surface:1"]); // the brief approval plus a short label
   });
   test("focus after submit is a setting (off by default); quick replies come from settings", async () => {
     status[101] = "idle";
@@ -173,5 +173,46 @@ describe("contract", () => {
       expect([f, /copyPrompt\(|askMaster\(/.test(s)]).toEqual([f, false]);
     }
     expect(/uiFetch\("\/api\/act"/.test(src("public/rows.js"))).toBe(true); // through the page's token-refreshing fetch
+  });
+});
+
+describe("approval label and stale guard", () => {
+  test("label: the command's first line without the cd prefix and output plumbing, redacted, at most 80 characters", async () => {
+    const { labelOf, approvalMessage } = await import("../actions");
+    db.run("INSERT INTO denials (session_id, tool, kind, command, hash, first_at, last_at) VALUES ('s1', 'Bash', 'classifier', ?, 'hl1', unixepoch() - 50, unixepoch() - 50)", ["cd ~/x/ar-rel-020 && bun run release:cut 0.20.1 2>&1 | tail -5\nsecond line"]);
+    const id = db.query<{ id: number }, []>("SELECT id FROM denials WHERE hash = 'hl1'").get()!.id;
+    expect(labelOf(db, { kind: "denial", id })).toBe("bun run release:cut 0.20.1");
+    expect(approvalMessage(db, { kind: "denial", id })).toBe("approve, go with recommended: bun run release:cut 0.20.1");
+    db.run("INSERT INTO denials (session_id, tool, kind, command, hash, first_at, last_at) VALUES ('s9', 'Bash', 'classifier', ?, 'hl2', unixepoch(), unixepoch())", [`curl -H "Authorization: Bearer [redacted]" ${"x".repeat(120)}`]);
+    const long = db.query<{ id: number }, []>("SELECT id FROM denials WHERE hash = 'hl2'").get()!.id;
+    const l = labelOf(db, { kind: "denial", id: long });
+    expect(l.length).toBe(80);
+    expect(l.endsWith("…")).toBe(true);
+    expect(l).toContain("[redacted]"); // the stored command is already redacted; the label never un-redacts
+    setSetting(db, UI, "approvals.submit_template", "{submit_text} ({what})");
+    expect(approvalMessage(db, { kind: "denial", id })).toBe("approve, go with recommended (bun run release:cut 0.20.1)");
+    setSetting(db, UI, "approvals.submit_template", "{submit_text}: {what}");
+  });
+  test("stale: not the session's latest denied call, or a same-shape call succeeded since: locked, nothing sent", async () => {
+    status[101] = "idle";
+    db.run("DELETE FROM denials WHERE session_id = 's1'");
+    db.run("INSERT INTO denials (session_id, tool, kind, command, hash, first_at, last_at) VALUES ('s1', 'Bash', 'classifier', 'old call', 'o1', unixepoch() - 100, unixepoch() - 100), ('s1', 'Bash', 'classifier', 'new call', 'n1', unixepoch() - 10, unixepoch() - 10)");
+    const old = db.query<{ id: number }, []>("SELECT id FROM denials WHERE hash = 'o1'").get()!.id;
+    const cur = db.query<{ id: number }, []>("SELECT id FROM denials WHERE hash = 'n1'").get()!.id;
+    expect(availability(db, { kind: "denial", id: old }, ["submit", "paste"])).toEqual({ submit: { ok: false, lock: true, why: "stale: api has moved on" }, paste: { ok: false, lock: true, why: "stale: api has moved on" } });
+    expect((await post({ action: "submit", denial: old }))!.status).toBe(409);
+    expect(calls).toEqual([]);
+    expect(availability(db, { kind: "denial", id: cur }, ["submit"]).submit).toEqual({ ok: true });
+    db.run("UPDATE denials SET succeeded_later = 1 WHERE id = ?", [cur]);
+    expect(availability(db, { kind: "denial", id: cur }, ["submit"]).submit).toMatchObject({ ok: false, why: "stale: api has moved on" });
+  });
+  test("an item whose ask changed since the row was shown: refused as stale", async () => {
+    status[101] = "idle";
+    const id = ((await call(db, "item.add", { table: "Work", title: "tag it", owner: "api", needs_you: true, ask: "tag v1" }, UI)) as any).item.id;
+    await call(db, "item.update", { id, ask: "tag v2" }, UI); // rev 2 now
+    const r = await post({ action: "submit", item: id, rev: 1 });
+    expect(r!.status).toBe(409);
+    expect((await r!.json()).error).toMatch(/stale: the ask changed/);
+    expect((await post({ action: "submit", item: id, rev: 2 }))!.status).toBe(200);
   });
 });

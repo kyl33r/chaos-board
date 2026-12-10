@@ -77,7 +77,7 @@ export async function handle(db: Database, url: URL): Promise<Response | null> {
   // Unfiltered: the page hands these to the filter module (public/filterbar.js), which decides what shows.
   // Each row carries its pane actions from the action registry (actions.ts), each ok or why not.
   const rows = needsList(db, { sort: q.get("sort") ?? undefined, desc: q.get("desc") !== "0" }).map((r) => ({
-    ...r, ...(r.id !== null ? (() => { const it = db.query<any, [number]>("SELECT id, title, meta, ask, rev FROM items WHERE id = ?").get(r.id!); return { ask: askFor(it), approval: approvalOf(db, it) }; })() : {}),
+    ...r, ...(r.id !== null ? (() => { const it = db.query<any, [number]>("SELECT id, title, meta, ask, rev FROM items WHERE id = ?").get(r.id!); return { ask: askFor(it), approval: approvalOf(db, it), revision: it.rev ?? 1 }; })() : {}),
     queued: queuedOf(db, r.id !== null ? { kind: "item", id: r.id } : { kind: "pane", pane: r.pane! }),
     actions: r.id !== null ? availability(db, { kind: "item", id: r.id }, ROW_ACTIONS.choice) : availability(db, { kind: "pane", pane: r.pane! }, ROW_ACTIONS.pane),
   }));

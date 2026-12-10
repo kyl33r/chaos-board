@@ -68,6 +68,7 @@ export const SCHEMA: Record<string, Spec> = {
   "filter.tags": { kind: "string[]", default: [], group: "board", help: "the tag filter every page starts with (shared by Board, Needs You, Stats and Compute; the URL's ?tags= wins)" },
   "filter.tag_mode": { kind: "enum", values: ["all", "any"], default: "all", group: "board", help: "the starting tag filter matches all of its tags, or any of them" },
   "approvals.submit_text": { kind: "string", default: "approve, go with recommended", group: "agents", help: "what every approval submits to a work pane: Approve & continue on denied rows, Approve on items and choices (and the a key). Brief on purpose: it answers whatever the pane is asking now, never a stale command" },
+  "approvals.submit_template": { kind: "string", default: "{submit_text}: {what}", group: "agents", help: "how an approval reads in the pane: {submit_text} and {what} (one short label: the denied command's first line, or the item's ask), e.g. \"approve, go with recommended: release:cut 0.20.1\"" },
   "needs.quick_replies": { kind: "string[]", default: ["Continue=Continue", "Yes=Yes", "No=No"], group: "agents", help: "Needs You quick-reply buttons as Label=text; each submits its text (paste + Enter) into a pane idle at its prompt" },
   "needs.focus_after_submit": { kind: "bool", default: false, group: "agents", help: "after a quick reply, also focus the pane (off: stay on the board to click through a list)" },
   "needs.sort": { kind: "enum", values: ["created", "updated"], default: "created", group: "agents", help: "Needs You page: the default sort of Your choice (newest first; the page's dropdown can flip it)" },
@@ -131,6 +132,8 @@ export function validateSetting(key: string, raw: unknown) {
 export function parseValue(key: string, raw: unknown): unknown {
   if (typeof raw !== "string") return raw;
   const s = SCHEMA[key];
+  // A plain string setting takes the text as is (a template like "{submit_text}: {what}" isn't JSON).
+  if (s && (s.kind === "string" || (s.kind === "string?" && raw !== "null"))) return raw;
   if (s && ["record", "lines", "keymap", "command?"].includes(s.kind) || /^[[{]/.test(raw) || raw === "null") {
     try { return JSON.parse(raw); } catch { throw new BoardError(`${key}: not valid JSON`, "invalid", s?.help ?? ""); }
   }

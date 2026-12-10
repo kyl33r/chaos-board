@@ -92,8 +92,9 @@ async function sendSelected() {
     sel.delete(d.id);
   }
   busy = false;
-  const skipped = rows.length - ok.length;
-  toast(`pasted ${sent} into their panes: press Enter in each${busyPanes ? `; ${busyPanes} composer${busyPanes === 1 ? " was" : "s were"} busy (last one copied)` : ""}${skipped ? `; ${skipped} skipped (no live pane)` : ""}`);
+  // Each row sends its own label; stale or unreachable ones are skipped and listed with why.
+  const skipped = rows.filter((d) => !d.actions?.paste?.ok).map((d) => `#${d.id}: ${d.actions?.paste?.why ?? "not possible"}`);
+  toast(`pasted ${sent} into their panes: press Enter in each${busyPanes ? `; ${busyPanes} composer${busyPanes === 1 ? " was" : "s were"} busy (last one copied)` : ""}${skipped.length ? `; skipped ${skipped.length} (${skipped.join("; ")})` : ""}`);
   await load();
 }
 

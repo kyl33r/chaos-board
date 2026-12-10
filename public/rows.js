@@ -23,6 +23,7 @@
 
   /** Run one action on one row; resolves to the server's JSON, or null after a toast. */
   async function run(action, ref, extra = {}) {
+    if (ref.rev !== undefined && extra.rev === undefined) extra = { ...extra, rev: ref.rev }; // the item as shown: a changed ask is refused as stale
     if (action === "done" && !confirmed("done", "Mark this done?")) return null;
     const post = (more = {}) => uiFetch("/api/act", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, ...refBody(ref), ...extra, ...more }) });
     try {

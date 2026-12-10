@@ -283,7 +283,7 @@ function statePills(i) {
 
 /** The Board's item row: the one Row, with the Board's drag, select and pin parts. */
 function itemRow(i, tableName, hideTag) {
-  const ref = { kind: "item", id: i.id };
+  const ref = { kind: "item", id: i.id, rev: i.rev };
   const row = Row({
     cls: `${i.needs_you ? "needs" : ""}${i.jump ? " jumps" : ""}`,
     attrs: {
