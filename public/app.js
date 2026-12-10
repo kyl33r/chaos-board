@@ -565,8 +565,8 @@ function renderFilterBar() {
         h("button", { "data-op": "focus", class: DESC ? "on" : "", title: "reverse", "aria-label": "Reverse sort", onclick: () => setSort(sortKey(), !DESC) }, DESC ? "↑" : "↓")),
       FILTER ? h("button", { "data-op": "focus", class: "big", onclick: () => setFilter("") }, "✕ clear") : null),
     statusRow(f),
-    active.length || f.notTags?.length ? h("div", { class: "frow chips" },
-      ...active.map((t) => tagChip(t, () => drop(t), "on")),
+    // Positive tags show once, in the tag row under the nav (TagFilter); only exclusions show here.
+    f.notTags?.length ? h("div", { class: "frow chips" },
       ...(f.notTags ?? []).map((t) => h("span", { class: "tag not" }, `-#${t}`))) : null,
   ].filter(Boolean));
 }

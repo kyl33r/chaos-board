@@ -257,6 +257,7 @@ try {
   // ---- one tag filter for every page: set on the Board, kept across pages, back in the Board's filter ----
   await evaluate("setFilter(''); TagFilter.set(['long-topic-name-00']); 1");
   await sleep(300);
+  await check("the Board shows the tags once (in the row under the nav), not again in its own chip row", "!document.querySelector('#filterbar .frow.chips .tag.on') && document.querySelectorAll('#tagbar .tf-chip').length === 1");
   await check("the Board's tag filter is the shared one (URL ?tags=)", "/(^|\\s)tag:long-topic-name-00(\\s|$)/.test(FILTER) && new URL(location.href).searchParams.get('tags') === 'long-topic-name-00'");
   await evaluate("showPage('stats', true); 1");
   await until(async () => (await evaluate("location.pathname === '/stats'")));
