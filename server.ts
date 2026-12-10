@@ -9,6 +9,7 @@ import { resolveItem, resolvePane, resolveDoc, resolveHandoff, perform, askMaste
 import { itemDetail, searchIndex } from "./detail";
 import { item } from "./store";
 import { itemPrompt } from "./prompt";
+import { getSetting } from "./settings";
 
 const PUBLIC = `${import.meta.dir}/public`;
 
@@ -108,6 +109,14 @@ export function serve(port: number) {
       if (url.pathname === "/api/import" && req.method === "POST") return Response.json(await runImport(db));
       if (url.pathname === "/AGENTS.md") return new Response(Bun.file(`${import.meta.dir}/AGENTS.md`), { headers: { "content-type": "text/plain; charset=utf-8", ...NO_CACHE } });
       if (url.pathname === "/denied") return Response.redirect(`${url.origin}/needs${url.search}`, 301);
+      // The filter module's shared core (filter/core.js) runs in the browser too.
+      if (url.pathname === "/filter/core.js") return new Response(Bun.file(`${import.meta.dir}/filter/core.js`), { headers: { "content-type": "text/javascript; charset=utf-8", ...NO_CACHE } });
+      // The filter's starting state from settings: board.default_filter plus filter.tags / filter.tag_mode.
+      if (url.pathname === "/api/filter-defaults") {
+        const tags = (getSetting(db, "filter.tags") as string[]) ?? [];
+        const t = !tags.length ? "" : getSetting(db, "filter.tag_mode") === "any" ? `tag:${tags.join(",")}` : tags.map((x) => `tag:${x}`).join(" ");
+        return Response.json({ filter: [String(getSetting(db, "board.default_filter") ?? ""), t].join(" ").trim() });
+      }
       const path = ["/", "/board", "/compute", "/stats", "/secrets", "/settings", "/needs"].includes(url.pathname) || /^\/item\/\d+$/.test(url.pathname) ? "/index.html" : url.pathname;
       if (path.includes("..")) return new Response("no", { status: 400 });
       const f = Bun.file(PUBLIC + path);

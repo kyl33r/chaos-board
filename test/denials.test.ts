@@ -64,7 +64,7 @@ function transcript(sid: string, body: string, agent?: string) {
   return f;
 }
 
-const rows = () => listDenials(db, { state: "all" }, NOW).denials;
+const rows = () => listDenials(db, { state: "all" }).denials;
 const byCmd = (c: string) => rows().find((r: any) => r.input.command === c)!;
 const dump = () => JSON.stringify(db.query("SELECT * FROM denials").all()) + JSON.stringify(db.query("SELECT * FROM denial_pending").all());
 

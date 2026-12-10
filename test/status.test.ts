@@ -54,10 +54,12 @@ test("chaos focus --status running and is:running filter to running items", asyn
   expect(g.tables.flatMap((t: any) => t.items.map((i: any) => i.run_state)).every((s: string) => s === "queued")).toBe(true);
 });
 
-test("is:a,b is any of them; is:a is:b is all", async () => {
+test("is: lists statuses; a row matches any of them (is:a,b and is:a is:b alike)", async () => {
   const any = (await call(db, "focus", { filter: "is:running,blocked" }, owner)) as any;
   expect(any.tables.flatMap((t: any) => t.items.map((i: any) => i.run_state)).every((s: string) => s === "running" || s === "blocked")).toBe(true);
   expect(any.tables.flatMap((t: any) => t.items).length).toBe(3);
-  const all = (await call(db, "focus", { filter: "is:running is:blocked" }, owner)) as any;
-  expect(all.tables.flatMap((t: any) => t.items).length).toBe(0);
+  const same = (await call(db, "focus", { filter: "is:running is:blocked" }, owner)) as any;
+  expect(same.tables.flatMap((t: any) => t.items).length).toBe(3);
+  const flags = (await call(db, "focus", { status: ["running", "blocked"] }, owner)) as any;
+  expect(flags.filter).toBe("is:running,blocked");
 });

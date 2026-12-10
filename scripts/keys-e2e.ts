@@ -104,7 +104,7 @@ try {
   // First run: the start guide opens on a fresh board; Esc skips it and the skip persists.
   await until(async () => (await evaluate("!!document.querySelector('#tour .tour-spot')?.dataset.for")) === true);
   await check("start guide opens on a fresh board at step 1 (the ? button)", "document.querySelector('#tour .tour-spot').dataset.for === '#help-btn' && /^1 \\/ /.test(document.querySelector('#tour .tour-count').textContent)");
-  await check("every guide step's target exists on the board", "['#help-btn', '#nav', '.item .st', '.item > .title', '#filterbar .frow', '#filterbar select', '.item .cta', '#search-btn'].every((s) => document.querySelector(s))");
+  await check("every guide step's target exists on the board", "['#help-btn', '#nav', '.item .st', '.item > .title', '#filterrow', '#filterbar select', '.item .cta', '#search-btn'].every((s) => document.querySelector(s))");
   await press("Escape");
   await sleep(400);
   await check("Esc skips the guide", "!document.getElementById('tour')");
@@ -161,16 +161,16 @@ try {
   await until(async () => (await evaluate("document.querySelectorAll('.item').length")) >= 2);
   await check("the nav carries no state counts", "!document.getElementById('pcounts') && !document.querySelector('header .hcount')");
   await check("the stamp says when the data was updated and whether live sync is on", "/updated \\d/.test(document.getElementById('clock').textContent) && /last refreshed/.test(document.getElementById('clock').title)");
-  await check("status chips show counts", "document.querySelectorAll('.statusrow .schip').length === 6 && [...document.querySelectorAll('.statusrow .schip b')].every((b) => /^\\d+$/.test(b.textContent))");
-  await evaluate("document.querySelector('.statusrow .schip.st-running').click()");
+  await check("the filter bar's status chips show the Board's counts", "document.querySelectorAll('#filterrow .fchip').length === 6 && [...document.querySelectorAll('#filterrow .fchip b')].every((b) => /^\\d+$/.test(b.textContent))");
+  await evaluate("document.querySelector('#filterrow .fchip.st-running').click()");
   await sleep(300);
-  await check("a status chip filters every table: none running, so each collapses to 0 of N match", "/is:running/.test(FILTER) && [...document.querySelectorAll('#focus > .table')].every((t) => t.classList.contains('collapsed') && / of \\d+ match/.test(t.querySelector('.count').textContent))");
-  await evaluate("setFilter(''); op('item.done', { id: 2, on: true })");
+  await check("a status chip filters every table: none running, so each collapses to 0 of N match", "/is:running/.test(Filter.query()) && [...document.querySelectorAll('#focus > .table')].every((t) => t.classList.contains('collapsed') && / of \\d+ match/.test(t.querySelector('.count').textContent))");
+  await evaluate("Filter.setFilter(''); op('item.done', { id: 2, on: true })");
   await sleep(800);
-  await evaluate("document.querySelector('.statusrow .schip.st-done').click()");
+  await evaluate("document.querySelector('#filterrow .fchip.st-done').click()");
   await sleep(400);
   await check("is:done shows a table's recently finished items", "[...document.querySelectorAll('.item .title')].some((t) => t.textContent === 'second item')");
-  await evaluate("setFilter(''); op('item.done', { id: 2, on: false })");
+  await evaluate("Filter.setFilter(''); op('item.done', { id: 2, on: false })");
   await sleep(500);
 
   // ---- views: list, columns (by table and by tag), split; large screens and narrow ----
@@ -237,7 +237,7 @@ try {
   }
   await check("[ focuses the left table (Permission denied), j moves inside it", "document.querySelector('.ndenied').classList.contains('focused') && !document.querySelector('.ntable').classList.contains('focused') && document.querySelectorAll('.drow.sel').length === 1 && !document.querySelector('.nrow.sel')");
   await check("? help lists the Needs You keys", "/Permission denied/.test([...document.querySelectorAll('#help h3')].find((x) => x.textContent === 'Needs You')?.nextElementSibling.textContent ?? '')");
-  await check("each table has its own sort; Your choice also a text filter", "!!document.querySelector('.ntable select[aria-label=\"Sort your choices\"]') && !!document.querySelector('.denied select[aria-label=\"Sort denied calls\"]') && !!document.querySelector('.ntable .ntext')");
+  await check("each table keeps its own sort; filters (text included) live only in the bar under the nav", `!!document.querySelector('.ntable select[aria-label="Sort your choices"]') && !!document.querySelector('.denied select[aria-label="Sort denied calls"]') && !document.querySelector('.ntable .ntext') && ![...document.querySelectorAll('.denied .dfilter')].some((l) => /^(Pane|Risk|Time)/.test(l.textContent.trim()))`);
   await check("/denied redirects to /needs", "(async () => (await fetch('/denied', { redirect: 'manual' })).status === 301 || new URL((await fetch('/denied')).url).pathname === '/needs')()");
   for (const width of [360, 640, 1440]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -254,23 +254,33 @@ try {
   await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });
   await until(async () => (await evaluate("document.querySelectorAll('.item').length")) >= 2);
 
-  // ---- one tag filter for every page: set on the Board, kept across pages, back in the Board's filter ----
-  await evaluate("setFilter(''); TagFilter.set(['long-topic-name-00']); 1");
+  // ---- one filter for every page: each field set on one page holds on every other ----
+  await evaluate("showPage('board', true); Filter.setFilter('is:queued tag:long-topic-name-00 pane:nobody pstate:idle since:7d risk:any words'); 1");
   await sleep(300);
-  await check("the Board shows the tags once (in the row under the nav), not again in its own chip row", "!document.querySelector('#filterbar .frow.chips .tag.on') && document.querySelectorAll('#tagbar .tf-chip').length === 1");
-  await check("the Board's tag filter is the shared one (URL ?tags=)", "/(^|\\s)tag:long-topic-name-00(\\s|$)/.test(FILTER) && new URL(location.href).searchParams.get('tags') === 'long-topic-name-00'");
-  await evaluate("showPage('stats', true); 1");
-  await until(async () => (await evaluate("location.pathname === '/stats'")));
-  await check("the tag row sits right under the nav, sticky with it, and Stats keeps it in the URL", "(() => { const n = document.querySelector('header').getBoundingClientRect(), b = document.getElementById('tagbar').getBoundingClientRect(); return Math.abs(b.top - n.bottom) <= 1 && getComputedStyle(document.getElementById('top')).position === 'sticky' && new URL(location.href).searchParams.get('tags') === 'long-topic-name-00' && [...document.querySelectorAll('#tagbar .tf-chip')].some((c) => c.textContent.includes('long-topic-name-00')) && !document.querySelector('main .tagfilter'); })()");
-  await evaluate("showPage('needs', true); 1");
-  await until(async () => (await evaluate("location.pathname === '/needs'")));
-  await check("Needs You: same row, no copy of the picker inside the page", "[...document.querySelectorAll('#tagbar .tf-chip')].length === 1 && !document.querySelector('#page-needs .tagfilter') && !document.getElementById('tagbar').classList.contains('na')");
+  const want = "is:queued tag:long-topic-name-00 pane:nobody pstate:idle since:7d risk:any words";
+  await check("the filter bar sits right under the nav, sticky with it; the Board has no filter controls of its own", "(() => { const n = document.querySelector('header').getBoundingClientRect(), b = document.getElementById('filterrow').getBoundingClientRect(); return Math.abs(b.top - n.bottom) <= 1 && getComputedStyle(document.getElementById('top')).position === 'sticky' && !document.querySelector('#filterbar input, .statusrow, main .tagfilter'); })()");
+  for (const pg of ["stats", "compute", "needs", "secrets", "settings", "board"]) {
+    await evaluate(`showPage('${pg}', true); 1`);
+    await until(async () => (await evaluate(`location.pathname === '${pg === "board" ? "/board" : `/${pg}`}' || (${pg === "board"} && location.pathname === '/')`)));
+    await sleep(200);
+    await check(`${pg}: every filter is still set (URL and bar)`, `new URL(location.href).searchParams.get('f') === ${JSON.stringify(want)} && document.getElementById('filter-input').value === ${JSON.stringify(want)} && document.querySelectorAll('#filterrow .tf-chip').length === 1 && document.querySelector('#filterrow .fchip.st-queued').classList.contains('on')`);
+  }
   await evaluate("showPage('secrets', true); 1");
-  await until(async () => (await evaluate("location.pathname === '/secrets'")));
-  await check("Secrets: the row says tags don't apply here, chips greyed but kept", "/tags don't apply here/.test(document.querySelector('#tagbar .tagna').textContent) && document.getElementById('tagbar').classList.contains('na') && document.querySelectorAll('#tagbar .tf-chip').length === 1");
-  await evaluate("showPage('board', true); TagFilter.set([]); 1");
+  await sleep(200);
+  await check("Secrets: the bar says filters don't apply here, everything greyed but kept", "/filters don't apply here/.test(document.querySelector('#filterrow .fna').textContent) && document.querySelectorAll('#filterrow .na').length >= 6");
+  await evaluate("showPage('compute', true); 1");
+  await sleep(200);
+  await check("Compute: status, risk and text say they don't apply; tags, pane, pane state and time do", "/doesn't apply here: text, status, risk/.test(document.querySelector('#filterrow .fna').textContent) && !document.querySelector('#filterrow .fgroup:not(.fstatus)').classList.contains('na')");
+  await evaluate("showPage('board', true); 1");
+  await sleep(200);
+  await evaluate("[...document.querySelectorAll('#filterrow button')].find((b) => b.textContent === 'clear all').click(); 1");
   await sleep(300);
-  await check("clearing it on any page clears the Board's tag tokens; the empty row stays as + tag filter", "!/tag:/.test(FILTER) && !new URL(location.href).searchParams.get('tags') && document.getElementById('tagbar').classList.contains('empty') && /\\+ tag filter/.test(document.querySelector('#tagbar select option').textContent)");
+  await check("clear all clears every filter, on every page at once", "Filter.query() === '' && !new URL(location.href).searchParams.get('f') && document.querySelectorAll('#focus > .table.collapsed').length === 0");
+  await evaluate("document.querySelector('.item .tagpills a[data-filter-link]')?.click(); 1");
+  await sleep(300);
+  await check("clicking a tag on a row filters by it (a link the filter module sets in place)", "/^tag:/.test(Filter.query()) && location.pathname !== '/stats'");
+  await evaluate("Filter.setFilter(''); 1");
+  await sleep(200);
 
   // ---- UI → CLI audit on the live DOM: every interactive element names a registry op or an allowlisted UI-only reason ----
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });

@@ -1,9 +1,9 @@
 // Chaos Board client: polls /api/state every 2 s, sends every change as one op to /api/op.
 let last = "";
 let S = null; // last rendered state
-// Board filter (same grammar as search): kept in the URL as ?f=… so it can be bookmarked.
-let FILTER = new URLSearchParams(location.search).get("f") ?? "";
-let keep = null; // (item, table) => bool, or null when no filter
+// Filtering is the filter module's (public/filterbar.js, filter/core.js): render() hands it the items and
+// keeps the ids it says are visible. FILTERING: is any filter set (tables then say "N of M match").
+let VISIBLE = null, FILTERING = false;
 let GROUP = new URLSearchParams(location.search).get("group") === "tag" ? "tag" : "none"; // ?group=tag
 // Item sort inside each table: ?sort=<key>&desc=1; the default comes from settings (board.default_sort).
 let SORT = new URLSearchParams(location.search).get("sort"), DESC = new URLSearchParams(location.search).get("desc") === "1";
@@ -31,7 +31,7 @@ function applyView() {
 /** The current view's URL with overrides, for pop-out windows (same shape as chaos view url). */
 function viewUrl(over = {}) {
   const u = new URL("/board", location.origin);
-  const p = { table: SCOPE, f: FILTER, sort: SORT, desc: DESC ? "1" : "", group: GROUP === "tag" ? "tag" : "", view: VIEW, ...over };
+  const p = { table: SCOPE, f: Filter.query(), sort: SORT, desc: DESC ? "1" : "", group: GROUP === "tag" ? "tag" : "", view: VIEW, ...over };
   for (const [k, v] of Object.entries(p)) if (v) u.searchParams.set(k, v);
   return u.href;
 }
@@ -86,15 +86,6 @@ function tagGroups(items) {
   if (groups.has("")) out.push({ tag: "", rows: groups.get("") });
   return out;
 }
-function setFilter(q, rerender = true) {
-  FILTER = q.replace(/\s+/g, " ").trim();
-  keep = FILTER ? BoardSearch.itemFilter(FILTER) : null;
-  const u = new URL(location.href);
-  if (FILTER) u.searchParams.set("f", FILTER); else u.searchParams.delete("f");
-  history.replaceState(history.state, "", u);
-  globalThis.TagFilter?.fromBoard(FILTER); // the Board's tag tokens are the filter every page shares
-  if (rerender && S) render(S);
-}
 /** A tag's own colour, else a stable pick from the theme's 8-colour tag palette. */
 /** Legacy tag names with invisible or odd characters show them as ⟦U+XXXX⟧ (text is always set via textContent). */
 function visibleName(s) {
@@ -102,26 +93,16 @@ function visibleName(s) {
 }
 function tagColor(name) { return S?.tags?.find((t) => t.name === name)?.color || `var(--tag-${tagSlot(name)})`; }
 function tagSlot(name) { let h = 0; for (const ch of String(name)) h = (h * 31 + ch.codePointAt(0)) >>> 0; return (h % 8) + 1; }
+/** A tag pill that filters by its tag (a link the filter module sets in place). */
+function tagLink(name, extra) {
+  const c = tagColor(name);
+  const shown = visibleName(name);
+  return h("a", { "data-op": "focus", "data-filter-link": "", href: Filter.link({ tag: name }), class: `tag${extra ? " " + extra : ""}`, title: `#${shown} · click to filter`, "aria-label": `tag ${shown}`, style: c ? `--tag:${c}` : undefined }, `#${shown}`);
+}
 function tagChip(name, onclick, extra) {
   const c = tagColor(name);
   const shown = visibleName(name);
   return h("button", { "data-op": "focus", class: `tag${extra ? " " + extra : ""}`, title: `#${shown} · click to filter`, "aria-label": `tag ${shown}`, style: c ? `--tag:${c}` : undefined, onclick }, `#${shown}`);
-}
-/** Remove one tag from the filter's tag: tokens. */
-function dropTagFilter(name) {
-  setFilter(FILTER.split(/\s+/).map((tok) => {
-    const m = /^tag:(.+)$/i.exec(tok);
-    if (!m) return tok;
-    const names = m[1].split(",").filter((n) => n !== name);
-    return names.length ? `tag:${names.join(",")}` : "";
-  }).join(" "));
-}
-function addFilterToken(tok) { if (!FILTER.split(/\s+/).includes(tok)) setFilter(`${FILTER} ${tok}`); }
-/** Click a chip: add tag:name to the filter (AND). */
-function addTagFilter(name) {
-  const { f } = BoardSearch.parseQuery(FILTER);
-  if (f.tags?.some((g) => g.length === 1 && g[0] === name)) return;
-  setFilter(`${FILTER} tag:${name}`);
 }
 let dragging = null; // {type: "item", id} | {type: "pane", name}
 
@@ -338,7 +319,7 @@ function itemRow(i, tableName, hideTag) {
     brief ? h("div", { class: "brief", title: brief }, brief) : null,
     h("div", { class: "foot" },
     h("div", { class: "pills" },
-      h("span", { class: "tagpills" }, orderTags(i.tags ?? []).filter((t) => t !== hideTag).map((t) => tagChip(t, (e) => { e.stopPropagation(); addTagFilter(t); }))),
+      h("span", { class: "tagpills" }, orderTags(i.tags ?? []).filter((t) => t !== hideTag).map((t) => tagLink(t))),
       ...statePills(i)),
     h("span", { class: "cta" },
       i.open ? h("button", { "data-op": "open", class: "big open", title: `Click: ${i.jump}`, "aria-label": i.open, onclick: () => jump({ item: i.id }) }, h("span", { class: "ic" }, "↗"), h("span", { class: "lbl" }, i.open)) : h("span", { class: "slot", title: "no pane for this item" }),
@@ -400,11 +381,10 @@ function addForm(tableName) {
 }
 
 function tableCard(t, rank, isInbox) {
-  // is:done brings this table's recently finished items back into view.
-  const wantDone = /(^|\s)is:[\w,]*\bdone\b/.test(FILTER);
-  const pool = wantDone ? [...t.items, ...(S?.done ?? []).filter((d) => d.table_id === t.id).map((d) => ({ ...d, run_state: "done", tags: d.tags ?? [] }))] : t.items;
-  const shown = sorted(keep ? pool.filter((i) => keep(i, t)) : pool);
-  const collapsed = keep && !shown.length;
+  // The filter decides (VISIBLE); is:done brings this table's recently finished items back into view.
+  const pool = FILTERING ? [...t.items, ...(S?.done ?? []).filter((d) => d.table_id === t.id && VISIBLE.has(d.id)).map(asDone)] : t.items;
+  const shown = sorted(FILTERING ? pool.filter((i) => VISIBLE.has(i.id)) : pool);
+  const collapsed = FILTERING && !shown.length;
   const needs = t.items.filter((i) => i.needs_you).length;
   const running = t.items.filter((i) => i.run_state === "running").length;
   const name = h("span", {
@@ -425,9 +405,9 @@ function tableCard(t, rank, isInbox) {
     rank ? h("span", { class: "rank" }, String(rank)) : null,
     name,
     h("button", { "data-op": "view.url", class: "popout", title: `Open ${t.name} in a new window`, "aria-label": `Pop out ${t.name}`, onclick: () => popOut(viewUrl({ table: t.name })) }, "↗"),
-    h("span", { class: "count" }, keep ? `${shown.length} of ${t.items.length} match` : `${t.items.length} item${t.items.length === 1 ? "" : "s"}`),
+    h("span", { class: "count" }, FILTERING ? `${shown.length} of ${t.items.length} match` : `${t.items.length} item${t.items.length === 1 ? "" : "s"}`),
     needs ? h("span", { class: "badge" }, `${needs} need${needs === 1 ? "s" : ""} you`) : null,
-    running ? h("button", { "data-op": "focus", class: "badge run", title: "show only running items", onclick: () => addFilterToken("is:running") }, `▶ ${running} running`) : null,
+    running ? h("a", { "data-op": "focus", "data-filter-link": "", href: Filter.link({ status: "running" }), class: "badge run", title: "show only running items" }, `▶ ${running} running`) : null,
     h("span", { class: "spacer" }),
     isInbox ? null : [
       h("button", { "data-op": "table.rank", title: "Rank up", onclick: () => op("table.rank", { name: t.name, to: "up" }) }, "▲"),
@@ -439,8 +419,8 @@ function tableCard(t, rank, isInbox) {
   const rows = GROUP === "tag" && !isInbox
     ? tagGroups(shown).flatMap(({ tag, rows }) => [
         h("div", { class: "tgroup" },
-          tag ? tagChip(tag, () => addTagFilter(tag)) : h("span", { class: "muted" }, "untagged"),
-          tag ? h("button", { "data-op": "view.url", class: "popout", title: `Open #${tag} in a new window`, "aria-label": `Pop out tag ${tag}`, onclick: () => popOut(viewUrl({ f: `${FILTER} tag:${tag}`.trim(), table: "" })) }, "↗") : null,
+          tag ? tagLink(tag) : h("span", { class: "muted" }, "untagged"),
+          tag ? h("button", { "data-op": "view.url", class: "popout", title: `Open #${tag} in a new window`, "aria-label": `Pop out tag ${tag}`, onclick: () => popOut(viewUrl({ f: filterWithTag(tag), table: "" })) }, "↗") : null,
           h("span", { class: "count" }, `${rows.length}`),
           ...paneByTag(tag).map((p) => h("span", { class: `pane mini${p.state === "gone" ? " gone" : ""}`, title: `${p.name} · ${p.state}` },
             h("span", { class: `dot ${p.state}` }), h("span", { class: "pname" }, p.name),
@@ -467,12 +447,14 @@ function render(s) {
   if (!S && s.prefs) {
     const q = new URLSearchParams(location.search);
     if (!q.has("group") && s.prefs.group_by === "tag") GROUP = "tag";
-    if (!q.has("f") && s.prefs.default_filter) { FILTER = s.prefs.default_filter; keep = BoardSearch.itemFilter(FILTER); }
-    globalThis.TagFilter?.applyDefault(s.prefs);
-    globalThis.TagFilter?.renderBar(); // the first state brings the known tags
   }
   const first = !S;
   S = s;
+  // Hand every item (and recently done ones) to the filter module; it says which are visible.
+  const all = [...s.focus, ...s.parked, s.inbox].flatMap((t) => t.items).concat((s.done ?? []).map(asDone));
+  const fr = Filter.view("board", all);
+  VISIBLE = new Set(fr.visible);
+  FILTERING = Filter.query() !== "";
   if (ITEM_PAGE && drawerFor !== ITEM_PAGE && typeof renderDrawer === "function") loadItemPage();
   if (sortKey() === "tokens" && !TOKENS) loadTokens();
   renderFilterBar();
@@ -519,57 +501,36 @@ document.getElementById("new-table").addEventListener("submit", (e) => {
 // Settings first (group, filter and poll defaults); the URL's ?f= and ?group= still win.
 loadSettings().finally(() => {
   const q = new URLSearchParams(location.search);
-  if (!q.has("f") && SETTINGS["board.default_filter"]) FILTER = SETTINGS["board.default_filter"];
   if (!q.has("group") && SETTINGS["board.group_by"]) GROUP = SETTINGS["board.group_by"] === "tag" ? "tag" : "none";
-  setFilter(FILTER, false);
   refresh(true);
   setPoll(SETTINGS["board.poll_ms"]);
   startLive();
 });
 document.addEventListener("settingschange", () => { if (pollTimer) setPoll(SETTINGS["board.poll_ms"]); });
 
-// ---- filter bar ----
+// ---- board controls: views, not filters (the filter bar is the one under the nav) ----
 function renderFilterBar() {
-  const bar = document.getElementById("filterbar");
-  const { f } = BoardSearch.parseQuery(FILTER);
-  const groups = f.tags ?? [];
-  const single = groups.every((g) => g.length === 1);
-  const anyMode = groups.length === 1 && groups[0].length > 1;
-  const active = groups.flat();
-  const drop = dropTagFilter;
-  const setMode = (any) => {
-    const other = FILTER.split(/\s+/).filter((tok) => !/^tag:/i.test(tok));
-    setFilter([...other, ...(any ? [`tag:${active.join(",")}`] : active.map((t) => `tag:${t}`))].join(" "));
-  };
-  const input = h("input", { "data-op": "focus", id: "filter-input", value: FILTER, placeholder: "filter: tag:a tag:b · tag:a,b · -tag:x · is:needs · pane:<name> · words", "aria-label": "Filter the board",
-    onkeydown: (e) => { if (e.key === "Enter") { setFilter(e.target.value); e.target.blur(); } } });
-  bar.replaceChildren(...[
-    h("div", { class: "frow" },
-      input,
-      h("button", { "data-op": "tag.list", class: "big", title: "pick a tag to filter by (every tag, with counts)", onclick: (e) => openFilterTagMenu(e.currentTarget) }, "+ tag"),
-      h("button", { "data-op": "tag.list", class: "big", title: "all tags: rename, merge, colour (g)", onclick: () => openTagManager() }, "# Tags"),
-      active.length > 1 && (single || anyMode) ? h("span", { class: "mode" },
-        h("button", { "data-op": "focus", class: anyMode ? "" : "on", title: "items with all of these tags", onclick: () => setMode(false) }, "all"),
-        h("button", { "data-op": "focus", class: anyMode ? "on" : "", title: "items with any of these tags", onclick: () => setMode(true) }, "any")) : null,
-      h("span", { class: "mode", title: "group items inside each table" },
-        h("span", { class: "mlabel muted" }, "group"),
-        h("button", { "data-op": "focus", class: GROUP === "tag" ? "on" : "", onclick: () => setGroup("tag") }, "tag"),
-        h("button", { "data-op": "focus", class: GROUP === "tag" ? "" : "on", onclick: () => setGroup("none") }, "none")),
-      h("span", { class: "mode", title: "board view (v cycles)" },
-        h("span", { class: "mlabel muted" }, "view"),
-        ...["list", "columns", "split"].map((v) => h("button", { "data-op": "view.url", class: viewKey() === v ? "on" : "", "aria-pressed": String(viewKey() === v), onclick: () => setView(v) }, v))),
-      h("span", { class: "mode", title: "sort items inside each table (s cycles)" },
-        h("span", { class: "mlabel muted" }, "sort"),
-        h("select", { "data-op": "focus", "aria-label": "Sort items", onchange: (e) => setSort(e.target.value) },
-          ...BoardSearch.SORT_KEYS.map((k) => h("option", { value: k, ...(k === sortKey() ? { selected: true } : {}) }, SORT_LABEL[k] ?? k))),
-        h("button", { "data-op": "focus", class: DESC ? "on" : "", title: "reverse", "aria-label": "Reverse sort", onclick: () => setSort(sortKey(), !DESC) }, DESC ? "↑" : "↓")),
-      FILTER ? h("button", { "data-op": "focus", class: "big", onclick: () => setFilter("") }, "✕ clear") : null),
-    statusRow(f),
-    // Positive tags show once, in the tag row under the nav (TagFilter); only exclusions show here.
-    f.notTags?.length ? h("div", { class: "frow chips" },
-      ...(f.notTags ?? []).map((t) => h("span", { class: "tag not" }, `-#${t}`))) : null,
-  ].filter(Boolean));
+  document.getElementById("filterbar").replaceChildren(h("div", { class: "frow" },
+    h("button", { "data-op": "tag.list", class: "big", title: "all tags: rename, merge, colour (g)", onclick: () => openTagManager() }, "# Tags"),
+    h("span", { class: "mode", title: "group items inside each table" },
+      h("span", { class: "mlabel muted" }, "group"),
+      h("button", { "data-op": "focus", class: GROUP === "tag" ? "on" : "", onclick: () => setGroup("tag") }, "tag"),
+      h("button", { "data-op": "focus", class: GROUP === "tag" ? "" : "on", onclick: () => setGroup("none") }, "none")),
+    h("span", { class: "mode", title: "board view (v cycles)" },
+      h("span", { class: "mlabel muted" }, "view"),
+      ...["list", "columns", "split"].map((v) => h("button", { "data-op": "view.url", class: viewKey() === v ? "on" : "", "aria-pressed": String(viewKey() === v), onclick: () => setView(v) }, v))),
+    h("span", { class: "mode", title: "sort items inside each table (s cycles)" },
+      h("span", { class: "mlabel muted" }, "sort"),
+      h("select", { "data-op": "focus", "aria-label": "Sort items", onchange: (e) => setSort(e.target.value) },
+        ...BoardSearch.SORT_KEYS.map((k) => h("option", { value: k, ...(k === sortKey() ? { selected: true } : {}) }, SORT_LABEL[k] ?? k))),
+      h("button", { "data-op": "focus", class: DESC ? "on" : "", title: "reverse", "aria-label": "Reverse sort", onclick: () => setSort(sortKey(), !DESC) }, DESC ? "↑" : "↓"))));
 }
+/** The current filter plus one tag, as a filter string (for a tag group's pop-out window). */
+const filterWithTag = (tag) => new URL(Filter.link({ tag }), location.origin).searchParams.get("f") ?? "";
+/** A recently done item, in the shape the board renders. */
+const asDone = (d) => ({ ...d, run_state: "done", tags: d.tags ?? [] });
+// The filter module (filterbar.js) loads after this file: subscribe once every script has run.
+addEventListener("DOMContentLoaded", () => Filter.subscribe("board", () => { if (S) { panesLast = ""; render(S); refreshPanes?.(); } }));
 
 // ---- Panes section: every live pane with state, since, table, tags, context and Open ----
 const fmtK = (n) => (n == null ? "–" : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}K`);
@@ -588,25 +549,14 @@ const PSTATE = {
   exited: { icon: "⏏", label: "exited: no Claude session" },
   limited: { icon: "⌛", label: "limited: hit a usage limit" },
 };
-let PF = new URLSearchParams(location.search).get("pf") ?? ""; // pane-state filter, pstate grammar values: "waiting,denied"
-function setPaneFilter(v) {
-  PF = PF === v ? "" : v;
-  const u = new URL(location.href);
-  if (PF) u.searchParams.set("pf", PF); else u.searchParams.delete("pf");
-  history.replaceState(history.state, "", u);
-  panesLast = "";
-  refreshPanes();
-}
 function pstateIcons(states, denied) {
   return h("span", { class: "pstates" }, (states ?? []).map((st) => h("span", { class: `ps ps-${st}`, title: PSTATE[st]?.label ?? st, "aria-label": PSTATE[st]?.label ?? st, role: "img" }, `${PSTATE[st]?.icon ?? "·"}${st === "denied" && denied ? denied : ""}`)));
 }
-/** Chips "Moving N · Waiting N · …" that toggle the Panes filter; used on the board and the Compute page. */
-function paneStateBar(counts, onPick = setPaneFilter) {
-  return h("div", { class: "psbar", role: "group", "aria-label": "Filter panes by state" },
-    ...Object.keys(PSTATE).filter((k) => counts?.[k]).map((k) => h("button", { "data-op": "panes", class: `pschip ps-${k}${PF.split(",").includes(k) ? " on" : ""}`, "aria-pressed": String(PF.split(",").includes(k)), title: PSTATE[k].label, onclick: () => onPick(k) },
-      `${PSTATE[k].icon} ${k[0].toUpperCase() + k.slice(1)} ${counts[k]}`)));
+/** "Moving N · Waiting N · …": the Panes section's summary (filter by pane state in the bar under the nav). */
+function paneStateBar(counts) {
+  return h("div", { class: "psbar", role: "note", "aria-label": "Panes by state" },
+    ...Object.keys(PSTATE).filter((k) => counts?.[k]).map((k) => h("span", { class: `pschip ps-${k}`, title: PSTATE[k].label }, `${PSTATE[k].icon} ${k[0].toUpperCase() + k.slice(1)} ${counts[k]}`)));
 }
-globalThis.paneStateBar = paneStateBar;
 
 /** Top-right stamp: when the board last refreshed its data, and whether live sync is connected. */
 function stampUpdated() {
@@ -623,15 +573,15 @@ async function refreshPanes() {
   if (typeof currentPage === "function" && currentPage() !== "board") return;
   let j;
   try { j = await (await fetch("/api/panes")).json(); } catch { return; }
-  const key = JSON.stringify(j.panes) + PF;
+  const key = JSON.stringify(j.panes) + Filter.query();
   if (key === panesLast) return;
   panesLast = key;
   const counts = {};
   for (const p of j.panes) for (const st of p.states ?? []) counts[st] = (counts[st] ?? 0) + 1;
-  const keep = PF ? (p) => PF.split(",").some((st) => (p.states ?? []).includes(st)) : () => true;
+  const shownPanes = new Set(Filter.view("panes", j.panes).visible);
   document.getElementById("panes-states")?.replaceChildren(paneStateBar(counts));
   const order = { waiting: 0, busy: 1, shell: 2, idle: 3 };
-  const rows = [...j.panes].filter(keep).sort((a, b) => (order[a.state] ?? 9) - (order[b.state] ?? 9) || (b.context ?? 0) - (a.context ?? 0));
+  const rows = [...j.panes].filter((p) => shownPanes.has(p.name)).sort((a, b) => (order[a.state] ?? 9) - (order[b.state] ?? 9) || (b.context ?? 0) - (a.context ?? 0));
   document.getElementById("panes").replaceChildren(h("table", { class: "ptbl" },
     h("tr", {}, ...["", "Pane", "States", "Since", "Table", "Tags", "Context", ""].map((t) => h("th", {}, t))),
     ...rows.map((p) => h("tr", {},
@@ -640,7 +590,7 @@ async function refreshPanes() {
       h("td", {}, pstateIcons(p.states, p.denied)),
       h("td", { class: "muted num" }, ago2(p.since)),
       h("td", { class: "muted" }, p.table ?? "–"),
-      h("td", {}, h("span", { class: "tags" }, p.tags.map((t) => tagChip(t, () => addTagFilter(t))))),
+      h("td", {}, h("span", { class: "tags" }, p.tags.map((t) => tagLink(t)))),
       h("td", { class: `num${p.context > 400000 ? " hot" : ""}`, title: p.context_at ? `as of ${new Date(p.context_at * 1000).toLocaleTimeString()}` : "" }, fmtK(p.context)),
       h("td", {}, h("button", { "data-op": "open", class: "big open", onclick: () => jump({ pane: p.name }) }, "Open"))))));
 }
@@ -730,15 +680,15 @@ function legendBody() {
 // ---- columns view grouped by tag: one column per tag across the shown tables; dragging between
 // columns swaps the source tag for the target tag (item.tag). ----
 function tagColumns(tables) {
-  const items = tables.flatMap((t) => sorted(keep ? t.items.filter((i) => keep(i, t)) : t.items).map((i) => ({ i, t })));
+  const items = tables.flatMap((t) => sorted(FILTERING ? t.items.filter((i) => VISIBLE.has(i.id)) : t.items).map((i) => ({ i, t })));
   const groups = tagGroups(items.map((x) => x.i));
   const tableOf = new Map(items.map((x) => [x.i.id, x.t.name]));
   return groups.map(({ tag, rows }) => {
     const col = h("div", { class: "table tagcol", "data-tag": tag },
       h("div", { class: "thead" },
-        tag ? tagChip(tag, () => addTagFilter(tag)) : h("span", { class: "muted" }, "untagged"),
+        tag ? tagLink(tag) : h("span", { class: "muted" }, "untagged"),
         h("span", { class: "count" }, String(rows.length)),
-        tag ? h("button", { "data-op": "view.url", class: "popout", title: `Open #${tag} in a new window`, "aria-label": `Pop out tag ${tag}`, onclick: () => popOut(viewUrl({ f: `${FILTER} tag:${tag}`.trim(), table: "" })) }, "↗") : null),
+        tag ? h("button", { "data-op": "view.url", class: "popout", title: `Open #${tag} in a new window`, "aria-label": `Pop out tag ${tag}`, onclick: () => popOut(viewUrl({ f: filterWithTag(tag), table: "" })) }, "↗") : null),
       h("div", { class: "items" }, rows.map(({ i, dup }) => {
         const el = itemRow(i, tableOf.get(i.id), tag);
         if (dup) { el.classList.add("dup"); el.dataset.dupOf = el.dataset.id; el.removeAttribute("data-id"); }
@@ -761,38 +711,3 @@ function loadItemPage() {
   fetch(`/api/detail?item=${ITEM_PAGE}`).then((r) => r.json()).then(renderDrawer).catch(() => setTimeout(loadItemPage, 1000));
 }
 
-// ---- status chips: filter the visible tables by item status (is:a,b = any), with live counts; the
-// owner pane's state (ostate:) is a small select in the same row. ----
-const STATUS_CHIPS = ["running", "queued", "blocked", "needs", "unowned", "done"];
-function statusRow(f) {
-  const tables = SCOPE ? [...(S?.focus ?? []), ...(S?.parked ?? []), S?.inbox].filter((t) => t?.name === SCOPE) : [...(S?.focus ?? []), S?.inbox].filter(Boolean);
-  // Counts honour every other filter (tags, words, ostate), so each chip says how many it would show.
-  const others = FILTER.split(/\s+/).filter((tok) => tok && !/^is:/i.test(tok)).join(" ");
-  const keepOthers = others ? BoardSearch.itemFilter(others) : () => true;
-  const counts = Object.fromEntries(STATUS_CHIPS.map((k) => [k, 0]));
-  for (const t of tables) {
-    for (const i of t.items) if (keepOthers(i, t)) { counts[i.run_state] = (counts[i.run_state] ?? 0) + 1; if (i.needs_you && i.run_state !== "needs") counts.needs++; }
-    counts.done += (S?.done ?? []).filter((d) => d.table_id === t.id && keepOthers({ ...d, tags: d.tags ?? [] }, t)).length;
-  }
-  const isTok = FILTER.split(/\s+/).find((tok) => /^is:/i.test(tok) && tok.slice(3).split(",").some((v) => STATUS_CHIPS.includes(v)));
-  const on = new Set(isTok ? isTok.slice(3).split(",") : []);
-  const toggle = (k) => {
-    on.has(k) ? on.delete(k) : on.add(k);
-    const rest = FILTER.split(/\s+/).filter((tok) => tok && tok !== isTok);
-    setFilter([...rest, on.size ? `is:${[...on].join(",")}` : ""].join(" "));
-  };
-  const ostate = /(^|\s)ostate:([\w,]+)/.exec(FILTER)?.[2] ?? "";
-  const setOstate = (v) => {
-    const rest = FILTER.split(/\s+/).filter((tok) => tok && !/^ostate:/.test(tok));
-    setFilter([...rest, v ? `ostate:${v}` : ""].join(" "));
-  };
-  return h("div", { class: "frow statusrow", role: "group", "aria-label": "Filter items by status" },
-    h("span", { class: "mlabel muted" }, "status"),
-    ...STATUS_CHIPS.map((k) => h("button", { "data-op": "focus", class: `schip st-${k}${on.has(k) ? " on" : ""}`, "aria-pressed": String(on.has(k)), title: `${STATUS[k]?.label ?? k} · is:${k}`, onclick: () => toggle(k) },
-      h("span", { "aria-hidden": "true" }, STATUS[k]?.icon ?? ""), ` ${k === "needs" ? "needs you" : k} `, h("b", {}, String(counts[k] ?? 0)))),
-    h("label", { class: "ostate", title: "only items whose owner pane is in this state (ostate:)" },
-      h("span", { class: "mlabel muted" }, "pane state"),
-      h("select", { "data-op": "focus", "aria-label": "Owner pane state", onchange: (e) => setOstate(e.target.value) },
-        h("option", { value: "" }, "any"),
-        ...Object.keys(PSTATE).map((k) => h("option", { value: k, ...(ostate === k ? { selected: true } : {}) }, `${PSTATE[k].icon} ${k}`)))));
-}

@@ -76,12 +76,16 @@
         h("div", {}, ...procTable(x.procs))));
   }
 
-  function render(s) {
-    const key = JSON.stringify({ ...s, at: 0, tags: TagFilter.params() });
+  let data = null;
+  function render(raw) {
+    data = raw;
+    // The filter module decides which running jobs show (by their pane's tags, name and state, and age).
+    const shown = new Set(Filter.view("compute", raw.hosts.flatMap((x) => x.jobs)).visible);
+    const s = { ...raw, hosts: raw.hosts.map((x) => ({ ...x, jobs: x.jobs.filter((j) => shown.has(j.id)) })) };
+    const key = JSON.stringify({ ...s, at: 0 });
     if (key === lastKey) return;
     lastKey = key;
     root.replaceChildren(...[
-      globalThis.paneStateBar ? globalThis.paneStateBar((typeof S !== "undefined" ? S?.paneCounts : null) ?? {}, (k) => { location.href = `/?pf=${k}#panes`; }) : null,
       h("div", { class: "sect-head" },
         h("h2", {}, "Compute ", h("span", { class: "muted" }, `updated ${new Date(s.at).toLocaleTimeString()}`)),
         s.alerts.length ? h("span", { class: "chip hot" }, `⚠ ${s.alerts.length} alert${s.alerts.length > 1 ? "s" : ""}`) : h("span", { class: "chip" }, "no alerts")),
@@ -89,12 +93,12 @@
       ...s.hosts.map(card)].filter(Boolean));
   }
 
-  function onTags() { lastKey = ""; poll(); }
+  const rerender = () => { if (root && data) { lastKey = ""; render(data); } };
+  let unsubscribe = null;
 
   async function poll() {
     try {
-      const tp = TagFilter.params();
-      const r = await fetch(`/api/compute${tp ? `?${tp}` : ""}`);
+      const r = await fetch("/api/compute");
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const s = await r.json();
       if (root) render(s);
@@ -110,10 +114,10 @@
       el.replaceChildren(h("section", {}, h("h2", {}, "Compute"), h("p", { class: "muted" }, "Loading…")));
       poll();
       timer = setInterval(poll, POLL_MS);
-      TagFilter.on(onTags);
+      unsubscribe = Filter.subscribe("compute", rerender);
     },
     unmount() {
-      TagFilter.off(onTags);
+      unsubscribe?.();
       clearInterval(timer);
       timer = null;
       root = null;

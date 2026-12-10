@@ -7,7 +7,7 @@
     { sel: "#nav", title: "Pages", text: "Board holds your work. Compute, Stats and Secrets show hosts, token use and credentials." },
     { sel: ".item .st", title: "Status", text: "The left icon says what an item is doing: ▶ running, ⚠ needs you, ⏸ queued, ⛔ blocked, ○ unowned." },
     { sel: ".item > .title", title: "Title and brief", text: "Each item shows its title, then a short brief. Click it for the full details." },
-    { sel: "#filterbar .frow", title: "Filter", text: "Filter by tags with + tag, and choose all or any. Clicking a tag on a row filters by it too." },
+    { sel: "#filterrow", title: "Filter", text: "One filter for every page: words, tags, status, pane, time and risk. Clicking a tag on a row filters by it too." },
     { sel: "#filterbar select", title: "Sort", text: "Manual is your own order. Other sorts are views; switch back to Manual to reorder." },
     { sel: ".item .cta", title: "Act", text: "Open jumps to the item's pane, doc or link. Copy prompt and Ask master hand it to an agent." },
     { sel: "#search-btn", title: "Search", text: "Press / or Ctrl-K to search items, tables, panes and docs." },

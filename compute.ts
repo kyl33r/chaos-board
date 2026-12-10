@@ -8,7 +8,8 @@ import { existsSync, readFileSync, statfsSync } from "node:fs";
 import { cpus, freemem, homedir, hostname, loadavg, totalmem } from "node:os";
 import type { Command } from "./api";
 import { CONFIG } from "./config";
-import { cacheGet, cachePut, paneTagMap, tagsMatch, tagWant, type TagWant } from "./store";
+import { cacheGet, cachePut } from "./store";
+import { FILTER_PROPS, fromFlags, keep, paneFacts } from "./filter";
 
 // ---- shapes (the `chaos compute --json` contract) ----
 
@@ -376,11 +377,12 @@ export const COMMANDS: Command[] = [
     props: {
       host: { type: "string", description: "only this host (a fleetq host name or the coordinator's)" },
       probe: { type: "boolean", description: "run the remote process probe over ssh (cached 60 s per host); default true" },
-      tag: { type: "array", items: { type: "string" }, description: "only these tags (repeat, or a,b); a pane carries its own tags plus those of items it owns or claims" },
-      tag_mode: { type: "string", description: "all (default) or any of the tags", enum: ["all", "any"] },
+      ...FILTER_PROPS,
     },
     run: async (db, a) => {
-      const s = byTags(db, await snapshot({ probe: a.probe !== false }), tagWant(a.tag, a.tag_mode));
+      const raw = withFacts(db, await snapshot({ probe: a.probe !== false }));
+      const st = fromFlags(a);
+      const s = { ...raw, hosts: raw.hosts.map((h) => ({ ...h, jobs: keep("compute", h.jobs, st) })) };
       return a.host ? { ...s, hosts: s.hosts.filter((h) => h.name === a.host), alerts: s.alerts.filter((x) => x.host === a.host) } : s;
     },
   },
@@ -388,12 +390,11 @@ export const COMMANDS: Command[] = [
 
 export async function handle(db: Database, url: URL, _req: Request): Promise<Response | null> {
   if (url.pathname !== "/api/compute") return null;
-  return Response.json(byTags(db, await snapshot({ probe: url.searchParams.get("probe") !== "0" }), tagWant(url.searchParams.get("tags") ?? undefined, url.searchParams.get("tagmode"))));
+  return Response.json(withFacts(db, await snapshot({ probe: url.searchParams.get("probe") !== "0" }))); // the page applies the shared filter
 }
 
-/** The tag filter on Compute: each host keeps only the jobs whose pane carries the tags (hosts stay). */
-function byTags<T extends { hosts: { jobs: { pane: string | null }[] }[] }>(db: Database, s: T, want: TagWant): T {
-  if (!want.tags.length) return s;
-  const pt = paneTagMap(db);
-  return { ...s, hosts: s.hosts.map((h) => ({ ...h, jobs: h.jobs.filter((j) => !!j.pane && tagsMatch(pt.get(j.pane) ?? [], want)) })) };
+/** Each job with the facts the shared filter needs: its pane's tags and states, and when it started. */
+function withFacts<T extends { at: number; hosts: { jobs: { pane: string | null; age_s?: number }[] }[] }>(db: Database, s: T): T {
+  const pf = paneFacts(db), now = Math.floor(s.at / 1000);
+  return { ...s, hosts: s.hosts.map((h) => ({ ...h, jobs: h.jobs.map((j) => ({ ...j, ...pf(j.pane), started_at: now - (j.age_s ?? 0) })) })) };
 }

@@ -9,14 +9,16 @@ const RISK_LABEL = { merge: "merge", push: "push", delete: "delete", credentials
 const STATE_LABEL = { new: "new", sent: "sent", copied: "copied", closed: "closed: session ended", resolved: "resolved: succeeded later", dismissed: "dismissed" };
 const KIND_LABEL = { classifier: "classifier", safety: "safety check", user: "you said no", hook: "hook" };
 let root = null, timer = null, data = null, busy = false;
-const f = { pane: "", tool: "", risk: "", since: "7d", state: "", sort: "last", desc: true, closed: false };
+// This table's own controls (tool, state, show closed, sort). Pane, tags, time, risk and text are the
+// filter bar's under the nav: the filter module decides which rows show (Filter.view).
+const f = { tool: "", state: "", sort: "last", desc: true, closed: false };
+let unsubscribe = null;
 const sel = new Set();
 
 async function load() {
-  const q = new URLSearchParams(Object.entries({ tool: f.tool, risk: f.risk, since: f.since, state: f.state, closed: f.closed ? "1" : "" }).filter(([, v]) => v));
-  const tp = globalThis.TagFilter?.params() ?? "";
+  const q = new URLSearchParams(Object.entries({ tool: f.tool, state: f.state, closed: f.closed ? "1" : "" }).filter(([, v]) => v));
   try {
-    const r = await fetch(`/api/denials?${q}${tp ? `&${tp}` : ""}`);
+    const r = await fetch(`/api/denials?${q}`);
     data = await r.json();
     if (!r.ok) throw new Error(data.error ?? "failed");
   } catch (e) {
@@ -129,24 +131,22 @@ function render() {
   if (!root) return;
   const all = data?.denials ?? [];
   const key = f.sort === "first" ? "first_at" : "last_at";
-  const shown = (f.pane ? all.filter((d) => (d.pane ?? "other") === f.pane) : all).slice().sort((a, b) => (f.desc ? b[key] - a[key] : a[key] - b[key]) || b.id - a.id);
+  const ids = new Set(Filter.view("denials", all).visible);
+  const shown = all.filter((d) => ids.has(d.id)).sort((a, b) => (f.desc ? b[key] - a[key] : a[key] - b[key]) || b.id - a.id);
   const panes = [...new Set(all.map((d) => d.pane ?? "other"))].sort();
   const tools = [...new Set(all.map((d) => d.tool))].sort();
   const allOn = shown.length > 0 && shown.every((d) => sel.has(d.id));
   const head = h("div", { class: "sect-head dhead" },
     h("h2", {}, "Permission denied ", h("span", { class: "muted" }, "tool calls your agents were refused · you decide, the board never runs them")),
     h("div", { class: "dbar" },
-      select("Pane", "pane", [["", "all"], ...panes.map((p) => [p, p])]),
       select("Tool", "tool", [["", "all"], ...[...new Set([...tools, f.tool].filter(Boolean))].map((t) => [t, t])]),
-      select("Risk", "risk", [["", "all"], ["any", "high risk"], ["none", "no risk"], ...Object.keys(RISK_LABEL).map((k) => [k, k])]),
-      select("Time", "since", [["1h", "1 h"], ["24h", "24 h"], ["7d", "7 days"], ["14d", "14 days"], ["", "all kept"]]),
       h("label", { class: "dfilter" }, "Sort ", h("select", { "data-op": "denials.list", "aria-label": "Sort denied calls", onchange: (e) => { const [k, d] = e.target.value.split(":"); f.sort = k; f.desc = d === "desc"; syncUrl(); render(); } },
         ...[["last:desc", "latest first"], ["last:asc", "latest last"], ["first:desc", "first seen, newest"], ["first:asc", "first seen, oldest"]].map(([v, t]) => h("option", { value: v, ...(v === `${f.sort}:${f.desc ? "desc" : "asc"}` ? { selected: true } : {}) }, t)))),
       h("label", { class: "dfilter", title: "also list calls whose session ended (pane exited or closed); they're archived, never approved" }, h("input", { "data-op": "denials.list", type: "checkbox", checked: f.closed, onchange: (e) => { f.closed = e.target.checked; sel.clear(); load(); } }), " show closed panes"),
       select("State", "state", [["", "all but dismissed"], ...Object.entries(STATE_LABEL).map(([k, t]) => [k, t]), ["all", "all"]]),
       h("label", { class: "dfilter" }, h("input", { "data-op": "ui:denial-select", type: "checkbox", checked: allOn, disabled: !shown.length, onchange: (e) => { for (const d of shown) e.target.checked ? sel.add(d.id) : sel.delete(d.id); render(); } }), " all shown"),
       h("button", { "data-op": "ui:denial-send", class: "big", type: "button", disabled: !sel.size || busy, title: "paste each selected call into its own pane (no Enter); rows without a live pane are skipped", onclick: sendSelected }, busy ? "Sending…" : `Send ${sel.size}`)));
-  const groups = panes.filter((p) => !f.pane || p === f.pane).map((p) => {
+  const groups = panes.map((p) => {
     const rows = shown.filter((d) => (d.pane ?? "other") === p);
     return rows.length ? h("div", { class: "table dgroup" }, h("div", { class: "thead" }, h("span", { class: "tname" }, p), h("span", { class: "count" }, String(rows.length))), rows.map(row)) : null;
   });
@@ -170,15 +170,15 @@ function syncUrl() {
 }
 
 (globalThis.Pages ??= {}).denied = {
-  /** Filters shared with the Needs You page (pane, time window). */
-  setShared(x) { if ("pane" in x) f.pane = x.pane; if ("since" in x) f.since = x.since; if (root) load(); },
   mount(el) {
     root = el;
     render();
     load();
+    unsubscribe = Filter.subscribe("needs", render);
     timer = setInterval(() => { if (!sel.size && !busy) load(); }, 30_000);
   },
   unmount() {
+    unsubscribe?.();
     clearInterval(timer);
     timer = null;
     root = null;

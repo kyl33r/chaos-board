@@ -1,0 +1,161 @@
+// The filter module in the browser: the one store and the one FilterBar, rendered once under the nav.
+// Contract (filter/types.ts):
+//   page → filter   Filter.view(source, rows) with an adapter from filter/core.js (facts only)
+//   filter → page   { visible, counts, applies } — the page renders from it
+//   pages also get  Filter.subscribe(page, fn) (re-render on change), Filter.query() (the serialized state,
+//                   for a server that aggregates by time) and Filter.link(patch) (an href that sets a filter)
+// Only this file and the shell (keys.js, nav.js) change or read the state: Filter.setFilter(patch | string).
+// The state is immutable; this module alone syncs it to the URL (?f=).
+(() => {
+  const C = globalThis.ChaosFilterCore;
+  const url0 = new URLSearchParams(location.search);
+  // Old links: ?tags=a,b&tagmode=any still work.
+  const legacy = url0.get("tags") ? (url0.get("tagmode") === "any" ? `tag:${url0.get("tags")}` : url0.get("tags").split(",").map((t) => `tag:${t}`).join(" ")) : "";
+  let state = C.parse(url0.get("f") ?? legacy);
+  const fromUrl = url0.has("f") || !!legacy;
+  const subs = new Map(); // page → Set(fn)
+  const last = new Map(); // source → latest FilterResult (the bar's status counts)
+
+  const page = () => (typeof currentPage === "function" ? currentPage() ?? "board" : "board");
+
+  function syncUrl() {
+    const u = new URL(location.href);
+    const q = C.serialize(state);
+    if (q) u.searchParams.set("f", q); else u.searchParams.delete("f");
+    u.searchParams.delete("tags");
+    u.searchParams.delete("tagmode");
+    history.replaceState(history.state, "", u);
+  }
+
+  /** The one way the state changes: a patch, or a whole filter string. */
+  function setFilter(p) {
+    const next = typeof p === "string" ? C.parse(p) : C.patch(state, p);
+    if (C.serialize(next) === C.serialize(state)) return;
+    state = next;
+    syncUrl();
+    renderBar();
+    for (const [, fns] of subs) for (const fn of fns) try { fn(); } catch {}
+  }
+
+  /** Apply the filter to a page's rows through its adapter. */
+  function view(source, rows) {
+    const r = C.apply(C.ADAPTERS[source], rows, state);
+    last.set(source, r);
+    queueCounts();
+    return r;
+  }
+
+  function subscribe(pg, fn) {
+    (subs.get(pg) ?? subs.set(pg, new Set()).get(pg)).add(fn);
+    return () => subs.get(pg)?.delete(fn);
+  }
+
+  const query = () => C.serialize(state);
+  /** An href that adds to the current filter: { tag } or { status }. Clicking it sets the filter in place. */
+  const link = (p) => {
+    const next = C.patch(state, { ...(p.tag ? { tags: [...state.tags, p.tag] } : {}), ...(p.status ? { is: [...state.is, p.status] } : {}) });
+    const u = new URL(location.href);
+    u.searchParams.set("f", C.serialize(next));
+    return `${u.pathname}?${u.searchParams}`;
+  };
+
+  // Links made by Filter.link set the filter in place (no reload).
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest?.("a[data-filter-link]");
+    if (!a || e.metaKey || e.ctrlKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setFilter(new URL(a.href, location.href).searchParams.get("f") ?? "");
+  }, true);
+
+  // ---- the FilterBar ----
+  const STATUS = [["running", "▶"], ["queued", "⏸"], ["blocked", "⛔"], ["needs", "⚠"], ["unowned", "○"], ["done", "✓"]];
+  const PSTATES = ["moving", "waiting", "denied", "idle", "paused", "exited", "limited"];
+  const TIMES = [["", "any time"], ["1h", "last 1 h"], ["24h", "last 24 h"], ["7d", "last 7 days"], ["30d", "last 30 days"]];
+  const RISKS = [["", "any risk"], ["any", "high risk"], ["none", "no risk"], ["push", "push"], ["merge", "merge"], ["delete", "delete"], ["credentials", "credentials"], ["publish", "publish"]];
+  const LABEL = { search: "text", is: "status", tags: "tags", pane: "pane", pstate: "pane state", since: "time", risk: "risk" };
+  const board = () => (typeof S !== "undefined" ? S : null);
+
+  function statusCounts() {
+    const out = Object.fromEntries(STATUS.map(([k]) => [k, 0]));
+    let any = false;
+    for (const src of C.PAGES[page()] ?? []) {
+      const r = last.get(src);
+      if (!r || !C.ADAPTERS[src].fields.includes("is")) continue;
+      any = true;
+      for (const [k] of STATUS) out[k] += r.counts.status[k] ?? 0;
+    }
+    return any ? out : null;
+  }
+
+  let countsQueued = false;
+  function queueCounts() {
+    if (countsQueued) return;
+    countsQueued = true;
+    requestAnimationFrame(() => {
+      countsQueued = false;
+      const c = statusCounts();
+      for (const el of document.querySelectorAll("#filterrow .fchip[data-status]")) el.querySelector("b").textContent = c ? String(c[el.dataset.status]) : "";
+    });
+  }
+
+  function sel(field, label, options, value, onchange, na) {
+    return h("label", { class: `fsel${na ? " na" : ""}`, title: na ? `${LABEL[field]} doesn't apply here` : label },
+      h("select", { "data-op": "ui:filter", "aria-label": label, onchange: (e) => onchange(e.target.value) },
+        ...options.map(([v, t]) => h("option", { value: v, ...(v === value ? { selected: true } : {}) }, t))));
+  }
+
+  function renderBar() {
+    const bar = document.getElementById("filterrow");
+    if (!bar) return;
+    if (bar.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return queueCounts(); // don't rebuild under the cursor
+    const applies = new Set(C.pageFields(page()));
+    const na = (f) => !applies.has(f);
+    const B = board();
+    const known = (B?.tags ?? []).map((t) => t.name).filter((n) => !state.tags.includes(n));
+    const panes = [...new Set([...(B?.focus ?? []), ...(B?.parked ?? []), B?.inbox].filter(Boolean).flatMap((t) => (t.panes ?? []).map((p) => p.name)).concat((B?.untagged ?? []).map((p) => p.name)))].sort();
+    const counts = statusCounts();
+    const pc = B?.paneCounts ?? {};
+    const off = C.FIELDS.filter(na);
+    const active = C.serialize(state) !== "";
+    bar.classList.toggle("empty", !active);
+    bar.replaceChildren(...[
+      h("input", { "data-op": "ui:filter", id: "filter-input", class: na("search") ? "na" : "", value: C.serialize(state), placeholder: "filter: words · tag:a,b · is:needs · pane:x · since:24h", "aria-label": "Filter (shared by every page)",
+        onkeydown: (e) => { if (e.key === "Enter") { e.target.blur(); setFilter(e.target.value); } else if (e.key === "Escape") { e.target.value = C.serialize(state); e.target.blur(); } } }),
+      h("span", { class: `fgroup${na("tags") ? " na" : ""}`, title: na("tags") ? "tags don't apply here" : "tags" },
+        ...state.tags.map((t) => h("button", { "data-op": "ui:filter", class: "tag tf-chip", title: `remove #${t}`, onclick: () => setFilter({ tags: state.tags.filter((x) => x !== t) }) }, `#${t} ✕`)),
+        ...state.notTags.map((t) => h("button", { "data-op": "ui:filter", class: "tag not tf-chip", title: `stop excluding #${t}`, onclick: () => setFilter({ notTags: state.notTags.filter((x) => x !== t) }) }, `-#${t} ✕`)),
+        h("select", { "data-op": "ui:filter", "aria-label": "Add a tag", onchange: (e) => e.target.value && setFilter({ tags: [...state.tags, e.target.value] }) },
+          h("option", { value: "" }, "+ tag"), ...known.map((n) => h("option", { value: n }, `#${n}`))),
+        state.tags.length > 1 ? h("button", { "data-op": "ui:filter", class: "big tf-mode", title: "match all of the tags, or any of them", onclick: () => setFilter({ tagMode: state.tagMode === "all" ? "any" : "all" }) }, state.tagMode === "all" ? "all of" : "any of") : null),
+      h("span", { class: `fgroup fstatus${na("is") ? " na" : ""}`, role: "group", "aria-label": "Status" },
+        ...STATUS.map(([k, ic]) => {
+          const on = state.is.includes(k);
+          return h("button", { "data-op": "ui:filter", "data-status": k, class: `fchip st-${k}${on ? " on" : ""}`, "aria-pressed": String(on), title: `is:${k}${na("is") ? " (doesn't apply here)" : ""}`,
+            onclick: () => setFilter({ is: on ? state.is.filter((x) => x !== k) : [...state.is, k] }) },
+            h("span", { "aria-hidden": "true" }, ic), ` ${k === "needs" ? "needs you" : k} `, h("b", {}, counts ? String(counts[k]) : ""));
+        })),
+      sel("pstate", "Pane state", [["", "pane state ▾"], ...PSTATES.map((p) => [p, `${p}${pc[p] ? ` (${pc[p]})` : ""}`])], state.pstate[0] ?? "", (v) => setFilter({ pstate: v ? [v] : [] }), na("pstate")),
+      sel("pane", "Pane", [["", "pane ▾"], ...panes.map((p) => [p, p]), ...(state.pane && !panes.includes(state.pane) ? [[state.pane, state.pane]] : [])], state.pane, (v) => setFilter({ pane: v }), na("pane")),
+      sel("since", "Time", TIMES, state.since, (v) => setFilter({ since: v }), na("since")),
+      sel("risk", "Risk", RISKS, state.risk, (v) => setFilter({ risk: v }), na("risk")),
+      active ? h("button", { "data-op": "ui:filter", class: "big fclear", title: "clear every filter", onclick: () => setFilter("") }, "clear all") : null,
+      off.length === C.FIELDS.length ? h("span", { class: "muted fna" }, "filters don't apply here (they stay set for the other pages)")
+        : off.length ? h("span", { class: "muted fna" }, `doesn't apply here: ${off.map((f) => LABEL[f]).join(", ")}`) : null,
+    ].filter(Boolean));
+  }
+
+  /** The settings default, once, when the URL didn't set a filter. */
+  async function defaults() {
+    if (fromUrl) return;
+    try {
+      const d = await (await fetch("/api/filter-defaults")).json();
+      if (d.filter && !C.serialize(state)) setFilter(d.filter);
+    } catch {}
+  }
+
+  globalThis.Filter = Object.freeze({ setFilter, view, subscribe, query, link, state: () => state, renderBar });
+  syncUrl();
+  renderBar();
+  defaults();
+})();

@@ -11,7 +11,8 @@ import { basename, resolve } from "node:path";
 import type { Command } from "./api";
 import { CONFIG } from "./config";
 import { liveSessions } from "./importer";
-import { paneTagMap, tagsMatch, tagsOf, tagWant, type TagWant } from "./store";
+import { tagsOf } from "./store";
+import { FILTER_PROPS, fromFlags, keep, paneFacts, parse, serialize, windowSeconds, type FilterState } from "./filter";
 
 // ---- options ----
 
@@ -532,21 +533,31 @@ const asBy = (v: unknown): By => (v === "item" || v === "table" || v === "pane" 
 const asSince = (v: unknown): Since => (v === "7d" ? "7d" : "24h");
 
 /** Everything the page shows, in one payload. */
-export function pagePayload(db: Database, by: By, since: Since, o: StatsOpts = defaultOpts(db), scan: RefreshResult | null = null, want: TagWant = { tags: [], mode: "all" }) {
-  const usage = usageReport(db, by, since, o);
-  if (!want.tags.length) return { scan, usage, sparklines: sparklines(db, o), reloads: biggestReloads(db, since, o), activity: activity(db, since, o) };
-  const keep = rowTagFilter(db, by, want), pt = paneTagMap(db), paneOk = (p: string) => tagsMatch(pt.get(p) ?? [], want);
-  return {
-    scan, usage: { ...usage, rows: usage.rows.filter(keep) }, tags_apply: by !== "table",
-    sparklines: sparklines(db, o).filter((x: any) => paneOk(x.pane)), reloads: biggestReloads(db, since, o).filter((x: any) => paneOk(x.pane)), activity: activity(db, since, o),
-  };
+/** Each row with the facts the shared filter needs: its kind, and the tags and states of its pane or item. */
+function withFacts(db: Database, by: By, rows: UsageRow[]) {
+  const pf = paneFacts(db);
+  const runState = new Map(db.query<{ id: number; run_state: string }, []>("SELECT id, run_state FROM items").all().map((r) => [r.id, r.run_state]));
+  return rows.map((r) => by === "table" ? { ...r, kind: "table" as const }
+    : by === "item" ? { ...r, kind: "item" as const, tags: r.id !== undefined ? tagsOf(db, r.id) : [], run_state: r.id !== undefined ? runState.get(r.id) ?? null : null, pane_states: pf(r.owner).pane_states }
+    : { ...r, kind: "pane" as const, ...pf(r.name) });
 }
 
-/** Usage rows under the tag filter: by pane, the pane's tags; by item, the item's; tables carry no tags (kept). */
-function rowTagFilter(db: Database, by: By, want: TagWant) {
-  if (!want.tags.length || by === "table") return () => true;
-  if (by === "pane") { const pt = paneTagMap(db); return (r: UsageRow) => tagsMatch(pt.get(r.name) ?? [], want); }
-  return (r: UsageRow) => r.id !== undefined && tagsMatch(tagsOf(db, r.id), want);
+/** The stats window from the shared filter's since: up to a day is 24h, longer is 7d. */
+export function windowOf(st: FilterState): Since {
+  const w = windowSeconds(st.since);
+  return w > 86400 ? "7d" : "24h";
+}
+
+/** The page's data, unfiltered (the page applies the shared filter); its window follows the filter's since. */
+export function pagePayload(db: Database, by: By, since: Since, o: StatsOpts = defaultOpts(db), scan: RefreshResult | null = null) {
+  const usage = usageReport(db, by, since, o, 200);
+  const pf = paneFacts(db);
+  return {
+    scan, usage: { ...usage, rows: withFacts(db, by, usage.rows) },
+    sparklines: sparklines(db, o).map((x: any) => ({ ...x, kind: "pane", ...pf(x.pane) })),
+    reloads: biggestReloads(db, since, o).map((x: any) => ({ ...x, kind: "pane", ...pf(x.pane) })),
+    activity: activity(db, since, o),
+  };
 }
 
 export const COMMANDS: Command[] = [
@@ -555,23 +566,22 @@ export const COMMANDS: Command[] = [
     summary: "Claude token usage from local transcripts, ranked by weighted cost (output ×5, input ×1, cache write ×1.25, cache read ×0.1), by item, table or pane.",
     props: {
       by: { type: "string", description: "group by (default pane)", enum: ["item", "table", "pane"] },
-      since: { type: "string", description: "window (default 24h)", enum: ["24h", "7d"] },
       limit: { type: "integer", description: "max rows (default 25)" },
-      tag: { type: "array", items: { type: "string" }, description: "only these tags (repeat, or a,b); a pane carries its own tags plus those of items it owns or claims" },
-      tag_mode: { type: "string", description: "all (default) or any of the tags", enum: ["all", "any"] },
+      ...FILTER_PROPS,
     },
     run: (db, a) => {
       const o = defaultOpts();
       const scan = refresh(db, o);
-      const r = usageReport(db, asBy(a.by), asSince(a.since), o, a.limit ?? 25);
+      const st = fromFlags(a);
+      const r = usageReport(db, asBy(a.by), windowOf(st), o, 500);
       const out = (x: UsageRow) => ({
         name: x.name,
         ...(x.id !== undefined ? { id: x.id, owner: x.owner ?? null, approx: !!x.approx, spend_usd: x.spend_usd ?? null } : {}),
         weighted: x.owner === null ? null : x.weighted, calls: x.calls, sub_calls: x.sub_calls, input: x.input, output: x.output,
         cache_write: x.cache_write, cache_read: x.cache_read, reloads: x.reloads, peak_ctx: x.peak_ctx,
       });
-      const keep = rowTagFilter(db, r.by, tagWant(a.tag, a.tag_mode));
-      return { by: r.by, since: r.since, from: r.from, to: r.to, rows: r.rows.filter(keep).map(out), total: out(r.total), scan_ms: scan.ms, ...(r.by === "table" && tagWant(a.tag).tags.length ? { note: "tags don't apply to tables" } : {}) };
+      const rows = keep("stats", withFacts(db, r.by, r.rows), st).slice(0, a.limit ?? 25);
+      return { by: r.by, since: r.since, from: r.from, to: r.to, rows: rows.map(out), total: out(r.total), scan_ms: scan.ms, ...(serialize(st) ? { filter: serialize(st) } : {}) };
     },
   },
 ];
@@ -583,7 +593,8 @@ export async function handle(db: Database, url: URL, _req: Request): Promise<Res
   try {
     const o = defaultOpts();
     if (!lastScan || Date.now() - lastScan.at > 10_000) lastScan = { at: Date.now(), r: refresh(db, o) };
-    return Response.json(pagePayload(db, asBy(url.searchParams.get("by")), asSince(url.searchParams.get("since")), o, lastScan.r, tagWant(url.searchParams.get("tags") ?? undefined, url.searchParams.get("tagmode"))));
+    const f = url.searchParams.get("f");
+    return Response.json(pagePayload(db, asBy(url.searchParams.get("by")), f !== null ? windowOf(parse(f)) : asSince(url.searchParams.get("since")), o, lastScan.r));
   } catch (e) {
     return Response.json({ error: String((e as Error)?.message ?? e) }, { status: 500 });
   }

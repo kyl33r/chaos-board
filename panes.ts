@@ -5,7 +5,8 @@ import type { Database } from "bun:sqlite";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { sessionFor } from "./importer";
 import { CONFIG } from "./config";
-import { exitedCutoff, paneTagMap, tagsMatch, tagWant, cacheGet, cachePut, derivePaneStates, state } from "./store";
+import { FILTER_PROPS, fromFlags, keep, paneFacts } from "./filter";
+import { exitedCutoff, cacheGet, cachePut, derivePaneStates, state } from "./store";
 import type { Command } from "./api";
 
 const TAIL = 256 * 1024;
@@ -63,6 +64,7 @@ export async function panesView(db: Database, includeExited = false) {
     // Exited panes: listed while their surface still exists in cmux, up to panes.exited_hide_hours.
     "SELECT * FROM panes WHERE state != 'gone' OR (session_id IS NOT NULL AND seen_at > ? AND (in_tree = 1 OR ? = 1)) ORDER BY name",
   ).all(includeExited ? 0 : exitedCutoff(db), includeExited ? 1 : 0);
+  const pf = paneFacts(db);
   const tagsBy = new Map([...(s.tagPanes ?? []), ...s.untagged].map((p: any) => [p.name, p.tags ?? []]));
   return Promise.all(all.map(async (p) => {
     const se = sessionFor(db, p.surface);
@@ -70,6 +72,7 @@ export async function panesView(db: Database, includeExited = false) {
     const ctx = facts?.ctx ?? null;
     if (facts && (facts.limited ? 1 : 0) !== (p as any).limited) db.run("UPDATE panes SET limited = ? WHERE name = ?", [facts.limited ? 1 : 0, p.name]); // no transcript: unknown, leave it
     return {
+      pane_tags: pf(p.name).pane_tags,
       name: p.name, state: p.state, workspace: p.workspace, surface: p.surface,
       table: p.table_id ? tables.get(p.table_id) ?? null : null,
       tags: tagsBy.get(p.name) ?? [],
@@ -80,27 +83,19 @@ export async function panesView(db: Database, includeExited = false) {
   }));
 }
 
-/** --state a,b: panes in any of these states (for "all of", use the filter grammar: pstate:a pstate:b). */
-export function paneStateFilter(spec: string[] | undefined) {
-  const any = (spec ?? []).flatMap((g) => g.split(",")).map((x) => x.trim()).filter(Boolean);
-  return (states: string[]) => !any.length || any.some((s) => states.includes(s));
-}
 
 export const COMMANDS: Command[] = [
   {
     name: "panes", tool: "panes", summary: "Claude panes (live, and exited within panes.exited_hide_hours; --include-exited for all): states (moving, waiting, denied, idle, paused, exited, limited), since when, table, tags, context size.",
     props: {
-      state: { type: "array", items: { type: "string" }, description: 'only panes in any of these states, e.g. "waiting,denied"' },
+      state: { type: "array", items: { type: "string" }, description: 'only panes in any of these states, e.g. "waiting,denied" (same as --pane-state)' },
       include_exited: { type: "boolean", description: "also list panes that exited longer ago than panes.exited_hide_hours" },
-      tag: { type: "array", items: { type: "string" }, description: "only these tags (repeat, or a,b); a pane carries its own tags plus those of items it owns or claims" },
-      tag_mode: { type: "string", description: "all (default) or any of the tags", enum: ["all", "any"] },
+      ...FILTER_PROPS,
     },
     run: async (db, a) => {
       derivePaneStates(db);
-      const keep = paneStateFilter(a.state);
       const view = await panesView(db, !!a.include_exited);
-      const want = tagWant(a.tag, a.tag_mode), pt = paneTagMap(db);
-      const panes = view.filter((p) => keep(p.states) && tagsMatch(pt.get(p.name) ?? [], want));
+      const panes = keep("panes", view, fromFlags({ ...a, pane_state: [...(a.pane_state ?? []), ...(a.state ?? [])] }));
       const counts: Record<string, number> = {};
       for (const p of view) for (const s of p.states) counts[s] = (counts[s] ?? 0) + 1;
       return { panes, counts };
@@ -110,6 +105,5 @@ export const COMMANDS: Command[] = [
 
 export async function handle(db: Database, url: URL): Promise<Response | null> {
   if (url.pathname !== "/api/panes") return null;
-  const want = tagWant(url.searchParams.get("tags") ?? undefined, url.searchParams.get("tagmode")), pt = paneTagMap(db);
-  return Response.json({ panes: (await panesView(db)).filter((p) => tagsMatch(pt.get(p.name) ?? [], want)) });
+  return Response.json({ panes: await panesView(db) }); // unfiltered: the page applies the shared filter
 }

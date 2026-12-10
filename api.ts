@@ -8,6 +8,7 @@ import { askMaster, handoffFor, perform, resolveDoc, resolveItem, resolvePane, m
 import { itemPrompt } from "./prompt";
 import { getSetting, listSettings, resetSetting, setSetting } from "./settings";
 import "./public/search-core.js";
+import { FILTER_PROPS, fromFlags, keep as keepRows, serialize } from "./filter";
 import * as computePage from "./compute";
 import * as statsPage from "./stats";
 import * as secretsPage from "./secrets";
@@ -190,15 +191,13 @@ export const COMMANDS: Command[] = [
     props: {
       fields: P.fields,
       all: bool("include parked tables' items and the whole Inbox (default: Inbox needs-you/pinned only)"),
-      tag: { type: "array", items: { type: "string" }, description: "only items with these tags (all of them; with any=true, any of them)" },
-      any: bool("tag filter matches any of the tags instead of all"),
-      filter: str('filter grammar: tag:a tag:b (and), tag:a,b (or), -tag:x, is:needs, is:pinned, pane:X, table:"Y", state:draft|ready|merged, plus words'),
+      ...FILTER_PROPS,
+      any: bool("tag filter matches any of the tags instead of all (same as --tag-mode any)"),
       needs: bool("only the needs-you queue: a flat list in board order (ranked tables, then parked, then Inbox)"),
       sort: str("order items inside each table: manual (default), created, updated, title, priority, needs, tokens", ["manual", "created", "updated", "title", "priority", "needs", "tokens"]),
       desc: bool("reverse the sort"),
-      owner_state: { type: "array", items: { type: "string" }, description: 'only items whose owner pane is in any of these states, e.g. "waiting,denied" (all of: --filter "ostate:a ostate:b")' },
+      owner_state: { type: "array", items: { type: "string" }, description: 'only items whose owner pane is in any of these states (same as --pane-state)' },
       group: str("group each table's items by tag (an item with several tags is listed under each)", ["none", "tag"]),
-      status: str("only items in this state: running, needs, blocked, queued, unowned, parked", ["running", "needs", "blocked", "queued", "unowned", "parked"]),
       limit: int("with needs: how many (default 5)"),
     },
     run: (db, a) => {
@@ -209,18 +208,17 @@ export const COMMANDS: Command[] = [
         const lim = a.limit ?? 5;
         return { needs: q.slice(0, lim).map(({ i }, n) => ({ n: n + 1, ...pick(itemOut(db, i, names), a.fields) })), total: q.length };
       }
-      const tagQ = a.tag?.length ? (a.any ? `tag:${a.tag.join(",")}` : a.tag.map((t: string) => `tag:${t}`).join(" ")) : "";
-      const q = [tagQ, a.status ? `is:${a.status}` : "", (a.owner_state?.length ? `ostate:${a.owner_state.join(",")}` : ""), a.filter ?? ""].join(" ").trim();
-      const keep = q ? BoardSearch.itemFilter(q) : null;
+      const st = fromFlags(a);
+      const q = serialize(st);
       const sortKey = a.sort ?? (getSetting(db, "board.default_sort") as string);
       const tokens = sortKey === "tokens" ? itemTokens(db) : undefined;
       const order = (items: any[]) => BoardSearch.sortItems(items, sortKey, !!a.desc, tokens);
       const out = (t: (typeof s.focus)[number], items = t.items) => {
-        const shown = order(keep ? items.filter((i) => keep(i, t)) : items);
+        const shown = order(q ? keepRows("board", items, st) : items);
         return {
           id: t.id, name: t.name,
           items: shown.map((i) => pick(itemOut(db, i, names, items.indexOf(i) + 1), a.fields)),
-          ...(keep ? { matched: shown.length, total: items.length } : {}),
+          ...(q ? { matched: shown.length, total: items.length } : {}),
           ...(a.group === "tag" ? { groups: Object.entries(shown.reduce((g: Record<string, number[]>, i: any) => { for (const t of i.tags?.length ? i.tags : [""]) (g[t] ??= []).push(i.id); return g; }, {})).map(([tag, ids]) => ({ tag: tag || null, ids })) } : {}),
           panes: t.panes.map((p) => p.name),
         };

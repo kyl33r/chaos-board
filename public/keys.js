@@ -8,7 +8,7 @@ let movePending = false;
 
 function buildNav() {
   nav = [];
-  const vis = (t) => (keep ? t.items.filter((i) => keep(i, t)) : t.items);
+  const vis = (t) => (FILTERING ? t.items.filter((i) => VISIBLE.has(i.id)) : t.items); // what the filter shows
   S.focus.forEach((t, g) => vis(t).forEach((i) => nav.push({ type: "item", id: i.id, group: g, table: t.name })));
   S.parked.forEach((t) => nav.push({ type: "parked", name: t.name, group: "parked", table: t.name }));
   vis(S.inbox).forEach((i) => nav.push({ type: "item", id: i.id, group: "inbox", table: S.inbox.name }));
@@ -272,10 +272,12 @@ function helpSections() {
     [[kd("row.next"), kd("row.prev")], "move inside the focused table"],
     [[kd("item.details")], "open the selected choice's pane"],
   ]);
-  groups.set("Tag filter", [
-    [["+ tag", "✕"], "one tag filter in the row under the nav, shared by every page: Board, Needs You, Stats, Compute"],
-    [["all of", "any of"], "match all of the tags, or any of them"],
-    [["?tags=a,b", "&tagmode=any"], "it lives in the URL, so a link keeps it; Secrets and Settings ignore it"],
+  groups.set("Filter bar", [
+    [["under the nav"], "one filter for every page: text, tags, status, pane state, pane, time and risk; greyed where it doesn't apply"],
+    [["+ tag", "✕"], "tags; all of / any of with two or more"],
+    [["▶ ⏸ ⛔ ⚠ ○ ✓"], "status chips (is:), with counts for this page's rows"],
+    [["clear all"], "clear every filter; Esc clears it on the Board too"],
+    [["?f=…"], "it lives in the URL (the same grammar as the CLI's --filter), so a link keeps it"],
   ]);
   return [...groups, SEARCH_HELP];
 }
@@ -330,7 +332,7 @@ document.addEventListener("keydown", (e) => {
     "row.next": () => step(1), "row.next.alt": () => step(1), "row.prev": () => step(-1), "row.prev.alt": () => step(-1),
     "table.next": () => stepGroup(1), "table.prev": () => stepGroup(-1),
     "item.details": () => openDrawer(),
-    close: () => { if (drawerOpen()) closeDrawer(); else if (FILTER) setFilter(""); },
+    close: () => { if (drawerOpen()) closeDrawer(); else if (Filter.query()) Filter.setFilter(""); },
     "item.open": () => need() && jump({ item: it.id }),
     "item.copy": () => need() && copyPrompt(it.id),
     "item.ask": () => need() && askMaster(it.id),
@@ -445,17 +447,6 @@ function openTagPicker(it) {
   });
 }
 
-/** "+ tag" in the filter bar: add tag:x (AND); Backspace drops the last tag filter. */
-function openFilterTagMenu(anchor) {
-  const active = () => new Set((BoardSearch.parseQuery(FILTER).f.tags ?? []).flat());
-  openTagMenu({
-    title: "Filter by tag", create: false, anchor, op: "focus",
-    selected: active,
-    onPick: (name, on) => (on ? dropTagFilter(name) : addTagFilter(name)),
-    onBackspace: () => { const a = [...active()]; if (a.length) dropTagFilter(a.at(-1)); },
-  });
-}
-
 // ---- tags manager: rename, merge, colour ----
 const tagman = document.getElementById("tagman");
 function openTagManager() {
@@ -470,7 +461,7 @@ function renderTagManager() {
   body.replaceChildren(tags.length ? h("table", { class: "tmtable" },
     h("tr", {}, h("th", {}, "Tag"), h("th", {}, "Open items"), h("th", {}, "Colour"), h("th", {}, "Rename"), h("th", {}, "Merge into")),
     ...tags.map((t) => h("tr", {},
-      h("td", {}, tagChip(t.name, () => { tagman.classList.remove("open"); showPage?.("board", true); addTagFilter(t.name); })),
+      h("td", {}, tagChip(t.name, () => { tagman.classList.remove("open"); showPage?.("board", true); Filter.setFilter({ tags: [...Filter.state().tags, t.name] }); })),
       h("td", { class: "num" }, String(t.items)),
       h("td", {}, h("input", { "data-op": "tag.color", type: "color", value: t.color || getComputedStyle(document.documentElement).getPropertyValue(`--tag-${tagSlot(t.name)}`).trim(), title: "colour", onchange: (e) => op("tag.color", { name: t.name, color: e.target.value }).then(renderTagManager) }),
         t.color ? h("button", { "data-op": "tag.color", title: "clear colour", onclick: () => op("tag.color", { name: t.name, color: "" }).then(renderTagManager) }, "✕") : null),

@@ -1,8 +1,8 @@
 // Stats page: token usage from Claude Code transcripts (one /api/stats payload), plus board activity.
 // Uses h() and toast() from app.js. Everything sits in this block so no globals leak.
 (() => {
-  let el = null, timer = null, by = "pane", since = "24h", data = null;
-  try { by = localStorage.getItem("stats.by") || by; since = localStorage.getItem("stats.since") || since; } catch {}
+  let el = null, timer = null, by = "pane", data = null;
+  try { by = localStorage.getItem("stats.by") || by; } catch {}
 
   const fmt = (n) => (n == null ? "–" : n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "K" : String(Math.round(n)));
   const dur = (s) => (s == null ? "–" : s < 3600 ? `${Math.round(s / 60)}m` : s < 86400 ? `${(s / 3600).toFixed(1)}h` : `${(s / 86400).toFixed(1)}d`);
@@ -110,34 +110,35 @@
 
   function render() {
     if (!el) return;
-    const set = (k, v) => { if (k === "by") by = v; else since = v; try { localStorage.setItem(`stats.${k}`, v); } catch {} load(); };
-    const label = since === "7d" ? "last 7 days" : "last 24 h";
+    const set = (k, v) => { by = v; try { localStorage.setItem(`stats.${k}`, v); } catch {} load(); };
+    const label = data?.usage?.since === "7d" ? "last 7 days" : "last 24 h"; // the window follows the filter's time
     const head = h("div", { class: "sect-head stats-head" },
       h("h2", {}, "Token usage ", h("span", { class: "muted" }, `top 25, ${label}`)),
-      h("div", { class: "ctl" }, seg("Group by", [["item", "item"], ["table", "table"], ["pane", "pane"]], by, (v) => set("by", v)),
-        seg("Window", [["24h", "24h"], ["7d", "7d"]], since, (v) => set("since", v))));
+      h("div", { class: "ctl" }, seg("Group by", [["item", "item"], ["table", "table"], ["pane", "pane"]], by, (v) => set("by", v))));
     if (!data) return el.replaceChildren(h("section", { class: "stats" }, head, h("p", { class: "muted" }, "Loading…")));
-    const u = data.usage;
+    // The filter module decides which rows show (by tags, pane, pane state, status); top 25 of those.
+    const keepRows = (rows) => { const ids = new Set(Filter.view("stats", rows).visible); return rows.filter((x) => ids.has(x.kind === "table" ? `t:${x.name}` : x.kind === "item" ? `i:${x.id}` : `p:${x.pane ?? x.name}:${x.at ?? ""}`)); };
+    const sparks = keepRows(data.sparklines), reloads = keepRows(data.reloads);
+    const u = { ...data.usage, rows: keepRows(data.usage.rows).slice(0, 25) }; // usage rows go last: the bar counts them
     el.replaceChildren(h("section", { class: "stats" },
       head,
       h("p", { class: "muted small attr" }, ATTR[u.by], " Weighted = output ×5 + input ×1 + cache write ×1.25 + cache read ×0.1. ",
         "Calls include subagent calls (counted toward their parent session); a reload is one call writing ≥ 200K cache tokens; peak ctx is the largest input + cache read + cache write of one call.",
         u.by === "item" ? " $ is eval spend from a spend.log already on this machine for the run the item links to." : ""),
-      data.tags_apply === false ? h("p", { class: "muted small" }, "Tags don't apply to tables: grouped by table, every row shows.") : null,
+      u.by === "table" ? h("p", { class: "muted small" }, "Grouped by table, tags and panes don't narrow the rows: tables carry neither.") : null,
       usageTable(u),
-      h("div", { class: "cols" }, panesCard(data.sparklines), reloadsCard(data.reloads, label)),
+      h("div", { class: "cols" }, panesCard(sparks), reloadsCard(reloads, label)),
       h("h2", {}, "Board ", h("span", { class: "muted" }, "from board history")),
       h("div", { class: "cols" }, perDayCard(data.activity.per_day), h("div", { class: "stack" }, needsCard(data.activity.needs_you, label), tablesCard(data.activity.tables, label))),
       data.scan ? h("p", { class: "muted small" }, `Transcripts: ${data.scan.files} files, last scan ${data.scan.ms} ms${data.scan.bytes ? `, read ${fmt(data.scan.bytes)}B` : ""}.`) : null));
   }
 
-  let seq = 0;
+  let seq = 0, unsubscribe = null;
   async function load() {
     const mine = ++seq;
     render();
     try {
-      const tp = TagFilter.params();
-      const r = await fetch(`/api/stats?by=${by}&since=${since}${tp ? `&${tp}` : ""}`);
+      const r = await fetch(`/api/stats?by=${by}&f=${encodeURIComponent(Filter.query())}`); // the server picks the window from the filter's time
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || "stats failed");
       if (mine === seq) data = j;
@@ -148,7 +149,7 @@
   }
 
   (globalThis.Pages ??= {}).stats = {
-    mount(node) { el = node; load(); timer = setInterval(load, 30_000); TagFilter.on(load); },
-    unmount() { clearInterval(timer); timer = null; el = null; TagFilter.off(load); },
+    mount(node) { el = node; load(); timer = setInterval(load, 30_000); unsubscribe = Filter.subscribe("stats", load); },
+    unmount() { clearInterval(timer); timer = null; el = null; unsubscribe?.(); },
   };
 })();

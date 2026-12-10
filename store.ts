@@ -739,24 +739,7 @@ export function closeDb(db: Database) {
   db.close();
 }
 
-// ---- the shared tag filter (every page and the CLI's --tag / --tag-mode) ----
-
-export type TagMode = "all" | "any";
-export interface TagWant { tags: string[]; mode: TagMode }
-
-/** --tag a --tag b, or "a,b" (also from a URL), plus --tag-mode any|all (default all). */
-export function tagWant(tag: unknown, mode?: unknown): TagWant {
-  const raw = Array.isArray(tag) ? tag : typeof tag === "string" ? [tag] : [];
-  const tags = [...new Set(raw.flatMap((t) => String(t).split(",")).map((t) => t.trim().replace(/^#/, "")).filter(Boolean))];
-  return { tags, mode: mode === "any" ? "any" : "all" };
-}
-
-/** Does a set of tags pass the filter? No tags wanted = everything passes. */
-export function tagsMatch(have: Iterable<string>, w: TagWant): boolean {
-  if (!w.tags.length) return true;
-  const set = new Set(have);
-  return w.mode === "any" ? w.tags.some((t) => set.has(t)) : w.tags.every((t) => set.has(t));
-}
+// ---- pane tags (the filter module reads them through filter/index.ts paneFacts) ----
 
 /** A pane's tags: its own (pane tags) plus the tags of the open items it owns or has claimed. */
 export function paneTagMap(db: Database): Map<string, Set<string>> {

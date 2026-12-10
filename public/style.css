@@ -421,11 +421,20 @@ button.popout:hover { color: var(--accent); }
 .closedwrap { display: inline-flex; gap: 0.25rem; align-items: center; }
 button.spill.handoff { cursor: pointer; background: none; color: var(--accent); border-color: var(--accent); }
 
-/* the shared tag filter: one thin row under the nav, the same on every page */
-#tagbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.375rem; padding: 0.25rem clamp(0.5rem, 2vw, 1rem); background: var(--surface); border-bottom: 1px solid var(--border); font-size: 0.8125rem; min-width: 0; }
-#tagbar select { max-width: 10rem; min-width: 0; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 0.0625rem 0.25rem; }
-#tagbar .tf-chip { cursor: pointer; }
-#tagbar button.big { min-height: 1.75rem; padding: 0 0.5rem; font-size: 0.75rem; }
-#tagbar.empty select { border-style: dashed; color: var(--muted); }
-#tagbar.na .tf-chip, #tagbar.na select, #tagbar.na .tf-mode { opacity: 0.45; }
-#tagbar .tagna { margin-left: 0.25rem; }
+/* the filter bar: one row under the nav, the same on every page (public/filterbar.js) */
+#filterrow { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.375rem; padding: 0.25rem clamp(0.5rem, 2vw, 1rem); background: var(--surface); border-bottom: 1px solid var(--border); font-size: 0.8125rem; min-width: 0; }
+#filterrow #filter-input { flex: 1 1 14rem; min-width: 0; max-width: 28rem; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 0.1875rem 0.5rem; }
+#filterrow select { max-width: 10rem; min-width: 0; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 0.0625rem 0.25rem; }
+#filterrow .fgroup { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; min-width: 0; }
+#filterrow .tf-chip { cursor: pointer; }
+#filterrow button.big { min-height: 1.75rem; padding: 0 0.5rem; font-size: 0.75rem; }
+#filterrow .fchip { font-size: 0.75rem; min-height: 1.625rem; padding: 0 0.4375rem; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text); display: inline-flex; gap: 0.125rem; align-items: center; }
+#filterrow .fchip b { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 600; }
+#filterrow .fchip.on { border-color: currentColor; background: var(--select); }
+#filterrow .fchip.st-running, #filterrow .fchip.st-done { color: var(--ok); } #filterrow .fchip.st-needs { color: var(--warn); }
+#filterrow .fchip.st-blocked { color: var(--err, var(--bad)); } #filterrow .fchip.st-queued { color: var(--accent); } #filterrow .fchip.st-unowned { color: var(--muted); }
+#filterrow .na, #filterrow .na select, #filterrow input.na { opacity: 0.45; }
+#filterrow .fna { font-size: 0.75rem; }
+
+/* pills never push a row wider than the screen (long PR states shorten with an ellipsis) */
+.item .spill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }

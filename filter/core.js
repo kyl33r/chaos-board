@@ -1,0 +1,151 @@
+// The filter module's implementation (types: filter/types.ts). Pure and shared: the browser loads it as
+// /filter/core.js, Bun imports it through filter/index.ts. It owns the model, the one parser/serializer
+// (URL, settings defaults, CLI flags), the one matcher, and every page's adapter. Nothing else filters.
+(() => {
+  const FIELDS = ["search", "is", "tags", "pane", "pstate", "since", "risk"];
+  const STATUSES = ["running", "queued", "blocked", "needs", "unowned", "parked", "done"];
+  const freeze = (s) => Object.freeze({ ...s, is: Object.freeze([...s.is]), tags: Object.freeze([...s.tags]), notTags: Object.freeze([...s.notTags]), pstate: Object.freeze([...s.pstate]) });
+  const EMPTY = freeze({ search: "", is: [], tags: [], tagMode: "all", notTags: [], pane: "", pstate: [], since: "", risk: "" });
+  const uniq = (xs) => [...new Set(xs.map((x) => String(x).trim()).filter(Boolean))];
+
+  /** The one parser: a filter string (URL ?f=, settings default, CLI --filter) → FilterState. */
+  function parse(raw) {
+    const s = { search: [], is: [], tags: [], anyTags: false, notTags: [], pane: "", pstate: [], since: "", risk: "" };
+    let tagTokens = 0;
+    for (const tok of String(raw ?? "").match(/-?[a-z]+:"[^"]*"|\S+/gi) ?? []) {
+      const m = /^(-?)(is|tag|pane|pstate|ostate|since|risk):(?:"([^"]*)"|(\S*))$/i.exec(tok);
+      if (!m) { s.search.push(tok); continue; }
+      const [, neg, k0, quoted, bare] = m;
+      const k = k0.toLowerCase(), v = (quoted ?? bare ?? "").toLowerCase();
+      const list = v.split(",").map((x) => x.replace(/^#/, "")).filter(Boolean);
+      if (k === "tag") {
+        if (neg) s.notTags.push(...list);
+        else { tagTokens++; if (list.length > 1) s.anyTags = true; s.tags.push(...list); }
+      } else if (k === "is") s.is.push(...list.filter((x) => STATUSES.includes(x)));
+      else if (k === "pstate" || k === "ostate") s.pstate.push(...list);
+      else if (k === "pane") s.pane = v;
+      else if (k === "since") s.since = v;
+      else if (k === "risk") s.risk = v;
+    }
+    return freeze({
+      search: s.search.join(" "), is: uniq(s.is), tags: uniq(s.tags), tagMode: s.anyTags || (tagTokens === 1 && s.tags.length > 1) ? "any" : "all",
+      notTags: uniq(s.notTags), pane: s.pane, pstate: uniq(s.pstate), since: s.since, risk: s.risk,
+    });
+  }
+
+  /** The one serializer: FilterState → the canonical filter string (parse(serialize(s)) equals s). */
+  function serialize(st) {
+    const q = (v) => (/\s/.test(v) ? `"${v}"` : v);
+    const out = [];
+    if (st.is.length) out.push(`is:${st.is.join(",")}`);
+    if (st.tags.length) out.push(...(st.tagMode === "any" && st.tags.length > 1 ? [`tag:${st.tags.join(",")}`] : st.tags.map((t) => `tag:${t}`)));
+    out.push(...st.notTags.map((t) => `-tag:${t}`));
+    if (st.pane) out.push(`pane:${q(st.pane)}`);
+    if (st.pstate.length) out.push(`pstate:${st.pstate.join(",")}`);
+    if (st.since) out.push(`since:${st.since}`);
+    if (st.risk) out.push(`risk:${st.risk}`);
+    if (st.search) out.push(st.search);
+    return out.join(" ");
+  }
+
+  /** A new state with some fields changed (the only way state changes). */
+  function patch(st, p) {
+    const next = { ...st, ...p };
+    for (const k of ["is", "tags", "notTags", "pstate"]) next[k] = uniq(next[k] ?? []);
+    if (!["all", "any"].includes(next.tagMode)) next.tagMode = "all";
+    for (const k of ["search", "pane", "since", "risk"]) next[k] = String(next[k] ?? "").trim();
+    return freeze(next);
+  }
+
+  /** CLI flags → FilterState: --filter "<grammar>" plus the per-field flags, through the same parser. */
+  function fromFlags(a = {}) {
+    const arr = (v) => (Array.isArray(v) ? v : v == null || v === "" ? [] : [v]).flatMap((x) => String(x).split(",")).map((x) => x.trim()).filter(Boolean);
+    let st = parse(a.filter ?? "");
+    const tags = arr(a.tag);
+    if (tags.length) st = patch(st, { tags: [...st.tags, ...tags], tagMode: a.tag_mode === "any" || a.any ? "any" : a.tag_mode === "all" ? "all" : st.tagMode });
+    else if (a.tag_mode === "any" || a.any) st = patch(st, { tagMode: "any" });
+    const is = [...arr(a.status), ...arr(a.is)].filter((x) => STATUSES.includes(x));
+    if (is.length) st = patch(st, { is: [...st.is, ...is] });
+    const ps = [...arr(a.pane_state), ...arr(a.owner_state)];
+    if (ps.length) st = patch(st, { pstate: [...st.pstate, ...ps] });
+    for (const k of ["pane", "since", "risk"]) if (a[k] != null && a[k] !== "") st = patch(st, { [k]: String(a[k]).toLowerCase() });
+    if (a.text) st = patch(st, { search: [st.search, a.text].filter(Boolean).join(" ") });
+    return st;
+  }
+
+  /** "30m", "24h", "7d" → seconds (0 = no window). */
+  function windowSeconds(v) {
+    const m = /^(\d+)\s*([mhd])$/.exec(String(v ?? "").trim());
+    return m ? Number(m[1]) * { m: 60, h: 3600, d: 86400 }[m[2]] : 0;
+  }
+
+  function fuzzy(q, s) {
+    s = s.toLowerCase();
+    if (s.includes(q)) return true;
+    let i = 0;
+    for (const c of q) { i = s.indexOf(c, i); if (i < 0) return false; i++; }
+    return true;
+  }
+
+  /** Does one row's facts pass one field? Undefined facts never exclude. */
+  function passes(field, x, st, now) {
+    switch (field) {
+      case "search": return !st.search || st.search.toLowerCase().split(/\s+/).filter(Boolean).every((w) => fuzzy(w, x.text ?? ""));
+      case "is": return x.status === undefined || (st.is.length ? st.is.includes(x.status) || (st.is.includes("needs") && x.needs === true) : x.status !== "done");
+      case "tags": {
+        if (x.tags === undefined) return true;
+        if (st.notTags.some((t) => x.tags.includes(t))) return false;
+        if (!st.tags.length) return true;
+        return st.tagMode === "any" ? st.tags.some((t) => x.tags.includes(t)) : st.tags.every((t) => x.tags.includes(t));
+      }
+      case "pane": return !st.pane || x.pane === undefined || (x.pane ?? "").toLowerCase().includes(st.pane);
+      case "pstate": return !st.pstate.length || x.paneState === undefined || st.pstate.some((p) => x.paneState.includes(p));
+      case "since": { const w = windowSeconds(st.since); return !w || x.time === undefined || x.time >= now - w; }
+      case "risk": return !st.risk || x.risk === undefined || (st.risk === "any" ? x.risk.length > 0 : st.risk === "none" ? x.risk.length === 0 : x.risk.includes(st.risk));
+    }
+    return true;
+  }
+
+  /** The one matcher: rows → which are visible, the status counts (under every other filter), what applies. */
+  function apply(adapter, rows, st, now = Math.floor(Date.now() / 1000)) {
+    const fields = adapter.fields;
+    const status = Object.fromEntries(STATUSES.map((k) => [k, 0]));
+    const visible = [];
+    for (const row of rows) {
+      const x = adapter.facts(row);
+      const others = fields.every((f) => f === "is" || passes(f, x, st, now));
+      if (others && x.status) { status[x.status]++; if (x.needs && x.status !== "needs") status.needs++; }
+      if (others && (!fields.includes("is") || passes("is", x, st, now))) visible.push(x.id);
+    }
+    return { visible, counts: { status, total: rows.length, visible: visible.length }, applies: Object.fromEntries(FIELDS.map((f) => [f, fields.includes(f)])) };
+  }
+
+  // ---- adapters: one per kind of row; facts only. Rows are the API's JSON shapes (the same on the server
+  // and in the browser), enriched server-side with pane_tags / pane_states where a row has a pane. ----
+  const lc = (v) => (v == null ? "" : String(v));
+  const ADAPTERS = {
+    board: { page: "board", source: "board items", fields: ["search", "is", "tags", "pane", "pstate", "since"],
+      facts: (i) => ({ id: i.id, text: `${i.title} ${lc(i.meta ?? i.note)} ${lc(i.owner_pane ?? i.owner)} ${(i.tags ?? []).join(" ")}`, status: i.run_state ?? "unowned", needs: !!i.needs_you,
+        tags: i.tags ?? [], pane: i.owner_pane ?? i.owner ?? "", paneState: i.owner_states ?? [], time: i.updated_at }) },
+    panes: { page: "board", source: "board panes", fields: ["search", "tags", "pane", "pstate"],
+      facts: (p) => ({ id: p.name, text: `${p.name} ${lc(p.table)} ${(p.tags ?? []).join(" ")}`, tags: p.pane_tags ?? p.tags ?? [], pane: p.name, paneState: p.states ?? [] }) },
+    needs: { page: "needs", source: "your choices", fields: ["search", "is", "tags", "pane", "pstate", "since", "risk"],
+      facts: (r) => ({ id: r.id ?? `pane:${r.pane}`, text: `${r.title} ${lc(r.brief)} ${lc(r.pane)} ${lc(r.table)} ${(r.tags ?? []).join(" ")}`, status: r.status ?? "needs",
+        tags: r.source === "pane" ? r.pane_tags ?? [] : r.tags ?? [], pane: r.pane ?? r.closed_owner ?? "", paneState: r.pane_states ?? [], time: r.updated_at, risk: [] }) },
+    denials: { page: "needs", source: "denied calls", fields: ["search", "tags", "pane", "pstate", "since", "risk"],
+      facts: (d) => ({ id: d.id, text: `${d.tool} ${lc(d.input?.command ?? d.input?.path ?? d.input?.args)} ${lc(d.reason)} ${lc(d.pane)}`,
+        tags: d.pane_tags ?? [], pane: d.pane ?? "", paneState: d.pane_states ?? [], time: d.at, risk: d.risk ?? [] }) },
+    stats: { page: "stats", source: "token usage", fields: ["is", "tags", "pane", "pstate", "since"],
+      facts: (r) => r.kind === "table" ? { id: `t:${r.name}`, text: r.name }
+        : r.kind === "item" ? { id: `i:${r.id}`, text: r.name, status: r.run_state ?? undefined, tags: r.tags ?? [], pane: r.owner ?? "", paneState: r.pane_states ?? [] }
+        : { id: `p:${r.pane ?? r.name}:${r.at ?? ""}`, text: r.pane ?? r.name, tags: r.pane_tags ?? [], pane: r.pane ?? r.name, paneState: r.pane_states ?? [] } },
+    compute: { page: "compute", source: "running jobs", fields: ["tags", "pane", "pstate", "since"],
+      facts: (j) => ({ id: j.id, text: `${lc(j.repo)} ${lc(j.check)} ${lc(j.label)} ${lc(j.pane)}`, tags: j.pane_tags ?? [], pane: j.pane ?? "", paneState: j.pane_states ?? [], time: j.started_at }) },
+  };
+
+  /** Which adapters each page renders; a page with none shows that filters don't apply there. */
+  const PAGES = { board: ["board", "panes"], needs: ["needs", "denials"], stats: ["stats"], compute: ["compute"], secrets: [], settings: [] };
+  const pageFields = (page) => FIELDS.filter((f) => (PAGES[page] ?? []).some((a) => ADAPTERS[a].fields.includes(f)));
+
+  globalThis.ChaosFilterCore = { FIELDS, STATUSES, EMPTY, parse, serialize, patch, fromFlags, apply, windowSeconds, ADAPTERS, PAGES, pageFields };
+})();
