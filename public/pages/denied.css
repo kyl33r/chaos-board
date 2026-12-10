@@ -57,3 +57,5 @@
   .denied .drow { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "sel meta" "body body" "acts acts"; }
   .denied .drow > .dacts { justify-content: flex-start; }
 }
+.denied .dhead > h2 { flex: 1 1 100%; margin-bottom: 0.25rem; }
+.denied .dhead > h2 .muted { font-size: 0.75rem; letter-spacing: 0; text-transform: none; }
