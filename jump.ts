@@ -1,0 +1,141 @@
+// Click-to-jump: where an item (or pane chip) takes you in cmux. Only switches focus or opens a
+// viewer; never types into a pane.
+import type { Database } from "bun:sqlite";
+import { existsSync } from "node:fs";
+import { CONFIG } from "./config";
+import { INBOX, type Item, type Pane } from "./store";
+import { sh } from "./importer";
+
+const dataDir = () => CONFIG.dataDir;
+/** The coordinating pane (config masterSurface); null when not configured. */
+export const masterSurface = (): string | null => CONFIG.masterSurface;
+const docRe = () => new RegExp(`^((?:${CONFIG.docDirs.map((d) => d.replace(/[^\\w-]/g, "")).join("|")})\\/[\\w./-]+\\.md)\\b`);
+
+export interface Jump {
+  pane?: { name: string; surface: string };
+  doc?: string; // absolute path, opened in cmux's markdown viewer
+  master?: boolean; // terminal command or a "say …" for the master: focus the master pane
+  link?: string; // opened in the system browser (signed in to GitLab/GitHub), not cmux's
+  label: string; // tooltip: everything the click does
+  short: string; // button text: "Open <pane>", "Open PR !123", "Open doc", "Open master"
+}
+
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+/** Pane names the item mentions, in order of trust: owner, "pane X" in where, "in the X pane" in the title. */
+function paneHints(i: Item, where: string): string[] {
+  const out: string[] = [];
+  if (i.owner_pane) out.push(i.owner_pane);
+  const w = /\bpanes? ([\w.-]+)/.exec(where);
+  if (w) out.push(w[1]);
+  const t = /\bin the ([\w .-]+?) pane\b/i.exec(i.title);
+  if (t) out.push(t[1]);
+  return out;
+}
+
+export function resolveItem(db: Database, i: Item): Jump | null {
+  const panes = db.query<Pane, []>("SELECT * FROM panes WHERE state != 'gone'").all();
+  const byNorm = new Map(panes.map((p) => [norm(p.name), p]));
+  const where = (i.meta ?? "").split(" · ")[0];
+
+  let pane = paneHints(i, where).map((h) => byNorm.get(norm(h))).find(Boolean);
+  const link = i.link || undefined;
+  const docRel = docRe().exec(where)?.[1];
+  const doc = docRel && existsSync(`${dataDir()}/${docRel}`) ? `${dataDir()}/${docRel}` : undefined;
+  const command =
+    !!masterSurface() && !!i.needs_you && (/\bterminal\b|^ssh |^bun run /.test(where) || /^(\w+-npm|bun run|ssh) |\bbun run \S+|\bsay "/.test(i.title));
+
+  if (!pane && !doc && !command) {
+    // A table with exactly one pane owns its items (PRs mostly).
+    const own = db
+      .query<Pane, [number, string]>(
+        "SELECT p.* FROM panes p JOIN tables t ON t.id = p.table_id WHERE p.table_id = ? AND t.name != ? AND p.state != 'gone'",
+      )
+      .all(i.table_id, INBOX);
+    if (own.length === 1) pane = own[0];
+  }
+
+  const p = pane ? { name: pane.name, surface: pane.surface } : undefined;
+  const pr = i.kind === "pr" ? /(![0-9]+|#[0-9]+)/.exec(i.title)?.[1] : undefined;
+  const linkShort = pr ? `Open PR ${pr}` : "Open link";
+  if (p) return { pane: p, link, label: `${link ? "open link + " : ""}focus pane ${p.name}`, short: link ? linkShort : `Open ${p.name}` };
+  if (doc) return { doc, link, label: `open ${docRel} in the markdown viewer`, short: "Open doc" };
+  if (command) return { master: true, link, label: "focus the master pane", short: "Open master" };
+  if (link) return { link, label: "open link in the system browser", short: linkShort };
+  return null;
+}
+
+/** A doc by its path under the data dir, in one of the configured doc folders (search palette results). */
+export function resolveDoc(rel: string): Jump | null {
+  if (!docRe().test(rel) || /\.\./.test(rel) || !existsSync(`${dataDir()}/${rel}`)) return null;
+  return { doc: `${dataDir()}/${rel}`, label: `open ${rel} in the markdown viewer`, short: "Open doc" };
+}
+
+export function resolvePane(db: Database, name: string): Jump | null {
+  const p = db.query<Pane, [string]>("SELECT * FROM panes WHERE name = ?").get(name);
+  return p ? { pane: { name: p.name, surface: p.surface }, label: `focus pane ${p.name}`, short: "Open" } : null;
+}
+
+async function run(cmd: string[]): Promise<boolean> {
+  const p = Bun.spawn(cmd, { stdout: "ignore", stderr: "ignore" });
+  const t = setTimeout(() => p.kill(), 5000);
+  const code = await p.exited;
+  clearTimeout(t);
+  return code === 0;
+}
+
+interface Where { surface: string; workspace: string; window: string; title: string }
+
+async function liveSurfaces(): Promise<{ all: Where[]; active?: Where }> {
+  const tree = JSON.parse(await sh(["cmux", "tree", "--all", "--json"]));
+  const all: Where[] = [];
+  for (const w of tree.windows ?? [])
+    for (const ws of w.workspaces ?? [])
+      for (const p of ws.panes ?? [])
+        for (const s of p.surfaces ?? []) all.push({ surface: s.ref, workspace: ws.ref, window: w.ref, title: s.title ?? "" });
+  const a = tree.active;
+  return { all, active: a && all.find((x) => x.surface === a.surface_ref) };
+}
+
+/** Switch cmux to a surface: select its workspace, then focus the surface. Falls back to a title match. */
+async function focusSurface(surface: string, title?: string): Promise<string | null> {
+  const { all } = await liveSurfaces();
+  const hit = all.find((x) => x.surface === surface) ?? (title ? all.find((x) => x.title === title) : undefined);
+  if (!hit) return null;
+  const ok =
+    (await run(["cmux", "workspace", "select", "--workspace", hit.workspace, "--window", hit.window])) &&
+    (await run(["cmux", "focus-panel", "--panel", hit.surface, "--workspace", hit.workspace, "--window", hit.window]));
+  return ok ? `${hit.surface} in ${hit.workspace}` : null;
+}
+
+/**
+ * Put a prompt in the master pane's composer without submitting it: the owner reviews and presses Enter.
+ * `--paste` keeps newlines as newlines (typed keystrokes would press Enter at each one). Without
+ * `--force`, cmux refuses when the composer already holds a draft or a dialog is open.
+ */
+export async function askMaster(text: string): Promise<{ sent: boolean; focused: string | null }> {
+  const MASTER_SURFACE = masterSurface();
+  if (!MASTER_SURFACE) return { sent: false, focused: null };
+  const sent = await run(["cmux", "send", "--paste", "--surface", MASTER_SURFACE, "--", text]);
+  return { sent, focused: sent ? await focusSurface(MASTER_SURFACE) : null };
+}
+
+/** Carry out a jump. Returns what it did. */
+export async function perform(j: Jump): Promise<string[]> {
+  const did: string[] = [];
+  if (j.link && /^https:\/\//.test(j.link) && (await run(["/usr/bin/open", j.link]))) did.push("opened link");
+  if (j.pane) {
+    const r = await focusSurface(j.pane.surface, j.pane.name);
+    if (r) did.push(`focused pane ${j.pane.name} (${r})`);
+  } else if (j.doc) {
+    // Open the viewer in the workspace the person is looking at (the board's own), not the server's.
+    const { active } = await liveSurfaces();
+    const env = { ...process.env, ...(active ? { CMUX_WORKSPACE_ID: active.workspace } : {}) };
+    const p = Bun.spawn(["cmux", "markdown", "open", j.doc], { stdout: "ignore", stderr: "ignore", env });
+    if ((await p.exited) === 0) did.push(`opened ${j.doc.replace(dataDir() + "/", "")}`);
+  } else if (j.master && masterSurface()) {
+    const r = await focusSurface(masterSurface()!);
+    if (r) did.push(`focused master pane (${r})`);
+  }
+  return did;
+}

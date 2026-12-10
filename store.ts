@@ -1,0 +1,653 @@
+import { Database } from "bun:sqlite";
+import { DB_PATH as CONFIG_DB, LEGACY_CONFIG, currentDb, useDatabase } from "./config";
+import { migrateLegacyConfig } from "./settings";
+import { seedIfEmpty } from "./seed";
+
+export const DB_PATH = CONFIG_DB;
+export const INBOX = "Inbox";
+
+export type Kind = "needs-you" | "pr" | "run" | "task" | "idea";
+
+export interface Table {
+  id: number;
+  name: string;
+  rank: number;
+  parked: number;
+  note: string;
+}
+
+export interface Item {
+  id: number;
+  table_id: number;
+  title: string;
+  kind: Kind;
+  link: string;
+  owner_pane: string;
+  status: "open" | "done" | "gone";
+  pinned: number;
+  needs_you: number;
+  source: string;
+  key: string;
+  meta: string;
+  pos: number;
+  created_at: number;
+  updated_at: number;
+  priority?: number | null;
+  claimed_by?: string | null;
+  run_state?: string;
+}
+
+export interface Pane {
+  name: string;
+  table_id: number | null;
+  workspace: string;
+  surface: string;
+  state: string;
+  seen_at: number;
+}
+
+export type ErrorCode = "not_found" | "invalid" | "conflict" | "forbidden";
+
+/** A typed, user-facing error: `code` for programs, `fix` is one line telling the caller what to do. */
+export class BoardError extends Error {
+  constructor(message: string, public code: ErrorCode = "invalid", public fix = "") {
+    super(message);
+  }
+}
+
+/**
+ * Who is writing. `actor` goes into history ("ui", "cli:<pane>", "mcp:<pane>", "import").
+ * `role` decides the two hard rules: only the owner (the human) or the master pane marks a needs-you item done.
+ */
+export interface Ctx {
+  actor: string;
+  role: "owner" | "master" | "agent" | "import";
+  reason?: string;
+}
+export const UI: Ctx = { actor: "ui", role: "owner" };
+export const IMPORT: Ctx = { actor: "import", role: "import" };
+
+export function open(path = DB_PATH): Database {
+  const db = new Database(path, { create: true });
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000; PRAGMA foreign_keys = ON;");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS tables (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      rank INTEGER NOT NULL DEFAULT 0,
+      parked INTEGER NOT NULL DEFAULT 0,
+      note TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS items (
+      id INTEGER PRIMARY KEY,
+      table_id INTEGER NOT NULL REFERENCES tables(id),
+      title TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'task',
+      link TEXT NOT NULL DEFAULT '',
+      owner_pane TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'open',
+      pinned INTEGER NOT NULL DEFAULT 0,
+      needs_you INTEGER NOT NULL DEFAULT 0,
+      source TEXT NOT NULL DEFAULT 'manual',
+      key TEXT UNIQUE,
+      meta TEXT NOT NULL DEFAULT '',
+      pos INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+      updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+    );
+    CREATE TABLE IF NOT EXISTS events (
+      id INTEGER PRIMARY KEY,
+      item_id INTEGER NOT NULL,
+      at INTEGER NOT NULL DEFAULT (unixepoch()),
+      what TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS events_item ON events (item_id, at);
+    CREATE TABLE IF NOT EXISTS panes (
+      name TEXT PRIMARY KEY,
+      table_id INTEGER REFERENCES tables(id),
+      workspace TEXT NOT NULL DEFAULT '',
+      surface TEXT NOT NULL DEFAULT '',
+      state TEXT NOT NULL DEFAULT 'gone',
+      seen_at INTEGER NOT NULL DEFAULT 0
+    );
+  `);
+  const cols = new Set(db.query<{ name: string }, []>("PRAGMA table_info(events)").all().map((c) => c.name));
+  if (!cols.has("actor")) db.exec("ALTER TABLE events ADD COLUMN actor TEXT NOT NULL DEFAULT 'ui'");
+  if (!cols.has("reason")) db.exec("ALTER TABLE events ADD COLUMN reason TEXT NOT NULL DEFAULT ''");
+  if (!cols.has("table_id")) db.exec("ALTER TABLE events ADD COLUMN table_id INTEGER");
+  db.exec("CREATE INDEX IF NOT EXISTS events_table ON events (table_id, at)");
+  db.exec("CREATE TABLE IF NOT EXISTS tags (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, color TEXT NOT NULL DEFAULT '')");
+  if (!db.query<{ name: string }, []>("PRAGMA table_info(tags)").all().some((c) => c.name === "priority"))
+    db.exec("ALTER TABLE tags ADD COLUMN priority INTEGER NOT NULL DEFAULT 0");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS tags (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      color TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS item_tags (
+      item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+      tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+      PRIMARY KEY (item_id, tag_id)
+    );
+    CREATE INDEX IF NOT EXISTS item_tags_tag ON item_tags (tag_id);
+    CREATE TABLE IF NOT EXISTS pane_tags (
+      pane TEXT NOT NULL,
+      tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+      PRIMARY KEY (pane, tag_id)
+    );
+  `);
+  db.run("INSERT OR IGNORE INTO tables (name, rank) VALUES (?, -1)", [INBOX]);
+  db.exec(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL DEFAULT (unixepoch()), updated_by TEXT NOT NULL DEFAULT '')`);
+  // State that used to live in process memory: pane → session facts, probe and context caches.
+  const paneCols = new Set(db.query<{ name: string }, []>("PRAGMA table_info(panes)").all().map((c) => c.name));
+  for (const [c, t] of [["session_id", "TEXT"], ["session_name", "TEXT"], ["pid", "INTEGER"], ["status_at", "INTEGER"], ["socket", "TEXT"]] as const)
+    if (!paneCols.has(c)) db.exec(`ALTER TABLE panes ADD COLUMN ${c} ${t}`);
+  db.exec(`CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, at INTEGER NOT NULL, value TEXT NOT NULL)`);
+  if (!db.query<{ name: string }, []>("PRAGMA table_info(items)").all().some((c) => c.name === "priority"))
+    db.exec("ALTER TABLE items ADD COLUMN priority INTEGER"); // agent urgency P0-P3 (null = none); distinct from manual order
+  const itemCols = new Set(db.query<{ name: string }, []>("PRAGMA table_info(items)").all().map((c) => c.name));
+  if (!itemCols.has("claimed_by")) db.exec("ALTER TABLE items ADD COLUMN claimed_by TEXT"); // pane working on it now (chaos claim)
+  if (!itemCols.has("run_state")) db.exec("ALTER TABLE items ADD COLUMN run_state TEXT NOT NULL DEFAULT 'unowned'"); // derived, see deriveRunStates
+  useDatabase(db);
+  if (path === DB_PATH) migrateLegacyConfig(db, LEGACY_CONFIG);
+  seedIfEmpty(db);
+  return db;
+}
+
+export function table(db: Database, name: string): Table {
+  const t = db.query<Table, [string]>("SELECT * FROM tables WHERE name = ?").get(name);
+  if (!t) {
+    const names = db.query<{ name: string }, []>("SELECT name FROM tables ORDER BY parked, rank").all().map((r) => r.name);
+    throw new BoardError(`no table "${name}"`, "not_found", `use one of: ${names.join(", ")} (chaos table list)`);
+  }
+  return t;
+}
+
+export function inbox(db: Database): Table {
+  return table(db, INBOX);
+}
+
+export function item(db: Database, id: number): Item {
+  const i = db.query<Item, [number]>("SELECT * FROM items WHERE id = ?").get(id);
+  if (!i) throw new BoardError(`no item ${id}`, "not_found", "find the id with: board search <words> --json");
+  return i;
+}
+
+export function itemByKey(db: Database, key: string): Item | null {
+  return db.query<Item, [string]>("SELECT * FROM items WHERE key = ?").get(key);
+}
+
+function rankedIds(db: Database): number[] {
+  return db
+    .query<{ id: number }, []>(`SELECT id FROM tables WHERE parked = 0 AND name != '${INBOX}' ORDER BY rank, id`)
+    .all()
+    .map((r) => r.id);
+}
+
+function writeRanks(db: Database, ids: number[]) {
+  const set = db.query("UPDATE tables SET rank = ? WHERE id = ?");
+  ids.forEach((id, i) => set.run(i + 1, id));
+}
+
+function notInbox(t: Table) {
+  if (t.name === INBOX) throw new BoardError("Inbox is fixed", "invalid", "pick a named table; Inbox can't be renamed, ranked, parked or deleted");
+}
+
+/** History row. Item events carry item_id; table events carry table_id (item_id 0). */
+export function logEvent(db: Database, ctx: Ctx, ref: { item?: number; table?: number }, what: string) {
+  db.run("INSERT INTO events (item_id, table_id, what, actor, reason) VALUES (?, ?, ?, ?, ?)", [
+    ref.item ?? 0, ref.table ?? null, what, ctx.actor, ctx.reason ?? "",
+  ]);
+}
+
+const tableName = (db: Database, id: number) => db.query<{ name: string }, [number]>("SELECT name FROM tables WHERE id = ?").get(id)?.name ?? `table ${id}`;
+
+/** Open items of a table in display order: pinned first, then pos. */
+function displayOrder(db: Database, tableId: number, except?: number): number[] {
+  return db
+    .query<{ id: number }, [number, number]>("SELECT id FROM items WHERE table_id = ? AND status = 'open' AND id != ? ORDER BY pinned DESC, pos, id")
+    .all(tableId, except ?? -1)
+    .map((r) => r.id);
+}
+
+function writePos(db: Database, ids: number[]) {
+  const set = db.query("UPDATE items SET pos = ? WHERE id = ?");
+  ids.forEach((x, i) => set.run(i + 1, x));
+}
+
+export type Position = number | "top" | "bottom" | "up" | "down";
+
+/** Index to insert at in a list that excludes the item; `cur` is its old index (for up/down). */
+function slot(to: Position | undefined, len: number, cur: number): number {
+  if (to === undefined || to === "bottom") return len;
+  if (to === "top") return 0;
+  if (to === "up") return Math.max(0, cur - 1);
+  if (to === "down") return Math.min(len, cur + 1);
+  if (!Number.isInteger(to) || to < 1) throw new BoardError(`position must be a number from 1, top, bottom, up or down; got ${to}`, "invalid", "e.g. --position 1 or --position top");
+  return Math.min(len, to - 1);
+}
+
+export interface ItemFields {
+  title?: string;
+  kind?: Kind;
+  link?: string;
+  owner_pane?: string;
+  needs_you?: number;
+  pinned?: number;
+  source?: string;
+  key?: string | null;
+  meta?: string;
+}
+
+const EDITABLE = ["title", "kind", "link", "owner_pane", "needs_you", "meta"] as const;
+
+export const TAG_RULE = "tag names are 1–24 chars: a–z, 0–9, - _ . (one separator between letters or digits)";
+const TAG_RE = /^[a-z0-9]+(?:[-_.][a-z0-9]+)*$/;
+const NAMED: Record<number, string> = {
+  0x200b: "zero-width space", 0x200c: "zero-width non-joiner", 0x200d: "zero-width joiner", 0x200e: "left-to-right mark",
+  0x200f: "right-to-left mark", 0x2060: "word joiner", 0xfeff: "zero-width no-break space", 0x00a0: "no-break space",
+  0x202a: "left-to-right embedding", 0x202b: "right-to-left embedding", 0x202c: "pop directional formatting",
+  0x202d: "left-to-right override", 0x202e: "right-to-left override", 0x2066: "left-to-right isolate",
+  0x2067: "right-to-left isolate", 0x2068: "first strong isolate", 0x2069: "pop directional isolate", 0x00ad: "soft hyphen",
+};
+const hex = (cp: number) => `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
+
+/** Why one character is not allowed in a tag, naming it as a codepoint; null if it is allowed. */
+function badChar(ch: string): string | null {
+  const cp = ch.codePointAt(0)!;
+  if (/[a-z0-9._-]/.test(ch)) return null;
+  const what =
+    NAMED[cp] ??
+    (/\p{Cc}/u.test(ch) ? "control character" :
+     (cp >= 0x200b && cp <= 0x200f) || (cp >= 0x2060 && cp <= 0x206f) ? "invisible character" :
+     (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069) ? "bidi control" :
+     /\p{Cf}/u.test(ch) ? "invisible format character" :
+     /\p{M}/u.test(ch) ? "combining mark" :
+     /\p{Extended_Pictographic}/u.test(ch) ? "emoji" :
+     /\s/u.test(ch) ? "whitespace" :
+     /\p{Script=Cyrillic}/u.test(ch) ? "Cyrillic letter (looks like Latin)" :
+     /\p{Script=Greek}/u.test(ch) ? "Greek letter (looks like Latin)" :
+     /\p{L}/u.test(ch) ? "non-ASCII letter" :
+     /[A-Z]/.test(ch) ? "uppercase letter" :
+     cp > 0x7e ? "non-ASCII character" : "punctuation");
+  return `${hex(cp)} ${what}`;
+}
+
+/**
+ * The one tag-name gate (every write path calls it: UI, CLI, MCP, import, rename, merge, pane tags).
+ * NFKC (fullwidth → ASCII), lowercase, drop one leading "#"; then only a–z 0–9 with single
+ * - _ . between them, 1–24 chars. Errors name the offending character by codepoint.
+ */
+export function tagName(raw: string): string {
+  const n = String(raw).normalize("NFKC").toLowerCase().replace(/^#/, "");
+  const shown = JSON.stringify(visibleTag(String(raw)));
+  if (!n) throw new BoardError("empty tag name", "invalid", TAG_RULE);
+  for (const ch of n) {
+    const why = badChar(ch);
+    if (why) throw new BoardError(`tag ${shown} contains ${why}`, "invalid", TAG_RULE);
+  }
+  if (n.length > 24) throw new BoardError(`tag ${shown} is ${n.length} chars; the limit is 24`, "invalid", TAG_RULE);
+  if (!TAG_RE.test(n)) throw new BoardError(`tag ${shown} starts, ends or doubles a separator (- _ .)`, "invalid", TAG_RULE);
+  return n;
+}
+
+/** Display defence for legacy names: invisible or odd characters shown as ⟦U+XXXX⟧. */
+export function visibleTag(s: string): string {
+  return [...s].map((ch) => (/[\p{L}\p{N}\p{P}\p{S}]/u.test(ch) && !/\p{Cf}/u.test(ch) && ch.codePointAt(0)! < 0x2000 ? ch : /[ -~]/.test(ch) ? ch : `⟦${hex(ch.codePointAt(0)!)}⟧`)).join("");
+}
+
+/** Existing tags that fail today's gate (reported, never renamed automatically). */
+export function auditTags(db: Database): { name: string; shown: string; problem: string }[] {
+  const out: { name: string; shown: string; problem: string }[] = [];
+  for (const { name } of db.query<{ name: string }, []>("SELECT name FROM tags").all()) {
+    try {
+      if (tagName(name) !== name) out.push({ name, shown: visibleTag(name), problem: "not in normal form" });
+    } catch (e) {
+      out.push({ name, shown: visibleTag(name), problem: (e as Error).message });
+    }
+  }
+  return out;
+}
+
+const tagId = (db: Database, name: string) => db.query<{ id: number }, [string]>("SELECT id FROM tags WHERE name = ?").get(name)?.id;
+const COLOR = /^(#[0-9a-f]{3}|#[0-9a-f]{6}|)$/i;
+
+export function paneTagsOf(db: Database, pane: string): string[] {
+  return db.query<{ name: string }, [string]>("SELECT t.name FROM pane_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.pane = ? ORDER BY t.name").all(pane).map((r) => r.name);
+}
+
+export function tagsOf(db: Database, itemId: number): string[] {
+  return db.query<{ name: string }, [number]>("SELECT t.name FROM item_tags it JOIN tags t ON t.id = it.tag_id WHERE it.item_id = ? ORDER BY t.name").all(itemId).map((r) => r.name);
+}
+
+export const ops = {
+  /** Add and remove tags on an item (tags are created on first use). Returns the item's tags after. */
+  itemTag(db: Database, ctx: Ctx, id: number, add: string[], remove: string[]) {
+    const cur = item(db, id);
+    const plus = [...new Set(add.map(tagName))];
+    const minus = [...new Set(remove.map(tagName))].filter((t) => !plus.includes(t));
+    const before = new Set(tagsOf(db, id));
+    for (const t of plus) {
+      db.run("INSERT OR IGNORE INTO tags (name) VALUES (?)", [t]);
+      db.run("INSERT OR IGNORE INTO item_tags (item_id, tag_id) VALUES (?, ?)", [id, tagId(db, t)!]);
+    }
+    for (const t of minus) {
+      const tid = tagId(db, t);
+      if (tid) db.run("DELETE FROM item_tags WHERE item_id = ? AND tag_id = ?", [id, tid]);
+    }
+    const after = tagsOf(db, id);
+    const diff = [...plus.filter((t) => !before.has(t)).map((t) => `+${t}`), ...minus.filter((t) => before.has(t)).map((t) => `-${t}`)];
+    if (diff.length) {
+      db.run("UPDATE items SET updated_at = unixepoch() WHERE id = ?", [id]);
+      logEvent(db, ctx, { item: id, table: cur.table_id }, `tags ${diff.join(" ")}`);
+    }
+    return { tags: after, changed: diff };
+  },
+  /** Tags on a pane: its chip shows under those tag groups. */
+  paneTags(db: Database, ctx: Ctx, pane: string, add: string[], remove: string[]) {
+    const plus = [...new Set(add.map(tagName))];
+    const minus = [...new Set(remove.map(tagName))].filter((t) => !plus.includes(t));
+    const before = new Set(paneTagsOf(db, pane));
+    for (const t of plus) {
+      db.run("INSERT OR IGNORE INTO tags (name) VALUES (?)", [t]);
+      db.run("INSERT OR IGNORE INTO pane_tags (pane, tag_id) VALUES (?, ?)", [pane, tagId(db, t)!]);
+    }
+    for (const t of minus) {
+      const tid = tagId(db, t);
+      if (tid) db.run("DELETE FROM pane_tags WHERE pane = ? AND tag_id = ?", [pane, tid]);
+    }
+    const diff = [...plus.filter((t) => !before.has(t)).map((t) => `+${t}`), ...minus.filter((t) => before.has(t)).map((t) => `-${t}`)];
+    if (diff.length) logEvent(db, ctx, {}, `pane ${pane} tags ${diff.join(" ")}`);
+    return { tags: paneTagsOf(db, pane), changed: diff };
+  },
+  tagRename(db: Database, ctx: Ctx, from: string, to: string) {
+    const f = tagName(from), t = tagName(to);
+    const id = tagId(db, f);
+    if (!id) throw new BoardError(`no tag "${f}"`, "not_found", "chaos tag list");
+    if (f !== t && tagId(db, t)) throw new BoardError(`tag "${t}" already exists`, "conflict", `merge instead: board tag merge ${f} ${t}`);
+    db.run("UPDATE tags SET name = ? WHERE id = ?", [t, id]);
+    logEvent(db, ctx, {}, `tag ${f} renamed to ${t}`);
+  },
+  /** Move every item tagged `from` to `into`, then drop `from`. */
+  tagMerge(db: Database, ctx: Ctx, from: string, into: string) {
+    const f = tagName(from), t = tagName(into);
+    const fid = tagId(db, f);
+    if (!fid) throw new BoardError(`no tag "${f}"`, "not_found", "chaos tag list");
+    if (f === t) return 0;
+    db.run("INSERT OR IGNORE INTO tags (name) VALUES (?)", [t]);
+    const tid = tagId(db, t)!;
+    const n = db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM item_tags WHERE tag_id = ?").get(fid)!.n;
+    db.run("INSERT OR IGNORE INTO item_tags (item_id, tag_id) SELECT item_id, ? FROM item_tags WHERE tag_id = ?", [tid, fid]);
+    db.run("DELETE FROM tags WHERE id = ?", [fid]);
+    logEvent(db, ctx, {}, `tag ${f} merged into ${t} (${n} item${n === 1 ? "" : "s"})`);
+    return n;
+  },
+  tagDelete(db: Database, ctx: Ctx, name: string) {
+    const n_ = tagName(name);
+    const id = tagId(db, n_);
+    if (!id) throw new BoardError(`no tag "${n_}"`, "not_found", "chaos tag list");
+    const n = db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM item_tags WHERE tag_id = ?").get(id)!.n;
+    db.run("DELETE FROM tags WHERE id = ?", [id]);
+    logEvent(db, ctx, {}, `tag ${n_} deleted (was on ${n} item${n === 1 ? "" : "s"})`);
+    return n;
+  },
+  /** A pane says it is working on an item now (or stops: pane null). */
+  itemClaim(db: Database, ctx: Ctx, id: number, pane: string | null) {
+    const cur = item(db, id);
+    if (cur.claimed_by === pane) return false;
+    db.run("UPDATE items SET claimed_by = ?, owner_pane = CASE WHEN ? IS NOT NULL AND owner_pane = '' THEN ? ELSE owner_pane END, updated_at = unixepoch() WHERE id = ?", [pane, pane, pane, id]);
+    logEvent(db, ctx, { item: id, table: cur.table_id }, pane ? `claimed by ${pane}` : "unclaimed");
+    return true;
+  },
+  /** Agent urgency P0 (highest) to P3, or null. Agents: only items in their own scope (owner, table or a shared tag), with a reason. */
+  itemPriority(db: Database, ctx: Ctx, id: number, priority: number | null) {
+    const cur = item(db, id);
+    if (ctx.role === "agent") {
+      if (!ctx.reason) throw new BoardError("agents set priority with --reason", "invalid", 'chaos item priority <id> P1 --reason "…"');
+      const pane = ctx.actor.replace(/^[a-z]+:/, "");
+      const p = db.query<{ table_id: number | null }, [string]>("SELECT table_id FROM panes WHERE name = ?").get(pane);
+      const shared = db.query<{ n: number }, [number, string]>(
+        "SELECT COUNT(*) AS n FROM item_tags it JOIN pane_tags pt ON pt.tag_id = it.tag_id WHERE it.item_id = ? AND pt.pane = ?",
+      ).get(id, pane)!.n;
+      if (cur.owner_pane !== pane && p?.table_id !== cur.table_id && !shared)
+        throw new BoardError(`#${id} is outside ${pane}'s items (owner, table or tags)`, "forbidden", "ask the owner or the master to set it");
+    }
+    if ((cur as Item & { priority?: number | null }).priority === priority) return false;
+    db.run("UPDATE items SET priority = ?, updated_at = unixepoch() WHERE id = ?", [priority, id]);
+    logEvent(db, ctx, { item: id, table: cur.table_id }, priority === null ? "priority cleared" : `priority P${priority}`);
+    return true;
+  },
+  /** Pill order: higher priority first (0 = normal), then by how many open items carry the tag. */
+  tagPriority(db: Database, ctx: Ctx, name: string, priority: number) {
+    const n_ = tagName(name);
+    if (!Number.isInteger(priority) || priority < 0 || priority > 9) throw new BoardError(`priority must be 0-9, got ${priority}`, "invalid", "0 = normal, 9 = always first");
+    if (!tagId(db, n_)) throw new BoardError(`no tag "${n_}"`, "not_found", "chaos tag list");
+    db.run("UPDATE tags SET priority = ? WHERE name = ?", [priority, n_]);
+    logEvent(db, ctx, {}, `tag ${n_} priority ${priority}`);
+  },
+  tagColor(db: Database, ctx: Ctx, name: string, color: string) {
+    const n_ = tagName(name);
+    if (!COLOR.test(color)) throw new BoardError(`bad colour "${color}"`, "invalid", "use #rgb or #rrggbb, or an empty string to clear");
+    db.run("INSERT OR IGNORE INTO tags (name) VALUES (?)", [n_]);
+    db.run("UPDATE tags SET color = ? WHERE name = ?", [color, n_]);
+    logEvent(db, ctx, {}, `tag ${n_} colour ${color || "cleared"}`);
+  },
+  tableNew(db: Database, ctx: Ctx, name: string, opts: { parked?: boolean } = {}) {
+    if (!name.trim()) throw new BoardError("table name is empty", "invalid", 'chaos table new "Name"');
+    if (db.query("SELECT 1 FROM tables WHERE name = ?").get(name))
+      throw new BoardError(`table "${name}" already exists`, "conflict", "pick another name, or use the existing table");
+    const r = db.run("INSERT INTO tables (name, rank, parked) VALUES (?, ?, ?)", [name, rankedIds(db).length + 1, opts.parked ? 1 : 0]);
+    const id = Number(r.lastInsertRowid);
+    logEvent(db, ctx, { table: id }, `table "${name}" created${opts.parked ? " (parked)" : ""}`);
+    return id;
+  },
+  tableRename(db: Database, ctx: Ctx, name: string, to: string) {
+    const t = table(db, name);
+    notInbox(t);
+    if (!to.trim()) throw new BoardError("new name is empty", "invalid", 'chaos table rename "Old" "New"');
+    if (to.toLowerCase() !== t.name.toLowerCase() && db.query("SELECT 1 FROM tables WHERE name = ?").get(to))
+      throw new BoardError(`table "${to}" already exists`, "conflict", "pick another name");
+    db.run("UPDATE tables SET name = ? WHERE id = ?", [to, t.id]);
+    logEvent(db, ctx, { table: t.id }, `table "${t.name}" renamed to "${to}"`);
+  },
+  /** to: a 1-based position, or "up" / "down". */
+  tableRank(db: Database, ctx: Ctx, name: string, to: string) {
+    const t = table(db, name);
+    notInbox(t);
+    if (t.parked) throw new BoardError(`"${t.name}" is parked`, "conflict", `unpark it first: board table unpark "${t.name}"`);
+    const all = rankedIds(db);
+    const cur = all.indexOf(t.id);
+    const ids = all.filter((id) => id !== t.id);
+    const target = to === "up" ? cur - 1 : to === "down" ? cur + 1 : Number(to) - 1;
+    if (!Number.isInteger(target)) throw new BoardError(`rank must be a number, up or down; got "${to}"`, "invalid", "e.g. board table rank \"Roadmap\" 1");
+    const at = Math.max(0, Math.min(ids.length, target));
+    ids.splice(at, 0, t.id);
+    writeRanks(db, ids);
+    if (at !== cur) logEvent(db, ctx, { table: t.id }, `table "${t.name}" ranked ${cur + 1} → ${at + 1}`);
+    return at + 1;
+  },
+  tablePark(db: Database, ctx: Ctx, name: string) {
+    const t = table(db, name);
+    notInbox(t);
+    if (t.parked) return;
+    db.run("UPDATE tables SET parked = 1 WHERE id = ?", [t.id]);
+    writeRanks(db, rankedIds(db));
+    logEvent(db, ctx, { table: t.id }, `table "${t.name}" parked`);
+  },
+  tableUnpark(db: Database, ctx: Ctx, name: string) {
+    const t = table(db, name);
+    notInbox(t);
+    if (!t.parked) return;
+    db.run("UPDATE tables SET parked = 0, rank = ? WHERE id = ?", [rankedIds(db).length + 1, t.id]);
+    logEvent(db, ctx, { table: t.id }, `table "${t.name}" unparked (ranked last)`);
+  },
+  /** Hard rule: only a table with no open items. Its done/gone items go to Inbox; its panes are untagged. */
+  tableDelete(db: Database, ctx: Ctx, name: string) {
+    const t = table(db, name);
+    notInbox(t);
+    const open = db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM items WHERE table_id = ? AND status = 'open'").get(t.id)!.n;
+    if (open) throw new BoardError(`table "${t.name}" has ${open} open item${open === 1 ? "" : "s"}`, "conflict", "move or finish its items first (chaos item move / board item done), then delete");
+    const ib = inbox(db);
+    db.run("UPDATE items SET table_id = ? WHERE table_id = ?", [ib.id, t.id]);
+    db.run("UPDATE panes SET table_id = NULL WHERE table_id = ?", [t.id]);
+    db.run("DELETE FROM tables WHERE id = ?", [t.id]);
+    writeRanks(db, rankedIds(db));
+    logEvent(db, ctx, { table: t.id }, `table "${t.name}" deleted`);
+  },
+  itemAdd(db: Database, ctx: Ctx, tableName_: string, title: string, f: ItemFields = {}) {
+    const t = table(db, tableName_);
+    if (!title.trim()) throw new BoardError("item title is empty", "invalid", 'chaos item add "Table" "What to do"');
+    const pos = db.query<{ p: number }, [number]>("SELECT COALESCE(MAX(pos), 0) + 1 AS p FROM items WHERE table_id = ?").get(t.id)!.p;
+    const r = db.run(
+      "INSERT INTO items (table_id, title, kind, link, owner_pane, needs_you, pinned, source, key, meta, pos) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      [t.id, title, f.kind ?? (f.needs_you ? "needs-you" : "task"), f.link ?? "", f.owner_pane ?? "", f.needs_you ?? 0, f.pinned ?? 0, f.source ?? "manual", f.key ?? null, f.meta ?? "", pos],
+    );
+    const id = Number(r.lastInsertRowid);
+    logEvent(db, ctx, { item: id, table: t.id }, `added to ${t.name}${f.source && f.source !== "manual" ? ` (${f.source})` : ""}`);
+    return id;
+  },
+  /** Change fields; returns the names that changed. */
+  itemUpdate(db: Database, ctx: Ctx, id: number, f: ItemFields) {
+    const cur = item(db, id);
+    const changed: (typeof EDITABLE)[number][] = EDITABLE.filter((k) => f[k] !== undefined && f[k] !== cur[k]);
+    if (changed.includes("needs_you") && cur.needs_you && !f.needs_you && ctx.role === "agent")
+      throw new BoardError(`#${id} is a needs-you item; only the owner or the master pane clears that flag`, "forbidden", "ask the master, or leave evidence with chaos item note <id> \"…\"");
+    if (f.title !== undefined && !f.title.trim()) throw new BoardError("title can't be empty", "invalid", "pass a non-empty --title");
+    if (changed.includes("needs_you") && !f.needs_you && cur.kind === "needs-you" && f.kind === undefined) {
+      f = { ...f, kind: "task" }; // a cleared needs-you item becomes an ordinary task
+      changed.push("kind");
+    }
+    if (!changed.length) return [];
+    db.run(`UPDATE items SET ${changed.map((k) => `${k} = ?`).join(", ")}, updated_at = unixepoch() WHERE id = ?`, [...changed.map((k) => f[k] as string | number), id]);
+    const label = (k: string) => (k === "meta" ? "note" : k === "owner_pane" ? "owner" : k === "needs_you" ? (f.needs_you ? "needs you on" : "needs you off") : k);
+    logEvent(db, ctx, { item: id, table: cur.table_id }, `edited ${changed.map(label).join(", ")}`);
+    return changed.map((k) => (k === "meta" ? "note" : k === "owner_pane" ? "owner" : k));
+  },
+  /** Move to a table (default: its own) at a position (default: bottom); `before` lands above that item. */
+  itemMove(db: Database, ctx: Ctx, id: number, tableName_?: string, to?: Position, before?: number) {
+    const cur = item(db, id);
+    const t = tableName_ ? table(db, tableName_) : db.query<Table, [number]>("SELECT * FROM tables WHERE id = ?").get(cur.table_id)!;
+    const same = t.id === cur.table_id;
+    const before_ = same ? displayOrder(db, t.id) : null;
+    const curIdx = before_ ? before_.indexOf(id) : -1;
+    const ids = displayOrder(db, t.id, id);
+    const b = before === undefined ? -1 : ids.indexOf(before);
+    const at = b >= 0 ? b : slot(to ?? (same ? undefined : "bottom"), ids.length, curIdx < 0 ? ids.length : curIdx);
+    ids.splice(at, 0, id);
+    if (!same) db.run("UPDATE items SET table_id = ?, updated_at = unixepoch() WHERE id = ?", [t.id, id]);
+    writePos(db, ids);
+    if (!same) logEvent(db, ctx, { item: id, table: t.id }, `moved ${tableName(db, cur.table_id)} → ${t.name}`);
+    else if (at !== curIdx) logEvent(db, ctx, { item: id, table: t.id }, `reordered in ${t.name}: ${curIdx + 1} → ${at + 1}`);
+    return { table: t.name, position: at + 1 };
+  },
+  itemSet(db: Database, ctx: Ctx, id: number, field: "pinned" | "status", value: number | string, evidence?: string) {
+    const cur = item(db, id);
+    if (field === "status" && value === "done" && cur.needs_you && ctx.role === "agent")
+      throw new BoardError(`#${id} is a needs-you item; only the owner or the master pane marks it done`, "forbidden", 'ask the master to close it: board ask-master <id>, or leave evidence with board item update <id> --note "…"');
+    if (cur[field] === value) return false;
+    db.run(`UPDATE items SET ${field} = ?, updated_at = unixepoch() WHERE id = ?`, [value, id]);
+    const what = field === "pinned" ? (value ? "pinned" : "unpinned") : value === "done" ? "marked done" : value === "open" ? "reopened" : `status → ${value}`;
+    logEvent(db, ctx, { item: id, table: cur.table_id }, evidence ? `${what}: ${evidence}` : what);
+    return true;
+  },
+  paneTag(db: Database, ctx: Ctx, pane: string, tableName_: string | null) {
+    const t = tableName_ ? table(db, tableName_) : null;
+    if (t?.name === INBOX) throw new BoardError("tag panes to a table, not Inbox", "invalid", "pass a named table, or - to untag");
+    const prev = db.query<{ table_id: number | null }, [string]>("SELECT table_id FROM panes WHERE name = ?").get(pane);
+    db.run(
+      "INSERT INTO panes (name, table_id) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET table_id = excluded.table_id",
+      [pane, t?.id ?? null],
+    );
+    if ((prev?.table_id ?? null) !== (t?.id ?? null)) logEvent(db, ctx, { table: t?.id ?? prev?.table_id ?? undefined }, t ? `pane ${pane} tagged to ${t.name}` : `pane ${pane} untagged`);
+  },
+};
+
+export const RUN_STATES = ["running", "needs", "blocked", "queued", "unowned", "done", "parked"] as const;
+export type RunState = (typeof RUN_STATES)[number];
+
+/**
+ * Derived item status, stored on items.run_state (refreshed on every pane sync and board read):
+ * done; parked (its table is parked); needs (needs-you); blocked (owner pane waiting on something);
+ * running (owner pane busy, and the item is claimed by it or is its only open owned item);
+ * queued (owner pane live but idle, or busy on another item); unowned (no owner, or the owner is gone).
+ */
+export function deriveRunStates(db: Database) {
+  const panes = new Map(db.query<{ name: string; state: string }, []>("SELECT name, state FROM panes").all().map((p) => [p.name, p.state]));
+  const rows = db.query<{ id: number; status: string; needs_you: number; owner_pane: string; claimed_by: string | null; parked: number; run_state: string }, []>(
+    "SELECT i.id, i.status, i.needs_you, i.owner_pane, i.claimed_by, t.parked, i.run_state FROM items i JOIN tables t ON t.id = i.table_id WHERE i.status != 'gone'",
+  ).all();
+  const openOwned = new Map<string, number>();
+  for (const r of rows) if (r.status === "open" && r.owner_pane) openOwned.set(r.owner_pane, (openOwned.get(r.owner_pane) ?? 0) + 1);
+  const set = db.query("UPDATE items SET run_state = ? WHERE id = ?");
+  let changed = 0;
+  for (const r of rows) {
+    const pane = r.owner_pane ? panes.get(r.owner_pane) : undefined;
+    const live = pane && pane !== "gone";
+    const s: RunState =
+      r.status === "done" ? "done" :
+      r.parked ? "parked" :
+      r.needs_you ? "needs" :
+      live && pane === "waiting" ? "blocked" :
+      live && pane === "busy" && (r.claimed_by === r.owner_pane || openOwned.get(r.owner_pane) === 1) ? "running" :
+      live ? "queued" : "unowned";
+    if (s !== r.run_state) { set.run(s, r.id); changed++; }
+  }
+  return changed;
+}
+
+export interface TableView extends Table {
+  items: Item[];
+  panes: Pane[];
+}
+
+export interface TagInfo { name: string; color: string; priority: number; items: number; panes: number }
+
+export interface State {
+  tags: TagInfo[];
+  focus: TableView[];
+  parked: TableView[];
+  inbox: TableView;
+  untagged: Pane[];
+  tagPanes: Pane[];
+  done: Item[];
+}
+
+export function state(db: Database): State {
+  deriveRunStates(db);
+  const tables = db.query<Table, []>("SELECT * FROM tables ORDER BY parked, rank, id").all();
+  const items = db.query<Item & { tags: string[] }, []>("SELECT * FROM items WHERE status = 'open' ORDER BY pinned DESC, pos, id").all();
+  const tagRows = db.query<{ item_id: number; name: string }, []>("SELECT it.item_id, t.name FROM item_tags it JOIN tags t ON t.id = it.tag_id ORDER BY t.name").all();
+  const byItem = new Map<number, string[]>();
+  for (const r of tagRows) (byItem.get(r.item_id) ?? byItem.set(r.item_id, []).get(r.item_id)!).push(r.name);
+  for (const i of items) i.tags = byItem.get(i.id) ?? [];
+  const panes = db.query<Pane & { tags: string[] }, []>("SELECT * FROM panes WHERE state != 'gone' OR table_id IS NOT NULL OR name IN (SELECT pane FROM pane_tags) ORDER BY name").all();
+  const ptags = db.query<{ pane: string; name: string }, []>("SELECT pt.pane, t.name FROM pane_tags pt JOIN tags t ON t.id = pt.tag_id ORDER BY t.name").all();
+  for (const p of panes) p.tags = ptags.filter((r) => r.pane === p.name).map((r) => r.name);
+  const view = (t: Table): TableView => ({
+    ...t,
+    items: items.filter((i) => i.table_id === t.id),
+    panes: panes.filter((p) => p.table_id === t.id),
+  });
+  return {
+    tags: db
+      .query<TagInfo, []>("SELECT t.name, t.color, t.priority, COUNT(DISTINCT i.id) AS items, (SELECT COUNT(*) FROM pane_tags pt WHERE pt.tag_id = t.id) AS panes FROM tags t LEFT JOIN item_tags it ON it.tag_id = t.id LEFT JOIN items i ON i.id = it.item_id AND i.status = 'open' GROUP BY t.id ORDER BY t.name")
+      .all(),
+    focus: tables.filter((t) => !t.parked && t.name !== INBOX).map(view),
+    parked: tables.filter((t) => t.parked).map(view),
+    inbox: view(tables.find((t) => t.name === INBOX)!),
+    untagged: panes.filter((p) => p.table_id === null && p.state !== "gone" && !p.tags.length),
+    tagPanes: panes.filter((p) => p.tags.length),
+    done: db.query<Item, []>("SELECT * FROM items WHERE status = 'done' ORDER BY updated_at DESC LIMIT 20").all(),
+  };
+}
+
+/** Durable cache rows (probe results, context sizes): survive restarts; null when missing or older than maxAgeS. */
+export function cacheGet<T>(key: string, maxAgeS: number): T | null {
+  const db = currentDb();
+  const r = db?.query<{ at: number; value: string }, [string]>("SELECT at, value FROM cache WHERE key = ?").get(key);
+  return r && Date.now() / 1000 - r.at <= maxAgeS ? (JSON.parse(r.value) as T) : null;
+}
+export function cachePut(key: string, value: unknown) {
+  currentDb()?.run("INSERT INTO cache (key, at, value) VALUES (?, unixepoch(), ?) ON CONFLICT(key) DO UPDATE SET at = excluded.at, value = excluded.value", [key, JSON.stringify(value)]);
+}

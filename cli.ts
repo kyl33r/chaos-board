@@ -1,0 +1,249 @@
+#!/usr/bin/env bun
+// CLI over the one command registry (api.ts). `board <noun> <verb> [positional…] [--flag value] [--json [payload|-]]`.
+// Exit codes: 0 ok, 1 board error (not found, conflict, forbidden), 2 invalid input or usage.
+import { open, BoardError } from "./store";
+import { BY_NAME, COMMANDS, actorFor, call, errorOut, propsOf, toolName, usage, type Command } from "./api";
+import { CONFIG, PRODUCT } from "./config";
+
+const B = PRODUCT.cli;
+
+/** CLI shorthands: fixed inputs plus their own positional order, run as the target command. */
+interface Alias { words: string; command: string; set?: Record<string, unknown>; positional: string[]; summary: string }
+const ALIASES: Alias[] = [
+  { words: "item up", command: "item.reorder", set: { to: "up" }, positional: ["id"], summary: "Move an item one place up in its table." },
+  { words: "item down", command: "item.reorder", set: { to: "down" }, positional: ["id"], summary: "Move an item one place down in its table." },
+  { words: "item top", command: "item.reorder", set: { to: "top" }, positional: ["id"], summary: "Move an item to the top of its table." },
+  { words: "item bottom", command: "item.reorder", set: { to: "bottom" }, positional: ["id"], summary: "Move an item to the bottom of its table." },
+  { words: "item unpin", command: "item.pin", set: { on: false }, positional: ["id"], summary: "Unpin an item." },
+  { words: "item undone", command: "item.done", set: { on: false }, positional: ["id"], summary: "Reopen a done item." },
+  { words: "item needs", command: "item.update", positional: ["id", "needs_you"], summary: "Turn the needs-you flag on or off: item needs <id> on|off." },
+  { words: "item note", command: "item.update", positional: ["id", "note"], summary: "Set an item's note." },
+  { words: "item link", command: "item.update", positional: ["id", "link"], summary: "Set an item's link (PR, doc, run)." },
+  { words: "item owner", command: "item.update", positional: ["id", "owner"], summary: "Set an item's owner pane." },
+  { words: "item edit", command: "item.update", positional: ["id"], summary: "Edit fields: item edit <id> --title … --kind … --note …" },
+  { words: "table create", command: "table.new", positional: ["name"], summary: "Same as table new." },
+];
+
+interface Target { command: Command; set: Record<string, unknown>; positional: string[]; rest: string[]; words: string; alias?: Alias }
+
+/** Longest alias or dotted command name matching the leading words. */
+function findCommand(words: string[]): Target | null {
+  for (let n = Math.min(words.length, 3); n > 0; n--) {
+    const head = words.slice(0, n).join(" ");
+    const alias = ALIASES.find((a) => a.words === head);
+    if (alias) return { command: BY_NAME.get(alias.command)!, set: alias.set ?? {}, positional: alias.positional, rest: words.slice(n), words: head, alias };
+    const c = BY_NAME.get(words.slice(0, n).join("."));
+    if (c) return { command: c, set: {}, positional: c.positional ?? [], rest: words.slice(n), words: head };
+  }
+  return null;
+}
+
+// Flags that take a value only when it is a boolean literal. Computed from the registry, so page commands join in.
+const BOOL_LIT = /^(true|false|on|off|yes|no|1|0)$/i;
+const BOOLEANS = (() => {
+  const types = new Map<string, Set<string>>();
+  for (const c of COMMANDS) for (const [k, p] of Object.entries(propsOf(c))) (types.get(k) ?? types.set(k, new Set()).get(k)!).add(p.type);
+  return new Set([...types].filter(([, t]) => t.size === 1 && t.has("boolean")).map(([k]) => k).concat(["help", "print"]));
+})();
+
+function parse(argv: string[]) {
+  const words: string[] = [];
+  const flags: Record<string, string | boolean | string[]> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--") { words.push(...argv.slice(i + 1)); break; }
+    if (a === "-h") { flags.help = true; continue; }
+    if (!a.startsWith("--")) { words.push(a); continue; }
+    const [raw, eq] = a.slice(2).split(/=(.*)/s, 2);
+    const k = raw.replace(/-/g, "_");
+    const next = argv[i + 1];
+    if (eq !== undefined) flags[k] = eq;
+    else if (k.startsWith("no_") && BOOLEANS.has(k.slice(3))) flags[k.slice(3)] = false;
+    else if (k === "json") flags.json = next !== undefined && (next === "-" || /^\s*[[{]/.test(next)) ? (i++, next) : true;
+    else if (BOOLEANS.has(k)) flags[k] = next !== undefined && BOOL_LIT.test(next) ? (i++, next) : true;
+    else if (next !== undefined && !next.startsWith("--")) {
+      i++;
+      const prev = flags[k];
+      flags[k] = prev === undefined || typeof prev === "boolean" ? next : ([] as string[]).concat(prev as any, next) as any; // repeated flags collect (e.g. --tag a --tag b)
+    }
+    else flags[k] = true;
+  }
+  return { words, flags };
+}
+
+// ---- help, generated from the registry ----
+
+function example(c: Command) {
+  const v = (k: string, p: { type: string; enum?: string[] }) =>
+    p.type === "integer" ? 12 : p.type === "boolean" ? true : p.type === "array" ? ["title"] : p.enum ? p.enum[0] : k === "table" || k === "name" ? "Roadmap" : k === "pane" ? "pane:<name>" : "…";
+  const props = propsOf(c);
+  const keys = [...(c.required ?? []), ...(c.write ? ["reason"] : [])];
+  return JSON.stringify(Object.fromEntries(keys.map((k) => [k, k === "reason" ? 'owner: "…"' : v(k, props[k])])));
+}
+
+function commandHelp(t: Target) {
+  const c = t.command;
+  const props = propsOf(c);
+  const full = `${B} ${c.name.split(".").join(" ")}`;
+  const head = t.alias
+    ? `${B} ${t.words} ${t.positional.map((p) => `<${p}>`).join(" ")}   (= ${full}${Object.entries(t.set).map(([k, v]) => ` --${k} ${v}`).join("")})`
+    : usage(c);
+  const lines = [
+    head,
+    "",
+    `  ${t.alias?.summary ?? c.summary}`,
+    "",
+    "  fields:",
+    ...Object.entries(props).filter(([k]) => !(k in t.set)).map(([k, p]) => {
+      const tags = [p.type, (c.required ?? []).includes(k) ? "required" : "", t.positional.includes(k) ? "positional" : "", p.enum ? `one of ${p.enum.join("|")}` : ""];
+      return `    --${k.replace(/_/g, "-").padEnd(12)} ${p.description} (${tags.filter(Boolean).join(", ")})`;
+    }),
+    "",
+    `  ${c.write ? "write: one transaction, logged with your pane and --reason" : "read-only"}`,
+    `  JSON input: ${full} --json '${example(c)}'   (an array, or --json - for stdin, runs a batch)`,
+  ];
+  const others = ALIASES.filter((a) => a.command === c.name && a.words !== t.words).map((a) => `${B} ${a.words}`);
+  if (others.length) lines.push(`  shorthands: ${others.join(", ")}`);
+  return lines.join("\n");
+}
+
+function overview() {
+  const groups = new Map<string, string[]>();
+  const add = (noun: string, line: string) => (groups.get(noun) ?? groups.set(noun, []).get(noun)!).push(line);
+  for (const c of COMMANDS) add(c.name.includes(".") ? c.name.split(".")[0] : "", `  ${usage(c)}\n      ${c.summary}`);
+  for (const a of ALIASES) add(a.words.split(" ")[0], `  ${B} ${a.words} ${a.positional.map((p) => `<${p}>`).join(" ")}\n      ${a.summary}`);
+  return [
+    `${B}: ${PRODUCT.name}. ${PRODUCT.tagline}.\n\nOn every command: --json (one-line JSON out), --json '<obj|array>' or --json - (input), --help, --reason (writes).`,
+    "",
+    ...[...groups.values()].map((l) => l.join("\n")),
+    "",
+    `  ${B} serve [--port N] | import | seed | docs | help agents | help <command>`,
+  ].join("\n");
+}
+
+const AGENTS_BRIEF = `${PRODUCT.name}: work items in a few tables (kinds of work: Work, Backlog, Personal, Parked), grouped by tags; item order is priority. The CLI is your interface (no MCP); it logs your pane as the actor.
+Read: ${B} focus --json · ${B} focus --needs --json · ${B} search "<words> tag:a,b -tag:x is:needs" --json · ${B} show <id> · ${B} history <id>
+Write (pass --reason on every write):
+  ${B} item add "Work" "Ship !123" --key pr:repo!123 --link <url> --owner <pane> --json   (--key upserts: safe to re-run)
+  ${B} item tag <id> +topic -old · ${B} item done <id> "merged !123" · ${B} item note <id> "…" · ${B} item up|down|top <id>
+  batch: echo '[{"table":"Work","title":"A"},{"table":"Work","title":"B"}]' | ${B} item add --json -
+Rules:
+  1. Ranking or parking tables, and reordering items outside your own work, is the owner's call: only when the owner or the master asked, quoting the ask in --reason.
+  2. Hard: a table with open items can't be deleted; needs-you items are marked done (or un-flagged) only by the owner or the master.
+  3. Never put secret values on the board. Tags: 1-24 chars a-z 0-9 - _ . only.
+  4. File your PRs as items with your topic tag; mark items done with evidence. Theme and density settings are the owner's; leave them.
+Identity: OM_PANE, else the cmux surface (CMUX_SURFACE_ID). Errors: {ok:false,error:{code,message,fix}}; exit 1 = board error, 2 = bad input.
+More: ${B} help <command>, AGENTS.md. Every op:`;
+
+const registerLine = async () => (await import("./mcp")).registerCommand();
+
+// ---- main ----
+
+async function main(argv: string[]) {
+  const { words, flags } = parse(argv);
+  const json = flags.json !== undefined && flags.json !== false;
+  const payload = typeof flags.json === "string" ? flags.json : null;
+  const fail = (e: BoardError) => {
+    if (json) console.log(JSON.stringify(errorOut(e)));
+    else console.error(`${B}: ${e.message}\n  fix: ${e.fix}`);
+    process.exitCode = e.code === "invalid" ? 2 : 1;
+  };
+
+  switch (words[0]) {
+    case "serve": {
+      const { serve } = await import("./server");
+      return serve(Number(flags.port ?? CONFIG.port));
+    }
+    case "import": {
+      const { runImport } = await import("./importer");
+      return console.log(JSON.stringify(await runImport(open())));
+    }
+    case "seed": {
+      const { seedIfEmpty } = await import("./seed");
+      return console.log(seedIfEmpty(open()) ? "created the first table" : "board not empty; nothing to do");
+    }
+    case "docs": {
+      // Rewrite the generated ops list in AGENTS.md.
+      const { opsMarkdown } = await import("./api");
+      const f = `${import.meta.dir}/AGENTS.md`;
+      const md = await Bun.file(f).text();
+      const out = md.replace(/(<!-- ops:begin[^>]*-->)[\s\S]*?(<!-- ops:end -->)/, `$1\n${opsMarkdown()}\n$2`);
+      await Bun.write(f, out);
+      return console.log(`AGENTS.md: ops list ${out === md ? "already current" : "updated"}`);
+    }
+    case "mcp": {
+      if (flags.print || flags.help || words[1] === "print") return console.log(await registerLine());
+      const { serveStdio } = await import("./mcp");
+      return serveStdio(open());
+    }
+    case "help":
+    case undefined: {
+      if (words[1] === "agents") return console.log(`${AGENTS_BRIEF}\n${COMMANDS.map((c) => `  ${usage(c)}`).join("\n")}`);
+      if (words[1] === "mcp") return console.log(`${B} mcp: MCP server on stdio. Register it (user scope) with:\n  ${await registerLine()}`);
+      const t = words.length > 1 ? findCommand(words.slice(1)) : null;
+      if (words.length > 1 && !t) return fail(new BoardError(`no command "${words.slice(1).join(" ")}"`, "invalid", `${B} help`));
+      return console.log(t ? commandHelp(t) : overview());
+    }
+  }
+
+  const t = findCommand(words);
+  if (!t) return fail(new BoardError(`no command "${words.join(" ")}"`, "invalid", `${B} help (all commands), ${B} help agents (the short guide)`));
+  if (flags.help) return console.log(commandHelp(t));
+  const c = t.command;
+
+  // Input: --json '<object|array>' or --json - (stdin: JSON, or one object per line); else positional words plus flags.
+  let inputs: Record<string, unknown>[];
+  let batch = false;
+  const { as, json: _json, ...rest } = flags;
+  if (payload !== null) {
+    const text = payload === "-" ? await new Response(Bun.stdin.stream()).text() : payload;
+    let v: unknown;
+    try {
+      v = JSON.parse(text);
+    } catch {
+      try {
+        v = text.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+      } catch {
+        return fail(new BoardError("--json input is not valid JSON", "invalid", `pass an object or an array, e.g. --json '${example(c)}'`));
+      }
+    }
+    batch = Array.isArray(v);
+    inputs = (batch ? (v as unknown[]) : [v]).map((x) => (typeof x === "object" && x && !Array.isArray(x) ? { ...t.set, ...rest, ...x } : (x as any)));
+  } else {
+    const pos = t.positional;
+    if (t.rest.length && !pos.length) return fail(new BoardError(`${t.words} takes no positional words, got "${t.rest.join(" ")}"`, "invalid", usage(c)));
+    const a: Record<string, unknown> = { ...t.set, ...rest };
+    t.rest.forEach((w, i) => {
+      const k = pos[Math.min(i, pos.length - 1)];
+      a[k] = i >= pos.length ? `${a[k]} ${w}` : w; // the last positional takes the rest of the words
+    });
+    inputs = [a];
+  }
+
+  const db = open();
+  const ctx = await actorFor(db, "cli", { as: as === undefined ? undefined : String(as) });
+  const results: object[] = [];
+  let code = 0;
+  for (const input of inputs) {
+    try {
+      results.push({ ok: true, ...((await call(db, c.name, input, ctx)) as object) });
+    } catch (e) {
+      const out = errorOut(e);
+      results.push(out);
+      code = Math.max(code, out.error.code === "invalid" ? 2 : 1);
+    }
+  }
+  const out: any = batch ? { ok: code === 0, results } : results[0];
+  if (json) console.log(JSON.stringify(out));
+  else if (out.ok === false && out.error) console.error(`${B}: ${out.error.message}\n  fix: ${out.error.fix}`);
+  else console.log(JSON.stringify(out, null, 2));
+  process.exitCode = code;
+}
+
+try {
+  await main(process.argv.slice(2));
+} catch (e) {
+  const out = errorOut(e);
+  console.error(`${B}: ${out.error.message}${out.error.fix ? `\n  fix: ${out.error.fix}` : ""}`);
+  process.exitCode = out.error.code === "invalid" ? 2 : 1;
+}

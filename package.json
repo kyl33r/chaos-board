@@ -1,0 +1,17 @@
+{
+  "name": "chaos-board",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Un-chaos all the chaos that is agents in the era of agents",
+  "type": "module",
+  "bin": {
+    "chaos": "cli.ts",
+    "board": "cli.ts"
+  },
+  "scripts": {
+    "serve": "bun cli.ts serve",
+    "test": "bun test",
+    "themes": "bun themes.ts"
+  },
+  "license": "MIT"
+}

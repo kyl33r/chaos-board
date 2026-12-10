@@ -1,0 +1,61 @@
+// UI ⇄ CLI parity: everything the web UI can do is a registered op, so the CLI can do it too.
+// Fails when the UI calls an op or endpoint the registry doesn't back, when the server grows an
+// unregistered /api route, or when AGENTS.md's generated op list is stale.
+import { expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { BY_NAME, COMMANDS, opsMarkdown } from "../api";
+
+const root = `${import.meta.dir}/..`;
+const read = (p: string) => readFileSync(`${root}/${p}`, "utf8");
+const ui = ["public", "public/pages"].flatMap((d) => readdirSync(`${root}/${d}`).filter((f) => f.endsWith(".js")).map((f) => read(`${d}/${f}`))).join("\n");
+
+/** Each HTTP endpoint the UI uses, and the registry op(s) that do the same thing from the CLI. */
+const ENDPOINT_OPS: Record<string, string[]> = {
+  "/api/state": ["focus", "tag.list"],
+  "/api/op": [], // dispatches straight into the registry (checked op by op below)
+  "/api/detail": ["show"],
+  "/api/index": ["search"],
+  "/api/prompt": ["prompt"],
+  "/api/copy": ["prompt"], // the CLI prints the prompt; the server pipes it to the clipboard
+  "/api/ask": ["ask-master"],
+  "/api/focus": ["open"],
+  "/api/panes": ["panes"],
+  "/api/compute": ["compute"],
+  "/api/stats": ["stats"],
+  "/api/secrets": ["secret.list", "secret.show", "secret.add", "secret.update"],
+  "/api/secrets/check": ["secret.check"],
+  "/api/secrets/copy": ["secret.show"], // the CLI shows the fix command; the server copies it
+  "/api/import": [], // `chaos import`, a CLI built-in
+};
+
+test("every op the UI calls is registered", () => {
+  const called = [...new Set([...ui.matchAll(/\bop\("([a-z.-]+)"/g)].map((m) => m[1]))];
+  expect(called.length).toBeGreaterThan(5);
+  expect(called.filter((n) => !BY_NAME.has(n))).toEqual([]);
+});
+
+test("every endpoint the UI fetches maps to registered ops", () => {
+  const used = [...new Set([...ui.matchAll(/fetch\(\s*[`"](\/api\/[a-z/-]+)/g)].map((m) => m[1].replace(/\/$/, "")))];
+  expect(used.filter((e) => !(e in ENDPOINT_OPS))).toEqual([]);
+  for (const ops of Object.values(ENDPOINT_OPS)) expect(ops.filter((o) => !BY_NAME.has(o))).toEqual([]);
+});
+
+test("the server has no /api route outside the map", () => {
+  const src = ["server.ts", "compute.ts", "stats.ts", "secrets.ts", "panes.ts"].map(read).join("\n");
+  const routes = [...new Set([...src.matchAll(/["'`](\/api\/[a-z/-]+)["'`]/g)].map((m) => m[1].replace(/\/$/, "")))];
+  expect(routes.filter((r) => !(r in ENDPOINT_OPS) && r !== "/api/")).toEqual([]);
+});
+
+test("every op has a CLI form", () => {
+  const builtins = new Set(["serve", "import", "seed", "docs", "mcp", "help"]);
+  for (const c of COMMANDS) {
+    expect(c.name).toMatch(/^[a-z-]+(\.[a-z-]+)*$/); // dotted names map to CLI words
+    expect(builtins.has(c.name.split(".")[0])).toBe(false);
+  }
+});
+
+test("AGENTS.md lists every op (run `chaos docs` after changing the registry)", () => {
+  const md = read("AGENTS.md");
+  const section = /<!-- ops:begin[^>]*-->\n([\s\S]*?)\n<!-- ops:end -->/.exec(md)?.[1];
+  expect(section).toBe(opsMarkdown());
+});

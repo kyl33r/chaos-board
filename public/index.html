@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chaos Board</title>
+<link rel="stylesheet" href="/themes.css">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/pages/compute.css">
+<link rel="stylesheet" href="/pages/stats.css">
+<link rel="stylesheet" href="/pages/secrets.css">
+<script src="/themes.js"></script>
+</head>
+<body>
+<header>
+  <nav id="nav" aria-label="Pages">
+    <a href="/" data-page="board"><kbd>1</kbd><span>Board</span></a>
+    <a href="/compute" data-page="compute"><kbd>2</kbd><span class="long">Compute</span><span class="short">Hosts</span></a>
+    <a href="/stats" data-page="stats"><kbd>3</kbd><span>Stats</span></a>
+    <a href="/secrets" data-page="secrets"><kbd>4</kbd><span class="long">Secrets</span><span class="short">Keys</span></a>
+  </nav>
+  <button id="search-btn" class="big" title="Search (/ or ⌘K)" aria-label="Search"><span class="ic">⌕</span><span class="lbl"> Search</span> <kbd>⌘K</kbd></button>
+  <button id="theme-btn" class="big" title="Theme (Shift+T cycles)" aria-haspopup="dialog" aria-expanded="false" aria-controls="themepick">◐</button>
+  <button id="help-btn" class="big" title="Keyboard shortcuts (?)">?</button>
+  <span id="clock" class="muted"></span>
+</header>
+<main id="page-board" class="page">
+  <div id="filterbar"></div>
+  <section>
+    <div class="sect-head">
+      <h2>Focus <span class="muted">ranked</span></h2>
+      <form id="new-table" class="inline"><input name="name" placeholder="+ table" aria-label="New table name"></form>
+    </div>
+    <div id="focus"></div>
+  </section>
+  <section id="parked-sect">
+    <h2>Parked</h2>
+    <div id="parked" class="parked"></div>
+  </section>
+  <section>
+    <h2>Inbox <span class="muted">drag to a table</span></h2>
+    <div id="inbox"></div>
+  </section>
+  <section>
+    <h2>Untagged panes <span class="muted">drag onto a table</span></h2>
+    <div id="untagged" class="pane-col wide" data-drop-pane=""></div>
+  </section>
+  <section>
+    <h2>Panes <span class="muted">every live Claude pane · state · context</span></h2>
+    <div id="panes" class="panes-table"></div>
+  </section>
+</main>
+<main id="page-compute" class="page" hidden></main>
+<main id="page-stats" class="page" hidden></main>
+<main id="page-secrets" class="page" hidden></main>
+<aside id="drawer" aria-label="Item details"></aside>
+<div id="palette" role="dialog" aria-label="Search">
+  <div class="pbox">
+    <input placeholder="Search items, tables, panes, docs, secrets…  tag:a  is:needs  pane:&lt;name&gt;  table:&quot;Roadmap&quot;  state:draft  !123" aria-label="Search" autocomplete="off" spellcheck="false">
+    <div class="results"></div>
+    <div class="foot muted"></div>
+  </div>
+</div>
+<div id="tagpick" role="dialog" aria-label="Tags">
+  <div class="pbox small-box">
+    <div class="ptitle muted"></div>
+    <input placeholder="tag: type to filter or create · Enter toggles · Esc closes" aria-label="Tag" autocomplete="off" spellcheck="false">
+    <div class="results"></div>
+  </div>
+</div>
+<div id="tagman" role="dialog" aria-label="Tags">
+  <div class="hbox"><h2>Tags <span class="muted">rename · merge · colour · click a tag to filter</span></h2><div class="tmbody"></div></div>
+</div>
+<div id="help" role="dialog" aria-label="Keyboard shortcuts">
+  <div class="hbox"><h2>Keyboard <span class="muted">? toggles this</span></h2><div class="hbody"></div></div>
+</div>
+<div id="themepick" role="dialog" aria-label="Theme"></div>
+<button id="focus-hint" hidden>Click here, then use keyboard shortcuts (? for help)</button>
+<div id="toast" role="status"></div>
+<script src="/search-core.js"></script>
+<script src="/app.js"></script>
+<script src="/keys.js"></script>
+<script src="/pages/compute.js"></script>
+<script src="/pages/stats.js"></script>
+<script src="/pages/secrets.js"></script>
+<script src="/nav.js"></script>
+<script src="/tour.js"></script>
+</body>
+</html>

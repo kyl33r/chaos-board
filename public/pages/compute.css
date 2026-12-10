@@ -1,0 +1,32 @@
+/* Compute page: one card per host. Colours come from the theme variables in style.css. */
+#page-compute .ccard { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px 12px; margin-bottom: 12px; }
+#page-compute .ccard.hot { border-color: var(--warn); }
+#page-compute .chead { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+#page-compute .chead h2 { margin: 4px 0; }
+#page-compute .cprobe { font-size: 12px; }
+#page-compute .cprobe.ok { color: var(--ok); }
+#page-compute .cprobe.bad, #page-compute .cbad { color: var(--bad); }
+#page-compute .calerts { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+#page-compute .calerts .chip.hot { background: var(--warn-bg); }
+#page-compute .cstats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 8px 0 4px; }
+#page-compute .cstat { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--bg); min-width: 0; }
+#page-compute .cstat.hot { border-color: var(--warn); background: var(--warn-bg); }
+#page-compute .cstat.hot .cval { color: var(--warn); }
+#page-compute .clabel { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+#page-compute .cval { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#page-compute .csub { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#page-compute .cgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 4px 18px; }
+#page-compute .cgrid > div { min-width: 0; overflow-x: auto; }
+#page-compute h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; margin: 10px 0 4px; }
+#page-compute h3 .muted { text-transform: none; letter-spacing: 0; }
+#page-compute .cempty { margin: 2px 0; font-size: 12px; }
+#page-compute .ctable { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; table-layout: auto; }
+#page-compute .ctable th { text-align: left; font-weight: 500; color: var(--muted); border-bottom: 1px solid var(--line); padding: 2px 6px 2px 0; }
+#page-compute .ctable td { border-bottom: 1px solid var(--line); padding: 3px 6px 3px 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#page-compute .ctable .n { text-align: right; }
+#page-compute .mono { font-family: ui-monospace, Menlo, monospace; font-size: 11px; }
+#page-compute .ctag { margin-left: 4px; font-family: inherit; font-size: 10px; border: 1px solid var(--line); border-radius: 4px; padding: 0 3px; color: var(--muted); }
+
+/* Header: one compact compute chip in place of the resource strip. */
+#res .chip.res-sum { cursor: pointer; }
+#res .chip.res-sum:hover { border-color: var(--accent); }

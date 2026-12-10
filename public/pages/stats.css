@@ -1,0 +1,52 @@
+/* Stats page. Colours come from style.css variables, so both themes work. */
+.stats .stats-head { flex-wrap: wrap; gap: 8px; }
+.stats .ctl { display: flex; gap: 10px; flex-wrap: wrap; }
+.stats .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--card); }
+.stats .seg button { border: 0; border-radius: 0; padding: 3px 10px; min-height: 26px; }
+.stats .seg button + button { border-left: 1px solid var(--line); }
+.stats .seg button.on { background: var(--drop); color: var(--accent); font-weight: 600; }
+.stats .attr { margin: 0 0 8px; max-width: 90ch; }
+
+.stats .scroll { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.stats table.grid { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.stats .grid th { font-weight: 600; font-size: 11px; color: var(--muted); text-align: left; white-space: nowrap; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.stats .grid td { padding: 3px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.stats .grid tbody tr:last-child td { border-bottom: 0; }
+.stats .grid tbody tr:hover td { background: var(--bg); }
+.stats .grid .n { text-align: right; }
+.stats .grid td.w { font-weight: 600; color: var(--accent); }
+.stats .grid td.name { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.stats .grid.usage td.name .t { font-weight: 500; }
+.stats .grid tfoot td { border-top: 1px solid var(--line); border-bottom: 0; font-weight: 600; padding: 6px 8px; }
+
+.stats .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; margin-top: 10px; }
+.stats .stack { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.stats .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px 10px; min-width: 0; overflow-x: auto; }
+.stats .card h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; margin: 2px 0 8px; }
+.stats .card h3 .muted { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.stats .card .grid td, .stats .card .grid th { padding-left: 4px; padding-right: 4px; }
+.stats .card .kv { grid-template-columns: 130px minmax(0, 1fr); font-variant-numeric: tabular-nums; }
+.stats .card .kv dt { color: var(--muted); }
+
+.stats .sparks { display: flex; flex-direction: column; gap: 2px; }
+.stats .srow { display: grid; grid-template-columns: minmax(0, 1fr) 168px 56px; gap: 8px; align-items: center; font-variant-numeric: tabular-nums; }
+.stats .sname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stats .spark { display: block; }
+.stats .spark .line { fill: none; stroke: var(--accent); stroke-width: 1.4; stroke-linejoin: round; }
+.stats .spark .area { fill: var(--accent); opacity: .14; stroke: none; }
+
+.stats .days td.bars { width: 40%; min-width: 90px; }
+.stats .bar { display: block; height: 3px; border-radius: 2px; margin: 1px 0; }
+.stats .bar.opened, .stats .key.opened { background: var(--accent); }
+.stats .bar.closed, .stats .key.closed { background: var(--ok); }
+.stats .bar.prs, .stats .key.prs { background: var(--busy); }
+.stats .legend { margin: 6px 0 0; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.stats .key { display: inline-block; width: 10px; height: 4px; border-radius: 2px; margin-left: 6px; }
+.stats .key:first-child { margin-left: 0; }
+
+@media (max-width: 800px) {
+  .stats .cols { grid-template-columns: minmax(0, 1fr); }
+  .stats .srow { grid-template-columns: minmax(0, 1fr) 120px 48px; }
+  .stats .spark { width: 120px; }
+  .stats .grid td.name { max-width: 180px; }
+}

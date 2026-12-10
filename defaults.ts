@@ -1,0 +1,21 @@
+// Neutral product defaults: the only file where literal ports, addresses and paths may appear
+// (test/literals.test.ts enforces this). Deployment values live in the settings table.
+import { homedir } from "node:os";
+
+const home = homedir();
+const xdgData = process.env.XDG_DATA_HOME || `${home}/.local/share`;
+
+export const DEFAULTS = {
+  /** The database: the only setting outside the database itself (override with CHAOS_DB). */
+  db: `${xdgData}/chaos-board/chaos.db`,
+  dataDir: `${xdgData}/chaos-board`,
+  claudeDir: `${home}/.claude`,
+  port: 4790,
+  portMin: 1024,
+  portMax: 65535,
+  bind: "127.0.0.1",
+  /** Legacy JSON config files, migrated into settings once. */
+  legacyConfig: [`${home}/.config/chaos-board/config.json`, `${home}/.config/focus-board/config.json`],
+  /** The table a fresh board starts with. */
+  firstTable: "Work",
+} as const;

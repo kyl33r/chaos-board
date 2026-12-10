@@ -1,0 +1,21 @@
+#!/usr/bin/env bun
+// Secret scan of the tracked tree, for when gitleaks/trufflehog aren't installed: the same token
+// patterns the prompt redaction uses, plus a high-entropy check on long runs. Prints file:line and the
+// rule, never the matched text. Exit 1 on any finding.
+import { readFileSync } from "node:fs";
+import { redact } from "../prompt";
+
+const files = Bun.spawnSync(["git", "ls-files"], { cwd: `${import.meta.dir}/..` }).stdout.toString().split("\n").filter((f) => f && !/\.(png|jpg|ico|woff2?)$/.test(f));
+const entropy = (s: string) => { const m = new Map<string, number>(); for (const c of s) m.set(c, (m.get(c) ?? 0) + 1); return [...m.values()].reduce((e, n) => e - (n / s.length) * Math.log2(n / s.length), 0); };
+let found = 0;
+for (const f of files) {
+  readFileSync(`${import.meta.dir}/../${f}`, "utf8").split("\n").forEach((line, n) => {
+    // Test files hold synthetic token shapes on purpose (the refusal tests); only real-looking ones matter.
+    if (f.startsWith("test/")) return;
+    if (redact(line) !== line) { console.log(`${f}:${n + 1} token pattern`); found++; return; }
+    for (const run of line.replace(/\bhttps?:\/\/\S+/g, "").match(/[A-Za-z0-9+/_=-]{32,}/g) ?? []) // URLs aren't secrets
+      if (entropy(run) > 4.3 && /\d/.test(run) && /[A-Z]/.test(run) && /[a-z]/.test(run)) { console.log(`${f}:${n + 1} high-entropy run (${run.length} chars)`); found++; }
+  });
+}
+console.log(`${files.length} files scanned, ${found} finding${found === 1 ? "" : "s"}`);
+process.exit(found ? 1 : 0);

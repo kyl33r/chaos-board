@@ -1,0 +1,154 @@
+# AGENTS.md
+
+Un-chaos all the chaos that is agents in the era of agents.
+
+A guide for agents (Claude Code panes and scripts) that read or change the Chaos Board.
+Short version: `chaos help agents`.
+
+## What it is
+
+A small web app (Bun + TypeScript, SQLite) that holds the owner's work: items in a few tables,
+grouped by tags, with the Claude Code panes working on them. It has four pages:
+
+| Page | Shows |
+| --- | --- |
+| Board | Tables (kinds of work: e.g. Work, Backlog, Personal, Parked) with items in priority order, tags, panes. |
+| Compute | Hosts, runners, jobs and the processes loading each host. |
+| Stats | Token usage per item, table and pane; reloads; item and PR throughput. |
+| Secrets | Which secrets exist and where they live. Metadata only, never values. |
+
+**The CLI is the agent surface.** `chaos …` runs the same registry (`api.ts`) as the web UI: one
+schema and one write path per command. Don't edit the database, and don't register an MCP server
+(its tool schemas would ride in every session's prompt).
+
+## Data model
+
+- **Table**: a kind of work (Work, Backlog, Personal, Parked). Unparked tables are ranked. Inbox
+  catches imported items for the owner to triage. Group related work with tags, not tables.
+- **Item**: `id`, `title`, `table`, `position` (inside its table; that order is the priority),
+  `kind`, `status`, `needs_you`, `pinned`, `owner` (a pane), `link`, `note` (the brief), `tags`
+  and an optional `key` (a stable idempotency key such as `pr:repo!123`).
+- **Tag**: 1-24 chars, `a-z 0-9` with single `- _ .` between them. Anything else is refused,
+  including invisible, bidi, emoji and look-alike characters. Tags have a colour and a pill priority.
+- **Pane**: a Claude Code pane by title, tagged to a table and to topic tags.
+- **Event**: every write logs `what`, `actor` (`ui`, `cli:<pane>`, `import`) and `reason`.
+- **Secret**: name, location and purpose only. Never put a secret value anywhere on the board.
+
+## Most-used commands
+
+```sh
+chaos focus --json                               # the board, tables in rank order
+chaos focus --needs --json                       # the owner's needs-you queue
+chaos search "tag:roadmap is:needs" --json       # tag:a tag:b (and), tag:a,b (or), -tag:x, !123
+chaos show 12 --json                             # everything about one item
+chaos item add "Work" "Review !123" --key pr:repo!123 --link <url> --json   # upsert
+chaos item tag 12 +roadmap -old --json
+chaos item done 12 "merged !123" --json          # evidence required by convention
+chaos item note 12 "blocked on CI" --json
+chaos history 12 --json
+```
+
+Batch: `--json '[…]'`, or `--json -` reads a JSON array (or one object per line) from stdin.
+Errors are `{"ok":false,"error":{"code","message","fix"}}`, with codes `not_found`, `invalid`,
+`conflict` and `forbidden`. Exit codes: 0 ok, 1 board error, 2 invalid input.
+
+## Rules
+
+1. **Owner's calls (soft, with `--reason`).** Re-rank or park tables, or reorder and move items
+   outside your own table, only when the owner or the master asked, and quote the ask:
+   `--reason 'owner: "put Roadmap first"'`. An agent pane without a reason is refused.
+2. **Hard rules (enforced).** A table with open items can't be deleted. Needs-you items are marked
+   done only by the owner or the master pane. Agents can't clear the needs-you flag either.
+3. **No secrets.** Never put secret values in titles, notes, links, reasons or evidence.
+4. **File your PRs.** One item per PR, with `--key pr:<repo>!<n>`, the link and your topic tag.
+5. **Done means evidence.** `chaos item done <id> "<merged PR, run id, file>"`.
+6. **Display prefs are the owner's.** Theme, density and similar settings are for the owner. Don't change
+   them unless asked.
+
+## Who you are
+
+The actor comes from `OM_PANE` (a pane name) or, failing that, from the cmux surface of
+`CMUX_SURFACE_ID` (looked up with `cmux identify`). The CLI with neither counts as the owner (`cli`).
+`--as owner` is for the human only. The master pane is the one at `masterSurface` in the config.
+
+## Config
+
+A JSON file at `CHAOS_CONFIG` (default `~/.config/chaos-board/config.json`). Every field is
+optional; `config.ts` documents each. Environment variables override the file (the old `FOCUS_*`
+names still work):
+
+| Variable | Meaning |
+| --- | --- |
+| `CHAOS_CONFIG` | config file path |
+| `CHAOS_DATA_DIR` | data folder (inputs, default DB location) |
+| `CHAOS_DB` | SQLite file (default `<dataDir>/board.db`) |
+| `CHAOS_MASTER_SURFACE` | cmux surface ref of the master pane |
+| `CHAOS_PORT` | web UI port |
+| `CHAOS_DENYLIST` | private denylist for the leak test |
+
+## Tests
+
+```sh
+bun test                       # temp DB, CHAOS_CONFIG=/nonexistent, no pane identity
+bun scripts/keys-e2e.ts        # real-browser keyboard check (any Chromium-family browser)
+scripts/responsive-check.sh <cmux-browser-surface>   # every page at 360-1440 px, no overflow
+```
+
+`test/denylist.test.ts` searches `git ls-files` for cmux surface ids, home paths, emails and each
+word of a private denylist kept outside the repo. `test/parity.test.ts` fails when the UI calls an op
+or endpoint the registry doesn't have, or when this file's op list is stale (`chaos docs` rewrites it).
+
+## All ops
+
+<!-- ops:begin (generated by `chaos docs`; do not edit) -->
+46 ops. Every one takes `--json` and `--help`; writes also take `--reason`.
+
+| Command | | What it does |
+| --- | --- | --- |
+| `chaos focus [--fields --all --tag --any --filter --needs --sort --desc --status --limit]` | read | The ranked board: tables in priority order with their open items and panes. |
+| `chaos table list` | read | Tables with rank, parked flag, open item count and tagged panes. |
+| `chaos search <query> [--limit --fields]` | read | Fuzzy search items, tables, panes, review docs, asks-tracker rows and merged PRs. Filters: tag:a tag:b (and) tag:a,b (or) -tag:x is:needs is:pinned pane:X table:"Y" state:draft\|ready\|merged; !123 or #4567 finds that MR/PR. |
+| `chaos show <id>` | read | Everything known about one item: fields, MR state, tracker and needs.d rows, owner pane status/context, history. |
+| `chaos history [id] [--table --limit]` | read | Who changed what: events for an item or a table (newest last), with actor and reason. |
+| `chaos item add <table> <title> [--note --link --owner --kind --needs-you --key --pinned --reason]` | write | Add an item to a table. With key, upserts: an existing item with that key gets the given fields updated and is never moved or duplicated. |
+| `chaos item update [id] [--key --title --note --link --owner --kind --needs-you --reason]` | write | Edit an item's title, note, link, owner pane, kind or needs-you flag (by id or key). |
+| `chaos item move <id> [table] [--position --before --reason]` | write | Move an item to another table and/or position (top, bottom, or 1-based N; default bottom). |
+| `chaos item reorder <id> <to> [--reason]` | write | Change an item's priority inside its table: up, down, top, bottom or a 1-based position. |
+| `chaos item pin <id> [--on --reason]` | write | Pin (on=true) or unpin an item; pinned items sit at the top of their table. |
+| `chaos item done <id> [evidence] [--on --reason]` | write | Mark an item done (on=false reopens), with evidence (MR merged, run id, file). Needs-you items: only the owner or the master. |
+| `chaos claim <id> [--release --pane --reason]` | write | Say your pane is working on an item now (shows it as running while your pane is busy); --release stops. |
+| `chaos item priority <id> <priority> [--reason]` | write | Set an item's agent priority P0-P3 (or none): urgency as agents see it, separate from the owner's manual order. Agents: own items only, with --reason. |
+| `chaos item tag <id> [tags] [--add --remove --reason]` | write | Add or remove tags on an item: tags "+a +b -c" (or add/remove lists). Tags are created on first use. |
+| `chaos tag list` | read | All tags with colour and open-item count. |
+| `chaos tag rename <name> <to> [--reason]` | write | Rename a tag on every item (fails if the new name exists; merge instead). |
+| `chaos tag merge <name> <into> [--reason]` | write | Merge one tag into another: items keep the second, the first is removed. |
+| `chaos tag delete <name> [--reason]` | write | Delete a tag from every item. |
+| `chaos tag priority <name> <priority> [--reason]` | write | Set a tag's pill priority 0-9 (higher shows first on rows; 0 = order by usage). |
+| `chaos tag audit` | read | Existing tags that fail the tag-name gate (reported only; rename them with tag.rename). |
+| `chaos tag color <name> [color] [--reason]` | write | Set a tag's colour (#rgb or #rrggbb; empty clears). |
+| `chaos table new <name> [--parked --reason]` | write | Create a table (a group of related items); it is ranked last. |
+| `chaos table rename <name> <to> [--reason]` | write | Rename a table. |
+| `chaos table rank <name> <to> [--reason]` | write | Set a table's priority: up, down or a 1-based rank. The owner's call: pass reason quoting the owner's or the master's ask. |
+| `chaos table park <name> [--reason]` | write | Park a table (off the ranked list, items kept). The owner's call: pass reason. |
+| `chaos table unpark <name> [--reason]` | write | Unpark a table; it comes back ranked last. The owner's call: pass reason. |
+| `chaos table delete <name> [--reason]` | write | Delete a table with no open items (its done items go to Inbox, its panes are untagged). |
+| `chaos pane tag <pane> [table] [--reason]` | write | Tag a pane to the table it works for (table "-" or omitted untags). |
+| `chaos pane tags <pane> <tags> [--reason]` | write | Tag a pane with topic tags ("+a -b"); its chip then shows on those tag groups. |
+| `chaos settings list [--group]` | read | Every setting with its value, default, type and help (display-only ones are the owner's preference). |
+| `chaos settings get <key>` | read | One setting's value. |
+| `chaos settings set <key> <value> [--reason]` | write | Set a setting (validated against its schema; JSON for lists and objects). |
+| `chaos settings reset [key] [--reason]` | write | Reset one setting (or all, with no key) to its default. |
+| `chaos onboarding reset [--reason]` | write | Show the first-run guide again on the next visit (same as Start guide in ? help). |
+| `chaos onboarding done [--reason]` | write | Mark the first-run guide finished or skipped. |
+| `chaos open <id>` | read | Jump the owner's cmux to the item's pane, doc or PR (what the Open button does). |
+| `chaos prompt <id>` | read | The Copy-prompt text for an item (printed, not copied). |
+| `chaos ask-master <id>` | read | Paste an item's prompt into the master pane's composer (not submitted). |
+| `chaos compute [--host --probe]` | read | Compute per host (the fleetq coordinator and each fleetq host): runners in use/slots, queue, load vs cores, memory, disk, running jobs, top processes and overload alerts. |
+| `chaos stats [--by --since --limit]` | read | Claude token usage from local transcripts, ranked by weighted cost (output ×5, input ×1, cache write ×1.25, cache read ×0.1), by item, table or pane. |
+| `chaos secret add <name> [--kind --purpose --location --machine --owner --scope --created --expires --last-rotated --status --used-by --fix-command --notes --check --pane --doc --reason]` | write | Add a secret's metadata (where it lives, owner, dates, check), or update it if the name exists. Values are refused. |
+| `chaos secret update <name> [--kind --purpose --location --machine --owner --scope --created --expires --last-rotated --status --used-by --fix-command --notes --check --pane --doc --reason]` | write | Edit fields of an existing secret by name. Values are refused. |
+| `chaos secret list [--machine --status --kind]` | read | Secrets inventory, expired and expiring first, with shown status, why, and the cached check. |
+| `chaos secret show <name>` | read | One secret's metadata, shown status and why, and its cached check. |
+| `chaos secret check [name]` | read | Probe this machine's secrets (keychain item exists, gh/glab logged in, ssh-agent key, path exists). Each secret at most hourly; remote machines are not probed. |
+| `chaos panes` | read | Every live Claude pane: state, since when, table, tags and context size (tokens). |
+<!-- ops:end -->

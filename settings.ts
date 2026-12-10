@@ -1,0 +1,179 @@
+// Settings: every deployment choice and preference lives in the `settings` table (key → JSON value),
+// validated against one schema, written through the one write path (actor + event). The only thing
+// outside the database is the database's own location (CHAOS_DB). A legacy JSON config file, if one
+// exists, is migrated into the table once on first run and ignored afterwards.
+import type { Database } from "bun:sqlite";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { BoardError, logEvent, type Ctx } from "./store";
+import { DEFAULTS } from "./defaults";
+
+type Kind = "string" | "string?" | "int" | "bool" | "string[]" | "record" | "lines" | "enum" | "command?" | "keymap";
+interface Spec {
+  kind: Kind;
+  default: unknown;
+  group: "data" | "integrations" | "board" | "appearance" | "agents" | "server";
+  help: string;
+  min?: number;
+  max?: number;
+  values?: string[];
+  /** Display-only: the owner's preference; agents leave it alone unless asked. */
+  display?: boolean;
+  /** Old config-file field this key migrates from. */
+  legacy?: string;
+}
+
+const home = homedir();
+export const expand = (p: string) => p.replace(/^~(?=\/|$)/, home);
+
+export const SCHEMA: Record<string, Spec> = {
+  "data.dir": { kind: "string", default: DEFAULTS.dataDir, group: "data", help: "folder holding imported inputs (needs.d/, docs, caches)", legacy: "dataDir" },
+  "data.tracker_file": { kind: "string?", default: null, group: "data", help: "markdown asks tracker, relative to data.dir", legacy: "trackerFile" },
+  "data.doc_dirs": { kind: "string[]", default: ["docs"], group: "data", help: "doc folders (relative to data.dir) for search and doc jumps", legacy: "docDirs" },
+  "data.status_file": { kind: "string?", default: null, group: "data", help: "optional status file (relative to data.dir)", legacy: "statusFile" },
+  "data.status_lines": { kind: "lines", default: [], group: "data", help: "status-file lines to read: [{label, pattern}]", legacy: "statusLines" },
+  "data.autocompact_log": { kind: "string?", default: null, group: "data", help: "auto-compaction log (relative to data.dir)", legacy: "autocompactLog" },
+  "import.repo_aliases": { kind: "record", default: {}, group: "data", help: "repo name → short label in PR titles", legacy: "repoAliases" },
+  "board.import_table": { kind: "string", default: "Inbox", group: "board", help: "table where imported items land" },
+  "board.group_by": { kind: "enum", values: ["none", "tag"], default: "none", group: "board", help: "default grouping inside tables" },
+  "board.default_filter": { kind: "string", default: "", group: "board", help: "filter applied on load (same grammar as search)" },
+  "board.default_sort": { kind: "enum", values: ["manual", "created", "updated", "title", "priority", "needs", "tokens"], default: "manual", group: "board", help: "default item sort" },
+  "board.click": { kind: "enum", values: ["drawer", "jump"], default: "drawer", group: "board", help: "what clicking a row does" },
+  "board.confirm": { kind: "string[]", default: [], group: "board", help: "actions to confirm first: done, park, delete" },
+  "board.poll_ms": { kind: "int", default: 2000, min: 1000, max: 60000, group: "board", help: "UI refresh interval (ms)" },
+  "cmux.master_surface": { kind: "string?", default: null, group: "integrations", help: "cmux surface ref of the coordinating master pane", legacy: "masterSurface" },
+  "compute.host_probe": { kind: "command?", default: null, group: "integrations", help: "command that reaches a host (ssh target appended); null = no remote probes", legacy: "hostProbe" },
+  "compute.host_ssh": { kind: "record", default: {}, group: "integrations", help: "fleetq host name → ssh target", legacy: "hostSsh" },
+  "compute.probe_ttl_s": { kind: "int", default: 60, min: 15, max: 3600, group: "integrations", help: "seconds a remote probe result is reused" },
+  "stats.claude_dir": { kind: "string", default: DEFAULTS.claudeDir, group: "integrations", help: "Claude Code home (projects/ and sessions/)", legacy: "claudeDir" },
+  "stats.backfill_days": { kind: "int", default: 8, min: 1, max: 90, group: "integrations", help: "first scan window (days)", legacy: "statsBackfillDays" },
+  "stats.run_dirs": { kind: "string[]", default: [], group: "integrations", help: "local copies of run dirs with spend.log (relative to data.dir)", legacy: "runDirs" },
+  "voice.needs_limit": { kind: "int", default: 5, min: 1, max: 20, group: "integrations", help: "how many needs-you items `focus --needs` returns by default" },
+  "secrets.local_names": { kind: "string[]", default: [], group: "integrations", help: "machine names in the Secrets list that mean this machine (its hostname always does)" },
+  "agents.require_reason": { kind: "bool", default: true, group: "agents", help: "agent panes must pass --reason for owner's calls (rank, park, cross-table moves)" },
+  "server.port": { kind: "int", default: DEFAULTS.port, min: DEFAULTS.portMin, max: DEFAULTS.portMax, group: "server", help: "web UI port", legacy: "port" },
+  "server.bind": { kind: "string", default: DEFAULTS.bind, group: "server", help: "address the web UI binds to" },
+  "onboarding.done": { kind: "bool", default: false, group: "appearance", help: "the first-run guide has been finished or skipped (reset to show it again)" },
+  "ui.theme": { kind: "string", default: "system", group: "appearance", help: "theme id", display: true },
+  "ui.glow": { kind: "bool", default: false, group: "appearance", help: "neon glow on accent text (themes that support it)", display: true },
+  "ui.density": { kind: "enum", values: ["comfortable", "compact"], default: "comfortable", group: "appearance", help: "row density", display: true },
+  "ui.font_scale": { kind: "int", default: 100, min: 80, max: 150, group: "appearance", help: "font size (% of browser default)", display: true },
+  "ui.reduced_motion": { kind: "bool", default: false, group: "appearance", help: "turn off transitions", display: true },
+  "ui.keymap": { kind: "keymap", default: {}, group: "appearance", help: "action → key overrides (empty = defaults)", display: true },
+};
+
+function check(key: string, v: unknown): unknown {
+  const s = SCHEMA[key];
+  if (!s) throw new BoardError(`unknown setting "${key}"`, "not_found", "chaos settings list");
+  const bad = (why: string) => { throw new BoardError(`${key}: ${why}`, "invalid", s.help); };
+  switch (s.kind) {
+    case "string": if (typeof v !== "string") bad("must be a string"); return v;
+    case "string?": if (v !== null && typeof v !== "string") bad("must be a string or null"); return v === "" ? null : v;
+    case "int": {
+      const n = typeof v === "string" ? Number(v) : v;
+      if (!Number.isInteger(n)) bad("must be an integer");
+      if ((s.min !== undefined && (n as number) < s.min) || (s.max !== undefined && (n as number) > s.max)) bad(`must be ${s.min}-${s.max}`);
+      return n;
+    }
+    case "bool": {
+      if (typeof v === "boolean") return v;
+      if (/^(true|on|yes|1)$/i.test(String(v))) return true;
+      if (/^(false|off|no|0)$/i.test(String(v))) return false;
+      return bad("must be true or false");
+    }
+    case "enum": if (!s.values!.includes(String(v))) bad(`must be one of ${s.values!.join(", ")}`); return String(v);
+    case "string[]": {
+      const a = typeof v === "string" ? v.split(",").map((x) => x.trim()).filter(Boolean) : v;
+      if (!Array.isArray(a) || a.some((x) => typeof x !== "string")) bad("must be a list of strings");
+      return a;
+    }
+    case "record": if (!v || typeof v !== "object" || Array.isArray(v) || Object.values(v).some((x) => typeof x !== "string")) bad("must be an object of strings"); return v;
+    case "lines": {
+      if (!Array.isArray(v) || v.some((x: any) => typeof x?.label !== "string" || typeof x?.pattern !== "string")) bad("must be a list of {label, pattern}");
+      for (const x of v as { pattern: string }[]) { try { new RegExp(x.pattern, "m"); } catch { bad(`bad pattern ${x.pattern}`); } }
+      return v;
+    }
+    case "command?": if (v !== null && (!Array.isArray(v) || !v.length || v.some((x) => typeof x !== "string"))) bad("must be a command (list of strings) or null"); return v;
+    case "keymap": {
+      if (!v || typeof v !== "object" || Array.isArray(v)) bad("must be an object of action → key");
+      const seen = new Map<string, string>();
+      for (const [action, k] of Object.entries(v as Record<string, unknown>)) {
+        if (typeof k !== "string" || !k) bad(`key for ${action} must be a non-empty string`);
+        if (seen.has(k as string)) bad(`"${k}" is bound to both ${seen.get(k as string)} and ${action}`);
+        seen.set(k as string, action);
+      }
+      return v;
+    }
+  }
+}
+
+/** Parse a CLI/UI string into the setting's type (JSON when it looks like JSON). */
+export function parseValue(key: string, raw: unknown): unknown {
+  if (typeof raw !== "string") return raw;
+  const s = SCHEMA[key];
+  if (s && ["record", "lines", "keymap", "command?"].includes(s.kind) || /^[[{]/.test(raw) || raw === "null") {
+    try { return JSON.parse(raw); } catch { throw new BoardError(`${key}: not valid JSON`, "invalid", s?.help ?? ""); }
+  }
+  return raw;
+}
+
+const read = (db: Database, key: string) => db.query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?").get(key);
+
+export function getSetting<T = unknown>(db: Database, key: string): T {
+  const s = SCHEMA[key];
+  if (!s) throw new BoardError(`unknown setting "${key}"`, "not_found", "chaos settings list");
+  const r = read(db, key);
+  return (r ? JSON.parse(r.value) : s.default) as T;
+}
+
+export function setSetting(db: Database, ctx: Ctx, key: string, raw: unknown) {
+  const v = check(key, parseValue(key, raw));
+  const before = getSetting(db, key);
+  db.run(
+    "INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?, ?, unixepoch(), ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by",
+    [key, JSON.stringify(v), ctx.actor],
+  );
+  if (JSON.stringify(before) !== JSON.stringify(v)) logEvent(db, ctx, {}, `setting ${key} = ${JSON.stringify(v).slice(0, 120)}`);
+  return v;
+}
+
+export function resetSetting(db: Database, ctx: Ctx, key?: string) {
+  const keys = key ? [key] : db.query<{ key: string }, []>("SELECT key FROM settings").all().map((r) => r.key);
+  for (const k of keys) {
+    if (!SCHEMA[k] && key) throw new BoardError(`unknown setting "${k}"`, "not_found", "chaos settings list");
+    db.run("DELETE FROM settings WHERE key = ?", [k]);
+  }
+  if (keys.length) logEvent(db, ctx, {}, key ? `setting ${key} reset to default` : `all settings reset to defaults (${keys.length})`);
+  return keys;
+}
+
+export function listSettings(db: Database) {
+  const rows = new Map(db.query<{ key: string; value: string; updated_at: number; updated_by: string }, []>("SELECT * FROM settings").all().map((r) => [r.key, r]));
+  return Object.entries(SCHEMA).map(([key, s]) => {
+    const r = rows.get(key);
+    return {
+      key, group: s.group, value: r ? JSON.parse(r.value) : s.default, default: s.default, is_default: !r,
+      kind: s.kind, help: s.help, ...(s.values ? { values: s.values } : {}), ...(s.min !== undefined ? { min: s.min, max: s.max } : {}),
+      display: !!s.display, updated_at: r?.updated_at ?? null, updated_by: r?.updated_by ?? null,
+    };
+  });
+}
+
+/**
+ * One-time migration from a legacy JSON config file (CHAOS_CONFIG / FOCUS_CONFIG). Runs only while the
+ * settings table is empty; afterwards the file is ignored.
+ */
+export function migrateLegacyConfig(db: Database, file: string | undefined) {
+  if (!file || !existsSync(file)) return 0;
+  if (db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM settings").get()!.n) return 0;
+  let raw: Record<string, unknown>;
+  try { raw = JSON.parse(readFileSync(file, "utf8")); } catch { return 0; }
+  const ctx: Ctx = { actor: "migrate", role: "owner", reason: "one-time import of the legacy config file" };
+  let n = 0;
+  for (const [key, s] of Object.entries(SCHEMA)) {
+    if (!s.legacy || raw[s.legacy] === undefined) continue;
+    const v = s.kind === "string" && typeof raw[s.legacy] === "string" ? expand(raw[s.legacy] as string) : raw[s.legacy];
+    try { setSetting(db, ctx, key, v); n++; } catch (e) { console.error(`settings migration: skipped ${key}: ${(e as Error).message}`); }
+  }
+  return n;
+}

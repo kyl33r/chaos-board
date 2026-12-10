@@ -1,0 +1,14 @@
+*.db
+*.db-*
+*.log
+shots/
+tmp/
+node_modules/
+backups/
+.env
+.env.*
+!.env.example
+config.json
+denylist.txt
+*.local.json
+.DS_Store
