@@ -63,6 +63,8 @@ export const SCHEMA: Record<string, Spec> = {
   "panes.denied_minutes": { kind: "int", default: 60, min: 5, max: 1440, group: "integrations", help: "a pane counts as denied while it has new Denied rows from this many minutes" },
   "agents.require_reason": { kind: "bool", default: true, group: "agents", help: "agent panes must pass --reason for owner's calls (rank, park, cross-table moves)" },
   "denials.keep_days": { kind: "int", default: 14, min: 1, max: 90, group: "agents", help: "days a denied tool call stays on the Denied page" },
+  "filter.tags": { kind: "string[]", default: [], group: "board", help: "the tag filter every page starts with (shared by Board, Needs You, Stats and Compute; the URL's ?tags= wins)" },
+  "filter.tag_mode": { kind: "enum", values: ["all", "any"], default: "all", group: "board", help: "the starting tag filter matches all of its tags, or any of them" },
   "needs.sort": { kind: "enum", values: ["created", "updated"], default: "created", group: "agents", help: "Needs You page: the default sort of Your choice (newest first; the page's dropdown can flip it)" },
   "server.port": { kind: "int", default: DEFAULTS.port, min: DEFAULTS.portMin, max: DEFAULTS.portMax, group: "server", help: "web UI port", legacy: "port" },
   "server.bind": { kind: "string", default: DEFAULTS.bind, group: "server", help: "address the web UI binds to" },

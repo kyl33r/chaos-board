@@ -254,6 +254,23 @@ try {
   await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });
   await until(async () => (await evaluate("document.querySelectorAll('.item').length")) >= 2);
 
+  // ---- one tag filter for every page: set on the Board, kept across pages, back in the Board's filter ----
+  await evaluate("setFilter(''); TagFilter.set(['long-topic-name-00']); 1");
+  await sleep(300);
+  await check("the Board's tag filter is the shared one (URL ?tags=)", "/(^|\\s)tag:long-topic-name-00(\\s|$)/.test(FILTER) && new URL(location.href).searchParams.get('tags') === 'long-topic-name-00'");
+  await evaluate("showPage('stats', true); 1");
+  await until(async () => (await evaluate("!!document.querySelector('#page-stats .tagfilter')")));
+  await check("Stats shows the same tag filter and the URL keeps it", "location.pathname === '/stats' && new URL(location.href).searchParams.get('tags') === 'long-topic-name-00' && [...document.querySelectorAll('#page-stats .tf-chip')].some((c) => c.textContent.includes('long-topic-name-00'))");
+  await evaluate("showPage('needs', true); 1");
+  await until(async () => (await evaluate("!!document.querySelector('#page-needs .tagfilter .tf-chip')")));
+  await check("Needs You shows it too, and asks both tables for those tags", "[...document.querySelectorAll('#page-needs .tf-chip')].some((c) => c.textContent.includes('long-topic-name-00'))");
+  await evaluate("showPage('secrets', true); 1");
+  await until(async () => (await evaluate("!!document.querySelector('#page-secrets .tagna')")));
+  await check("Secrets says tags don't apply here", "/tags don't apply here/.test(document.querySelector('#page-secrets .tagna').textContent)");
+  await evaluate("showPage('board', true); TagFilter.set([]); 1");
+  await sleep(300);
+  await check("clearing it on any page clears the Board's tag tokens", "!/tag:/.test(FILTER) && !new URL(location.href).searchParams.get('tags')");
+
   // ---- UI → CLI audit on the live DOM: every interactive element names a registry op or an allowlisted UI-only reason ----
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   const ops: string[] = (await (await fetch(`http://127.0.0.1:${PORT}/api/ops`)).json()).ops;

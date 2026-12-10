@@ -272,6 +272,11 @@ function helpSections() {
     [[kd("row.next"), kd("row.prev")], "move inside the focused table"],
     [[kd("item.details")], "open the selected choice's pane"],
   ]);
+  groups.set("Tag filter", [
+    [["+ tag", "✕"], "one tag filter shared by every page: Board, Needs You, Stats, Compute"],
+    [["all of", "any of"], "match all of the tags, or any of them"],
+    [["?tags=a,b", "&tagmode=any"], "it lives in the URL, so a link keeps it; Secrets and Settings ignore it"],
+  ]);
   return [...groups, SEARCH_HELP];
 }
 function renderHelp() {

@@ -8,7 +8,7 @@ import { existsSync, readFileSync, statfsSync } from "node:fs";
 import { cpus, freemem, homedir, hostname, loadavg, totalmem } from "node:os";
 import type { Command } from "./api";
 import { CONFIG } from "./config";
-import { cacheGet, cachePut } from "./store";
+import { cacheGet, cachePut, paneTagMap, tagsMatch, tagWant, type TagWant } from "./store";
 
 // ---- shapes (the `chaos compute --json` contract) ----
 
@@ -376,15 +376,24 @@ export const COMMANDS: Command[] = [
     props: {
       host: { type: "string", description: "only this host (a fleetq host name or the coordinator's)" },
       probe: { type: "boolean", description: "run the remote process probe over ssh (cached 60 s per host); default true" },
+      tag: { type: "array", items: { type: "string" }, description: "only these tags (repeat, or a,b); a pane carries its own tags plus those of items it owns or claims" },
+      tag_mode: { type: "string", description: "all (default) or any of the tags", enum: ["all", "any"] },
     },
-    run: async (_db, a) => {
-      const s = await snapshot({ probe: a.probe !== false });
+    run: async (db, a) => {
+      const s = byTags(db, await snapshot({ probe: a.probe !== false }), tagWant(a.tag, a.tag_mode));
       return a.host ? { ...s, hosts: s.hosts.filter((h) => h.name === a.host), alerts: s.alerts.filter((x) => x.host === a.host) } : s;
     },
   },
 ];
 
-export async function handle(_db: Database, url: URL, _req: Request): Promise<Response | null> {
+export async function handle(db: Database, url: URL, _req: Request): Promise<Response | null> {
   if (url.pathname !== "/api/compute") return null;
-  return Response.json(await snapshot({ probe: url.searchParams.get("probe") !== "0" }));
+  return Response.json(byTags(db, await snapshot({ probe: url.searchParams.get("probe") !== "0" }), tagWant(url.searchParams.get("tags") ?? undefined, url.searchParams.get("tagmode"))));
+}
+
+/** The tag filter on Compute: each host keeps only the jobs whose pane carries the tags (hosts stay). */
+function byTags<T extends { hosts: { jobs: { pane: string | null }[] }[] }>(db: Database, s: T, want: TagWant): T {
+  if (!want.tags.length) return s;
+  const pt = paneTagMap(db);
+  return { ...s, hosts: s.hosts.map((h) => ({ ...h, jobs: h.jobs.filter((j) => !!j.pane && tagsMatch(pt.get(j.pane) ?? [], want)) })) };
 }

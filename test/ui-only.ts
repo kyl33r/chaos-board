@@ -12,6 +12,7 @@ export const UI_ONLY: Record<string, string> = {
   "ui:section-nav": "scrolls to a Settings section",
   "ui:copy-text": "copies a shown line to the clipboard; the CLI prints it (`chaos mcp --print`)",
   "ui:denial-approve": "a person approves their own agents' denied actions; agents must not approve themselves (docs/permissions.md)",
+  "ui:tag-filter": "edits the shared tag filter (the URL's ?tags=); each page then calls its own op with --tag, e.g. focus, needs, stats, compute",
   "ui:denial-send": "pastes \"Approved by the owner: …\" into the agent's pane for the person to submit; human only, no op, so agents can't approve themselves (docs/permissions.md)",
   "ui:denial-copy": "copies a denied command for the person to run by hand; human only (docs/permissions.md). `chaos denials show <id>` prints it",
   "ui:denial-dismiss": "hides a denied row (logged); human only, like approve (docs/permissions.md)",

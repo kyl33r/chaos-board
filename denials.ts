@@ -12,7 +12,7 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } fro
 import { createHash } from "node:crypto";
 import type { Command } from "./api";
 import { CONFIG } from "./config";
-import { BoardError, logEvent, type Ctx } from "./store";
+import { BoardError, logEvent, paneTagMap, tagsMatch, tagWant, type Ctx, type TagWant } from "./store";
 import { redact } from "./prompt";
 import { valueReason } from "./secrets";
 import { getSetting } from "./settings";
@@ -350,7 +350,7 @@ export function sinceOf(v: string | undefined, now: number): number | null {
   throw new BoardError(`since must be like 30m, 24h, 7d, epoch seconds or a date; got "${v}"`, "invalid", "e.g. --since 24h");
 }
 
-export interface ListFilter { pane?: string; tool?: string; since?: string; risk?: string; state?: string; include_closed?: boolean; limit?: number }
+export interface ListFilter { pane?: string; tool?: string; since?: string; risk?: string; state?: string; include_closed?: boolean; limit?: number; tags?: TagWant }
 
 /**
  * The system rules, applied on read (idempotent; no timer): new rows whose session ended become closed
@@ -394,6 +394,7 @@ export function listDenials(db: Database, f: ListFilter = {}, now = nowOf({})) {
   else if (!f.state) where.push(f.include_closed ? "d.state NOT IN ('dismissed', 'resolved')" : "d.state NOT IN ('dismissed', 'resolved', 'closed')");
   let rows = db.query<Row, any[]>(`${SELECT}${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY d.last_at DESC, d.id DESC`).all(...args);
   if (f.pane) rows = rows.filter((r) => (r.pane ?? "other") === f.pane);
+  if (f.tags?.tags.length) { const pt = paneTagMap(db); rows = rows.filter((r) => tagsMatch(pt.get(r.pane ?? "") ?? [], f.tags!)); } // by the pane's tags
   return { denials: rows.slice(0, f.limit ?? 200).map(out), total: rows.length, counts: counts(db) };
 }
 
@@ -486,9 +487,11 @@ export const COMMANDS: Command[] = [
       pane: S("only this pane (\"other\" = no known pane)"), tool: S("only this tool, e.g. Bash"), since: S("window: 30m, 24h, 7d, epoch seconds or a date"),
       risk: S("only this risk (any = every high-risk row, none = no risk)", [...RISKS, "any", "none"]), state: S("only this state (default: all but dismissed, closed and resolved)", [...STATES, "all"]),
       include_closed: { type: "boolean", description: "also list rows whose session ended (state closed)" },
+      tag: { type: "array", items: { type: "string" }, description: "only these tags (repeat, or a,b); a pane carries its own tags plus those of items it owns or claims" },
+      tag_mode: { type: "string", description: "all (default) or any of the tags", enum: ["all", "any"] },
       limit: { type: "integer", description: "max rows (default 200)" },
     },
-    run: (db, a) => { const scan = refresh(db); return { ...listDenials(db, a), scan_ms: scan.ms }; },
+    run: (db, a) => { const scan = refresh(db); return { ...listDenials(db, { ...a, tags: tagWant(a.tag, a.tag_mode) }), scan_ms: scan.ms }; },
   },
   {
     name: "denials.show", tool: "board_denials_show", summary: "One denied tool call: redacted input, reason, risk, retries, whether it later succeeded, and the exact text Send to pane and Copy carry.",
@@ -510,7 +513,7 @@ export async function handle(db: Database, url: URL, req: Request): Promise<Resp
       if (Date.now() - lastScan > 10_000) { refresh(db); lastScan = Date.now(); }
       if (url.searchParams.get("count")) return Response.json(counts(db));
       const q = (k: string) => url.searchParams.get(k) || undefined;
-      return Response.json({ ...listDenials(db, { pane: q("pane"), tool: q("tool"), since: q("since"), risk: q("risk"), state: q("state"), include_closed: q("closed") === "1" }) });
+      return Response.json({ ...listDenials(db, { pane: q("pane"), tool: q("tool"), since: q("since"), risk: q("risk"), state: q("state"), include_closed: q("closed") === "1", tags: tagWant(q("tags"), q("tagmode")) }) });
     }
     if (req.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });
     if (!fromBrowserUi(req)) return forbidden();

@@ -3,7 +3,7 @@
 // Read-only for agents (chaos needs); clearing an item stays the owner's (the board's done button).
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
-import { derivePaneStates, releaseGoneOwners, tagsOf } from "./store";
+import { derivePaneStates, paneTagMap, releaseGoneOwners, tagsMatch, tagsOf, tagWant, type TagWant } from "./store";
 import { handoffFor } from "./jump";
 
 export interface NeedRow {
@@ -21,7 +21,7 @@ export interface NeedRow {
   updated_at: number;
 }
 
-export function needsList(db: Database, o: { sort?: string; desc?: boolean; pane?: string; tag?: string; text?: string; since?: number } = {}): NeedRow[] {
+export function needsList(db: Database, o: { sort?: string; desc?: boolean; pane?: string; tags?: TagWant; text?: string; since?: number } = {}): NeedRow[] {
   releaseGoneOwners(db);
   derivePaneStates(db);
   const items = db.query<{ id: number; title: string; meta: string; owner_pane: string; closed_owner: string; source: string; link: string; created_at: number; updated_at: number; tname: string }, []>(
@@ -40,7 +40,9 @@ export function needsList(db: Database, o: { sort?: string; desc?: boolean; pane
     rows.push({ source: "pane", id: null, title: `${p.name} is waiting for your input`, brief: "a question, dialog or prompt is open in the pane", pane: p.name, closed_owner: null, handoff: null, table: null, tags: [], link: "", created_at: at, updated_at: at });
   }
   const text = (o.text ?? "").toLowerCase();
-  const out = rows.filter((r) => (!o.pane || r.pane === o.pane) && (!o.tag || r.tags.includes(o.tag)) && (!o.since || r.updated_at >= o.since)
+  // Tags: a choice by its item's tags; a waiting pane by the pane's tags.
+  const ptags = o.tags?.tags.length ? paneTagMap(db) : null;
+  const out = rows.filter((r) => (!o.pane || r.pane === o.pane) && (!o.tags || tagsMatch(r.source === "pane" ? ptags?.get(r.pane!) ?? [] : r.tags, o.tags)) && (!o.since || r.updated_at >= o.since)
     && (!text || `${r.title} ${r.brief} ${r.pane ?? ""}`.toLowerCase().includes(text)));
   const key = o.sort === "updated" ? "updated_at" : "created_at";
   return out.sort((a, b) => (o.desc === false ? a[key] - b[key] : b[key] - a[key]) || (b.id ?? 0) - (a.id ?? 0));
@@ -55,11 +57,13 @@ export const COMMANDS: Command[] = [
     props: {
       sort: { type: "string", description: "created (default) or updated", enum: ["created", "updated"] },
       desc: { type: "boolean", description: "newest first (default true); false = oldest first" },
-      pane: { type: "string", description: "only this pane" }, tag: { type: "string", description: "only items with this tag" },
+      pane: { type: "string", description: "only this pane" },
+      tag: { type: "array", items: { type: "string" }, description: "only these tags (repeat, or a,b); a pane carries its own tags plus those of items it owns or claims" },
+      tag_mode: { type: "string", description: "all (default) or any of the tags", enum: ["all", "any"] },
       text: { type: "string", description: "only rows containing this text" }, since: { type: "string", description: "only rows updated in this window: 30m, 24h, 7d" },
     },
     run: (db, a) => {
-      const rows = needsList(db, { sort: a.sort, desc: a.desc, pane: a.pane, tag: a.tag, text: a.text, since: since(a.since) });
+      const rows = needsList(db, { sort: a.sort, desc: a.desc, pane: a.pane, tags: tagWant(a.tag, a.tag_mode), text: a.text, since: since(a.since) });
       return { needs: rows, total: rows.length };
     },
   },
@@ -68,6 +72,6 @@ export const COMMANDS: Command[] = [
 export async function handle(db: Database, url: URL): Promise<Response | null> {
   if (url.pathname !== "/api/needs") return null;
   const q = url.searchParams;
-  const rows = needsList(db, { sort: q.get("sort") ?? undefined, desc: q.get("desc") !== "0", pane: q.get("pane") ?? undefined, tag: q.get("tag") ?? undefined, text: q.get("text") ?? undefined, since: since(q.get("since") ?? undefined) });
+  const rows = needsList(db, { sort: q.get("sort") ?? undefined, desc: q.get("desc") !== "0", pane: q.get("pane") ?? undefined, tags: tagWant(q.get("tags") ?? q.get("tag") ?? undefined, q.get("tagmode")), text: q.get("text") ?? undefined, since: since(q.get("since") ?? undefined) });
   return Response.json({ needs: rows, total: rows.length });
 }

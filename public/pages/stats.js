@@ -115,7 +115,7 @@
     const head = h("div", { class: "sect-head stats-head" },
       h("h2", {}, "Token usage ", h("span", { class: "muted" }, `top 25, ${label}`)),
       h("div", { class: "ctl" }, seg("Group by", [["item", "item"], ["table", "table"], ["pane", "pane"]], by, (v) => set("by", v)),
-        seg("Window", [["24h", "24h"], ["7d", "7d"]], since, (v) => set("since", v))));
+        seg("Window", [["24h", "24h"], ["7d", "7d"]], since, (v) => set("since", v)), TagFilter.picker()));
     if (!data) return el.replaceChildren(h("section", { class: "stats" }, head, h("p", { class: "muted" }, "Loading…")));
     const u = data.usage;
     el.replaceChildren(h("section", { class: "stats" },
@@ -123,6 +123,7 @@
       h("p", { class: "muted small attr" }, ATTR[u.by], " Weighted = output ×5 + input ×1 + cache write ×1.25 + cache read ×0.1. ",
         "Calls include subagent calls (counted toward their parent session); a reload is one call writing ≥ 200K cache tokens; peak ctx is the largest input + cache read + cache write of one call.",
         u.by === "item" ? " $ is eval spend from a spend.log already on this machine for the run the item links to." : ""),
+      data.tags_apply === false ? h("p", { class: "muted small" }, "Tags don't apply to tables: grouped by table, every row shows.") : null,
       usageTable(u),
       h("div", { class: "cols" }, panesCard(data.sparklines), reloadsCard(data.reloads, label)),
       h("h2", {}, "Board ", h("span", { class: "muted" }, "from board history")),
@@ -135,7 +136,8 @@
     const mine = ++seq;
     render();
     try {
-      const r = await fetch(`/api/stats?by=${by}&since=${since}`);
+      const tp = TagFilter.params();
+      const r = await fetch(`/api/stats?by=${by}&since=${since}${tp ? `&${tp}` : ""}`);
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || "stats failed");
       if (mine === seq) data = j;
@@ -146,7 +148,7 @@
   }
 
   (globalThis.Pages ??= {}).stats = {
-    mount(node) { el = node; load(); timer = setInterval(load, 30_000); },
-    unmount() { clearInterval(timer); timer = null; el = null; },
+    mount(node) { el = node; load(); timer = setInterval(load, 30_000); TagFilter.on(load); },
+    unmount() { clearInterval(timer); timer = null; el = null; TagFilter.off(load); },
   };
 })();

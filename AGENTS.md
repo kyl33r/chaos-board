@@ -151,14 +151,14 @@ or endpoint the registry doesn't have, or when this file's op list is stale (`ch
 | `chaos open [id] [--pane --doc --go]` | read | Where the Open button would jump for an item, a pane or a doc (pane, doc, link, master); --go performs the jump in the owner's cmux. |
 | `chaos prompt <id>` | read | The Copy-prompt text for an item (printed, not copied). |
 | `chaos ask-master <id>` | read | Paste an item's prompt into the master pane's composer (not submitted). |
-| `chaos compute [--host --probe]` | read | Compute per host (the fleetq coordinator and each fleetq host): runners in use/slots, queue, load vs cores, memory, disk, running jobs, top processes and overload alerts. |
-| `chaos stats [--by --since --limit]` | read | Claude token usage from local transcripts, ranked by weighted cost (output ×5, input ×1, cache write ×1.25, cache read ×0.1), by item, table or pane. |
+| `chaos compute [--host --probe --tag --tag-mode]` | read | Compute per host (the fleetq coordinator and each fleetq host): runners in use/slots, queue, load vs cores, memory, disk, running jobs, top processes and overload alerts. |
+| `chaos stats [--by --since --limit --tag --tag-mode]` | read | Claude token usage from local transcripts, ranked by weighted cost (output ×5, input ×1, cache write ×1.25, cache read ×0.1), by item, table or pane. |
 | `chaos secret add <name> [--kind --purpose --location --machine --owner --scope --created --expires --last-rotated --status --used-by --fix-command --notes --check --pane --doc --reason]` | write | Add a secret's metadata (where it lives, owner, dates, check), or update it if the name exists. Values are refused. |
 | `chaos secret update <name> [--kind --purpose --location --machine --owner --scope --created --expires --last-rotated --status --used-by --fix-command --notes --check --pane --doc --reason]` | write | Edit fields of an existing secret by name. Values are refused. |
 | `chaos secret list [--machine --status --kind]` | read | Secrets inventory, expired and expiring first, with shown status, why, and the cached check. |
 | `chaos secret show <name>` | read | One secret's metadata, shown status and why, and its cached check. |
 | `chaos secret check [name]` | read | Probe this machine's secrets (keychain item exists, gh/glab logged in, ssh-agent key, path exists). Each secret at most hourly; remote machines are not probed. |
-| `chaos panes [--state --include-exited]` | read | Claude panes (live, and exited within panes.exited_hide_hours; --include-exited for all): states (moving, waiting, denied, idle, paused, exited, limited), since when, table, tags, context size. |
+| `chaos panes [--state --include-exited --tag --tag-mode]` | read | Claude panes (live, and exited within panes.exited_hide_hours; --include-exited for all): states (moving, waiting, denied, idle, paused, exited, limited), since when, table, tags, context size. |
 | `chaos events [--since --wait]` | read | Board changes after event id `since` (actor, what, item, table); with --wait N, waits up to N seconds for the next change. |
 | `chaos about` | read | Product name, version, database file and size, theme credits, and the MCP registration line (not registered by default). |
 | `chaos actors list` | read | Everyone who has written to the board: actor, last write and number of writes (from history). |
@@ -167,7 +167,7 @@ or endpoint the registry doesn't have, or when this file's op list is stale (`ch
 | `chaos backup restore <name> [--confirm --reason]` | write | Replace the board with a backup. Takes a safety backup first; needs confirm=true. |
 | `chaos export` | read | The board as JSON: tables, tags, items (with tags) and non-default settings. |
 | `chaos import json <data> [--apply --reason]` | write | Import an export: upserts tables and tags by name, items by key (else table + title), settings by key. Dry run unless apply=true. |
-| `chaos denials list [--pane --tool --since --risk --state --include-closed --limit]` | read | Tool calls your agents were denied (classifier, the person's no, or a hook), redacted, newest first; identical retries collapse with a count. Read-only: approving is the person's, on the Denied page. |
+| `chaos denials list [--pane --tool --since --risk --state --include-closed --tag --tag-mode --limit]` | read | Tool calls your agents were denied (classifier, the person's no, or a hook), redacted, newest first; identical retries collapse with a count. Read-only: approving is the person's, on the Denied page. |
 | `chaos denials show <id>` | read | One denied tool call: redacted input, reason, risk, retries, whether it later succeeded, and the exact text Send to pane and Copy carry. |
-| `chaos needs [--sort --desc --pane --tag --text --since]` | read | Everything waiting on the owner's choice: needs-you items and imported prompts, plus panes waiting for input. Read-only; clearing is the owner's. |
+| `chaos needs [--sort --desc --pane --tag --tag-mode --text --since]` | read | Everything waiting on the owner's choice: needs-you items and imported prompts, plus panes waiting for input. Read-only; clearing is the owner's. |
 <!-- ops:end -->

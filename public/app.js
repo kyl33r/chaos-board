@@ -92,6 +92,7 @@ function setFilter(q, rerender = true) {
   const u = new URL(location.href);
   if (FILTER) u.searchParams.set("f", FILTER); else u.searchParams.delete("f");
   history.replaceState(history.state, "", u);
+  globalThis.TagFilter?.fromBoard(FILTER); // the Board's tag tokens are the filter every page shares
   if (rerender && S) render(S);
 }
 /** A tag's own colour, else a stable pick from the theme's 8-colour tag palette. */
@@ -467,6 +468,7 @@ function render(s) {
     const q = new URLSearchParams(location.search);
     if (!q.has("group") && s.prefs.group_by === "tag") GROUP = "tag";
     if (!q.has("f") && s.prefs.default_filter) { FILTER = s.prefs.default_filter; keep = BoardSearch.itemFilter(FILTER); }
+    globalThis.TagFilter?.applyDefault(s.prefs);
   }
   const first = !S;
   S = s;

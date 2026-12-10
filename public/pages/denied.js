@@ -14,8 +14,9 @@ const sel = new Set();
 
 async function load() {
   const q = new URLSearchParams(Object.entries({ tool: f.tool, risk: f.risk, since: f.since, state: f.state, closed: f.closed ? "1" : "" }).filter(([, v]) => v));
+  const tp = globalThis.TagFilter?.params() ?? "";
   try {
-    const r = await fetch(`/api/denials?${q}`);
+    const r = await fetch(`/api/denials?${q}${tp ? `&${tp}` : ""}`);
     data = await r.json();
     if (!r.ok) throw new Error(data.error ?? "failed");
   } catch (e) {

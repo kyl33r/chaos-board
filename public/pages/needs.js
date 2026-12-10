@@ -9,20 +9,21 @@
   let root = null, choice = null, denied = null, timer = null, rows = [], focusSide = "denied", selChoice = 0, selDenied = 0;
   const q = new URLSearchParams(location.search);
   const st = {
-    pane: q.get("pane") ?? "", tag: q.get("tag") ?? "", since: q.get("since") ?? "7d",
+    pane: q.get("pane") ?? "", since: q.get("since") ?? "7d",
     sort: q.get("nsort") ?? "", desc: q.get("ndesc") !== "0", text: "",
   };
 
   function syncUrl() {
     const u = new URL(location.href);
-    for (const [k, v, def] of [["pane", st.pane, ""], ["tag", st.tag, ""], ["since", st.since, "7d"], ["nsort", st.sort, "created"], ["ndesc", st.desc ? "1" : "0", "1"]])
+    for (const [k, v, def] of [["pane", st.pane, ""], ["since", st.since, "7d"], ["nsort", st.sort, "created"], ["ndesc", st.desc ? "1" : "0", "1"]])
       v && v !== def ? u.searchParams.set(k, v) : u.searchParams.delete(k);
     history.replaceState(history.state, "", u);
   }
 
   async function load() {
-    const p = new URLSearchParams(Object.entries({ sort: st.sort, desc: st.desc ? "1" : "0", pane: st.pane, tag: st.tag, since: st.since, text: st.text }).filter(([, v]) => v));
-    try { rows = (await (await fetch(`/api/needs?${p}`)).json()).needs ?? []; } catch { rows = []; }
+    const p = new URLSearchParams(Object.entries({ sort: st.sort, desc: st.desc ? "1" : "0", pane: st.pane, since: st.since, text: st.text }).filter(([, v]) => v));
+    const tp = TagFilter.params();
+    try { rows = (await (await fetch(`/api/needs?${p}${tp ? `&${tp}` : ""}`)).json()).needs ?? []; } catch { rows = []; }
     renderChoice();
     if (typeof refreshNeedsBadge === "function") refreshNeedsBadge();
   }
@@ -32,15 +33,21 @@
 
   function sharedBar() {
     const panes = [...new Set([...rows.map((r) => r.pane).filter(Boolean), ...[...(S?.focus ?? []), ...(S?.parked ?? []), S?.inbox].filter(Boolean).flatMap((t) => (t.panes ?? []).map((p) => p.name))])].sort();
-    const tags = (S?.tags ?? []).map((t) => t.name);
     const sel = (label, key, opts) => h("label", { class: "dfilter" }, `${label} `, h("select", { "data-op": "needs", "aria-label": label, onchange: (e) => { st[key] = e.target.value; syncUrl(); shareDown(); load(); } },
       ...opts.map(([v, t]) => h("option", { value: v, ...(v === st[key] ? { selected: true } : {}) }, t))));
     return h("div", { class: "sect-head nhead" },
       h("h2", {}, "Needs You ", h("span", { class: "muted" }, "your choices, and tool calls waiting on your yes")),
       h("div", { class: "dbar" },
         sel("Pane", "pane", [["", "all"], ...panes.map((p) => [p, p])]),
-        sel("Tag", "tag", [["", "all"], ...tags.map((t) => [t, `#${t}`])]),
+        TagFilter.picker(),
         sel("Time", "since", [["1h", "1 h"], ["24h", "24 h"], ["7d", "7 days"], ["30d", "30 days"], ["", "all"]])));
+  }
+  /** The shared tag filter changed: redraw the bar (its picker) and reload both tables. */
+  function onTags() {
+    if (!root) return;
+    root.querySelector(".nhead")?.replaceWith(sharedBar());
+    Pages.denied?.setShared?.({});
+    load();
   }
   /** Pane and time also filter the denied table. */
   function shareDown() { Pages.denied?.setShared?.({ pane: st.pane, since: st.since }); }
@@ -70,7 +77,7 @@
         r.id ? h("button", { "data-op": "prompt", class: "big", title: "Copy prompt", "aria-label": "Copy prompt", onclick: () => copyPrompt(r.id) }, "📋") : null,
         r.id ? h("button", { "data-op": "ask-master", class: "big", title: "Ask master", "aria-label": "Ask master", onclick: () => askMaster(r.id) }, "✉") : null,
         r.id ? h("button", { "data-op": "item.done", class: "big", title: "Done: clears it from your choices (yours only)", onclick: async () => { if (confirmed("done", `Done: ${r.title}?`)) { await op("item.done", { id: r.id, on: true }); load(); } } }, "✓ Done") : null)))
-      : [h("p", { class: "muted pad" }, st.text || st.pane || st.tag ? "Nothing matches the filters." : "Nothing waits on you.")];
+      : [h("p", { class: "muted pad" }, st.text || st.pane || TagFilter.tags.length ? "Nothing matches the filters." : "Nothing waits on you.")];
     choice.replaceChildren(h("div", { class: `table ntable${focusSide === "choice" ? " focused" : ""}` }, head, h("div", { class: "items" }, body)));
   }
 
@@ -119,11 +126,13 @@
       load();
       timer = { i: setInterval(load, 30_000) };
       addEventListener("keydown", onKey, true);
+      TagFilter.on(onTags);
     },
     unmount() {
       clearInterval(timer?.i);
       Pages.denied?.unmount();
       removeEventListener("keydown", onKey, true);
+      TagFilter.off(onTags);
       root = choice = denied = null;
     },
     reload: () => load(),

@@ -336,7 +336,7 @@ function render() {
     SECTIONS.map(([id, title]) => h("a", { "data-op": "ui:section-nav", href: `#set-${id}`, onclick: (e) => { e.preventDefault(); root.querySelector(`#set-${id}`)?.scrollIntoView({ block: "start" }); } }, title)));
   const body = h("div", { class: "sbody" },
     SECTIONS.map(([id, title]) => h("section", { id: `set-${id}`, class: "ssect", "aria-labelledby": `set-${id}-h` }, h("h2", { id: `set-${id}-h` }, title), ...sectionBody(id))));
-  root.replaceChildren(h("div", { class: "settings" }, nav, body));
+  root.replaceChildren(h("div", { class: "settings" }, h("p", { class: "settings-tagna" }, TagFilter.notHere()), nav, body));
   renderKeys();
   root.scrollTop = scrollY;
 }

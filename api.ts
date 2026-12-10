@@ -97,6 +97,7 @@ export function boardState(db: Database) {
   (s as any).prefs = {
     default_sort: getSetting(db, "board.default_sort"), group_by: getSetting(db, "board.group_by"),
     default_filter: getSetting(db, "board.default_filter"), onboarding_done: getSetting(db, "onboarding.done"), needs_sort: getSetting(db, "needs.sort"),
+    default_tags: getSetting(db, "filter.tags"), default_tag_mode: getSetting(db, "filter.tag_mode"),
   };
   return s;
 }

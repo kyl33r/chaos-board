@@ -5,7 +5,7 @@ import type { Database } from "bun:sqlite";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { sessionFor } from "./importer";
 import { CONFIG } from "./config";
-import { exitedCutoff, cacheGet, cachePut, derivePaneStates, state } from "./store";
+import { exitedCutoff, paneTagMap, tagsMatch, tagWant, cacheGet, cachePut, derivePaneStates, state } from "./store";
 import type { Command } from "./api";
 
 const TAIL = 256 * 1024;
@@ -91,12 +91,15 @@ export const COMMANDS: Command[] = [
     props: {
       state: { type: "array", items: { type: "string" }, description: 'only panes in any of these states, e.g. "waiting,denied"' },
       include_exited: { type: "boolean", description: "also list panes that exited longer ago than panes.exited_hide_hours" },
+      tag: { type: "array", items: { type: "string" }, description: "only these tags (repeat, or a,b); a pane carries its own tags plus those of items it owns or claims" },
+      tag_mode: { type: "string", description: "all (default) or any of the tags", enum: ["all", "any"] },
     },
     run: async (db, a) => {
       derivePaneStates(db);
       const keep = paneStateFilter(a.state);
       const view = await panesView(db, !!a.include_exited);
-      const panes = view.filter((p) => keep(p.states));
+      const want = tagWant(a.tag, a.tag_mode), pt = paneTagMap(db);
+      const panes = view.filter((p) => keep(p.states) && tagsMatch(pt.get(p.name) ?? [], want));
       const counts: Record<string, number> = {};
       for (const p of view) for (const s of p.states) counts[s] = (counts[s] ?? 0) + 1;
       return { panes, counts };
@@ -106,5 +109,6 @@ export const COMMANDS: Command[] = [
 
 export async function handle(db: Database, url: URL): Promise<Response | null> {
   if (url.pathname !== "/api/panes") return null;
-  return Response.json({ panes: await panesView(db) });
+  const want = tagWant(url.searchParams.get("tags") ?? undefined, url.searchParams.get("tagmode")), pt = paneTagMap(db);
+  return Response.json({ panes: (await panesView(db)).filter((p) => tagsMatch(pt.get(p.name) ?? [], want)) });
 }

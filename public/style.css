@@ -419,3 +419,9 @@ button.popout:hover { color: var(--accent); }
 .spill.closed { color: var(--muted); border-style: dashed; }
 .closedwrap { display: inline-flex; gap: 0.25rem; align-items: center; }
 button.spill.handoff { cursor: pointer; background: none; color: var(--accent); border-color: var(--accent); }
+
+/* the shared tag filter picker */
+.tagfilter { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; min-width: 0; }
+.tagfilter select { max-width: 10rem; min-width: 0; font: inherit; font-size: 0.8125rem; }
+.tagfilter .tf-chip { cursor: pointer; }
+.settings-tagna { margin: 0 0 0.5rem; }

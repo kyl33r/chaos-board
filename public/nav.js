@@ -16,7 +16,11 @@ function showPage(name, push) {
   page = name;
   for (const el of document.querySelectorAll("main.page")) el.hidden = el.id !== `page-${name}`;
   for (const a of document.querySelectorAll("header a[data-page]")) { a.classList.toggle("on", a.dataset.page === name); if (a.dataset.page === name) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
-  if (push) history.pushState({ page: name }, "", Object.keys(ROUTES).find((k) => ROUTES[k] === name));
+  if (push) {
+    // The shared tag filter travels with you between pages (?tags=…&tagmode=…).
+    const keep = new URLSearchParams([...new URLSearchParams(location.search)].filter(([k]) => k === "tags" || k === "tagmode"));
+    history.pushState({ page: name }, "", Object.keys(ROUTES).find((k) => ROUTES[k] === name) + (keep.toString() ? `?${keep}` : ""));
+  }
   document.title = `${name === "board" ? "" : name[0].toUpperCase() + name.slice(1) + " · "}${PRODUCT_NAME}`;
   const el = document.getElementById(`page-${name}`);
   if (name !== "board" && Pages[name]?.mount) Pages[name].mount(el);
