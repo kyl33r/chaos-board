@@ -161,10 +161,20 @@ async function saveSetting(key, value, o = { quiet: true }) {
 function confirmed(action, question) {
   return !(SETTINGS["board.confirm"] ?? []).includes(action) || confirm(question);
 }
-let pollTimer = null;
+// Live sync: server-sent events push a tick on every write (any window, the CLI, agents) and refresh
+// at once. Polling (board.poll_ms) runs only while the stream is down.
+let pollTimer = null, live = null, liveTimer = null;
 function setPoll(ms) {
   clearInterval(pollTimer);
-  pollTimer = setInterval(refresh, Math.max(1000, Number(ms) || 2000));
+  pollTimer = setInterval(() => { if (!live || live.readyState !== 1) refresh(); }, Math.max(1000, Number(ms) || 2000));
+}
+function startLive() {
+  try {
+    live = new EventSource("/api/events");
+    live.addEventListener("change", () => { clearTimeout(liveTimer); liveTimer = setTimeout(() => { refresh(); if (typeof refreshPanes === "function") refreshPanes(); }, 100); });
+    live.addEventListener("hello", () => document.documentElement.dataset.live = "on");
+    live.onerror = () => { document.documentElement.dataset.live = "off"; };
+  } catch {}
 }
 
 // Jump to where an item lives (cmux pane, doc viewer, master pane). A drag never fires click,
@@ -439,6 +449,7 @@ loadSettings().finally(() => {
   setFilter(FILTER, false);
   refresh(true);
   setPoll(SETTINGS["board.poll_ms"]);
+  startLive();
 });
 document.addEventListener("settingschange", () => { if (pollTimer) setPoll(SETTINGS["board.poll_ms"]); });
 

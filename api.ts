@@ -12,6 +12,7 @@ import * as computePage from "./compute";
 import * as statsPage from "./stats";
 import * as secretsPage from "./secrets";
 import * as panesPage from "./panes";
+import * as livePage from "./live";
 import * as adminPage from "./admin";
 import { PRODUCT } from "./config";
 
@@ -527,7 +528,7 @@ export const COMMANDS: Command[] = [
 ];
 
 /** Page modules add their own commands (and HTTP routes, see server.ts). */
-export const PAGES = [computePage, statsPage, secretsPage, panesPage, adminPage];
+export const PAGES = [computePage, statsPage, secretsPage, panesPage, livePage, adminPage];
 COMMANDS.push(...PAGES.flatMap((p) => p.COMMANDS));
 
 /**

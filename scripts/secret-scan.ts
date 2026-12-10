@@ -5,11 +5,16 @@
 import { readFileSync } from "node:fs";
 import { redact } from "../prompt";
 
-const files = Bun.spawnSync(["git", "ls-files"], { cwd: `${import.meta.dir}/..` }).stdout.toString().split("\n").filter((f) => f && !/\.(png|jpg|ico|woff2?)$/.test(f));
+// Usage: bun scripts/secret-scan.ts [dir]   (default: the tracked files of this repo; with dir: every file under it)
+const base = process.argv[2] ?? `${import.meta.dir}/..`;
+const list = process.argv[2]
+  ? Bun.spawnSync(["find", ".", "-type", "f"], { cwd: base }).stdout.toString().split("\n").map((f) => f.replace(/^\.\//, ""))
+  : Bun.spawnSync(["git", "ls-files"], { cwd: base }).stdout.toString().split("\n");
+const files = list.filter((f) => f && !/\.(png|jpg|ico|woff2?)$/.test(f));
 const entropy = (s: string) => { const m = new Map<string, number>(); for (const c of s) m.set(c, (m.get(c) ?? 0) + 1); return [...m.values()].reduce((e, n) => e - (n / s.length) * Math.log2(n / s.length), 0); };
 let found = 0;
 for (const f of files) {
-  readFileSync(`${import.meta.dir}/../${f}`, "utf8").split("\n").forEach((line, n) => {
+  readFileSync(`${base}/${f}`, "utf8").split("\n").forEach((line, n) => {
     // Test files hold synthetic token shapes on purpose (the refusal tests); only real-looking ones matter.
     if (f.startsWith("test/")) return;
     if (redact(line) !== line) { console.log(`${f}:${n + 1} token pattern`); found++; return; }

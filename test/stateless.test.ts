@@ -92,3 +92,33 @@ test("the start guide: off on a fresh db, done after onboarding.done, back after
   cli("onboarding", "reset");
   expect(cli("settings", "get", "onboarding.done").value).toBe(false);
 });
+
+test("live sync: a CLI write reaches an open event stream within a second", async () => {
+  const port = freePort();
+  const srv = await serve(port);
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/events`);
+    const reader = res.body!.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    while (!buf.includes("event: hello")) buf += dec.decode((await reader.read()).value);
+    const t0 = Date.now();
+    cli("item", "add", "Work", "pushed live");
+    buf = "";
+    while (!buf.includes("event: change")) buf += dec.decode((await reader.read()).value);
+    expect(Date.now() - t0).toBeLessThan(1500);
+    expect(buf).toMatch(/"kind":"write"/);
+    reader.cancel();
+  } finally {
+    srv.kill();
+  }
+}, 20_000);
+
+test("chaos events --since N returns later events; --wait returns as soon as one lands", async () => {
+  const seq = cli("events").seq;
+  const waiting = Bun.spawn(["bun", `${root}/cli.ts`, "events", "--since", String(seq), "--wait", "10", "--json"], { env, stdout: "pipe" });
+  await Bun.sleep(600);
+  cli("item", "add", "Work", "seen by a waiting agent");
+  const out = JSON.parse(await new Response(waiting.stdout).text());
+  expect(out.events.map((e: any) => e.what)).toContain("added to Work (cli)");
+});

@@ -28,6 +28,7 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/secrets/copy": ["secret.show"], // the CLI shows the fix command; the server copies it
   "/api/import": [], // `chaos import`, a CLI built-in
   "/api/ops": ["ops.list"],
+  "/api/events": ["events"],
 };
 
 test("every op the UI calls is registered", () => {

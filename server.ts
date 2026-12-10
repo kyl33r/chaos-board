@@ -36,6 +36,7 @@ export function serve(port: number) {
   const server = Bun.serve({
     hostname: CONFIG.bind,
     port,
+    idleTimeout: 30, // SSE streams ping every 8 s
     async fetch(req) {
       const url = new URL(req.url);
       if (url.pathname.startsWith("/api/")) {

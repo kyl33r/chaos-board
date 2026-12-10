@@ -1,0 +1,32 @@
+#!/bin/sh
+# Pre-push guard: nothing reaches a remote without passing these checks on the exact pushed tree.
+#   1. never push the private history branch (git config chaos.privateBranch, default pre-public);
+#   2. every pushed commit's author and committer email is allowed (git config chaos.allowedEmail,
+#      a regex; required);
+#   3. the secret scan finds nothing;
+#   4. no word from the private denylist appears (git config chaos.denylist = path; required).
+# Enable once per clone: git config core.hooksPath scripts/hooks
+set -eu
+root=$(git rev-parse --show-toplevel)
+private=$(git config chaos.privateBranch || echo pre-public)
+allowed=$(git config chaos.allowedEmail || true)
+denylist=$(git config chaos.denylist || true)
+[ -n "$allowed" ] || { echo "pre-push: set git config chaos.allowedEmail (regex of emails allowed in pushed commits)" >&2; exit 1; }
+[ -n "$denylist" ] && [ -f "$denylist" ] || { echo "pre-push: set git config chaos.denylist to the private word list (one word per line)" >&2; exit 1; }
+zero=0000000000000000000000000000000000000000
+fail=0
+while read -r lref lsha rref rsha; do
+  [ "$lsha" = "$zero" ] && continue # deleting a remote branch
+  case "$lref" in refs/heads/"$private") echo "pre-push: refusing to push $private" >&2; exit 1;; esac
+  if [ "$rsha" = "$zero" ]; then range=$lsha; else range="$rsha..$lsha"; fi
+  bad=$(git log --format='%h %ae %ce' "$range" | while read -r h a c; do
+    echo "$a" | grep -Eq "^($allowed)$" && echo "$c" | grep -Eq "^($allowed)$" || echo "$h $a $c"; done)
+  [ -z "$bad" ] || { echo "pre-push: commits with emails outside chaos.allowedEmail:" >&2; echo "$bad" >&2; fail=1; }
+  tmp=$(mktemp -d)
+  git archive "$lsha" | tar -x -C "$tmp"
+  bun "$root/scripts/secret-scan.ts" "$tmp" >/dev/null || { echo "pre-push: secret scan found something:" >&2; bun "$root/scripts/secret-scan.ts" "$tmp" >&2 || true; fail=1; }
+  hits=$(grep -v '^\s*$' "$denylist" | grep -rniwF -f - "$tmp" --exclude='*.png' | sed "s|^$tmp/||" | cut -c1-120 || true)
+  [ -z "$hits" ] || { echo "pre-push: private denylist words in the pushed tree:" >&2; echo "$hits" | head -20 >&2; fail=1; }
+  rm -rf "$tmp"
+done
+[ "$fail" = 0 ] || { echo "pre-push: push refused" >&2; exit 1; }
