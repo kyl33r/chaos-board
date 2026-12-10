@@ -34,7 +34,7 @@ export const defaultOpts = (db: Database): DenialOpts => ({ claudeDir: CONFIG.cl
 const nowOf = (o: { now?: number }) => o.now ?? Math.floor(Date.now() / 1000);
 
 export const RISKS = ["merge", "push", "delete", "credentials", "publish"] as const;
-export const STATES = ["new", "sent", "copied", "dismissed", "closed", "resolved"] as const;
+export const STATES = ["new", "sent", "copied", "dismissed", "closed", "resolved", "stale"] as const;
 // closed and resolved are set by the system, never by a person or an agent (sweep below): closed = the
 // session that was denied has ended (its pane exited or closed, or another session now runs in it);
 // resolved = an identical call in that session succeeded later. Both are hidden by default.
@@ -84,6 +84,11 @@ export function ensureSchema(db: Database) {
       PRIMARY KEY (path, tool_use_id)
     ) WITHOUT ROWID;
   `);
+  if (!db.query<{ name: string }, []>("PRAGMA table_info(denials)").all().some((c) => c.name === "shape")) {
+    db.exec("ALTER TABLE denials ADD COLUMN shape TEXT NOT NULL DEFAULT ''");
+    for (const r of db.query<{ id: number; tool: string; command: string; path: string; args: string }, []>("SELECT id, tool, command, path, args FROM denials").all())
+      db.run("UPDATE denials SET shape = ? WHERE id = ?", [shapeHash(r.tool, r.tool === "Bash" ? r.command.trim().replace(/\s+/g, " ") : r.path || r.args), r.id]);
+  }
 }
 
 // ---- what counts as a denial ----
@@ -146,9 +151,29 @@ function stable(v: unknown): string {
   return JSON.stringify(v ?? null);
 }
 
-export interface Described { command: string; description: string; path: string; diff: string; args: string; redacted: boolean; hash: string; norm: string }
+export interface Described { command: string; description: string; path: string; diff: string; args: string; redacted: boolean; hash: string; norm: string; shape: string }
 
 /** One tool call → its redacted display fields and the hash of its normalised input (same tool + same hash = an identical call). */
+/**
+ * A call's shape: its normalized text with the specifics replaced by typed placeholders (URLs, quoted
+ * text, UUIDs, shas, MR/PR numbers, paths, numbers), so "git push origin fix-123" and "git push origin
+ * fix-456" share one. Used to see that a denied call later succeeded in another form, and by the denial
+ * patterns.
+ */
+export function shapeOf(tool: string, text: string): string {
+  const s = String(text ?? "")
+    .replace(/https?:\/\/\S+/g, "<url>")
+    .replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, "<str>")
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "<id>")
+    .replace(/\b[0-9a-f]{7,40}\b(?=[^0-9a-z]|$)/g, (m) => (/[a-f]/.test(m) && /\d/.test(m) ? "<sha>" : m))
+    .replace(/[!#]\d+\b/g, "<mr>")
+    .replace(/(?:~|\.{0,2})?\/[\w.@~+-]+(?:\/[\w.@~+-]*)*/g, "<path>")
+    .replace(/\b\d+(?:\.\d+)*\b/g, "<n>")
+    .replace(/\s+/g, " ").trim();
+  return `${tool}\0${s}`;
+}
+const shapeHash = (tool: string, text: string) => createHash("sha256").update(shapeOf(tool, text)).digest("hex").slice(0, 32);
+
 export function describe(tool: string, input: Record<string, unknown>): Described {
   const i = input ?? {};
   let norm: string, command = "", description = "", path = "", diff = "", args = "";
@@ -173,6 +198,7 @@ export function describe(tool: string, input: Record<string, unknown>): Describe
     command: c.text, description: d.text, path: p.text, diff: df.map((x) => x.text).join("\n"), args: a.text,
     redacted: c.changed || p.changed || a.changed || df.some((x) => x.changed),
     hash: createHash("sha256").update(`${tool}\0${norm}`).digest("hex").slice(0, 32), norm,
+    shape: shapeHash(tool, tool === "Bash" ? norm : path || norm),
   };
 }
 
@@ -241,10 +267,11 @@ export function refresh(db: Database, o: DenialOpts = defaultOpts(db)): ScanResu
   const known = new Map(db.query<{ path: string; offset: number }, []>("SELECT path, offset FROM denial_files").all().map((x) => [x.path, x.offset]));
   const putFile = db.query("INSERT INTO denial_files (path, session_id, agent_id, offset, mtime) VALUES (?, ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET offset = excluded.offset, mtime = excluded.mtime");
   const getOff = db.query<{ offset: number }, [string]>("SELECT offset FROM denial_files WHERE path = ?");
-  const upsert = db.query(`INSERT INTO denials (session_id, agent_id, tool, kind, reason, command, description, path, diff, args, redacted, risk, hash, cwd, first_at, last_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(session_id, tool, hash) DO UPDATE SET
-    count = count + 1, last_at = MAX(last_at, excluded.last_at), kind = excluded.kind, reason = excluded.reason`);
-  const succeeded = db.query("UPDATE denials SET succeeded_later = 1 WHERE session_id = ? AND tool = ? AND hash = ? AND first_at <= ?");
+  const upsert = db.query(`INSERT INTO denials (session_id, agent_id, tool, kind, reason, command, description, path, diff, args, redacted, risk, hash, cwd, first_at, last_at, shape)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(session_id, tool, hash) DO UPDATE SET
+    count = count + 1, last_at = MAX(last_at, excluded.last_at), kind = excluded.kind, reason = excluded.reason, shape = excluded.shape`);
+  // Later success: the identical call, or one of the same shape (another id, sha, path or number).
+  const succeeded = db.query("UPDATE denials SET succeeded_later = 1 WHERE session_id = ? AND tool = ? AND (hash = ? OR shape = ?) AND first_at <= ?");
   // Sessions with a denial not yet followed by a success: only their successful calls are looked at.
   const open = new Set(db.query<{ session_id: string }, []>("SELECT DISTINCT session_id FROM denials WHERE succeeded_later = 0").all().map((x) => x.session_id));
 
@@ -285,12 +312,12 @@ export function refresh(db: Database, o: DenialOpts = defaultOpts(db)): ScanResu
         const use = readToolUse(path, loc[0], loc[1], b.tool_use_id);
         if (!use) continue;
         const d = describe(use.name, use.input);
-        if (!kind) { writes.push(() => succeeded.run(sid, use.name, d.hash, t)); continue; }
+        if (!kind) { writes.push(() => succeeded.run(sid, use.name, d.hash, d.shape, t)); continue; }
         const risk = classifyRisk(use.name, use.input).join(",");
         const reason = reasonOf(kind, resultText(b.content));
         open.add(sid);
         found++;
-        writes.push(() => upsert.run(sid, agent, use.name, kind, reason, d.command, d.description, d.path, d.diff, d.args, d.redacted ? 1 : 0, risk, d.hash, redact(use.cwd), t, t));
+        writes.push(() => upsert.run(sid, agent, use.name, kind, reason, d.command, d.description, d.path, d.diff, d.args, d.redacted ? 1 : 0, risk, d.hash, redact(use.cwd), t, t, d.shape));
       }
     });
     if (end === from) continue;
@@ -318,7 +345,8 @@ interface Row {
   count: number; succeeded_later: number; state: string; state_at: number | null; pane: string | null; live: number;
 }
 
-const PANE = `COALESCE((SELECT p.name FROM panes p WHERE p.session_id = d.session_id LIMIT 1),
+// The pane for a session: the live row first (a resumed session may also sit on an old, gone row).
+const PANE = `COALESCE((SELECT p.name FROM panes p WHERE p.session_id = d.session_id ORDER BY (p.state = 'gone'), p.seen_at DESC LIMIT 1),
   (SELECT p.name FROM stats_sessions s JOIN panes p ON p.name = s.name WHERE s.session_id = d.session_id))`;
 // live: a pane runs this very session now, so Send to pane can reach it (a pane reusing the name can't).
 const LIVE = `EXISTS (SELECT 1 FROM panes p WHERE p.session_id = d.session_id AND p.state != 'gone')`;
@@ -364,7 +392,11 @@ export function sweep(db: Database, now = Math.floor(Date.now() / 1000)) {
   const mins = Number(getSetting(db, "denials.resolve_after_minutes")) || 30;
   const ids = (sql: string, ...args: number[]) => db.query<{ id: number }, number[]>(sql).all(...args).map((r) => r.id);
   const resolved = ids(`SELECT id FROM denials d WHERE state = 'new' AND succeeded_later = 1 AND last_at <= ?`, now - mins * 60);
-  const closed = ids(`SELECT id FROM denials d WHERE state = 'new' AND NOT ${LIVE} AND last_at <= ?`, now - 600);
+  // Every open state (new, sent, copied): an approval nobody could act on is no longer open.
+  const closed = ids(`SELECT id FROM denials d WHERE state IN ('new', 'sent', 'copied') AND NOT ${LIVE} AND last_at <= ?`, now - 600);
+  // Stale: open and older than denials.stale_after_hours, handled another way by now.
+  const staleH = Number(getSetting(db, "denials.stale_after_hours")) || 24;
+  const stale = ids(`SELECT id FROM denials d WHERE state IN ('new', 'sent', 'copied') AND last_at <= ?`, now - staleH * 3600);
   const reopened = ids(`SELECT id FROM denials d WHERE state = 'closed' AND ${LIVE}`);
   const SYS: Ctx = { actor: "system", role: "import", reason: "cleanup rule" };
   const list = (xs: number[]) => xs.slice(0, 20).map((x) => `#${x}`).join(" ") + (xs.length > 20 ? ` … (+${xs.length - 20})` : "");
@@ -373,12 +405,15 @@ export function sweep(db: Database, now = Math.floor(Date.now() / 1000)) {
     set(resolved, "resolved");
     set(closed.filter((x) => !resolved.includes(x)), "closed");
     set(reopened, "new");
+    const st = stale.filter((x) => !resolved.includes(x) && !closed.includes(x));
+    set(st, "stale");
+    if (st.length) logEvent(db, SYS, {}, `denials stale by system: ${st.length} (older than ${staleH} h, still open): ${list(st)}`);
     if (resolved.length) logEvent(db, SYS, {}, `denials resolved by system: ${resolved.length} (an identical call succeeded later): ${list(resolved)}`);
     const c = closed.filter((x) => !resolved.includes(x));
     if (c.length) logEvent(db, SYS, {}, `denials closed by system: ${c.length} (their session ended): ${list(c)}`);
     if (reopened.length) logEvent(db, SYS, {}, `denials reopened by system: ${reopened.length} (their session runs again): ${list(reopened)}`);
   })();
-  return { resolved: resolved.length, closed: closed.length, reopened: reopened.length };
+  return { resolved: resolved.length, closed: closed.length, reopened: reopened.length, stale: stale.length };
 }
 
 /**
@@ -391,7 +426,7 @@ export function listDenials(db: Database, f: ListFilter = {}, filter: FilterStat
   const where: string[] = [], args: (string | number)[] = [];
   if (f.tool) { where.push("d.tool = ?"); args.push(f.tool); }
   if (f.state && f.state !== "all") { where.push("d.state = ?"); args.push(f.state); }
-  else if (!f.state) where.push(f.include_closed ? "d.state NOT IN ('dismissed', 'resolved')" : "d.state NOT IN ('dismissed', 'resolved', 'closed')");
+  else if (!f.state) where.push(f.include_closed ? "d.state NOT IN ('dismissed', 'resolved', 'stale')" : "d.state NOT IN ('dismissed', 'resolved', 'closed', 'stale')");
   const pf = paneFacts(db);
   const all = db.query<Row, any[]>(`${SELECT}${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY d.last_at DESC, d.id DESC`).all(...args).map((r) => ({ ...out(r), ...pf(r.pane) }));
   const rows = keep("denials", all, filter);

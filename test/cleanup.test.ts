@@ -117,3 +117,32 @@ test("an item whose owner pane closed becomes unowned with an 'owner closed' mar
   const again = ((await call(db, "focus", {}, owner)) as any).tables.flatMap((t: any) => t.items).find((i: any) => i.id === a);
   expect(again).toMatchObject({ owner: "live", closed_owner: null });
 });
+
+test("closed covers every open state (sent and copied too), not only new", () => {
+  pane("gone2", "gone", "s-gone2");
+  const sent = denial("s-gone2", NOW - 3600);
+  db.run("UPDATE denials SET state = 'sent' WHERE id = ?", [sent]);
+  sweep(db);
+  expect(stateOf(sent)).toBe("closed");
+});
+
+test("stale: an open row older than denials.stale_after_hours is archived, hidden and out of the badge", () => {
+  const old = denial("s-live", NOW - 30 * 3600);
+  sweep(db);
+  expect(stateOf(old)).toBe("stale");
+  expect(listDenials(db, {}).denials.some((d: any) => d.id === old)).toBe(false);
+  const newRows = db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM denials WHERE state = 'new'").get()!.n;
+  expect(counts(db).new).toBe(newRows); // the badge counts new rows only: the stale one isn't in it
+  expect(db.query<{ actor: string }, []>("SELECT actor FROM events WHERE what LIKE 'denials stale%'").get()!.actor).toBe("system");
+  setSetting(db, owner, "denials.stale_after_hours", 48);
+  const younger = denial("s-live", NOW - 30 * 3600);
+  sweep(db);
+  expect(stateOf(younger)).toBe("new");
+});
+
+test("a denial's pane is the live row for its session, not an older gone row (a resumed session)", () => {
+  pane("old-name", "gone", "s-resumed", NOW - 7200);
+  pane("new-name", "idle", "s-resumed");
+  const id = denial("s-resumed", NOW - 60);
+  expect(listDenials(db, { state: "all" }).denials.find((d: any) => d.id === id)).toMatchObject({ pane: "new-name", live: true });
+});

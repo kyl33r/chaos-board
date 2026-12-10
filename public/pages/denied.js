@@ -6,7 +6,7 @@
 // Uses h(), toast() and UI_TOKEN from app.js.
 (() => {
 const RISK_LABEL = { merge: "merge", push: "push", delete: "delete", credentials: "credentials", publish: "publish" };
-const STATE_LABEL = { new: "new", sent: "sent", copied: "copied", closed: "closed: session ended", resolved: "resolved: succeeded later", dismissed: "dismissed" };
+const STATE_LABEL = { new: "new", sent: "sent", copied: "copied", closed: "closed: session ended", resolved: "resolved: succeeded later", stale: "stale: older than a day", dismissed: "dismissed" };
 const KIND_LABEL = { classifier: "classifier", safety: "safety check", user: "you said no", hook: "hook" };
 let root = null, timer = null, data = null, busy = false;
 // This table's own controls (tool, state, show closed, sort). Pane, tags, time, risk and text are the

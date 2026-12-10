@@ -228,6 +228,8 @@ export async function syncPanes(db: Database) {
       up.run(p.name, p.workspace, p.surface, p.state, now, p.session.sessionId, p.session.name, p.session.pid, p.session.statusAt, p.session.socket);
     }
     db.run("UPDATE panes SET state = 'gone' WHERE seen_at < ? AND state != 'gone'", [now]);
+    // A resumed session: an older, gone row with the session a live pane runs now merges into it.
+    for (const p of live) for (const old of db.query<{ name: string; table_id: number | null }, [string, string]>("SELECT name, table_id FROM panes WHERE session_id = ? AND name != ? AND state = 'gone'").all(p.session.sessionId, p.name)) mergePane(db, old.name, p.name, old.table_id);
     // An exited pane whose surface is gone from cmux leaves the lists at once; one whose surface still
     // exists (a shell after Claude quit) stays for panes.exited_hide_hours.
     const inTree = db.query("UPDATE panes SET in_tree = ? WHERE name = ? AND in_tree != ?");

@@ -6,7 +6,7 @@ import type { Database } from "bun:sqlite";
 import { open, UI, type Ctx } from "../store";
 import { getSetting, setSetting } from "../settings";
 import { uiToken } from "../gate";
-import { classifyRisk, copyDenial, denialRow, deps, describe as describeCall, dismiss, handle, listDenials, refresh, sendToPane, type DenialOpts, showDenial } from "../denials";
+import { classifyRisk, shapeOf, copyDenial, denialRow, deps, describe as describeCall, dismiss, handle, listDenials, refresh, sendToPane, type DenialOpts, showDenial } from "../denials";
 import { HUMAN_ONLY } from "./ui-only";
 import { handle as actHandle } from "../actions";
 import { run, tempBoard } from "./helpers";
@@ -301,3 +301,13 @@ test("denial kinds match the real wordings", async () => {
   expect(denialKind("PreModelSwitch hook blocked the switch")).toBe("hook");
   expect(denialKind("command not found: foo")).toBe(null);
 });
+
+test("shape: specifics become typed placeholders; a later success of the same shape resolves the denial", () => {
+  expect(shapeOf("Bash", "git push origin fix-123 && curl https://x.test/a?b=1")).toBe("Bash\0git push origin fix-<n> && curl <url>");
+  expect(shapeOf("Bash", 'glab mr merge !512 --sha 232e7a10ab -m "ship it"')).toBe("Bash\0glab mr merge <mr> --sha <sha> -m <str>");
+  expect(shapeOf("Bash", "cat ~/projects/app/src/x.ts")).toBe("Bash\0cat <path>");
+  transcript("s-shape", denied(NOW - 120, "Bash", { command: "git push origin fix-123" }) + ok(NOW - 60, "Bash", { command: "git push origin fix-456" }));
+  refresh(db, o);
+  expect(byCmd("git push origin fix-123").succeeded_later).toBe(true);
+});
+
