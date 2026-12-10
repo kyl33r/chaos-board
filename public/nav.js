@@ -3,7 +3,7 @@
 // URLs: / /compute /stats /secrets /settings (bookmarkable); the keymap's page.* keys switch
 // (1–4, and , for Settings, the gear at the right of the header).
 const Pages = (globalThis.Pages ??= {});
-const ROUTES = { "/": "board", "/compute": "compute", "/stats": "stats", "/secrets": "secrets", "/settings": "settings" };
+const ROUTES = { "/": "board", "/board": "board", "/compute": "compute", "/stats": "stats", "/secrets": "secrets", "/settings": "settings" };
 let page = null;
 const PRODUCT_NAME = document.querySelector("title").textContent;
 
@@ -37,7 +37,7 @@ document.addEventListener("keydown", (e) => {
   const n = action?.startsWith("page.") ? action.slice(5) : null;
   if (n && Object.values(ROUTES).includes(n)) { e.preventDefault(); e.stopImmediatePropagation(); showPage(n, true); }
 }, true);
-showPage(ROUTES[location.pathname] ?? "board", false);
+showPage(ROUTES[location.pathname] ?? (/^\/item\/\d+$/.test(location.pathname) ? "board" : "board"), false);
 
 // Theme picker: ◐ lists the themes (public/themes.js) with a preview swatch; a click applies at once.
 // The theme.cycle key (Shift+T) cycles them anywhere except while typing. The choice is saved to the
@@ -115,3 +115,5 @@ showPage(ROUTES[location.pathname] ?? "board", false);
   hint.addEventListener("click", () => { document.querySelector("main.page:not([hidden])")?.focus({ preventScroll: true }); update(); });
   setInterval(update, 1500);
 })();
+
+document.getElementById("popout-btn").addEventListener("click", () => window.open(location.href, "_blank", "popup,width=1000,height=900"));

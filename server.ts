@@ -103,7 +103,7 @@ export function serve(port: number) {
       }
       if (url.pathname === "/api/import" && req.method === "POST") return Response.json(await runImport(db));
       if (url.pathname === "/AGENTS.md") return new Response(Bun.file(`${import.meta.dir}/AGENTS.md`), { headers: { "content-type": "text/plain; charset=utf-8", ...NO_CACHE } });
-      const path = ["/", "/compute", "/stats", "/secrets", "/settings"].includes(url.pathname) ? "/index.html" : url.pathname;
+      const path = ["/", "/board", "/compute", "/stats", "/secrets", "/settings"].includes(url.pathname) || /^\/item\/\d+$/.test(url.pathname) ? "/index.html" : url.pathname;
       if (path.includes("..")) return new Response("no", { status: 400 });
       const f = Bun.file(PUBLIC + path);
       if (!(await f.exists())) return new Response("not found", { status: 404 });

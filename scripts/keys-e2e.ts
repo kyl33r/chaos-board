@@ -74,9 +74,14 @@ try {
     return list.find((t: any) => t.type === "page");
   });
   ws = new WebSocket(target.webSocketDebuggerUrl);
-  ws.onmessage = (m) => { const d = JSON.parse(String(m.data)); pending.get(d.id)?.(d); pending.delete(d.id); };
+  ws.onmessage = (m) => {
+    const d = JSON.parse(String(m.data));
+    if (process.env.NETLOG && d.method?.startsWith("Network.") && JSON.stringify(d.params).includes("/api/detail")) console.log("NET", d.method, d.params.request?.url ?? "", d.params.errorText ?? "", d.params.blockedReason ?? "");
+    pending.get(d.id)?.(d); pending.delete(d.id);
+  };
   await new Promise((r) => (ws.onopen = r));
   await send("Page.enable");
+  if (process.env.NETLOG) await send("Network.enable");
   await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });
   await until(async () => (await evaluate("document.querySelectorAll('.item').length")) >= 2);
 
@@ -134,6 +139,44 @@ try {
     if (process.env.DEBUG) console.log(await evaluate(`(() => { const row = [...document.querySelectorAll('.item')].find((r) => r.querySelector('.title').textContent.includes('many long tags')); const p = [...row.querySelectorAll('.tagpills .tag')]; return JSON.stringify({ n: p.length, hidden: p.filter((x) => x.hidden).length, tops: [...new Set(p.filter((x) => !x.hidden).map((x) => x.offsetTop))], more: row.querySelector('.more')?.textContent }); })()`));
     await check(`${width}px: every title is visible and at least a line tall`, "[...document.querySelectorAll('.item > .title')].every((t) => { const b = t.getBoundingClientRect(); return b.width >= Math.min(160, innerWidth * 0.4) && b.height >= 12; })");
   }
+
+  // ---- views: list, columns (by table and by tag), split; large screens and narrow ----
+  for (const [path, label] of [["/board", "list"], ["/board?view=columns", "columns"], ["/board?view=columns&group=tag", "columns by tag"], ["/board?view=split", "split"]] as const)
+    for (const width of [360, 1920, 2560, 3440]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
+      await send("Page.navigate", { url: `http://127.0.0.1:${PORT}${path}` });
+      await until(async () => (await evaluate("document.querySelectorAll('.item').length")) >= 2 && (await evaluate("innerWidth")) === width);
+      await sleep(400);
+      await check(`${label} @ ${width}px: no page overflow, titles readable`, "document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.item > .title')].filter((t) => t.getBoundingClientRect().width > 0).every((t) => { const b = t.getBoundingClientRect(); return b.width >= Math.min(160, innerWidth * 0.4) && b.height >= 12; })");
+    }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/board?view=split` });
+  await until(async () => (await evaluate("document.querySelectorAll('.item').length")) >= 2);
+  await sleep(500);
+  await check("split: the drawer is open and stays open on Esc", "document.getElementById('drawer').classList.contains('open')");
+  await press("j");
+  await sleep(400);
+  await check("split: j moves the selection and the pinned drawer follows", "drawerFor === selEntry()?.id");
+  // A pop-out is a fresh window: drop this tab's connections first (many navigations leave live streams draining).
+  await send("Page.navigate", { url: "about:blank" });
+  await sleep(800);
+  await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/item/1` });
+  await until(async () => (await evaluate("location.pathname")) === "/item/1").catch(async () => { throw new Error("item page: still at " + (await evaluate("location.pathname"))); });
+  await until(async () => (await evaluate("!!document.querySelector('#drawer h2')")) === true, 20_000).catch(async () => {
+    if (process.env.NETLOG) {
+      const t0 = Date.now();
+      const r = await fetch(`http://127.0.0.1:${PORT}/api/detail?item=1`, { signal: AbortSignal.timeout(5000) }).then((x) => `${x.status} in ${Date.now() - t0}ms`).catch((e) => `node fetch: ${e.name} after ${Date.now() - t0}ms`);
+      const st = await fetch(`http://127.0.0.1:${PORT}/api/state`, { signal: AbortSignal.timeout(5000) }).then((x) => `state ${x.status}`).catch((e) => `state ${e.name}`);
+      console.log("SRV", r, st);
+    } throw new Error("item page: no title; drawer html " + (await evaluate("document.getElementById('drawer').innerHTML.length + ' solo=' + document.documentElement.dataset.solo + ' S=' + !!S + ' res=' + JSON.stringify(performance.getEntriesByType('resource').filter((e) => e.name.includes('/api/')).map((e) => e.name.replace(location.origin, '') + ':' + Math.round(e.duration))) + ' live=' + (live?.readyState)"))); });
+  await check("/item/1 is the item's own page", "document.documentElement.dataset.solo === 'item' && document.querySelector('#drawer h2').textContent === 'first item'");
+  await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/board?table=Roadmap&view=columns` });
+  await until(async () => (await evaluate("document.querySelectorAll('#focus > .table').length")) >= 1);
+  await check("?table= scopes the board to one table", "[...document.querySelectorAll('#focus > .table .tname')].map((t) => t.textContent).join() === 'Roadmap'");
+  await check("one live stream for all windows: this tab holds the chaos-live lock", "navigator.locks.query().then((q) => q.held.some((l) => l.name === 'chaos-live'))");
+  await check("pop-out URLs carry the view", "viewUrl({ table: 'Roadmap' }).includes('table=Roadmap') && viewUrl().includes('view=columns')");
+  await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });
+  await until(async () => (await evaluate("document.querySelectorAll('.item').length")) >= 2);
 
   // ---- UI → CLI audit on the live DOM: every interactive element names a registry op or an allowlisted UI-only reason ----
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });

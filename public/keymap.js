@@ -42,6 +42,8 @@
     { id: "table.rank_down", op: "table.rank", group: "Tables", label: "rank the item's table down", key: "]" },
     { id: "table.park", op: "table.park", group: "Tables", label: "park its table; on a parked table, unpark", key: "z" },
     { id: "table.new", op: "table.new", group: "Tables", label: "new table", key: "t" },
+    { id: "view.cycle", op: "view.url", group: "Tables", label: "cycle the view: list, columns, split", key: "v" },
+    { id: "drawer.pin", op: "show", group: "Tables", label: "pin the detail drawer (split view)", key: "\\" },
     { id: "board.filter", op: "focus", group: "Tables", label: "filter the board (tag:a tag:b, tag:a,b, -tag:x)", key: "f" },
     { id: "tags.manage", op: "tag.list", group: "Tables", label: "tags: list, rename, merge, colour", key: "g" },
   ];

@@ -41,6 +41,7 @@ export const SCHEMA: Record<string, Spec> = {
   "board.import_table": { kind: "string", default: "Inbox", group: "board", help: "table where imported items land" },
   "board.group_by": { kind: "enum", values: ["none", "tag"], default: "none", group: "board", help: "default grouping inside tables" },
   "board.default_filter": { kind: "string", default: "", group: "board", help: "filter applied on load (same grammar as search)" },
+  "board.view": { kind: "enum", values: ["list", "columns", "split"], default: "list", group: "board", help: "default board view: list, columns (kanban), or split (list with a pinned detail drawer)" },
   "board.default_sort": { kind: "enum", values: ["manual", "created", "updated", "title", "priority", "needs", "tokens"], default: "manual", group: "board", help: "default item sort" },
   "board.click": { kind: "enum", values: ["drawer", "jump"], default: "drawer", group: "board", help: "what clicking a row does" },
   "board.confirm": { kind: "string[]", default: [], group: "board", help: "actions to confirm first: done, park, delete" },

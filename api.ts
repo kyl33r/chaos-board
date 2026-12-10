@@ -14,7 +14,7 @@ import * as secretsPage from "./secrets";
 import * as panesPage from "./panes";
 import * as livePage from "./live";
 import * as adminPage from "./admin";
-import { PRODUCT } from "./config";
+import { CONFIG, PRODUCT } from "./config";
 
 const BoardSearch = (globalThis as any).BoardSearch as { run: (s: unknown, index: unknown, q: string) => any[]; itemFilter: (q: string) => (i: any, t: any) => boolean; sortItems: (items: any[], key: string, desc: boolean, tokens?: Record<number, number>) => any[] };
 
@@ -482,6 +482,25 @@ export const COMMANDS: Command[] = [
     name: "settings.reset", tool: "settings_reset", summary: "Reset one setting (or all, with no key) to its default.",
     props: { key: str("setting key (omit for all)"), reason: P.reason }, positional: ["key"], write: true,
     run: (db, a, ctx) => ({ reset: resetSetting(db, ctx, a.key) }),
+  },
+  {
+    name: "view.url", tool: "view_url", summary: "A link to a board view for a person to open: one table, a filter, a sort, grouping, a view (list, columns, split), or one item's page.",
+    props: {
+      table: str("only this table"), filter: str("filter grammar"), sort: str("sort key"), desc: bool("reverse the sort"),
+      group: str("none or tag", ["none", "tag"]), view: str("list, columns or split", ["list", "columns", "split"]), item: int("an item's own page instead"),
+    },
+    run: (_db, a) => {
+      const base = `http://${CONFIG.bind}:${CONFIG.port}`;
+      if (a.item !== undefined) return { url: `${base}/item/${a.item}` };
+      const q = new URLSearchParams();
+      if (a.table) q.set("table", a.table);
+      if (a.filter) q.set("f", a.filter);
+      if (a.sort) q.set("sort", a.sort);
+      if (a.desc) q.set("desc", "1");
+      if (a.group === "tag") q.set("group", "tag");
+      if (a.view && a.view !== "list") q.set("view", a.view);
+      return { url: `${base}/board${q.size ? `?${q}` : ""}` };
+    },
   },
   {
     name: "ops.list", tool: "ops_list", summary: "Every operation in the registry with its CLI usage (what the UI and the CLI share).",

@@ -9,6 +9,33 @@ let GROUP = new URLSearchParams(location.search).get("group") === "tag" ? "tag" 
 let SORT = new URLSearchParams(location.search).get("sort"), DESC = new URLSearchParams(location.search).get("desc") === "1";
 const SORT_LABEL = { manual: "Manual", created: "Created", updated: "Updated", title: "Title", priority: "Priority", needs: "Needs-you first", tokens: "Tokens used" };
 let TOKENS = null, tokensAt = 0;
+// Board view (?view=list|columns|split, default board.view), one-table scope (?table=), item page (/item/N).
+const QS = new URLSearchParams(location.search);
+let VIEW = QS.get("view");
+const SCOPE = QS.get("table");
+const ITEM_PAGE = Number(/^\/item\/(\d+)$/.exec(location.pathname)?.[1]) || null;
+const viewKey = () => VIEW ?? SETTINGS?.["board.view"] ?? "list";
+function setView(v) {
+  VIEW = v;
+  const u = new URL(location.href);
+  if (v && v !== (SETTINGS?.["board.view"] ?? "list")) u.searchParams.set("view", v); else u.searchParams.delete("view");
+  history.replaceState(history.state, "", u);
+  applyView();
+  if (S) render(S);
+}
+function applyView() {
+  const v = viewKey();
+  document.documentElement.dataset.view = v;
+  if (v === "split" && typeof openDrawer === "function") { if (!selEntry()) select(nav[0] ?? null); if (selEntry()) openDrawer(); }
+}
+/** The current view's URL with overrides, for pop-out windows (same shape as chaos view url). */
+function viewUrl(over = {}) {
+  const u = new URL("/board", location.origin);
+  const p = { table: SCOPE, f: FILTER, sort: SORT, desc: DESC ? "1" : "", group: GROUP === "tag" ? "tag" : "", view: VIEW, ...over };
+  for (const [k, v] of Object.entries(p)) if (v) u.searchParams.set(k, v);
+  return u.href;
+}
+function popOut(url) { window.open(url, "_blank", "popup,width=1000,height=900"); }
 const sortKey = () => SORT ?? S?.prefs?.default_sort ?? "manual";
 function setSort(key, desc = DESC) {
   SORT = key; DESC = desc;
@@ -163,17 +190,42 @@ function confirmed(action, question) {
 }
 // Live sync: server-sent events push a tick on every write (any window, the CLI, agents) and refresh
 // at once. Polling (board.poll_ms) runs only while the stream is down.
-let pollTimer = null, live = null, liveTimer = null;
+let pollTimer = null, live = null, liveTimer = null, liveHeard = 0;
 function setPoll(ms) {
   clearInterval(pollTimer);
-  pollTimer = setInterval(() => { if (!live || live.readyState !== 1) refresh(); }, Math.max(1000, Number(ms) || 2000));
+  pollTimer = setInterval(() => { if (Date.now() - liveHeard > 10_000 && (!live || live.readyState !== 1)) refresh(); }, Math.max(1000, Number(ms) || 2000));
+}
+// One live stream for all windows: HTTP/1.1 allows ~6 connections per host, so N board windows each
+// holding an EventSource would starve ordinary requests. The tab holding the "chaos-live" Web Lock owns
+// the single stream and relays each change to the other tabs over a BroadcastChannel; when it closes,
+// another tab takes the lock. Pages release the stream on pagehide (back-forward cache).
+const liveBus = "BroadcastChannel" in self ? new BroadcastChannel("chaos-live") : null;
+function onLiveChange() {
+  liveHeard = Date.now();
+  clearTimeout(liveTimer);
+  liveTimer = setTimeout(() => { refresh(); if (typeof refreshPanes === "function") refreshPanes(); }, 100);
+}
+function openStream() {
+  live = new EventSource("/api/events");
+  live.addEventListener("change", (e) => { onLiveChange(); liveBus?.postMessage(e.data); });
+  live.addEventListener("hello", () => (document.documentElement.dataset.live = "on"));
+  live.addEventListener("beat", () => { liveHeard = Date.now(); liveBus?.postMessage("beat"); });
+  live.onerror = () => (document.documentElement.dataset.live = "off");
 }
 function startLive() {
   try {
-    live = new EventSource("/api/events");
-    live.addEventListener("change", () => { clearTimeout(liveTimer); liveTimer = setTimeout(() => { refresh(); if (typeof refreshPanes === "function") refreshPanes(); }, 100); });
-    live.addEventListener("hello", () => document.documentElement.dataset.live = "on");
-    live.onerror = () => { document.documentElement.dataset.live = "off"; };
+    liveBus?.addEventListener("message", (e) => { document.documentElement.dataset.live = "on"; liveHeard = Date.now(); if (e.data !== "beat") onLiveChange(); });
+    if (navigator.locks && liveBus) {
+      // Held until this page goes away; only the holder opens the stream.
+      navigator.locks.request("chaos-live", () => new Promise((release) => {
+        openStream();
+        addEventListener("pagehide", () => { live?.close(); live = null; release(); }, { once: true });
+      }));
+      document.documentElement.dataset.live = "on";
+    } else {
+      openStream();
+      addEventListener("pagehide", () => { live?.close(); live = null; });
+    }
   } catch {}
 }
 
@@ -359,6 +411,7 @@ function tableCard(t, rank, isInbox) {
   const head = h("div", { class: "thead" },
     rank ? h("span", { class: "rank" }, String(rank)) : null,
     name,
+    h("button", { "data-op": "view.url", class: "popout", title: `Open ${t.name} in a new window`, "aria-label": `Pop out ${t.name}`, onclick: () => popOut(viewUrl({ table: t.name })) }, "↗"),
     h("span", { class: "count" }, keep ? `${shown.length} of ${t.items.length} match` : `${t.items.length} item${t.items.length === 1 ? "" : "s"}`),
     needs ? h("span", { class: "badge" }, `${needs} need${needs === 1 ? "s" : ""} you`) : null,
     running ? h("button", { "data-op": "focus", class: "badge run", title: "show only running items", onclick: () => addFilterToken("is:running") }, `▶ ${running} running`) : null,
@@ -374,6 +427,7 @@ function tableCard(t, rank, isInbox) {
     ? tagGroups(shown).flatMap(({ tag, rows }) => [
         h("div", { class: "tgroup" },
           tag ? tagChip(tag, () => addTagFilter(tag)) : h("span", { class: "muted" }, "untagged"),
+          tag ? h("button", { "data-op": "view.url", class: "popout", title: `Open #${tag} in a new window`, "aria-label": `Pop out tag ${tag}`, onclick: () => popOut(viewUrl({ f: `${FILTER} tag:${tag}`.trim(), table: "" })) }, "↗") : null,
           h("span", { class: "count" }, `${rows.length}`),
           ...paneByTag(tag).map((p) => h("span", { class: `pane mini${p.state === "gone" ? " gone" : ""}`, title: `${p.name} · ${p.state}` },
             h("span", { class: `dot ${p.state}` }), h("span", { class: "pname" }, p.name),
@@ -402,10 +456,15 @@ function render(s) {
     if (!q.has("group") && s.prefs.group_by === "tag") GROUP = "tag";
     if (!q.has("f") && s.prefs.default_filter) { FILTER = s.prefs.default_filter; keep = BoardSearch.itemFilter(FILTER); }
   }
+  const first = !S;
   S = s;
+  if (ITEM_PAGE && drawerFor !== ITEM_PAGE && typeof renderDrawer === "function") loadItemPage();
   if (sortKey() === "tokens" && !TOKENS) loadTokens();
   renderFilterBar();
-  document.getElementById("focus").replaceChildren(...s.focus.map((t, n) => tableCard(t, n + 1, false)));
+  document.documentElement.dataset.scope = SCOPE ? "table" : "";
+  const focusTables = SCOPE ? [...s.focus, ...s.parked, s.inbox].filter((t) => t.name === SCOPE) : s.focus;
+  if (viewKey() === "columns" && GROUP === "tag") document.getElementById("focus").replaceChildren(...tagColumns(focusTables));
+  else document.getElementById("focus").replaceChildren(...focusTables.map((t) => tableCard(t, s.focus.indexOf(t) + 1, t === s.inbox)));
   document.getElementById("parked").replaceChildren(...s.parked.map((t) =>
     dropZone(h("div", { class: "ptable", "data-parked": t.name, title: t.items.map((i) => i.title).join("\n") },
       h("span", { class: "tname" }, t.name),
@@ -421,6 +480,7 @@ function render(s) {
   applySel(false);
   if (drawerOpen() && drawerFor != null) loadDrawer(drawerFor);
   clampPills();
+  if (first) applyView();
 }
 
 async function refresh(force) {
@@ -480,6 +540,9 @@ function renderFilterBar() {
         h("span", { class: "mlabel muted" }, "group"),
         h("button", { "data-op": "focus", class: GROUP === "tag" ? "on" : "", onclick: () => setGroup("tag") }, "tag"),
         h("button", { "data-op": "focus", class: GROUP === "tag" ? "" : "on", onclick: () => setGroup("none") }, "none")),
+      h("span", { class: "mode", title: "board view (v cycles)" },
+        h("span", { class: "mlabel muted" }, "view"),
+        ...["list", "columns", "split"].map((v) => h("button", { "data-op": "view.url", class: viewKey() === v ? "on" : "", "aria-pressed": String(viewKey() === v), onclick: () => setView(v) }, v))),
       h("span", { class: "mode", title: "sort items inside each table (s cycles)" },
         h("span", { class: "mlabel muted" }, "sort"),
         h("select", { "data-op": "focus", "aria-label": "Sort items", onchange: (e) => setSort(e.target.value) },
@@ -579,6 +642,8 @@ function rowMenu(anchor, i) {
     item("Move to top", "item.move", () => moveItem(i.id, "top")),
     item("Move to bottom", "item.move", () => moveItem(i.id, "bottom")),
     item("Details", "show", () => { select({ type: "item", id: i.id }); openDrawer(); }),
+    item(i.pinned ? "Unpin" : "Pin", "item.pin", () => op("item.pin", { id: i.id, on: !i.pinned })),
+    item("Mark done", "item.done", () => confirmed("done", `Mark done: ${i.title}?`) && op("item.done", { id: i.id, on: true })),
   );
   const b = anchor.getBoundingClientRect();
   m.style.cssText = `top:${b.bottom + scrollY + 4}px;left:${Math.max(8, Math.min(b.right - 160, innerWidth - 168)) + scrollX}px`;
@@ -598,4 +663,38 @@ function legendBody() {
     h("h3", {}, "Pills"),
     h("div", { class: "lrow" }, h("span", { class: "spill prio p1" }, "P1"), h("span", {}, "agent priority P0-P3 (urgency; the owner's order is the manual sort)"), h("span", {})),
     h("div", { class: "lrow" }, h("span", { class: "tag" }, "#tag"), h("span", {}, "tag: click to filter; +N shows the rest"), h("span", {})));
+}
+
+// ---- columns view grouped by tag: one column per tag across the shown tables; dragging between
+// columns swaps the source tag for the target tag (item.tag). ----
+function tagColumns(tables) {
+  const items = tables.flatMap((t) => sorted(keep ? t.items.filter((i) => keep(i, t)) : t.items).map((i) => ({ i, t })));
+  const groups = tagGroups(items.map((x) => x.i));
+  const tableOf = new Map(items.map((x) => [x.i.id, x.t.name]));
+  return groups.map(({ tag, rows }) => {
+    const col = h("div", { class: "table tagcol", "data-tag": tag },
+      h("div", { class: "thead" },
+        tag ? tagChip(tag, () => addTagFilter(tag)) : h("span", { class: "muted" }, "untagged"),
+        h("span", { class: "count" }, String(rows.length)),
+        tag ? h("button", { "data-op": "view.url", class: "popout", title: `Open #${tag} in a new window`, "aria-label": `Pop out tag ${tag}`, onclick: () => popOut(viewUrl({ f: `${FILTER} tag:${tag}`.trim(), table: "" })) }, "↗") : null),
+      h("div", { class: "items" }, rows.map(({ i, dup }) => {
+        const el = itemRow(i, tableOf.get(i.id), tag);
+        if (dup) { el.classList.add("dup"); el.dataset.dupOf = el.dataset.id; el.removeAttribute("data-id"); }
+        el.addEventListener("dragstart", () => { if (dragging) dragging.tag = tag; });
+        return el;
+      })));
+    return dropZone(col, (id) => {
+      const from = dragging?.tag;
+      if (from === tag) return;
+      op("item.tag", { id, tags: [tag ? `+${tag}` : "", from ? `-${from}` : ""].filter(Boolean).join(" ") });
+    }, null);
+  });
+}
+
+// Item page (/item/N): the drawer as a full page, loaded from the first render (when state exists).
+if (ITEM_PAGE) document.documentElement.dataset.solo = "item";
+function loadItemPage() {
+  document.getElementById("drawer").classList.add("open");
+  drawerFor = ITEM_PAGE;
+  fetch(`/api/detail?item=${ITEM_PAGE}`).then((r) => r.json()).then(renderDrawer).catch(() => setTimeout(loadItemPage, 1000));
 }

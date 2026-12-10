@@ -68,7 +68,7 @@ function openDrawer() {
   drawer.classList.add("open");
   loadDrawer(n.id);
 }
-function closeDrawer() { drawer.classList.remove("open"); drawerFor = null; }
+function closeDrawer() { if (viewKey() === "split" || ITEM_PAGE) return; drawer.classList.remove("open"); drawerFor = null; }
 
 const ago = (t) => {
   if (!t) return "—";
@@ -103,6 +103,7 @@ function renderDrawer(d) {
     h("div", { class: "dhead" },
       h("span", { class: "kind" }, i.pinned ? "📌" : i.needs_you ? "⚠" : KIND[i.kind] ?? "○"),
       h("h2", {}, i.title),
+      h("button", { "data-op": "view.url", class: "x popout", title: "Open this item in its own window", "aria-label": "Pop out this item", onclick: () => popOut(`${location.origin}/item/${i.id}`) }, "↗"),
       h("button", { "data-op": "ui:close", class: "x", title: "Close (Esc)", onclick: closeDrawer }, "✕")),
     h("div", { class: "cta" },
       d.jump ? h("button", { "data-op": "open", class: "big open", title: d.jump.label, onclick: () => jump({ item: i.id }) }, d.jump.short) : null,
@@ -338,6 +339,8 @@ document.addEventListener("keydown", (e) => {
     "item.down": () => need() && moveItem(it.id, "down"),
     "item.top": () => need() && moveItem(it.id, "top"),
     "item.bottom": () => need() && moveItem(it.id, "bottom"),
+    "view.cycle": () => { const vs = ["list", "columns", "split"]; const v = vs[(vs.indexOf(viewKey()) + 1) % vs.length]; setView(v); toast(`view: ${v}`); },
+    "drawer.pin": () => setView(viewKey() === "split" ? "list" : "split"),
     "sort.cycle": () => { const ks = BoardSearch.SORT_KEYS; const k = ks[(ks.indexOf(sortKey()) + 1) % ks.length]; setSort(k); toast(`sort: ${SORT_LABEL[k] ?? k}`); },
     "table.rank_up": () => { const t = itemTable(); if (t && t !== S.inbox.name) op("table.rank", { name: t, to: "up" }); },
     "table.rank_down": () => { const t = itemTable(); if (t && t !== S.inbox.name) op("table.rank", { name: t, to: "down" }); },

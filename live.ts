@@ -29,7 +29,7 @@ function start(db: Database) {
       const kind = v.seq !== last.seq ? "write" : "panes";
       last = v;
       for (const c of clients) send(c, `event: change\ndata: ${JSON.stringify({ seq: v.seq, kind })}\n\n`);
-    } else if (++beats % 16 === 0) for (const c of clients) send(c, ": ping\n\n"); // every 8 s, under the idle timeout
+    } else if (++beats % 10 === 0) for (const c of clients) send(c, "event: beat\ndata: {}\n\n"); // every 5 s: keeps the stream open and tells tabs it is alive
   }, 500);
 }
 
