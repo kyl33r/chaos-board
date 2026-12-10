@@ -22,7 +22,7 @@ afterAll(() => Object.assign(cmux, orig));
 
 test("paste first, then focus the pane, across windows", async () => {
   pasteOk = true;
-  const r = await pasteAndFocus("surface:42", "approve, go with recommended");
+  const r = await pasteAndFocus("surface:42", "Approved: ls");
   expect(r).toEqual({ sent: true, focused: "surface:42 in workspace:7" });
   expect(calls).toEqual(["cmux send --paste", "cmux focus-window --window", "cmux workspace select", "cmux focus-panel --panel"]);
 });

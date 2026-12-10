@@ -475,7 +475,7 @@ export const deps = {
 
 /** One click from the page, no confirmation (the person still presses Enter in the pane). */
 /** Send to pane: paste the approval (approvals.submit_text, never the command) into the denied session's pane. */
-export async function sendToPane(db: Database, ctx: Ctx, id: number, text = String(getSetting(db, "approvals.submit_text") || "approve, go with recommended")) {
+export async function sendToPane(db: Database, ctx: Ctx, id: number, text = "Approved") {
   const r = getRow(db, id);
   if (r.redacted) throw new BoardError("this call holds a credential the board never stores, so it can't be pasted as it was", "forbidden", "run it by hand");
   if (!r.pane) throw new BoardError("no pane is known for this session", "not_found", "copy it instead");

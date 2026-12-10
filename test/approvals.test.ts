@@ -73,6 +73,6 @@ test("LGTM on an item with no pane goes to the master, naming #id and the ask, w
     const r = await (await act({ action: "approve", item: id }))!.json();
     expect(r).toMatchObject({ ok: true, to: "the-master", submitted: true });
     const paste = calls.find((c) => c.includes("send --paste"))!;
-    expect(paste).toContain(`approve, go with recommended: #${id} remove code_run (no consumers) — after: board item done ${id} "<evidence>"`);
+    expect(paste).toContain(`Approved: #${id} remove code_run (no consumers) — after: board item done ${id} "<evidence>"`);
   } finally { cmux.run = orig.run; deps.status = orig.status; }
 });

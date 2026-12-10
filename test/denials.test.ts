@@ -248,7 +248,7 @@ describe("human only", () => {
     deps.paste = async (s, t) => { pasted.push([s, t]); return { sent: true, focused: "surface in workspace" }; };
     try {
       await sendToPane(db, BROWSER, byCmd("git status --short").id, undefined);
-      expect(pasted).toEqual([["surf-9", "approve, go with recommended"]]); // approvals.submit_text, never the command
+      expect(pasted).toEqual([["surf-9", "Approved"]]); // approvals.submit_text, never the command
       const push = byCmd("git push origin main");
       await sendToPane(db, BROWSER, push.id, undefined);
       expect(pasted.length).toBe(2);

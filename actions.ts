@@ -34,7 +34,7 @@ function masterTarget(db: Database): { pane: string; session_id: string | null }
 }
 
 /** What an approval submits to a work pane (approvals.submit_text). */
-const approvalText = (db: Database) => String(getSetting(db, "approvals.submit_text") || "approve, go with recommended");
+const approvalText = (db: Database) => String(getSetting(db, "approvals.submit_text") ?? "");
 
 const LABEL_MAX = 80;
 const clip80 = (s: string) => (s.length > LABEL_MAX ? `${s.slice(0, LABEL_MAX - 1)}…` : s);
@@ -45,13 +45,19 @@ const clip80 = (s: string) => (s.length > LABEL_MAX ? `${s.slice(0, LABEL_MAX - 
  * else its title.
  */
 export function labelOf(db: Database, ref: RowRef): string {
-  if (ref.kind === "item") { const i = item(db, ref.id); return clip80((askFor(i) || i.title).split("\n")[0].trim()); }
+  if (ref.kind === "item") {
+    const i = item(db, ref.id);
+    const ask = (askFor(i) || i.title).split("\n")[0].trim();
+    // A headline: the words to say or the command to run, without the say "…" / run: wrapper.
+    return clip80(/^say "(.+)"$/.exec(ask)?.[1] ?? ask.replace(/^run:\s*/, ""));
+  }
   if (ref.kind === "pane") return "";
   const d = denialRow(db, ref.id);
   if (d.tool !== "Bash") return clip80(`${d.tool} ${d.path || d.args}`.split("\n")[0].trim());
   const line = d.command.split("\n")[0]
     .replace(/^(\s*cd\s+\S+\s*&&\s*)+/, "") // cd <dir> && …
     .replace(/\s+2>&1.*$/, "").replace(/\s+\|\s+(tail|head|tee|grep|less)\b.*$/, "") // output plumbing
+    .replace(/^(bun|npm|pnpm|yarn)\s+run\s+/, "") // the runner: "release:cut 0.20.1", not "bun run release:cut 0.20.1"
     .trim();
   return clip80(line);
 }
@@ -60,8 +66,9 @@ export function labelOf(db: Database, ref: RowRef): string {
 export function approvalMessage(db: Database, ref: RowRef): string {
   // An item names itself (#id) so whoever gets it, its pane or the master, knows which decision it is.
   const what = ref.kind === "item" ? `#${ref.id} ${labelOf(db, ref)}`.trim() : labelOf(db, ref);
-  const tpl = String(getSetting(db, "approvals.submit_template") || "{submit_text}: {what}");
-  const out = what ? tpl.replaceAll("{submit_text}", approvalText(db)).replaceAll("{what}", what) : approvalText(db);
+  const tpl = String(getSetting(db, "approvals.submit_template") || "Approved: {what}");
+  // A headline, never a context dump; with nothing to name it is just "Approved".
+  const out = (what ? tpl.replaceAll("{submit_text}", approvalText(db)).replaceAll("{what}", what) : "Approved").replace(/\s+/g, " ").replace(/^[:\s]+|[:\s]+$/g, "").trim() || "Approved";
   const footer = ref.kind === "item" ? String(getSetting(db, "approvals.agent_footer") ?? "").replaceAll("{id}", String(ref.id)) : "";
   return `${out}${footer}`;
 }

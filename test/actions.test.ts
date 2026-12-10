@@ -131,7 +131,7 @@ describe("submit = paste, then Enter, into the exact session", () => {
     db.run("INSERT INTO denials (session_id, tool, kind, command, hash, first_at, last_at) VALUES ('s1', 'Bash', 'classifier', 'git status', 'h1', unixepoch(), unixepoch())");
     const id = db.query<{ id: number }, []>("SELECT id FROM denials WHERE hash = 'h1'").get()!.id;
     expect((await post({ action: "submit", denial: id }))!.status).toBe(200);
-    expect(calls).toEqual(["paste surface:1 approve, go with recommended: git status", "enter surface:1"]); // the brief approval plus a short label
+    expect(calls).toEqual(["paste surface:1 Approved: git status", "enter surface:1"]); // the brief approval plus a short label
   });
   test("focus after submit is a setting (off by default); quick replies come from settings", async () => {
     status[101] = "idle";
@@ -181,17 +181,19 @@ describe("approval label and stale guard", () => {
     const { labelOf, approvalMessage } = await import("../actions");
     db.run("INSERT INTO denials (session_id, tool, kind, command, hash, first_at, last_at) VALUES ('s1', 'Bash', 'classifier', ?, 'hl1', unixepoch() - 50, unixepoch() - 50)", ["cd ~/x/ar-rel-020 && bun run release:cut 0.20.1 2>&1 | tail -5\nsecond line"]);
     const id = db.query<{ id: number }, []>("SELECT id FROM denials WHERE hash = 'hl1'").get()!.id;
-    expect(labelOf(db, { kind: "denial", id })).toBe("bun run release:cut 0.20.1");
-    expect(approvalMessage(db, { kind: "denial", id })).toBe("approve, go with recommended: bun run release:cut 0.20.1");
+    expect(labelOf(db, { kind: "denial", id })).toBe("release:cut 0.20.1");
+    expect(approvalMessage(db, { kind: "denial", id })).toBe("Approved: release:cut 0.20.1");
     db.run("INSERT INTO denials (session_id, tool, kind, command, hash, first_at, last_at) VALUES ('s9', 'Bash', 'classifier', ?, 'hl2', unixepoch(), unixepoch())", [`curl -H "Authorization: Bearer [redacted]" ${"x".repeat(120)}`]);
     const long = db.query<{ id: number }, []>("SELECT id FROM denials WHERE hash = 'hl2'").get()!.id;
     const l = labelOf(db, { kind: "denial", id: long });
     expect(l.length).toBe(80);
     expect(l.endsWith("…")).toBe(true);
     expect(l).toContain("[redacted]"); // the stored command is already redacted; the label never un-redacts
-    setSetting(db, UI, "approvals.submit_template", "{submit_text} ({what})");
-    expect(approvalMessage(db, { kind: "denial", id })).toBe("approve, go with recommended (bun run release:cut 0.20.1)");
+    setSetting(db, UI, "approvals.submit_text", "approve, go with recommended");
     setSetting(db, UI, "approvals.submit_template", "{submit_text}: {what}");
+    expect(approvalMessage(db, { kind: "denial", id })).toBe("approve, go with recommended: release:cut 0.20.1"); // the optional token
+    setSetting(db, UI, "approvals.submit_template", "Approved: {what}");
+    setSetting(db, UI, "approvals.submit_text", "");
   });
   test("stale: not the session's latest denied call, or a same-shape call succeeded since: locked, nothing sent", async () => {
     status[101] = "idle";
@@ -230,4 +232,12 @@ describe("pane-less items reach the master", () => {
     expect(calls[0]).toBe(`paste surface:2 Continue: #${id} one package per hypothesis`);
     setSetting(db, UI, "cmux.master_session", null);
   });
+});
+
+test("an item's headline drops the say / run: wrapper", async () => {
+  const { labelOf } = await import("../actions");
+  const a = ((await call(db, "item.add", { table: "Work", title: "merge it", note: 'say "merge 240"' }, UI)) as any).item.id;
+  const b = ((await call(db, "item.add", { table: "Work", title: "cut it", note: "run: `bun run release:cut 0.20.1`" }, UI)) as any).item.id;
+  expect(labelOf(db, { kind: "item", id: a })).toBe("merge 240");
+  expect(labelOf(db, { kind: "item", id: b })).toBe("bun run release:cut 0.20.1");
 });
