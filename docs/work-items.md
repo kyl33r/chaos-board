@@ -1,0 +1,199 @@
+# Work items: one primitive, pages as policies (design)
+
+Status: proposal, not built. Asked for by the owner on 2026-12-11. It replaces today's separate row
+families (items, denied calls, synthesized pane-wait rows) with one entity that every page, the CLI and
+the agents share, so an action like Done exists on every kind instead of only some.
+
+## Why
+
+Today the board has three row families, each with its own table, lifecycle and page code:
+
+| Family | Stored in | Lifecycle | Gap the owner hit |
+| --- | --- | --- | --- |
+| Board items (tasks, decisions, imported prompts, PRs) | `items` | open → done / gone | none |
+| Denied tool calls | `denials` | new → sent / copied / dismissed / closed / resolved / stale | can be dismissed but not marked done |
+| Panes waiting for input | nowhere (built on each request in `needs.ts`) | none | can't be dismissed, done or trashed |
+
+Approvals (`approvals`), reports (`item_reports`), queued submissions (`queued_submissions`) and the event
+log (`events`) each hang off one family. The action registry (`actions.ts`) already works across all
+three through `RowRef`, but every guard still branches on the row family.
+
+## The model
+
+### `WorkItem`, one entity
+
+```ts
+interface WorkItem {
+  id: number;                 // existing item ids are kept
+  kind: Kind;                 // from the kind registry (below)
+  source: string;             // the adapter that owns it: "board", "needs.d", "prs", "denials", "pane-wait", "agent", …
+  external_key: string | null;// unique per source; adapters upsert on (source, external_key)
+  title: string;
+  ask: string;                // the headline: what approving it means (≤ 80 chars shown)
+  brief: string;              // today's note / meta
+  payload: object;            // typed per kind (below), JSON in the row
+  owner_session: string | null; // the Claude session working on it (the pane is resolved live)
+  target_session: string | null;// where its approvals and replies go (its owner, else the master)
+  table_id: number;
+  tags: string[];
+  priority: number | null;
+  needs_you: boolean;
+  state: "open" | "claimed" | "done" | "dismissed" | "superseded";
+  archived_at, trashed_at, snoozed_until: number | null; // orthogonal flags, all restorable
+  revision: number;           // bumps when the ask changes; decisions bind to it
+  created_at, updated_at: number;
+}
+```
+
+### Kinds (a registry, like the action and filter registries)
+
+| Kind | Today | Payload | Auto-resolve rule (its adapter) |
+| --- | --- | --- | --- |
+| `task` | items (kind task / run / idea) | none | none |
+| `decision` | needs-you items | `{ options?: string[] }` | none |
+| `pr` | items from the PR cache | `{ repo, ref, state, pipeline }` | done when merged, gone when closed |
+| `prompt` | items from needs.d | `{ file, line }` | done when the needs.d line is removed |
+| `permission` | `denials` rows | `{ tool, command, description, path, diff, args, redacted, risk, hash, shape, cwd, count, kind_of_denial, reason, succeeded_later, first_at, last_at, session_id }` | done (handled) when a same-shape call succeeds; dismissed when its session ends; archived after `denials.stale_after_hours` |
+| `pane-wait` | built per request in `needs.ts` | `{ waiting_for }` | done when the pane leaves the waiting state |
+
+A kind declares its payload type, its Row parts (below), which actions apply, and its auto-resolve rule.
+New kinds (for example `schedule-failed` or `notification`) register here and get every shared feature.
+
+### One lifecycle
+
+```
+open ──claim──▶ claimed ──done──▶ done
+  │                │
+  ├── dismiss ─────┴──▶ dismissed
+  └── supersede ──────▶ superseded (→ the new item, linked)
+flags at any state: archived · trashed · snoozed · needs_you
+```
+
+- **Done and Dismiss exist on every kind.** For a permission, done means "handled"; for a pane-wait,
+  "answered".
+- Reopen moves done, dismissed or superseded back to open. Restore clears archived or trashed.
+- The hard rules stay: an agent can't clear `needs_you` or mark a needs-you item done (owner or master
+  only); agents may archive or restore their own items only.
+
+### Events, one append-only ledger
+
+`item_events (id, item_id, at, actor, session, kind, data JSON)`. Kinds: `created`, `edited`
+(field diff), `claimed`, `report`, `approved`, `declined`, `submitted` (text, target, delivery),
+`queued`, `delivered`, `superseded` (old and new ask, diff, reason), `done`, `dismissed`, `archived`,
+`trashed`, `restored`, `auto` (an adapter's resolve, with its rule). Never edited.
+
+- Approvals, reports, supersedes and queued submissions become event kinds. Their current tables
+  migrate into this ledger. The approval-state questions ("pending?", "stalled?") are queries over it.
+- The current `events` table (board-wide history: tables, tags, settings) stays for non-item events.
+- Notifications stay their own feed and reference items; "promote to item" creates a `task`.
+
+## Sources are adapters
+
+```ts
+interface SourceAdapter {
+  source: string;                    // "needs.d", "prs", "denials", "pane-wait", …
+  kinds: Kind[];
+  sync(db, now): Upsert[];           // what it sees now, keyed by external_key
+  resolve?(db, item, now): Resolution | null; // its auto-resolve rule
+}
+```
+
+- One `upsertItems(source, rows)` writes them: insert new keys, update existing ones, and never overwrite
+  a field a person or agent edited (the `imp_*` rule, generalized to `payload` and every text field).
+  Upsert is idempotent: the same input twice changes nothing.
+- Adapters: the needs.d importer, the PR cache, the denials scanner, the pane-wait detector (pane sync),
+  agents through `chaos item add`, and the approvals path (an approval on a pane with no item creates a
+  `decision` so the agent has an id to report against).
+- The denials scanner keeps its incremental transcript scan. It only changes where rows land.
+
+## Pages are policies
+
+```ts
+interface ViewPolicy {
+  name: string;                      // "board", "needs", "approvals", "trash", …
+  base: FilterState;                 // kinds, states, flags (in the shared filter's model)
+  groupBy: "table" | "tag" | "kind" | "pane" | null;
+  sort: SortKey;
+  split?: { by: "kind"; columns: Kind[][] };  // Needs You: [permission] vs the rest
+  parts: RowPart[];                  // which Row parts this page shows
+  bulk: ActionId[];                  // the selection bar's actions
+}
+```
+
+| Page | Base | Group | Split | Bulk |
+| --- | --- | --- | --- | --- |
+| Board | kinds task, decision, pr, prompt; state open or claimed | table | – | done, archive, move, tag |
+| Needs You | `needs_you` or kind permission or pane-wait; state open | – | [permission] \| [the rest] | approve, continue, done, dismiss |
+| Approvals | items with an approved or declined event | – | – | resend |
+| Trash | trashed | – | – | restore, purge |
+
+- One `view(name, filter)` function answers every page and the CLI (`chaos view needs --json`). Pages hold
+  no queries of their own. The shared filter applies on top of the base.
+- The Row renders parts from the kind registry (a permission's command block, a PR's state pills, a
+  pane-wait's pane chip) and the actions the registry allows for that kind and state.
+
+## CLI
+
+- `chaos items [--kind --state --source --needs-you --archived --trashed] [filter flags] --json`
+- `chaos view <board|needs|approvals|trash> --json`: exactly what that page shows.
+- Existing verbs keep working: `focus`, `needs`, `denials`, `mine` and `approvals` become thin views.
+- New verbs: `item dismiss|archive|trash|restore|supersede`.
+
+## Migration (reversible, with a dry run)
+
+`chaos migrate work-items [--dry-run] [--revert]`, in one transaction:
+
+1. Add the new columns to `items` (`kind` gains permission and pane-wait; `source` and `external_key`
+   become the upsert key; `payload`, `owner_session`, `target_session`, `state`, `archived_at`,
+   `trashed_at`, `snoozed_until`). Existing item ids and fields stay as they are.
+2. **Denials → items** (kind permission): each `denials` row becomes one item. The payload is built from
+   its columns, and its state maps as:
+   - new → open, needs_you;
+   - sent or copied → claimed;
+   - dismissed → dismissed;
+   - closed → dismissed (auto: session ended);
+   - resolved → done (auto: succeeded later);
+   - stale → archived.
+
+   A `denial_id` in the payload keeps the link, and the old `denials` table is kept read-only until
+   `--finalize`.
+3. **Pane-wait** rows start being written by the pane sync. There's nothing to migrate.
+4. `approvals`, `item_reports` and `queued_submissions` → `item_events`. The old tables are kept until
+   `--finalize`.
+5. `--dry-run` prints the counts it would write. On today's live data that's 119 items unchanged, and
+   226 denials → 14 open, 2 claimed, 133 dismissed, 17 done and 60 archived permissions, plus 3 reports.
+   It writes nothing.
+6. `--revert` drops what step 1 added (and the migrated rows), and the old tables are untouched.
+   `--finalize` drops the old tables once the owner is happy.
+
+## Build steps (each ships alone, tests first)
+
+1. Kind registry, lifecycle table, `item_events`; Done, Dismiss, Archive, Trash and Restore on every
+   current kind. (This also covers the queued "trash and restore" work.)
+2. SourceAdapter with `upsertItems`; move the needs.d and PR importers onto it.
+3. Migration with dry run and revert; the denials scanner writes permission items; the pane-wait adapter.
+4. `ViewPolicy` plus `view()`; Board, Needs You, Approvals and Trash become policies; `chaos items` and
+   `chaos view`.
+5. Approvals, reports and queued submissions on `item_events` (the ledger and watch work lands here),
+   then supersede.
+
+## Tests
+
+- **Contract:** every page is a `ViewPolicy`, and no page module or API route queries `items`, `denials`
+  or any source table directly (only `view()` and the item store).
+- **Lifecycle:** a table-driven test of every (state, action) → state for every kind, including the
+  needs-you hard rules.
+- **Every kind** supports done, dismiss, archive, trash, restore and purge, and a hidden item leaves
+  every view, count, badge and `chaos mine`.
+- **Upsert** is idempotent, never overwrites an edited field, and never brings back a trashed or
+  archived item.
+- **Migration:** a dry run on a copy of a real database prints the counts above; migrate then revert
+  leaves the database byte-identical in its old tables.
+
+## Open questions for the owner
+
+1. Pane-wait as stored items (proposed: yes, so they can be done, dismissed or snoozed), or kept
+   computed?
+2. Keep the old `denials` table read-only until `--finalize` (proposed), or migrate in place?
+3. Should Done on a permission also paste anything to the pane? Proposed: no; Done only records that it
+   was handled.
