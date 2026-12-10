@@ -22,3 +22,5 @@
 .needs .pad { padding: 0.75rem; }
 
 /* quick replies on Needs You */
+
+.nbulk { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; min-width: 0; }

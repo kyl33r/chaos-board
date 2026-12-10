@@ -31,7 +31,7 @@
   async function run(action, ref, extra = {}) {
     if (ref.rev !== undefined && extra.rev === undefined) extra = { ...extra, rev: ref.rev }; // the item as shown: a changed ask is refused as stale
     if (action === "done" && !confirmed("done", "Mark this done?")) return null;
-    const post = (more = {}) => uiFetch("/api/act", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, ...refBody(ref), ...extra, ...more }) });
+    const post = (more = {}) => uiFetch("/api/act", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, ...refBody(ref), ...extra, quiet: undefined, ...more }) });
     try {
       if (action === "copy") {
         // Start the clipboard write inside the click (WebKit allows it then); fall back to the server's pbcopy.
@@ -47,11 +47,12 @@
         toast("copied");
         return { ok: true };
       }
+      const quiet = !!extra.quiet;
       const r = await post();
       if (r.gone) { toast(RELOAD); return null; } // never a gate message: the person is clearly the one clicking
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) { toast(j.error ?? `${LABEL[action]} failed`); return null; }
-      toast(j.note ?? j.message ?? (
+      if (!r.ok) { if (!quiet) toast(j.error ?? `${LABEL[action]} failed`); return null; }
+      if (!quiet) toast(j.note ?? j.message ?? (
         action === "submit" ? `sent to ${j.pane}: "${String(j.text ?? "").slice(0, 60)}"`
         : action === "paste" ? `pasted into ${j.pane}${j.focused ? " (focused)" : ""}: press Enter there`
         : action === "ask-master" ? "prompt in the master composer: review, then Enter"

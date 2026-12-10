@@ -239,6 +239,11 @@ try {
   await check("[ focuses the left table (Permission denied), j moves inside it", "document.querySelector('.ndenied').classList.contains('focused') && !document.querySelector('.ntable').classList.contains('focused') && document.querySelectorAll('.drow.sel').length === 1 && !document.querySelector('.nrow.sel')");
   await check("? help lists the Needs You keys", "/Permission denied/.test([...document.querySelectorAll('#help h3')].find((x) => x.textContent === 'Needs You')?.nextElementSibling.textContent ?? '')");
   await check("each table keeps its own sort; filters (text included) live only in the bar under the nav", `!!document.querySelector('.ntable select[aria-label="Sort your choices"]') && !!document.querySelector('.denied select[aria-label="Sort denied calls"]') && !document.querySelector('.ntable .ntext') && ![...document.querySelectorAll('.denied .dfilter')].some((l) => /^(Pane|Risk|Time)/.test(l.textContent.trim()))`);
+  await check("every Your choice row can be selected, whatever its pane", "[...document.querySelectorAll('.nchoice .nrow input[type=checkbox]')].length >= 1 && ![...document.querySelectorAll('.nchoice .nrow input[type=checkbox]')].some((b) => b.disabled)");
+  await evaluate("[...document.querySelectorAll('.nchoice .nrow input[type=checkbox]')].forEach((b) => b.click()); 1");
+  await sleep(200);
+  await check("the selection bar counts each action: LGTM, Continue, Done", "(() => { const bar = document.querySelector('.nbulk'); return !!bar && /selected/.test(bar.textContent) && !!bar.querySelector('[data-act=approve]') && !!bar.querySelector('[data-act=submit]') && !!bar.querySelector('[data-act=done]'); })()");
+  await evaluate("document.querySelector('.nbulk button[aria-label=\"Clear the selection\"]').click(); 1");
   await check("/denied redirects to /needs", "(async () => (await fetch('/denied', { redirect: 'manual' })).status === 301 || new URL((await fetch('/denied')).url).pathname === '/needs')()");
   for (const width of [360, 640, 1440]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });

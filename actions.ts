@@ -166,17 +166,23 @@ export const ACTIONS: Record<ActionId, Action> = {
     label: "Submit", owner: true, kinds: ["item", "pane", "denial"],
     guard: (db, ref, t) => {
       if (ref.kind === "denial" && denialRow(db, ref.id).redacted) return need(false, "holds a credential the board never stores");
-      if (!t.pane || !t.live) return need(false, t.why);
-      const st = staleWhy(db, ref, t.pane);
+      // An item with no live pane: its reply goes to the master, which routes those decisions.
+      const to = t.pane && t.live ? { pane: t.pane, session_id: t.session_id } : ref.kind === "item" ? masterTarget(db) : null;
+      if (!to) return need(false, t.why);
+      const st = staleWhy(db, ref, to.pane);
       if (st) return { ok: false, lock: true, why: st };
-      const c = replyCheck(db, { pane: t.pane, session_id: t.session_id });
-      return c.ok ? (c.busy ? { ok: true, note: `queued in ${t.pane}: it's busy, so it runs after the current turn` } : { ok: true }) : { ok: false, why: c.why, ...(c.lock ? { lock: true } : {}) };
+      const c = replyCheck(db, to);
+      const via = to.pane !== t.pane ? ` (to the master, ${to.pane}: it has no pane)` : "";
+      return c.ok ? (c.busy ? { ok: true, note: `queued in ${to.pane}: it's busy, so it runs after the current turn${via}` } : via ? { ok: true, note: via.trim() } : { ok: true }) : { ok: false, why: c.why, ...(c.lock ? { lock: true } : {}) };
     },
     run: async (db, ctx, ref, t, a) => {
-      const text = a.text?.trim() ? a.text : textOf(db, ref, "submit");
+      let text = a.text?.trim() ? a.text : textOf(db, ref, "submit");
       if (!text) throw new BoardError("nothing to submit", "invalid", "type a reply first");
-      const what = ref.kind === "denial" ? `denial #${ref.id} approve & continue` : ref.kind === "item" ? `reply to item #${ref.id}` : "reply";
-      const r = await submitReply(db, ctx, { pane: t.pane!, session_id: t.session_id }, text, what, sourceOf(ref));
+      const toMaster = !(t.pane && t.live) && ref.kind === "item";
+      const to = toMaster ? masterTarget(db)! : { pane: t.pane!, session_id: t.session_id };
+      if (toMaster) text = `${text}: #${ref.id} ${labelOf(db, ref)}`; // the master needs to know which item
+      const what = ref.kind === "denial" ? `denial #${ref.id} approve & continue` : ref.kind === "item" ? `reply to item #${ref.id}${toMaster ? " (via the master)" : ""}` : "reply";
+      const r = { ...(await submitReply(db, ctx, to, text, what, sourceOf(ref))), to: to.pane };
       if (ref.kind === "denial") db.run("UPDATE denials SET state = 'sent', state_at = unixepoch() WHERE id = ?", [ref.id]);
       return r;
     },

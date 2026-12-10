@@ -45,21 +45,21 @@
     selChoice = Math.min(selChoice, Math.max(0, shown.length - 1));
     const head = h("div", { class: "thead" },
       h("span", { class: "tname" }, "Your choice"), h("span", { class: "count" }, shown.length === rows.length ? String(rows.length) : `${shown.length} of ${rows.length}`),
-      QR[0] ? h("button", { "data-op": "ui:quick-reply", class: "big", disabled: !picked.size, title: `submit "${QR[0].text}" into each ticked row's pane; any that isn't at its prompt is skipped and listed`, onclick: continueAll }, `${QR[0].label} ${picked.size}`) : null,
+      ...bulkBar(),
       h("span", { class: "spacer" }),
       h("select", { "data-op": "needs", "aria-label": "Sort your choices", onchange: (e) => { const [k, d] = e.target.value.split(":"); st.sort = k; st.desc = d === "desc"; syncUrl(); load(); } },
         ...[["created:desc", "newest first"], ["created:asc", "oldest first"], ["updated:desc", "recently updated"], ["updated:asc", "least recently updated"]].map(([v, t]) => h("option", { value: v, ...(v === `${st.sort}:${st.desc ? "desc" : "asc"}` ? { selected: true } : {}) }, t))));
     // Each choice is the one Row; its buttons are its declared pane actions (rows.js / actions.ts).
     const body = shown.length ? shown.map((r, n) => {
       const ref = r.id !== null ? { kind: "item", id: r.id, rev: r.revision } : { kind: "pane", pane: r.pane };
-      // No owner pane: no Continue / Yes / No (there's nowhere to submit); Ask master stays.
       // Every needs-you row can be approved (🙏 LGTM): its pane is told, or the master when it has none.
-      const declared = r.id !== null ? ["approve", ...(r.pane ? ["open", "submit", "paste"] : []), "copy", "ask-master", "done"] : ["open", "submit"];
+      // Continue / Yes / No too: a row with no pane sends them to the master, naming the item.
+      const declared = r.id !== null ? ["approve", "submit", ...(r.pane ? ["open", "paste"] : []), "copy", "ask-master", "done"] : ["open", "submit"];
       const el = Row({
         cls: `nrow${r.status === "needs" || r.source !== "pane" ? " needs" : ""}${focusSide === "choice" && n === selChoice ? " sel" : ""}`,
         attrs: { "data-n": n },
         lead: [
-          h("input", { "data-op": "ui:quick-reply", type: "checkbox", "aria-label": `Tick ${r.title} for ${QR[0]?.label ?? "Continue"} N`, checked: picked.has(keyOf(r)), disabled: !r.actions?.submit?.ok, onchange: (e) => { e.target.checked ? picked.add(keyOf(r)) : picked.delete(keyOf(r)); renderChoice(); } }),
+          h("input", { "data-op": "ui:quick-reply", type: "checkbox", "aria-label": `Tick ${r.title} for ${QR[0]?.label ?? "Continue"} N`, checked: picked.has(keyOf(r)), onchange: (e) => { e.target.checked ? picked.add(keyOf(r)) : picked.delete(keyOf(r)); renderChoice(); } }),
         ],
         title: [h("span", { class: `nsrc src-${r.source}` }, SRC[r.source]), " ", r.title],
         brief: r.brief,
@@ -78,19 +78,37 @@
     choice.replaceChildren(h("div", { class: `table ntable${focusSide === "choice" ? " focused" : ""}` }, head, h("div", { class: "items" }, body)));
   }
 
-  /** Continue N: the first quick reply into each ticked row's pane; rows that aren't safe now are skipped. */
-  async function continueAll() {
-    const q = QR[0];
-    if (!q) return toast("no quick replies set (needs.quick_replies)");
-    const skipped = [];
-    let sent = 0;
-    for (const r of rows.filter((x) => picked.has(keyOf(x)))) {
-      picked.delete(keyOf(r));
-      if (!r.actions?.submit?.ok) { skipped.push(`${r.pane ?? r.title}: ${r.actions?.submit?.why ?? "no pane"}`); continue; }
-      const x = await Actions.run("submit", r.id !== null ? { kind: "item", id: r.id } : { kind: "pane", pane: r.pane }, { text: q.text });
-      if (x) sent++; else skipped.push(`${r.pane}: not submitted`);
+  // ---- the selection: every row can be ticked; the bar counts what each action would do ----
+  const pickedRows = () => rows.filter((x) => picked.has(keyOf(x)));
+  const refOfRow = (x) => (x.id !== null ? { kind: "item", id: x.id, rev: x.revision } : { kind: "pane", pane: x.pane });
+  function bulkBar() {
+    if (!picked.size) return [];
+    const sel = pickedRows();
+    const can = (id) => sel.filter((x) => x.actions?.[id]?.ok).length;
+    const noPane = sel.filter((x) => !x.pane).length;
+    const btn = (id, label, title, fn, n) => h("button", { "data-op": "ui:act", "data-act": id, class: `big${n ? "" : " off"}`, "aria-label": `${title}: ${n} of ${sel.length}`, title: `${title}: ${n} of ${sel.length} selected can`, onclick: () => (n ? fn() : toast(`${title}: none of the selected rows can`)) }, `${label} ${n}`);
+    return [h("span", { class: "nbulk" },
+      h("span", { class: "muted small" }, `${sel.length} selected`),
+      btn("approve", Actions.approveLabel(), "LGTM", () => bulk("approve"), can("approve")),
+      QR[0] ? btn("submit", `${Actions.icon(QR[0].label.toLowerCase()) || ""} ${QR[0].label}`.trim(), QR[0].label, () => bulk("submit", { text: QR[0].text }), can("submit")) : null,
+      noPane ? h("span", { class: "muted small" }, `(${noPane} with no pane go to the master)`) : null,
+      btn("done", Actions.icon("done"), "Done", () => bulk("done"), can("done")),
+      h("button", { "data-op": "ui:act", class: "big", title: "clear the selection (Esc)", "aria-label": "Clear the selection", onclick: () => { picked.clear(); renderChoice(); } }, "⊘"))];
+  }
+  /** Run one action over the selection, row by row; report what was sent, queued or skipped, and why. */
+  async function bulk(id, extra = {}) {
+    const out = { sent: [], queued: [], skipped: [] };
+    for (const x of pickedRows()) {
+      const tag = x.id !== null ? `#${x.id}` : x.pane;
+      if (!x.actions?.[id]?.ok) { out.skipped.push(`${tag}: ${x.actions?.[id]?.why ?? "not possible"}`); continue; }
+      const j = await Actions.run(id, refOfRow(x), { ...extra, quiet: true });
+      if (!j) out.skipped.push(`${tag}: refused`);
+      else if (j.queued === "board") out.queued.push(`${tag} (board, for ${j.pane})`);
+      else if (j.queued === "pane") out.queued.push(`${tag} (in ${j.to ?? j.pane})`);
+      else out.sent.push(j.to ? `${tag} → ${j.to}` : tag);
     }
-    toast(`${q.label}: sent to ${sent}${skipped.length ? `; skipped ${skipped.length} (${skipped.join("; ")})` : ""}`);
+    picked.clear();
+    toast([`sent ${out.sent.length}${out.sent.length ? `: ${out.sent.join(", ")}` : ""}`, out.queued.length ? `queued ${out.queued.length}: ${out.queued.join(", ")}` : "", out.skipped.length ? `skipped ${out.skipped.length}: ${out.skipped.join("; ")}` : ""].filter(Boolean).join(" · "));
     load();
   }
 
