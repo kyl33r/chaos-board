@@ -19,7 +19,7 @@ import { valueReason } from "./secrets";
 import { getSetting } from "./settings";
 import { mapSessions, ensureSchema as statsSchema, transcripts } from "./stats";
 import { liveSessions } from "./importer";
-import { pasteTo } from "./jump";
+import { pasteAndFocus } from "./jump";
 import { fromBrowserUi } from "./gate";
 
 // ---- options ----
@@ -503,7 +503,7 @@ const logLine = (r: Row) => clip(`${r.tool} ${approveText(r)}`.replace(/\s+/g, "
 
 /** Seams for tests: the pane paste and the server-side clipboard. */
 export const deps = {
-  paste: (surface: string, text: string) => pasteTo(surface, text),
+  paste: (surface: string, text: string, title?: string) => pasteAndFocus(surface, text, title),
   copy: async (text: string) => {
     const p = Bun.spawn(["/usr/bin/pbcopy"], { stdin: "pipe" });
     p.stdin.write(text);
@@ -518,12 +518,18 @@ export async function sendToPane(db: Database, ctx: Ctx, id: number, confirmRisk
   if (r.redacted) throw new BoardError("this call holds a credential the board never stores, so it can't be pasted as it was", "forbidden", "run it by hand");
   if (!r.pane) throw new BoardError("no pane is known for this session", "not_found", "copy it instead");
   const surface = db.query<{ surface: string }, [string]>("SELECT surface FROM panes WHERE name = ? AND state != 'gone'").get(r.pane)?.surface;
-  if (!surface) throw new BoardError(`pane ${r.pane} is not live`, "not_found", "copy it instead");
+  if (!surface) throw new BoardError(`pane ${r.pane} is not live, so there is nowhere to paste`, "not_found", "copy it instead");
   const text = `Approved by the owner: ${approveText(r)}`;
-  if (!(await deps.paste(surface, text))) throw new BoardError(`couldn't paste into ${r.pane} (a draft or dialog is open?)`, "conflict", "copy it instead");
+  // Paste first, then focus the pane (even when the paste is refused), so the person lands there.
+  const { sent, focused } = await deps.paste(surface, text, r.pane);
+  if (!sent) {
+    const copied = await deps.copy(text);
+    logEvent(db, ctx, {}, `denial #${id} send refused by ${r.pane} (composer busy); ${copied ? "copied to the clipboard" : "copy failed"}`);
+    return { sent: false, copied, focused, pane: r.pane, text, message: `${r.pane}'s composer is busy: the text is on your clipboard${focused ? " and the pane is focused" : ""}` };
+  }
   setState(db, id, "sent");
   logEvent(db, ctx, {}, `denial #${id} send: ${logLine(r)} → pane ${r.pane}`);
-  return { sent: true, pane: r.pane, text };
+  return { sent: true, focused, pane: r.pane, text, message: focused ? `pasted into ${r.pane} and focused it: press Enter there` : `pasted into ${r.pane}, but couldn't focus it (pane ${r.pane} not found in cmux)` };
 }
 
 export async function copyDenial(db: Database, ctx: Ctx, id: number, confirmRisk?: unknown, serverClipboard = false) {

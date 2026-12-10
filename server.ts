@@ -60,15 +60,17 @@ export function serve(port: number) {
         }
         if (url.pathname === "/api/prompt") return new Response(text, { headers: { "content-type": "text/plain; charset=utf-8" } });
         if (url.pathname === "/api/ask" && !masterSurface()) return Response.json({ ok: false, error: "no master pane configured" }, { status: 400 });
+        let focused: string | null = null;
         if (url.pathname === "/api/ask") {
-          const r = await askMaster(text);
+          const r = await askMaster(text); // pastes, then focuses the master pane either way
           if (r.sent) return Response.json({ ok: true, focused: r.focused });
+          focused = r.focused;
         }
         const p = Bun.spawn(["/usr/bin/pbcopy"], { stdin: "pipe" });
         p.stdin.write(text);
         p.stdin.end();
         if ((await p.exited) !== 0) return Response.json({ error: "pbcopy failed" }, { status: 500 });
-        return Response.json(url.pathname === "/api/ask" ? { ok: false, copied: true, error: "master composer busy, prompt copied to clipboard instead" } : { ok: true });
+        return Response.json(url.pathname === "/api/ask" ? { ok: false, copied: true, focused, error: `master composer busy, prompt copied to clipboard instead${focused ? "; the master pane is focused" : ""}` } : { ok: true });
       }
       if (url.pathname === "/api/focus" && req.method === "POST") {
         const a = (await req.json()) as { item?: number; pane?: string; doc?: string };
@@ -105,7 +107,8 @@ export function serve(port: number) {
       }
       if (url.pathname === "/api/import" && req.method === "POST") return Response.json(await runImport(db));
       if (url.pathname === "/AGENTS.md") return new Response(Bun.file(`${import.meta.dir}/AGENTS.md`), { headers: { "content-type": "text/plain; charset=utf-8", ...NO_CACHE } });
-      const path = ["/", "/board", "/compute", "/stats", "/secrets", "/settings", "/denied"].includes(url.pathname) || /^\/item\/\d+$/.test(url.pathname) ? "/index.html" : url.pathname;
+      if (url.pathname === "/denied") return Response.redirect(`${url.origin}/needs${url.search}`, 301);
+      const path = ["/", "/board", "/compute", "/stats", "/secrets", "/settings", "/needs"].includes(url.pathname) || /^\/item\/\d+$/.test(url.pathname) ? "/index.html" : url.pathname;
       if (path.includes("..")) return new Response("no", { status: 400 });
       const f = Bun.file(PUBLIC + path);
       if (!(await f.exists())) return new Response("not found", { status: 404 });

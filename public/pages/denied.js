@@ -57,7 +57,7 @@ async function send(d) {
   if (!confirm(`Paste into pane ${d.pane}'s composer (Enter is not pressed; you submit it there):\n\nApproved by the owner: ${actionText(d)}`)) return;
   if (!riskOk(d, "Send")) return;
   const r = await act("send", { id: d.id, confirm_risk: d.risk.join(",") || undefined });
-  if (r) toast(`pasted into ${r.pane}: press Enter there to approve`);
+  if (r) toast(r.message ?? (r.sent ? `pasted into ${r.pane}: press Enter there to approve` : `${r.pane}'s composer is busy: copied to your clipboard`));
   load();
 }
 

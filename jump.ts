@@ -76,6 +76,12 @@ export function resolvePane(db: Database, name: string): Jump | null {
   return p ? { pane: { name: p.name, surface: p.surface }, label: `focus pane ${p.name}`, short: "Open" } : null;
 }
 
+/** The cmux calls jumps make; tests swap these to record calls instead of driving cmux. */
+export const cmux = {
+  run: (cmd: string[]) => run(cmd),
+  tree: () => sh(["cmux", "tree", "--all", "--json"]),
+};
+
 async function run(cmd: string[]): Promise<boolean> {
   const p = Bun.spawn(cmd, { stdout: "ignore", stderr: "ignore" });
   const t = setTimeout(() => p.kill(), 5000);
@@ -87,7 +93,7 @@ async function run(cmd: string[]): Promise<boolean> {
 interface Where { surface: string; workspace: string; window: string; title: string }
 
 async function liveSurfaces(): Promise<{ all: Where[]; active?: Where }> {
-  const tree = JSON.parse(await sh(["cmux", "tree", "--all", "--json"]));
+  const tree = JSON.parse(await cmux.tree());
   const all: Where[] = [];
   for (const w of tree.windows ?? [])
     for (const ws of w.workspaces ?? [])
@@ -99,13 +105,26 @@ async function liveSurfaces(): Promise<{ all: Where[]; active?: Where }> {
 
 /** Switch cmux to a surface: select its workspace, then focus the surface. Falls back to a title match. */
 async function focusSurface(surface: string, title?: string): Promise<string | null> {
-  const { all } = await liveSurfaces();
+  const { all, active } = await liveSurfaces();
   const hit = all.find((x) => x.surface === surface) ?? (title ? all.find((x) => x.title === title) : undefined);
   if (!hit) return null;
+  // Another window: bring it forward first, then its workspace, then the panel.
+  if (active && active.window !== hit.window) await cmux.run(["cmux", "focus-window", "--window", hit.window]);
   const ok =
-    (await run(["cmux", "workspace", "select", "--workspace", hit.workspace, "--window", hit.window])) &&
-    (await run(["cmux", "focus-panel", "--panel", hit.surface, "--workspace", hit.workspace, "--window", hit.window]));
+    (await cmux.run(["cmux", "workspace", "select", "--workspace", hit.workspace, "--window", hit.window])) &&
+    (await cmux.run(["cmux", "focus-panel", "--panel", hit.surface, "--workspace", hit.workspace, "--window", hit.window]));
   return ok ? `${hit.surface} in ${hit.workspace}` : null;
+}
+
+/**
+ * Paste text into a pane's composer (never Enter), then jump focus there, so the person lands in the
+ * pane with the text waiting. Focus happens even when the paste is refused (a draft or dialog is open):
+ * the caller then offers the clipboard. focused is null when the pane can't be found.
+ */
+export async function pasteAndFocus(surface: string, text: string, title?: string): Promise<{ sent: boolean; focused: string | null }> {
+  const sent = await pasteTo(surface, text);
+  const focused = await focusSurface(surface, title);
+  return { sent, focused };
 }
 
 /**
@@ -116,13 +135,12 @@ async function focusSurface(surface: string, title?: string): Promise<string | n
 export async function askMaster(text: string): Promise<{ sent: boolean; focused: string | null }> {
   const MASTER_SURFACE = masterSurface();
   if (!MASTER_SURFACE) return { sent: false, focused: null };
-  const sent = await pasteTo(MASTER_SURFACE, text);
-  return { sent, focused: sent ? await focusSurface(MASTER_SURFACE) : null };
+  return pasteAndFocus(MASTER_SURFACE, text);
 }
 
 /** Paste text into a pane's composer (`--paste`, never Enter): the person reads it and submits it. */
 export function pasteTo(surface: string, text: string): Promise<boolean> {
-  return run(["cmux", "send", "--paste", "--surface", surface, "--", text]);
+  return cmux.run(["cmux", "send", "--paste", "--surface", surface, "--", text]);
 }
 
 /** Carry out a jump. Returns what it did. */

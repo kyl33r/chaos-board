@@ -260,7 +260,7 @@ async function copyPrompt(id) {
 async function askMaster(id) {
   const r = await fetch("/api/ask", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ item: id }) });
   const j = await r.json();
-  toast(j.ok ? "prompt in master composer: review, then Enter" : j.error ?? "ask failed");
+  toast(j.ok ? (j.focused ? "prompt in the master composer (focused): review, then Enter" : "prompt in the master composer: review, then Enter (couldn't focus the master pane)") : j.error ?? "ask failed");
 }
 
 /** Item status (derived on the server): shape + colour, readable without colour too. */
