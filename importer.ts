@@ -139,6 +139,19 @@ export function liveSessions(db: Database): Map<string, PaneSession> {
   return new Map(rows.map((r) => [r.surface, sessionFor(db, r.surface)!]));
 }
 
+/**
+ * A pane's name: its session's own name (claude --name / -n, or /rename), else the surface title, but
+ * never a title that is a launch command ("claude --model opus --name x 'Read and follow …'"); then
+ * the surface ref.
+ */
+export function paneNameOf(sessionName: string, title: string, surface: string): string {
+  const n = sessionName.trim();
+  if (n) return n;
+  const t = title.trim();
+  const command = /^(claude|codex|opencode|bun|node|npx|ssh|zsh|bash|sh)\b/.test(t) || /\s--?\w/.test(t) || /^[~./]/.test(t);
+  return t && !command ? t : `pane ${surface.replace(/^surface:/, "")}`;
+}
+
 interface LivePane {
   name: string;
   workspace: string;
@@ -148,7 +161,7 @@ interface LivePane {
 }
 
 /** Claude panes only: a terminal surface whose tty runs an interactive Claude session. */
-async function livePanes(): Promise<LivePane[] | null> {
+async function livePanes(): Promise<(LivePane[] & { surfaces: Set<string> }) | null> {
   let tree: any;
   try {
     tree = JSON.parse(await sh(["cmux", "tree", "--all", "--json"]));
@@ -173,14 +186,16 @@ async function livePanes(): Promise<LivePane[] | null> {
     }
   }
   const out: LivePane[] = [];
+  const surfaces = new Set<string>();
   for (const w of tree.windows ?? [])
     for (const ws of w.workspaces ?? [])
       for (const p of ws.panes ?? [])
         for (const s of p.surfaces ?? []) {
+          surfaces.add(s.ref);
           const se = s.type === "terminal" && s.tty ? byTty.get(s.tty) : undefined;
-          if (se && s.title) out.push({ name: s.title, workspace: ws.title ?? "", surface: s.ref, state: se.status, session: se });
+          if (se) out.push({ name: paneNameOf(se.name, s.title ?? "", s.ref), workspace: ws.title ?? "", surface: s.ref, state: se.status, session: se });
         }
-  return out;
+  return Object.assign(out, { surfaces });
 }
 
 export async function syncPanes(db: Database) {
@@ -193,11 +208,31 @@ export async function syncPanes(db: Database) {
        session_id = excluded.session_id, session_name = excluded.session_name, pid = excluded.pid, status_at = excluded.status_at, socket = excluded.socket`,
   );
   db.transaction(() => {
-    for (const p of live) up.run(p.name, p.workspace, p.surface, p.state, now, p.session.sessionId, p.session.name, p.session.pid, p.session.statusAt, p.session.socket);
+    for (const p of live) {
+      // One surface, one pane: an older row on this surface (a renamed session) merges into the live one.
+      for (const old of db.query<{ name: string; table_id: number | null }, [string, string]>("SELECT name, table_id FROM panes WHERE surface = ? AND name != ?").all(p.surface, p.name)) mergePane(db, old.name, p.name, old.table_id);
+      up.run(p.name, p.workspace, p.surface, p.state, now, p.session.sessionId, p.session.name, p.session.pid, p.session.statusAt, p.session.socket);
+    }
     db.run("UPDATE panes SET state = 'gone' WHERE seen_at < ? AND state != 'gone'", [now]);
+    // An exited pane whose surface is gone from cmux leaves the lists at once; one whose surface still
+    // exists (a shell after Claude quit) stays for panes.exited_hide_hours.
+    const inTree = db.query("UPDATE panes SET in_tree = ? WHERE name = ? AND in_tree != ?");
+    for (const r of db.query<{ name: string; surface: string }, []>("SELECT name, surface FROM panes").all()) { const v = live.surfaces.has(r.surface) ? 1 : 0; inTree.run(v, r.name, v); }
     deriveRunStates(db);
   })();
   return { panes: live.length };
+}
+
+/** Fold an old pane row into the live one on the same surface: its items, tags and table move over. */
+export function mergePane(db: Database, from: string, to: string, tableId: number | null) {
+  db.run("UPDATE items SET owner_pane = ? WHERE owner_pane = ?", [to, from]);
+  db.run("UPDATE items SET claimed_by = ? WHERE claimed_by = ?", [to, from]);
+  db.run("UPDATE items SET closed_owner = '', owner_pane = ? WHERE closed_owner = ? AND owner_pane = ''", [to, from]);
+  db.run("INSERT OR IGNORE INTO pane_tags (pane, tag_id) SELECT ?, tag_id FROM pane_tags WHERE pane = ?", [to, from]);
+  db.run("DELETE FROM pane_tags WHERE pane = ?", [from]);
+  if (tableId !== null) db.run("UPDATE panes SET table_id = COALESCE(table_id, ?) WHERE name = ?", [tableId, to]);
+  db.run("DELETE FROM panes WHERE name = ?", [from]);
+  logEvent(db, { actor: "system", role: "import", reason: "pane renamed" }, {}, `pane ${from} merged into ${to} (same surface)`);
 }
 
 export async function runImport(db: Database) {

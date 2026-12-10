@@ -60,8 +60,9 @@ export async function panesView(db: Database, includeExited = false) {
   const s = state(db);
   const tables = new Map([...s.focus, ...s.parked].map((t) => [t.id, t.name]));
   const all = db.query<{ name: string; table_id: number | null; workspace: string; surface: string; state: string; seen_at: number; pstates: string; denied: number; limited: number }, [number]>(
-    "SELECT * FROM panes WHERE state != 'gone' OR (seen_at > ? AND session_id IS NOT NULL) ORDER BY name",
-  ).all(includeExited ? 0 : exitedCutoff(db));
+    // Exited panes: listed while their surface still exists in cmux, up to panes.exited_hide_hours.
+    "SELECT * FROM panes WHERE state != 'gone' OR (session_id IS NOT NULL AND seen_at > ? AND (in_tree = 1 OR ? = 1)) ORDER BY name",
+  ).all(includeExited ? 0 : exitedCutoff(db), includeExited ? 1 : 0);
   const tagsBy = new Map([...(s.tagPanes ?? []), ...s.untagged].map((p: any) => [p.name, p.tags ?? []]));
   return Promise.all(all.map(async (p) => {
     const se = sessionFor(db, p.surface);

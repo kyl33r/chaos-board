@@ -9,7 +9,13 @@ import { sh } from "./importer";
 
 const dataDir = () => CONFIG.dataDir;
 /** The coordinating pane (config masterSurface); null when not configured. */
-export const masterSurface = (): string | null => CONFIG.masterSurface;
+export const masterSurface = (): string | null => {
+  const v = CONFIG.masterSurface;
+  if (!v || v.startsWith("surface:")) return v;
+  // A pane name: the live surface of that pane (never an exited row's).
+  const db = (require("./config") as typeof import("./config")).currentDb();
+  return (db?.query<{ surface: string }, [string]>("SELECT surface FROM panes WHERE name = ? AND state != 'gone'").get(v)?.surface) ?? null;
+};
 const docRe = () => new RegExp(`^((?:${CONFIG.docDirs.map((d) => d.replace(/[^\\w-]/g, "")).join("|")})\\/[\\w./-]+\\.md)\\b`);
 
 export interface Jump {

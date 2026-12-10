@@ -146,7 +146,7 @@ export function open(path = DB_PATH): Database {
   db.exec(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL DEFAULT (unixepoch()), updated_by TEXT NOT NULL DEFAULT '')`);
   // State that used to live in process memory: pane → session facts, probe and context caches.
   const paneCols = new Set(db.query<{ name: string }, []>("PRAGMA table_info(panes)").all().map((c) => c.name));
-  for (const [c, t] of [["session_id", "TEXT"], ["session_name", "TEXT"], ["pid", "INTEGER"], ["status_at", "INTEGER"], ["socket", "TEXT"], ["pstates", "TEXT NOT NULL DEFAULT ''"], ["denied", "INTEGER NOT NULL DEFAULT 0"], ["limited", "INTEGER NOT NULL DEFAULT 0"]] as const)
+  for (const [c, t] of [["session_id", "TEXT"], ["session_name", "TEXT"], ["pid", "INTEGER"], ["status_at", "INTEGER"], ["socket", "TEXT"], ["pstates", "TEXT NOT NULL DEFAULT ''"], ["denied", "INTEGER NOT NULL DEFAULT 0"], ["limited", "INTEGER NOT NULL DEFAULT 0"], ["in_tree", "INTEGER NOT NULL DEFAULT 1"]] as const)
     if (!paneCols.has(c)) db.exec(`ALTER TABLE panes ADD COLUMN ${c} ${t}`);
   db.exec(`CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, at INTEGER NOT NULL, value TEXT NOT NULL)`);
   if (!db.query<{ name: string }, []>("PRAGMA table_info(items)").all().some((c) => c.name === "priority"))
@@ -702,7 +702,7 @@ export function state(db: Database): State {
   for (const r of tagRows) (byItem.get(r.item_id) ?? byItem.set(r.item_id, []).get(r.item_id)!).push(r.name);
   for (const i of items) i.tags = byItem.get(i.id) ?? [];
   // Exited panes stay listed for panes.exited_hide_hours, then only Stats keeps them.
-  const panes = db.query<Pane & { tags: string[] }, [number]>("SELECT * FROM panes WHERE state != 'gone' OR (seen_at > ? AND (table_id IS NOT NULL OR name IN (SELECT pane FROM pane_tags))) ORDER BY name").all(exitedCutoff(db));
+  const panes = db.query<Pane & { tags: string[] }, [number]>("SELECT * FROM panes WHERE state != 'gone' OR (in_tree = 1 AND seen_at > ? AND (table_id IS NOT NULL OR name IN (SELECT pane FROM pane_tags))) ORDER BY name").all(exitedCutoff(db));
   const ptags = db.query<{ pane: string; name: string }, []>("SELECT pt.pane, t.name FROM pane_tags pt JOIN tags t ON t.id = pt.tag_id ORDER BY t.name").all();
   for (const p of panes) p.tags = ptags.filter((r) => r.pane === p.name).map((r) => r.name);
   const view = (t: Table): TableView => ({
