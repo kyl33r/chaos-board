@@ -21,8 +21,7 @@ export function approvalOf(db: Database, i: Pick<Item, "id"> & { rev?: number })
 export function decideCheck(db: Database, id: number): { ok: true } | { ok: false; why: string } {
   const i = item(db, id);
   if (i.status !== "open") return { ok: false, why: "it's done" };
-  if (!i.needs_you) return { ok: false, why: "it doesn't need you" };
-  return { ok: true };
+  return { ok: true }; // ✓ on every open work item: its pane (or the master) hears "Approved: {what}"
 }
 
 /** Record the owner's decision on the item's current ask and revision (replacing an earlier open one). */

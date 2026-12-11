@@ -7,7 +7,7 @@ Upcoming work, in rough order. Not started unless marked.
 - **One work-item primitive.** Design in `docs/work-items.md`: one `WorkItem` with a kind registry, one lifecycle (open → claimed → done | dismissed | superseded), one append-only `item_events` ledger, sources as adapters, pages as view policies. Approved 2026-12-11 with the proposed defaults; building in its 5 steps.
 - **Approval ledger and watch.** Every approval recorded; follow-through states (sent → acted → done, stalled); an Approvals tab.
 - **Supersede.** `chaos item supersede <id>` replaces a changed request; request-history chain.
-- **Trash and restore.** Built in step 1 (verbs, Undo, `chaos trash`). Left: a Trash page (step 4) and purge after N days.
+- **Trash and restore.** Built: ✗ deletes (Undo), a collapsed Deleted (N) section on Board and Needs You restores. Left: purge after N days.
 - **Notifications.** 🔔 in the nav with a drop-down; `chaos notify`; Claude Code hook scripts; pull from pane, job and PR transitions.
 - **Keyboard multi-select.** `x`, shift+j/k, ⌘a, `a` approve, `esc`.
 - **Adapters.** Harness (Claude Code, Codex, opencode) and terminal (cmux, tmux) seams with a conformance suite and fake adapters.

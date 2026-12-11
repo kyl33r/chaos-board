@@ -140,7 +140,6 @@ describe("submit = paste, then Enter, into the exact session", () => {
     await post({ action: "submit", pane: "api", text: "No" });
     expect(calls.at(-1)).toBe("focus surface:1");
     setSetting(db, UI, "needs.focus_after_submit", false);
-    expect(SCHEMA["needs.quick_replies"].default).toEqual(["Yes=Yes", "No=No"]); // Continue is gone; the setting can add it back
   });
 });
 

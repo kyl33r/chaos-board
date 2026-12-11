@@ -118,7 +118,7 @@ export function setStatus(db: Database, ctx: Ctx, id: number, to: string) {
 
 /** Trashed and archived items, newest first: what restore can bring back. */
 export function hiddenItems(db: Database) {
-  const q = (where: string) => db.query<{ id: number; title: string; kind: string; status: string; owner_pane: string; at: number }, []>(
-    `SELECT id, title, kind, status, owner_pane, COALESCE(trashed_at, archived_at) AS at FROM items WHERE ${where} ORDER BY at DESC, id DESC`).all();
+  const q = (where: string) => db.query<{ id: number; title: string; kind: string; status: string; owner_pane: string; needs_you: number; at: number }, []>(
+    `SELECT id, title, kind, status, owner_pane, needs_you, COALESCE(trashed_at, archived_at) AS at FROM items WHERE ${where} ORDER BY at DESC, id DESC`).all();
   return { trashed: q("trashed_at IS NOT NULL"), archived: q("archived_at IS NOT NULL AND trashed_at IS NULL") };
 }

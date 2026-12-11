@@ -9,8 +9,8 @@
 (() => {
   // The one icon registry: every row action's icon, hover text and words (aria-label). Icons can be
   // overridden in Settings (ui.icons); Open stays a word, approve uses approvals.button_label.
-  const LABEL = { open: "Open", paste: "Paste", submit: "Submit", copy: "Copy prompt", "ask-master": "Ask master", done: "Done", dismiss: "Dismiss", approve: "LGTM", decline: "Decline", details: "Details", yes: "Yes", no: "No", terminal: "Open terminal", archive: "Archive", trash: "Trash", restore: "Restore" };
-  const ICON0 = { paste: "⎘", submit: "↵", copy: "📋", "ask-master": "★", done: "☑", dismiss: "⊘", details: "ⓘ", decline: "✗", yes: "✓", no: "✗", archive: "🗄", trash: "🗑", restore: "↩" };
+  const LABEL = { open: "Open", paste: "Paste", submit: "Submit", copy: "Copy prompt", "ask-master": "Ask master", done: "Done", dismiss: "Dismiss", approve: "Approve", decline: "Decline", details: "Details", terminal: "Open terminal", archive: "Archive", trash: "Delete", restore: "Restore" };
+  const ICON0 = { paste: "⎘", submit: "↵", copy: "📋", "ask-master": "★", done: "☑", dismiss: "⊘", details: "ⓘ", decline: "✗", archive: "🗄", trash: "✗", restore: "↩" };
   const TITLE = {
     open: "Open: focus its pane (or open its link or doc)",
     paste: "Paste into its pane (no Enter); you stay on the board",
@@ -19,20 +19,20 @@
     "ask-master": "Ask master: paste the prompt into the master's composer (you press Enter)",
     done: "Done",
     dismiss: "Dismiss",
-    approve: "LGTM: approve, and tell its pane (or the master)",
+    approve: "Approve: sends \"Approved: …\" to its pane (or the master)",
     decline: "Decline",
     terminal: "Open terminal: a new terminal with the command typed in (not run); you check it and press Enter",
     archive: "Archive: hide it from every view (chaos trash lists it; Restore brings it back)",
-    trash: "Trash: hide it until restored or purged",
+    trash: "Delete: gone from every view and count, nothing sent to any pane (Undo, or Restore under Deleted)",
     restore: "Restore: bring it back from the archive or the trash",
   };
   const icon = (id) => (typeof SETTINGS !== "undefined" && SETTINGS?.["ui.icons"]?.[id]) || ICON0[id] || "";
-  const approveLabel = () => (typeof SETTINGS !== "undefined" && SETTINGS?.["approvals.button_label"]) || "🙏 LGTM";
+  const approveLabel = () => (typeof SETTINGS !== "undefined" && SETTINGS?.["approvals.button_label"]) || "✓";
 
   // A row's own feedback: "✓ sent to api", "⏳ queued", "✗ <why>" next to the button clicked. Kept by row
   // key until it expires, so a re-render (the page reloads after an action) shows it again.
   const FLASH = new Map();
-  // The server's kind registry (lifecycle.ts, `chaos kinds`): reply says Submit is Yes / No and a reply box.
+  // The server's kind registry (lifecycle.ts, `chaos kinds`): reply says Submit is a reply box.
   // Until it loads (or for a kind it doesn't name), items and panes take a reply; a denied call doesn't.
   let KINDS = {};
   const kindOf = (ref, o) => (ref.kind === "pane" ? "pane-wait" : ref.kind === "denial" ? "permission" : o.kind ?? "task");
@@ -41,11 +41,6 @@
   // draft by row key, and which row's box had the cursor.
   const DRAFT = new Map();
   let FOCUS = null;
-  /** needs.quick_replies: "Label=text" entries. */
-  const quickReplies = () => ((typeof SETTINGS !== "undefined" && SETTINGS?.["needs.quick_replies"]) || ["Yes=Yes", "No=No"]).map((e) => {
-    const i = String(e).indexOf("=");
-    return i > 0 ? { label: e.slice(0, i).trim(), text: e.slice(i + 1).trim() } : { label: String(e).trim(), text: String(e).trim() };
-  }).filter((q) => q.label && q.text);
   const keyOf = (ref) => (ref.kind === "pane" ? `pane:${ref.pane}` : `${ref.kind}:${ref.id}`);
   function flashEl(key) {
     const f = FLASH.get(key);
@@ -92,7 +87,7 @@
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { if (!quiet) say(`✗ ${j.error ?? `${LABEL[action]} failed`}`, "err"); return null; }
       // Hidden from every view: the row is gone, so the note goes to the top with Undo.
-      if (!quiet && (action === "archive" || action === "trash")) { if (typeof closeDrawer === "function") closeDrawer(); toast(action === "trash" ? "🗑 moved to the trash" : "🗄 archived", "", { label: "Undo", run: () => run("restore", ref).then((x) => { if (x) extra.after?.(); if (typeof refresh === "function") refresh(true); }) }); return j; }
+      if (!quiet && (action === "archive" || action === "trash")) { if (typeof closeDrawer === "function") closeDrawer(); toast(action === "trash" ? "✗ deleted" : "🗄 archived", "", { label: "Undo", run: () => run("restore", ref).then((x) => { if (x) extra.after?.(); if (typeof refresh === "function") refresh(true); }) }); return j; }
       const queued = j.queued === "board" || j.queued === "pane" || j.sent === false;
       if (!quiet) say(`${queued ? "⏳" : "✓"} ${j.note ?? j.message ?? (
         action === "submit" || action === "approve" ? `sent to ${j.to ?? j.pane}`
@@ -137,7 +132,7 @@
     return out;
   }
 
-  /** Yes / No (needs.quick_replies) and a reply box: Submit on every row kind that takes a reply. */
+  /** The reply box: Submit on every row kind that takes a reply (its text names what it answers, replies.template). */
   function replyBox(ref, a, o, after) {
     const key = keyOf(ref);
     const send = (text, el) => run("submit", ref, { text, anchor: el }).then((x) => { if (x) { DRAFT.delete(key); input.value = ""; after(); } return x; });
@@ -154,11 +149,25 @@
     });
     const no = (label, el) => flash(ref, `✗ ${label}: ${a.why ?? "not possible now"}`, "err", el);
     return h("span", { class: "nqr", title: a.ok ? "" : a.why ?? "" },
-      ...quickReplies().map((q) => h("button", { "data-op": "ui:quick-reply", "data-act": "submit", class: `big${a.ok ? "" : " off"}`, type: "button", "aria-disabled": String(!a.ok), "aria-label": q.label, title: a.ok ? `${q.label}: submit "${q.text}"` : `${q.label}: ${a.why ?? "not possible now"}`,
-        onclick: (e) => { e.stopPropagation(); a.ok ? send(q.text, e.currentTarget) : no(q.label, e.currentTarget); } }, icon(q.label.toLowerCase()) || q.label)),
       input,
       h("button", { "data-op": "ui:quick-reply", "data-act": "submit", class: `big${a.ok ? "" : " off"}`, type: "button", "aria-disabled": String(!a.ok), "aria-label": "Submit the reply", title: a.ok ? "Submit the reply (paste and Enter)" : a.why ?? "",
         onclick: (e) => { e.stopPropagation(); if (!a.ok) return no("Submit", e.currentTarget); if (input.value.trim()) send(input.value, e.currentTarget); else input.focus(); } }, icon("submit")));
+  }
+
+  // Deleted (✗) items: one collapsed section at the bottom of a page, Restore on each row. Not a page.
+  let deletedOpen = false;
+  /** Fill `el` with "Deleted (N)": every deleted item, or (needs) only the ones that needed you. */
+  async function deleted(el, o = {}) {
+    if (!el) return;
+    const r = await op("trash", {}, { quiet: true, refresh: false });
+    const rows = (r.ok ? r.result.trashed : []).filter((i) => !o.needs || i.needs_you);
+    if (!rows.length) return el.replaceChildren();
+    const after = () => { o.after?.(); deleted(el, o); };
+    el.replaceChildren(h("details", { class: "deleted", ...(deletedOpen ? { open: true } : {}), ontoggle: (e) => { deletedOpen = e.target.open; } },
+      h("summary", { "data-op": "trash" }, `Deleted (${rows.length})`),
+      h("div", { class: "items" }, rows.map((i) => Row({ cls: "drow-deleted", attrs: { "data-id": i.id },
+        title: h("span", {}, h("span", { class: "muted" }, `#${i.id} `), i.title), pills: [h("span", { class: "muted small" }, `${i.kind}${i.owner_pane ? ` · ${i.owner_pane}` : ""}`)],
+        cta: buttons({ kind: "item", id: i.id }, { restore: { ok: true } }, ["restore"], { after }) })))));
   }
 
   /** A button's face: Open a word, approve its label, the rest their icon (the words are the aria-label). */
@@ -187,6 +196,6 @@
         h("span", { class: "cta" }, ...[].concat(p.cta ?? []).filter(Boolean))));
   }
 
-  globalThis.Actions = Object.freeze({ run, buttons, flash, LABEL, icon, approveLabel, useKinds });
+  globalThis.Actions = Object.freeze({ run, buttons, flash, LABEL, icon, approveLabel, useKinds, deleted });
   globalThis.Row = Row;
 })();

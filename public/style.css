@@ -481,3 +481,8 @@ button.off { opacity: 0.45; cursor: not-allowed; }
 .item > .title.linkish:hover { text-decoration: underline; }
 .item .dbtn { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0 0.25rem; }
 .spill.ownrun { background: var(--warn-bg, #fff4d6); color: var(--warn-fg, #7a5200); }
+
+/* Deleted (✗) items: one collapsed section at the bottom of the Board and Needs You */
+details.deleted { margin: 1rem 0; border-top: 1px solid var(--line, var(--border)); padding-top: 0.5rem; }
+details.deleted > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+details.deleted .item { opacity: 0.8; }

@@ -153,7 +153,7 @@ function renderDrawer(d) {
       h("button", { "data-op": "ui:close", class: "x", title: "Close (Esc)", onclick: closeDrawer }, "✕")),
     h("div", { class: "cta" },
       // The item's pane actions, from the action registry (rows.js / actions.ts), as on its row.
-      ...Actions.buttons({ kind: "item", id: i.id }, boardItem(i.id)?.actions, ["open", "paste", "submit", "copy", "ask-master", "done", "dismiss", "archive", "trash"], { compact: true, pane: i.owner_pane || p?.name, kind: i.kind, labels: { open: d.jump?.short ?? "Open" } }),
+      ...Actions.buttons({ kind: "item", id: i.id }, boardItem(i.id)?.actions, ["approve", "trash", "submit", "open", "paste", "copy", "ask-master", "done", "dismiss", "archive"], { compact: true, pane: i.owner_pane || p?.name, kind: i.kind, labels: { open: d.jump?.short ?? "Open" } }),
       h("button", { "data-op": "item.move", class: "big", title: "Move to the top of its table (Home)", onclick: () => moveItem(i.id, "top") }, "⤒ Top"),
       h("button", { "data-op": "item.move", class: "big", title: "Move to the bottom of its table (End)", onclick: () => moveItem(i.id, "bottom") }, "⤓ Bottom")),
     sect("Item", kv([
@@ -325,7 +325,7 @@ function helpSections() {
     [["Tab"], "switch tables"],
     [[kd("row.next"), kd("row.prev")], "move inside the focused table"],
     [[kd("item.details")], "open the selected choice's pane"],
-    [["🙏 LGTM", "✓", "✗", "reply"], "approve (tells its pane, else the master), or answer Yes / No / your words (paste and Enter)"],
+    [["✓", "✗", "reply"], "✓ approve (its pane, else the master, hears \"Approved: …\"); ✗ delete (nothing sent; Undo, or Restore under Deleted); reply: your words, naming what they answer"],
   ]);
   groups.set("Filter bar", [
     [["under the nav"], "one filter for every page: text, tags, status, pane state, pane, time and risk; greyed where it doesn't apply"],

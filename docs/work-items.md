@@ -127,12 +127,23 @@ interface ViewPolicy {
 | Board | kinds task, decision, pr, prompt; state open or claimed | table | – | done, archive, move, tag |
 | Needs You | `needs_you` or kind permission or pane-wait; state open | – | [permission] \| [the rest] | approve, continue, done, dismiss |
 | Approvals | items with an approved or declined event | – | – | resend |
-| Trash | trashed | – | – | restore, purge |
+| Deleted (a collapsed section at the bottom of Board and Needs You, not a page) | trashed | – | – | restore |
 
 - One `view(name, filter)` function answers every page and the CLI (`chaos view needs --json`). Pages hold
   no queries of their own. The shared filter applies on top of the base.
 - The Row renders parts from the kind registry (a permission's command block, a PR's state pills, a
   pane-wait's pane chip) and the actions the registry allows for that kind and state.
+
+## Row buttons (the owner, 2026-12-11)
+
+Every work-item row has ✓, ✗ and the reply box:
+
+- ✓ approves: its pane, or the master, hears `Approved: {what}` (approvals.submit_template). It replaced 🙏 LGTM
+  and the Yes / No quick replies.
+- ✗ deletes: nothing is sent to any pane; the item leaves every view and count (the trash flag), the top
+  note offers Undo, and re-imports never bring it back. "Deleted (N)", collapsed at the bottom of the Board
+  and Needs You, restores any of them.
+- The reply box sends `Re {what}: {reply}` (replies.template).
 
 ## CLI
 
@@ -180,7 +191,7 @@ interface ViewPolicy {
    item reopens when its row comes back, while a person's done or dismiss stays. The item `key` is the
    external key for now; step 3's migration adds `source` + `external_key` as the upsert key.
 3. Migration with dry run and revert; the denials scanner writes permission items; the pane-wait adapter.
-4. `ViewPolicy` plus `view()`; Board, Needs You, Approvals and Trash become policies; `chaos items` and
+4. `ViewPolicy` plus `view()`; Board, Needs You, Approvals and the Deleted section become policies; `chaos items` and
    `chaos view`.
 5. Approvals, reports and queued submissions on `item_events` (the ledger and watch work lands here),
    then supersede.

@@ -111,3 +111,11 @@ test("the pane an open approval was sent to closes the item (evidence required);
     await expect(call(db, "item.done", { id: declined, evidence: "merged" }, sent)).rejects.toThrow(/marks it done/);
   } finally { cmux.run = orig.run; deps.status = orig.status; }
 });
+
+test("✓ works on every open work item, not only needs-you ones; a done item can't be approved", async () => {
+  const id = ((await call(db, "item.add", { table: "Work", title: "plain task to approve" }, agent)) as any).item.id;
+  expect((await act({ action: "approve", item: id }))!.status).toBe(200);
+  expect(((await call(db, "approvals", {}, agent)) as any).approvals.find((a: any) => a.item === id)).toMatchObject({ decision: "approved" });
+  await call(db, "item.done", { id }, master);
+  expect((await act({ action: "approve", item: id }))!.status).toBe(409);
+});

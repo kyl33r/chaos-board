@@ -334,7 +334,7 @@ function itemRow(i, tableName, hideTag) {
     ],
     brief: i.kind === "pr" ? "" : i.meta,
     pills: [h("span", { class: "tagpills" }, orderTags(i.tags ?? []).filter((t) => t !== hideTag).map((t) => tagLink(t))), ...statePills(i)],
-    cta: Actions.buttons(ref, i.actions, i.owner_runs ? ["copy", "terminal", "open"] : [...(i.needs_you ? ["approve"] : []), "open", "paste", "submit", "copy", "ask-master"], { compact: true, reason: false, queued: i.queued, pane: i.owner_pane || undefined, kind: i.kind, labels: { open: i.open ?? "Open", ...(i.owner_runs ? { copy: "📋 Copy command" } : {}) } }), // Board rows: reasons on hover and click (inline on Needs You)
+    cta: Actions.buttons(ref, i.actions, i.owner_runs ? ["copy", "terminal", "open", "trash"] : ["approve", "trash", "submit", "open", "paste", "copy", "ask-master"], { compact: true, reason: false, queued: i.queued, pane: i.owner_pane || undefined, kind: i.kind, labels: { open: i.open ?? "Open", ...(i.owner_runs ? { copy: "📋 Copy command" } : {}) } }), // Board rows: reasons on hover and click (inline on Needs You)
   });
   return row;
 }
@@ -452,6 +452,7 @@ function tableCard(t, rank, isInbox) {
 // the tooltip, click opens the Compute page.
 
 function render(s) {
+  Actions.deleted(document.getElementById("deleted-board"), { after: () => refresh(true) });
   if (!S && s.prefs) {
     const q = new URLSearchParams(location.search);
     if (!q.has("group") && s.prefs.group_by === "tag") GROUP = "tag";

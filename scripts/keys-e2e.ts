@@ -225,7 +225,7 @@ try {
   await sleep(300);
   await check("5 opens Needs You", "location.pathname === '/needs' && !document.getElementById('page-needs').hidden");
   await until(async () => (await evaluate("document.querySelectorAll('.needs .nrow').length")) >= 1 && (await evaluate("document.querySelectorAll('.needs .drow').length")) === 3);
-  await check("an owner-run row: 'run it yourself', 📋 Copy command and Open terminal, no LGTM", "(() => { const r = [...document.querySelectorAll('.nchoice .nrow')].find((x) => x.textContent.includes('unpublish the bad version')); return !!r && /run it yourself/.test(r.textContent) && [...r.querySelectorAll('button')].some((b) => b.textContent === '📋 Copy command') && !!r.querySelector('button[data-act=terminal]:not(.off)') && !r.querySelector('button[data-act=approve]'); })()");
+  await check("an owner-run row: 'run it yourself', 📋 Copy command and Open terminal, no ✓", "(() => { const r = [...document.querySelectorAll('.nchoice .nrow')].find((x) => x.textContent.includes('unpublish the bad version')); return !!r && /run it yourself/.test(r.textContent) && [...r.querySelectorAll('button')].some((b) => b.textContent === '📋 Copy command') && !!r.querySelector('button[data-act=terminal]:not(.off)') && !r.querySelector('button[data-act=approve]'); })()");
   await check("Needs You: Permission denied on the left, Your choice on the right, the left focused first", "(() => { const l = document.querySelector('.ndenied').getBoundingClientRect(), r = document.querySelector('.nchoice').getBoundingClientRect(); return l.right <= r.left && /Permission denied/.test(document.querySelector('.ndenied h2').textContent) && /Your choice/.test(document.querySelector('.nchoice .tname').textContent) && [...document.querySelectorAll('.nchoice .item > .title')].some((t) => t.textContent.includes('choose a colour')) && document.querySelector('.ndenied').classList.contains('focused') && !document.querySelector('.ntable').classList.contains('focused'); })()");
   for (const key of ["]", "j"]) {
     await send("Input.dispatchKeyEvent", { type: "keyDown", key, text: key });
@@ -257,7 +257,7 @@ try {
   await check("a refused button says why on its own row (not a toast)", "(() => { const f = document.querySelector('.nchoice .nrow .rflash.err'); return !!f && /✗/.test(f.textContent) && !document.querySelector('#toast .t'); })()");
   await evaluate("toast('top check'); 1");
   await check("toasts stack at the top center, just under the sticky nav and filter bar, and let clicks through", "(() => { const t = document.querySelector('#toast .t').getBoundingClientRect(), top = document.getElementById('top').getBoundingClientRect(); const box = getComputedStyle(document.getElementById('toast')); return t.top >= top.bottom && t.top < top.bottom + 40 && Math.abs((t.left + t.right) / 2 - innerWidth / 2) < 4 && box.pointerEvents === 'none'; })()");
-  await check("the selection bar counts each action: LGTM and Done, no Continue", "(() => { const bar = document.querySelector('.nbulk'); return !!bar && /selected/.test(bar.textContent) && !!bar.querySelector('[data-act=approve]') && !bar.querySelector('[data-act=submit]') && !!bar.querySelector('[data-act=done]') && !/Continue/.test(document.querySelector('.nchoice').textContent); })()");
+  await check("the selection bar counts each action: ✓, ✗ and Done, no Continue or Yes/No", "(() => { const bar = document.querySelector('.nbulk'); return !!bar && /selected/.test(bar.textContent) && !!bar.querySelector('[data-act=approve]') && !!bar.querySelector('[data-act=trash]') && !bar.querySelector('[data-act=submit]') && !!bar.querySelector('[data-act=done]') && !/LGTM|Yes|No\\b/.test(bar.textContent) && !/Continue/.test(document.querySelector('.nchoice').textContent); })()");
   await evaluate("document.querySelector('.nbulk button[aria-label=\"Clear the selection\"]').click(); 1");
   await check("/denied redirects to /needs", "(async () => (await fetch('/denied', { redirect: 'manual' })).status === 301 || new URL((await fetch('/denied')).url).pathname === '/needs')()");
   for (const width of [360, 640, 1440]) {
@@ -324,18 +324,26 @@ try {
   await check("markdown renders as elements, and HTML in a doc stays text", "(() => { const n = Markdown.render('# T\\n\\n<script>window.__x = 1</script> **bold** [l](javascript:alert(1))'); const box = document.createElement('div'); box.append(...n); return !box.querySelector('script') && !!box.querySelector('strong') && !box.querySelector('a') && box.textContent.includes('<script>'); })()");
   await evaluate("closeDrawer(); 1");
 
-  // ---- the lifecycle from the drawer: Trash hides the row, Undo in the top note restores it ----
+  // ---- ✗ deletes: the row leaves every view, Undo in the top note restores it; so does Restore under Deleted ----
+  const LIVE2 = `.item:not(.drow-deleted)[data-id="2"]`;
   await evaluate("select({ type: 'item', id: 2 }); openDrawer(); 1");
   await until(async () => (await evaluate("document.querySelector('#drawer h2')?.textContent === 'second item' && !!document.querySelector('#drawer [data-act=trash]')")));
-  await check("the drawer offers Dismiss, Archive and Trash", "['dismiss', 'archive', 'trash'].every((a) => document.querySelector(`#drawer [data-act=${a}]`))");
+  await check("the drawer offers ✓, ✗, Dismiss and Archive", "['approve', 'trash', 'dismiss', 'archive'].every((a) => document.querySelector(`#drawer [data-act=${a}]`)) && document.querySelector('#drawer [data-act=trash]').textContent === '✗'");
   await evaluate("document.querySelector('#drawer [data-act=trash]').click(); 1");
   await until(async () => (await evaluate("!!document.querySelector('#toast .undo')")));
   await evaluate("refresh(true); 1");
-  await until(async () => (await evaluate("!document.querySelector('.item[data-id=\"2\"]')")));
-  await check("Trash hides the row and says so at the top, with Undo", "!document.querySelector('.item[data-id=\"2\"]') && /trash/.test(document.querySelector('#toast .t:last-child').textContent) && !document.getElementById('drawer').classList.contains('open')");
+  await until(async () => (await evaluate(`!document.querySelector('${LIVE2}')`)));
+  await check("✗ hides the row and says so at the top, with Undo", `!document.querySelector('${LIVE2}') && /deleted/.test(document.querySelector('#toast .t:last-child').textContent) && !document.getElementById('drawer').classList.contains('open')`);
+  await until(async () => (await evaluate("/Deleted \\(1\\)/.test(document.querySelector('#deleted-board summary')?.textContent ?? '')")));
+  await check("a collapsed Deleted (1) section at the bottom of the board lists it with Restore", "!document.querySelector('#deleted-board details').open && !!document.querySelector('#deleted-board .item[data-id=\"2\"] [data-act=restore]')");
   await evaluate("document.querySelector('#toast .undo').click(); 1");
-  await until(async () => (await evaluate("!!document.querySelector('.item[data-id=\"2\"]')")));
-  await check("Undo restores it", "!!document.querySelector('.item[data-id=\"2\"]')");
+  await until(async () => (await evaluate(`!!document.querySelector('${LIVE2}')`)));
+  await check("Undo restores it, and the Deleted section empties", "!document.querySelector('#deleted-board details')");
+  await evaluate("op('item.trash', { id: 2 }).then(() => refresh(true)); 1");
+  await until(async () => (await evaluate("!!document.querySelector('#deleted-board .item[data-id=\"2\"] [data-act=restore]')")));
+  await evaluate("document.querySelector('#deleted-board details').open = true; document.querySelector('#deleted-board .item[data-id=\"2\"] [data-act=restore]').click(); 1");
+  await until(async () => (await evaluate(`!!document.querySelector('${LIVE2}')`)));
+  await check("Restore under Deleted brings it back", `!!document.querySelector('${LIVE2}')`);
 
   // ---- a stale page token (the server restarted): the page fetches a fresh one and retries, silently ----
   await check("an action with a stale token still works: the page refreshes its token and retries", "(async () => { UI_TOKEN = 'stale-from-before-a-restart'; const d = (await (await fetch('/api/denials')).json()).denials[0]; const r = await Actions.run('dismiss', { kind: 'denial', id: d.id }); return !!r && UI_TOKEN !== 'stale-from-before-a-restart'; })()");

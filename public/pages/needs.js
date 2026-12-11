@@ -7,7 +7,7 @@
 // follows), Tab toggles; j/k move inside the focused table; Enter or i opens its details. Left is focused first.
 (() => {
   let unsubscribe = null;
-  let root = null, choice = null, denied = null, timer = null, rows = [], focusSide = "denied", selChoice = 0, selDenied = 0;
+  let root = null, choice = null, denied = null, deletedEl = null, timer = null, rows = [], focusSide = "denied", selChoice = 0, selDenied = 0;
   const q = new URLSearchParams(location.search);
   // Sort is this page's own (a view, not a filter); every filter is the bar's under the nav.
   const st = { sort: q.get("nsort") ?? "", desc: q.get("ndesc") !== "0" };
@@ -26,6 +26,7 @@
     const p = new URLSearchParams({ sort: st.sort || "created", desc: st.desc ? "1" : "0" });
     try { const j = await (await fetch(`/api/needs?${p}`)).json(); rows = j.needs ?? []; } catch { rows = []; }
     renderChoice();
+    Actions.deleted(deletedEl, { needs: true, after: load });
     if (typeof refreshNeedsBadge === "function") refreshNeedsBadge();
   }
 
@@ -51,11 +52,11 @@
     // Each choice is the one Row; its buttons are its declared pane actions (rows.js / actions.ts).
     const body = shown.length ? shown.map((r, n) => {
       const ref = r.id !== null ? { kind: "item", id: r.id, rev: r.revision } : { kind: "pane", pane: r.pane };
-      // Every needs-you row can be approved (🙏 LGTM): its pane is told, or the master when it has none.
-      // Yes / No and the reply box too: a row with no pane sends them to the master, naming the item.
-      // Only the owner can run it (a password, a login, sudo): Copy command and Open terminal, no LGTM.
-      const declared = r.owner_runs ? ["copy", "terminal", ...(r.pane ? ["open"] : []), "done"]
-        : r.id !== null ? ["approve", "submit", ...(r.pane ? ["open", "paste"] : []), "copy", "ask-master", "done"] : ["open", "submit"];
+      // ✓ approves (its pane is told, or the master when it has none), ✗ deletes (nothing sent; Undo), and the
+      // reply box answers in words. Only the owner can run it (a password, a login, sudo): Copy command and
+      // Open terminal, no ✓.
+      const declared = r.owner_runs ? ["copy", "terminal", ...(r.pane ? ["open"] : []), "done", "trash"]
+        : r.id !== null ? ["approve", "trash", "submit", ...(r.pane ? ["open", "paste"] : []), "copy", "ask-master", "done"] : ["open", "submit"];
       const el = Row({
         cls: `nrow${r.status === "needs" || r.source !== "pane" ? " needs" : ""}${focusSide === "choice" && n === selChoice ? " sel" : ""}`,
         attrs: { "data-n": n },
@@ -92,8 +93,9 @@
     const btn = (id, label, title, fn, n) => h("button", { "data-op": "ui:act", "data-act": id, class: `big${n ? "" : " off"}`, "aria-label": `${title}: ${n} of ${sel.length}`, title: `${title}: ${n} of ${sel.length} selected can`, onclick: () => (n ? fn() : toast(`${title}: none of the selected rows can`)) }, `${label} ${n}`);
     return [h("span", { class: "nbulk" },
       h("span", { class: "muted small" }, `${sel.length} selected`),
-      btn("approve", Actions.approveLabel(), "LGTM", () => bulk("approve"), can("approve")),
-      noPane ? h("span", { class: "muted small" }, `(${noPane} with no pane: LGTM goes to the master)`) : null,
+      btn("approve", Actions.approveLabel(), "Approve", () => bulk("approve"), can("approve")),
+      noPane ? h("span", { class: "muted small" }, `(${noPane} with no pane: ✓ goes to the master)`) : null,
+      btn("trash", Actions.icon("trash"), "Delete", () => bulk("trash"), can("trash")),
       btn("done", Actions.icon("done"), "Done", () => bulk("done"), can("done")),
       h("button", { "data-op": "ui:act", class: "big", title: "clear the selection (Esc)", "aria-label": "Clear the selection", onclick: () => { picked.clear(); renderChoice(); } }, "⊘"))];
   }
@@ -153,7 +155,8 @@
       focusSide = "denied";
       denied = h("div", { class: "ncol ndenied focused" });
       choice = h("div", { class: "ncol nchoice" });
-      el.replaceChildren(h("section", { class: "needs" }, title(), h("div", { class: "ngrid" }, denied, choice)));
+      deletedEl = h("div", { class: "ndeleted" });
+      el.replaceChildren(h("section", { class: "needs" }, title(), h("div", { class: "ngrid" }, denied, choice), deletedEl));
       Pages.denied?.mount(denied);
       load();
       timer = { i: setInterval(load, 30_000) };
@@ -165,7 +168,7 @@
       Pages.denied?.unmount();
       removeEventListener("keydown", onKey, true);
       unsubscribe?.();
-      root = choice = denied = null;
+      root = choice = denied = deletedEl = null;
     },
     reload: () => load(),
   };

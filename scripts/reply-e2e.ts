@@ -71,13 +71,17 @@ try {
 
   await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });
   await until(async () => (await ev("document.querySelectorAll('.item .nreply:not([disabled])').length")) >= 2);
-  check("every board row has Yes, No and the reply box", (await ev("[...document.querySelectorAll('.item')].every((r) => [...r.querySelectorAll('.nqr button')].map((b) => b.ariaLabel).join() === 'Yes,No,Submit the reply')")) === true);
+  check("every board row has ✓, ✗ and the reply box, and no LGTM or Yes/No", (await ev("[...document.querySelectorAll('.item')].every((r) => r.querySelector('[data-act=approve]')?.textContent === '✓' && r.querySelector('[data-act=trash]')?.textContent === '✗' && !!r.querySelector('.nreply') && !/LGTM|Yes|No\\b/.test(r.querySelector('.cta').textContent))")) === true);
   check("the box names the row's pane", (await ev("document.querySelector('.item .nreply').ariaLabel")) === "Reply in fakepane");
-  await ev("[...document.querySelectorAll('.item')].find((r) => /a plain task/.test(r.textContent)).querySelector('.nqr button[aria-label=Yes]').click()");
+  await ev("[...document.querySelectorAll('.item')].find((r) => /a plain task/.test(r.textContent)).querySelector('[data-act=approve]').click()");
   await until(async () => pastes().length >= 2, 5000).catch(() => {});
-  check("Yes on a board row submits Yes, naming the item", pastes().at(-1) === "send --paste --surface SURF-9 -- Re #2 a plain task: Yes");
+  check("✓ on a plain task sends Approved: {what} to its pane", (pastes().at(-1) ?? "").startsWith("send --paste --surface SURF-9 -- Approved: #2 a plain task"));
+  const before = pastes().length;
+  await ev("[...document.querySelectorAll('.item')].find((r) => /a plain task/.test(r.textContent)).querySelector('[data-act=trash]').click()");
+  await sleep(1500);
+  check("✗ sends nothing to any pane", pastes().length === before);
 
-  await ev("[...document.querySelectorAll('.item')].find((r) => /a plain task/.test(r.textContent)).click()");
+  await ev("[...document.querySelectorAll('.item')].find((r) => /pick a plan/.test(r.textContent)).click()");
   await until(async () => (await ev("!!document.querySelector('#drawer .cta')")) === true, 5000).catch(() => {});
   check("the drawer has the reply box too", (await ev("!!document.querySelector('#drawer .nreply')")) === true);
 } finally {
