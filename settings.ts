@@ -72,7 +72,7 @@ export const SCHEMA: Record<string, Spec> = {
   "approvals.button_label": { kind: "string", default: "🙏 LGTM", group: "agents", help: "the approve button on every needs-you and denied row (icon and words)" },
   "approvals.agent_footer": { kind: "string", default: " — after: board item done {id} \"<evidence>\"", group: "agents", help: "one line appended to an item's approval so its agent knows how to close it; {id} is the item; empty = none" },
   "ui.icons": { kind: "record", default: {}, group: "ui", display: true, help: "override the row action icons: {\"copy\":\"📋\", \"paste\":\"⎘\", …} (keys: paste, submit, copy, ask-master, done, dismiss, details, continue, yes, no)" },
-  "needs.quick_replies": { kind: "string[]", default: ["Yes=Yes", "No=No"], group: "agents", help: "Needs You quick-reply buttons as Label=text; each submits its text (paste + Enter) into a pane idle at its prompt" },
+  "needs.quick_replies": { kind: "string[]", default: ["Yes=Yes", "No=No"], group: "agents", help: "Quick-reply buttons (beside the reply box on every row that takes a reply) as Label=text; each submits its text (paste + Enter) into a pane idle at its prompt" },
   "needs.focus_after_submit": { kind: "bool", default: false, group: "agents", help: "after a quick reply, also focus the pane (off: stay on the board to click through a list)" },
   "needs.sort": { kind: "enum", values: ["created", "updated"], default: "created", group: "agents", help: "Needs You page: the default sort of Your choice (newest first; the page's dropdown can flip it)" },
   "server.port": { kind: "int", default: DEFAULTS.port, min: DEFAULTS.portMin, max: DEFAULTS.portMax, group: "server", help: "web UI port", legacy: "port" },

@@ -112,12 +112,3 @@ export async function submitReply(db: Database, ctx: Ctx, t: Target, text: strin
   logEvent(db, ctx, {}, `${what} submitted to ${t.pane}${c.busy ? " (queued in the pane: it was busy)" : ""}: ${clean.replace(/\s+/g, " ").slice(0, 300)}`);
   return { submitted: true, queued: c.busy ? "pane" : null, pane: t.pane, text: clean, focused: focus?.focused ?? null, ...(c.busy ? { message: `queued in ${t.pane}: it runs after the current turn` } : {}) };
 }
-
-/** The quick-reply buttons from the needs.quick_replies setting: "Label=text" entries. */
-export function quickReplies(db: Database): { label: string; text: string }[] {
-  return ((getSetting<string[]>(db, "needs.quick_replies") ?? []) as string[]).map((e) => {
-    const i = e.indexOf("=");
-    return i > 0 ? { label: e.slice(0, i).trim(), text: e.slice(i + 1).trim() } : { label: e.trim(), text: e.trim() };
-  }).filter((q) => q.label && q.text);
-}
-

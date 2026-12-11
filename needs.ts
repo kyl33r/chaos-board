@@ -5,7 +5,6 @@ import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
 import { derivePaneStates, releaseGoneOwners, tagsOf } from "./store";
 import { FILTER_PROPS, fromFlags, keep, paneFacts, serialize } from "./filter";
-import { quickReplies } from "./submit";
 import { availability, queuedOf, ROW_ACTIONS } from "./actions";
 import { askFor } from "./ask";
 import { approvalOf } from "./approvals";
@@ -81,5 +80,5 @@ export async function handle(db: Database, url: URL): Promise<Response | null> {
     queued: queuedOf(db, r.id !== null ? { kind: "item", id: r.id } : { kind: "pane", pane: r.pane! }),
     actions: r.id !== null ? availability(db, { kind: "item", id: r.id }, ROW_ACTIONS.choice) : availability(db, { kind: "pane", pane: r.pane! }, ROW_ACTIONS.pane),
   }));
-  return Response.json({ needs: rows, total: rows.length, quick_replies: quickReplies(db) });
+  return Response.json({ needs: rows, total: rows.length });
 }

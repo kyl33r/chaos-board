@@ -7,12 +7,12 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { closeDb, open, UI } from "../store";
 import { call } from "../api";
-import { deps, quickReplies, replyCheck } from "../submit";
+import { deps, replyCheck } from "../submit";
 import { ACTIONS, availability, handle, resolveTarget, ROW_ACTIONS } from "../actions";
 import { uiToken } from "../gate";
 import { ensureSchema } from "../denials";
 import { ensureSchema as statsSchema } from "../stats";
-import { setSetting } from "../settings";
+import { SCHEMA, setSetting } from "../settings";
 
 const ROOT = `${import.meta.dir}/..`;
 const dir = mkdtempSync(`${tmpdir()}/chaos-actions-`);
@@ -139,7 +139,7 @@ describe("submit = paste, then Enter, into the exact session", () => {
     await post({ action: "submit", pane: "api", text: "No" });
     expect(calls.at(-1)).toBe("focus surface:1");
     setSetting(db, UI, "needs.focus_after_submit", false);
-    expect(quickReplies(db).map((q) => q.label)).toEqual(["Yes", "No"]); // Continue is gone; the setting can add it back
+    expect(SCHEMA["needs.quick_replies"].default).toEqual(["Yes=Yes", "No=No"]); // Continue is gone; the setting can add it back
   });
 });
 

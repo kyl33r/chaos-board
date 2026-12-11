@@ -29,6 +29,18 @@
   // A row's own feedback: "✓ sent to api", "⏳ queued", "✗ <why>" next to the button clicked. Kept by row
   // key until it expires, so a re-render (the page reloads after an action) shows it again.
   const FLASH = new Map();
+  // What each row kind renders. reply: Submit is Yes / No and a reply box (a denied call's Submit sends its
+  // fixed approval text, so it stays one button).
+  const KINDS = { item: { reply: true }, pane: { reply: true }, denial: { reply: false } };
+  // A typed reply outlives the re-render that replaces its box (pages reload every few seconds): the
+  // draft by row key, and which row's box had the cursor.
+  const DRAFT = new Map();
+  let FOCUS = null;
+  /** needs.quick_replies: "Label=text" entries. */
+  const quickReplies = () => ((typeof SETTINGS !== "undefined" && SETTINGS?.["needs.quick_replies"]) || ["Yes=Yes", "No=No"]).map((e) => {
+    const i = String(e).indexOf("=");
+    return i > 0 ? { label: e.slice(0, i).trim(), text: e.slice(i + 1).trim() } : { label: String(e).trim(), text: String(e).trim() };
+  }).filter((q) => q.label && q.text);
   const keyOf = (ref) => (ref.kind === "pane" ? `pane:${ref.pane}` : `${ref.kind}:${ref.id}`);
   function flashEl(key) {
     const f = FLASH.get(key);
@@ -88,7 +100,8 @@
   /**
    * A row's action buttons: the actions it declares (with labels it may rename), each disabled with the
    * server's reason when it can't run now. `avail` is the row's { action: { ok, why, note } }.
-   * Options: labels { action: text }, quick (quick replies + a reply box for submit), compact (icons).
+   * Options: labels { action: text }, pane (named in the reply box), compact (icons). Submit renders
+   * as the reply box on kinds that take a reply (KINDS).
    */
   function buttons(ref, avail, declared, o = {}) {
     const out = [];
@@ -97,13 +110,8 @@
       if (id === "unqueue") continue; // shown as the ⏳ queued chip's ✗
       const a = avail?.[id] ?? { ok: false, why: "not available" };
       const label = id === "approve" ? approveLabel() : o.labels?.[id] ?? LABEL[id];
-      if (id === "submit" && o.quick) {
-        const input = h("input", { "data-op": "ui:quick-reply", class: "nreply", placeholder: "reply…", "aria-label": `Reply in ${o.pane ?? "the pane"}`, disabled: !a.ok, title: a.ok ? "submitted with Enter" : a.why ?? "",
-          onkeydown: (e) => { if (e.key === "Enter" && e.target.value.trim()) { e.preventDefault(); run("submit", ref, { text: e.target.value, anchor: e.target }).then((x) => { if (x) { e.target.value = ""; after(); } }); } } });
-        out.push(h("span", { class: "nqr", title: a.ok ? "" : a.why ?? "" },
-          ...(o.quick ?? []).map((q) => h("button", { "data-op": "ui:quick-reply", "data-act": "submit", class: `big${a.ok ? "" : " off"}`, "aria-disabled": String(!a.ok), "aria-label": q.label, title: a.ok ? `${q.label}: submit "${q.text}"` : `${q.label}: ${a.why ?? "not possible now"}`, onclick: (e) => (a.ok ? run("submit", ref, { text: q.text, anchor: e.currentTarget }).then((x) => x && after()) : flash(ref, `✗ ${q.label}: ${a.why ?? "not possible now"}`, "err", e.currentTarget)) }, icon(q.label.toLowerCase()) || q.label)),
-          input,
-          h("button", { "data-op": "ui:quick-reply", "data-act": "submit", class: `big${a.ok ? "" : " off"}`, "aria-disabled": String(!a.ok), "aria-label": "Submit the reply", title: a.ok ? "Submit the reply (paste and Enter)" : a.why ?? "", onclick: (e) => (!a.ok ? flash(ref, `✗ Submit: ${a.why ?? "not possible now"}`, "err", e.currentTarget) : input.value.trim() && run("submit", ref, { text: input.value, anchor: e.currentTarget }).then((x) => { if (x) { input.value = ""; after(); } })) }, icon("submit"))));
+      if (id === "submit" && KINDS[ref.kind]?.reply) {
+        out.push(replyBox(ref, a, o, after));
         continue;
       }
       out.push(h("button", { "data-op": "ui:act", "data-act": id, class: `big${id === "open" ? " open" : ""}${a.ok ? "" : " off"}`, type: "button", "aria-disabled": String(!a.ok),
@@ -120,6 +128,30 @@
     const live = flashEl(keyOf(ref));
     if (live) out.push(live);
     return out;
+  }
+
+  /** Yes / No (needs.quick_replies) and a reply box: Submit on every row kind that takes a reply. */
+  function replyBox(ref, a, o, after) {
+    const key = keyOf(ref);
+    const send = (text, el) => run("submit", ref, { text, anchor: el }).then((x) => { if (x) { DRAFT.delete(key); input.value = ""; after(); } return x; });
+    const input = h("input", { "data-op": "ui:quick-reply", class: "nreply", placeholder: "reply…", "aria-label": `Reply in ${o.pane ?? "its pane"}`, disabled: !a.ok, title: a.ok ? "submitted with Enter" : a.why ?? "",
+      value: DRAFT.get(key) ?? "",
+      oninput: (e) => (e.target.value ? DRAFT.set(key, e.target.value) : DRAFT.delete(key)),
+      onfocus: () => { FOCUS = key; },
+      onblur: (e) => { if (e.target.isConnected && FOCUS === key) FOCUS = null; }, // removed by a re-render: keep it, the new box takes focus
+      onkeydown: (e) => { if (e.key === "Enter" && e.target.value.trim()) { e.preventDefault(); send(e.target.value, e.target); } } });
+    if (FOCUS === key && a.ok) requestAnimationFrame(() => {
+      if (!input.isConnected || (document.activeElement && document.activeElement !== document.body)) return;
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(input.value.length, input.value.length);
+    });
+    const no = (label, el) => flash(ref, `✗ ${label}: ${a.why ?? "not possible now"}`, "err", el);
+    return h("span", { class: "nqr", title: a.ok ? "" : a.why ?? "" },
+      ...quickReplies().map((q) => h("button", { "data-op": "ui:quick-reply", "data-act": "submit", class: `big${a.ok ? "" : " off"}`, type: "button", "aria-disabled": String(!a.ok), "aria-label": q.label, title: a.ok ? `${q.label}: submit "${q.text}"` : `${q.label}: ${a.why ?? "not possible now"}`,
+        onclick: (e) => { e.stopPropagation(); a.ok ? send(q.text, e.currentTarget) : no(q.label, e.currentTarget); } }, icon(q.label.toLowerCase()) || q.label)),
+      input,
+      h("button", { "data-op": "ui:quick-reply", "data-act": "submit", class: `big${a.ok ? "" : " off"}`, type: "button", "aria-disabled": String(!a.ok), "aria-label": "Submit the reply", title: a.ok ? "Submit the reply (paste and Enter)" : a.why ?? "",
+        onclick: (e) => { e.stopPropagation(); if (!a.ok) return no("Submit", e.currentTarget); if (input.value.trim()) send(input.value, e.currentTarget); else input.focus(); } }, icon("submit")));
   }
 
   /** A button's face: Open a word, approve its label, the rest their icon (the words are the aria-label). */

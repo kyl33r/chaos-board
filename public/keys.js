@@ -153,7 +153,7 @@ function renderDrawer(d) {
       h("button", { "data-op": "ui:close", class: "x", title: "Close (Esc)", onclick: closeDrawer }, "✕")),
     h("div", { class: "cta" },
       // The item's pane actions, from the action registry (rows.js / actions.ts), as on its row.
-      ...Actions.buttons({ kind: "item", id: i.id }, boardItem(i.id)?.actions, ["open", "paste", "submit", "copy", "ask-master", "done"], { compact: true, labels: { open: d.jump?.short ?? "Open" } }),
+      ...Actions.buttons({ kind: "item", id: i.id }, boardItem(i.id)?.actions, ["open", "paste", "submit", "copy", "ask-master", "done"], { compact: true, pane: i.owner_pane || p?.name, labels: { open: d.jump?.short ?? "Open" } }),
       h("button", { "data-op": "item.move", class: "big", title: "Move to the top of its table (Home)", onclick: () => moveItem(i.id, "top") }, "⤒ Top"),
       h("button", { "data-op": "item.move", class: "big", title: "Move to the bottom of its table (End)", onclick: () => moveItem(i.id, "bottom") }, "⤓ Bottom")),
     sect("Item", kv([

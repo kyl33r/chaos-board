@@ -12,7 +12,6 @@
   // Sort is this page's own (a view, not a filter); every filter is the bar's under the nav.
   const st = { sort: q.get("nsort") ?? "", desc: q.get("ndesc") !== "0" };
   let shown = []; // the rows the filter module says are visible
-  let QR = []; // quick replies (setting needs.quick_replies): [{ label, text }]
   const picked = new Set(); // ticked row keys (the selection bar)
   const keyOf = (r) => r.id ?? `pane:${r.pane}`;
 
@@ -25,7 +24,7 @@
 
   async function load() {
     const p = new URLSearchParams({ sort: st.sort || "created", desc: st.desc ? "1" : "0" });
-    try { const j = await (await fetch(`/api/needs?${p}`)).json(); rows = j.needs ?? []; QR = j.quick_replies ?? []; } catch { rows = []; }
+    try { const j = await (await fetch(`/api/needs?${p}`)).json(); rows = j.needs ?? []; } catch { rows = []; }
     renderChoice();
     if (typeof refreshNeedsBadge === "function") refreshNeedsBadge();
   }
@@ -74,7 +73,7 @@
           ...(r.tags ?? []).slice(0, 4).map((t) => h("span", { class: "tag" }, `#${t}`)),
         ],
         cta: [r.owner_runs ? h("span", { class: "spill ownrun", title: "an agent can't run this (a password, a login or sudo)" }, "run it yourself") : null,
-          ...Actions.buttons(ref, r.actions, declared, { quick: QR, pane: r.pane, reason: !r.owner_runs, queued: r.queued, labels: { open: r.pane ? `Open ${r.pane}` : "Open", ...(r.owner_runs ? { copy: "📋 Copy command" } : {}) }, after: load })],
+          ...Actions.buttons(ref, r.actions, declared, { pane: r.pane, reason: !r.owner_runs, queued: r.queued, labels: { open: r.pane ? `Open ${r.pane}` : "Open", ...(r.owner_runs ? { copy: "📋 Copy command" } : {}) }, after: load })],
       });
       return el;
     })
