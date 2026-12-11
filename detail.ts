@@ -184,7 +184,7 @@ export function searchIndex(db: Database) {
     tracker: trackerRows().map((r) => ({ section: r.section, n: r.cells[0], text: redact(r.cells.slice(1).join(" · ")) })),
     // PRs that left the open list: merged or closed (the cache doesn't say which).
     closedPrs: db
-      .query<Item, []>("SELECT * FROM items WHERE kind = 'pr' AND status IN ('gone', 'done') ORDER BY updated_at DESC LIMIT 100")
+      .query<Item, []>("SELECT * FROM items WHERE kind = 'pr' AND status IN ('dismissed', 'done') ORDER BY updated_at DESC LIMIT 100")
       .all()
       .map((i) => ({ id: i.id, title: i.title, link: i.link, at: i.updated_at })),
   };

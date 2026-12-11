@@ -25,7 +25,7 @@ export interface Item {
   kind: Kind;
   link: string;
   owner_pane: string;
-  status: "open" | "done" | "dismissed" | "gone";
+  status: "open" | "done" | "dismissed";
   archived_at?: number | null;
   trashed_at?: number | null;
   pinned: number;
@@ -199,6 +199,13 @@ export function open(path = DB_PATH): Database {
   db.exec("CREATE TRIGGER IF NOT EXISTS item_events_no_delete BEFORE DELETE ON item_events BEGIN SELECT RAISE(ABORT, 'item_events is append-only'); END");
   // What every view shows: items not archived or trashed. Views read live_items, never items.
   db.exec("CREATE VIEW IF NOT EXISTS live_items AS SELECT * FROM items WHERE archived_at IS NULL AND trashed_at IS NULL");
+  // One-time: the importers' old "gone" state is an adapter's dismissal now (it reopens if the row comes back).
+  db.transaction(() => {
+    for (const g of db.query<{ id: number }, []>("SELECT id FROM items WHERE status = 'gone'").all()) {
+      db.run("INSERT INTO item_events (item_id, actor, kind, data) VALUES (?, 'import', 'auto', ?)", [g.id, JSON.stringify({ to: "dismissed", from: "gone", rule: "gone from its source (before the lifecycle)" })]);
+      db.run("UPDATE items SET status = 'dismissed' WHERE id = ?", [g.id]);
+    }
+  })();
   useDatabase(db);
   if (path === DB_PATH) migrateLegacyConfig(db, LEGACY_CONFIG);
   seedIfEmpty(db);
@@ -645,7 +652,7 @@ export type RunState = (typeof RUN_STATES)[number];
 export function deriveRunStates(db: Database) {
   const panes = new Map(db.query<{ name: string; state: string }, []>("SELECT name, state FROM panes").all().map((p) => [p.name, p.state]));
   const rows = db.query<{ id: number; status: string; needs_you: number; owner_pane: string; claimed_by: string | null; parked: number; run_state: string }, []>(
-    "SELECT i.id, i.status, i.needs_you, i.owner_pane, i.claimed_by, t.parked, i.run_state FROM live_items i JOIN tables t ON t.id = i.table_id WHERE i.status != 'gone'",
+    "SELECT i.id, i.status, i.needs_you, i.owner_pane, i.claimed_by, t.parked, i.run_state FROM live_items i JOIN tables t ON t.id = i.table_id",
   ).all();
   const openOwned = new Map<string, number>();
   for (const r of rows) if (r.status === "open" && r.owner_pane) openOwned.set(r.owner_pane, (openOwned.get(r.owner_pane) ?? 0) + 1);
@@ -655,7 +662,7 @@ export function deriveRunStates(db: Database) {
     const pane = r.owner_pane ? panes.get(r.owner_pane) : undefined;
     const live = pane && pane !== "gone";
     const s: RunState =
-      r.status === "done" ? "done" :
+      r.status !== "open" ? "done" :
       r.parked ? "parked" :
       r.needs_you ? "needs" :
       live && pane === "waiting" ? "blocked" :

@@ -1,129 +1,13 @@
-// Auto items, read-only from files another tool already writes into the data dir:
-//   needs.d/*.tsv rows, cached open MR/PR rows (.prs-cache/*.tsv), and Claude panes
-//   (cmux tree titles + ~/.claude/sessions/<pid>.json status). Never reads pane screens.
-// New items land in Inbox. Items are keyed, so a second run changes nothing it already holds;
-// an auto item whose source marks it done is done; one whose row vanished is "gone" and comes back
-// if the row does. An item you mark done stays done.
+// The import tick: the source adapters (sources.ts: needs.d and the PR cache) and the Claude panes
+// (cmux tree titles + ~/.claude/sessions/<pid>.json status). Never reads pane screens.
 import type { Database } from "bun:sqlite";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { CONFIG } from "./config";
-import { ops, INBOX, IMPORT, deriveRunStates, logEvent, type Item } from "./store";
+import { deriveRunStates, logEvent } from "./store";
+import { syncSources } from "./sources";
 
 const dataDir = () => CONFIG.dataDir;
-
-interface AutoItem {
-  key: string;
-  title: string;
-  kind: Item["kind"];
-  link: string;
-  needs_you: number;
-  meta: string;
-  done: boolean;
-  source: string;
-}
-
-const STEP = /^(\S.*?) (\d+)\/(\d+) · (.*)$/;
-
-function needsRows(): AutoItem[] {
-  const DIR = dataDir();
-  const dir = `${DIR}/needs.d`;
-  if (!existsSync(dir)) return [];
-  const out: AutoItem[] = [];
-  // needs.d/<source>.tsv rows, plus the top-level needs.md (the coordinator's own list for the owner).
-  const files = readdirSync(dir).filter((f) => f.endsWith(".tsv")).map((f) => ({ src: f.slice(0, -4), path: `${dir}/${f}` }));
-  if (existsSync(`${DIR}/needs.md`)) files.push({ src: "master", path: `${DIR}/needs.md` });
-  for (const { src, path } of files) {
-    for (const line of readFileSync(path, "utf8").split("\n")) {
-      const [prio, , text, where = "", note = ""] = line.split("\t");
-      if (!text || /^nothing\b/i.test(note)) continue;
-      const step = STEP.exec(text);
-      // needs-you: "NEEDS YOU ·"/"LOGIN LIMIT ·" rows anywhere; in needs.md, every row above low priority.
-      const isAsk = /^(NEEDS YOU|LOGIN LIMIT) · /.test(text) || (src === "master" && !/^(low|done)$/i.test(prio));
-      const title = step ? step[4] : text.replace(/^NEEDS YOU · /, "");
-      out.push({
-        key: step ? `needs:${src}:${step[1]} ${step[2]}` : `needs:${src}:${title}`,
-        title: step ? `${step[1]} ${step[2]}: ${title}` : title,
-        kind: isAsk ? "needs-you" : "task",
-        link: "",
-        needs_you: isAsk ? 1 : 0, // only "NEEDS YOU ·" (or LOGIN LIMIT) rows; a note saying "your" does not count
-        meta: [where, note].filter(Boolean).join(" · "),
-        done: prio === "done",
-        source: `auto:needs:${src}`,
-      });
-    }
-  }
-  return out;
-}
-
-
-function prRows(): AutoItem[] {
-  const dir = `${dataDir()}/.prs-cache`;
-  const REPO_SHORT = CONFIG.repoAliases;
-  if (!existsSync(dir)) return [];
-  const out: AutoItem[] = [];
-  for (const f of readdirSync(dir).filter((f) => f.endsWith(".tsv"))) {
-    for (const line of readFileSync(`${dir}/${f}`, "utf8").split("\n")) {
-      const [ref, url, repo, title, draft, pipeline] = line.split("\t");
-      if (!url) continue;
-      out.push({
-        key: url,
-        title: `${REPO_SHORT[repo] ?? repo} ${ref} ${title.replace(/^Draft: /, "")}`,
-        kind: "pr",
-        link: url,
-        needs_you: 0,
-        meta: `${draft} · ${pipeline}`,
-        done: false,
-        source: `auto:pr:${f.slice(0, -4)}`,
-      });
-    }
-  }
-  return out;
-}
-
-export function upsert(db: Database, rows: AutoItem[], sourcePrefix: string) {
-  const inboxName = db.query("SELECT 1 FROM tables WHERE name = ?").get(CONFIG.importTable) ? CONFIG.importTable : INBOX;
-  const seen = new Set<string>();
-  const get = db.query<Item, [string]>("SELECT * FROM items WHERE key = ?");
-  // A field someone edited since the last import (it no longer equals what the import last wrote) is
-  // theirs: the import leaves it alone. Untouched fields follow the source.
-  const update = db.query(
-    `UPDATE items SET title = ?, meta = ?, needs_you = ?, link = ?, imp_title = ?, imp_meta = ?, imp_needs = ?, imp_link = ?,
-       status = CASE WHEN ? THEN 'done' WHEN status = 'gone' THEN 'open' ELSE status END, updated_at = unixepoch()
-     WHERE id = ?`,
-  );
-  let added = 0;
-  for (const r of rows) {
-    if (seen.has(r.key)) continue;
-    seen.add(r.key);
-    const cur = get.get(r.key);
-    if (cur) {
-      const d = r.done ? 1 : 0;
-      const c = cur as Item & { imp_title: string | null; imp_meta: string | null; imp_needs: number | null; imp_link: string | null };
-      const mine = (now: unknown, last: unknown) => last !== null && last !== undefined && now !== last; // edited since the last import
-      const title = mine(c.title, c.imp_title) ? c.title : r.title;
-      const meta = mine(c.meta, c.imp_meta) ? c.meta : r.meta;
-      const needs = mine(c.needs_you, c.imp_needs) ? c.needs_you : r.needs_you;
-      const link = mine(c.link, c.imp_link) ? c.link : r.link;
-      const changed = title !== c.title || meta !== c.meta || needs !== c.needs_you || link !== c.link || c.status === "gone" || (d && c.status !== "done")
-        || c.imp_title !== r.title || c.imp_meta !== r.meta || c.imp_needs !== r.needs_you || c.imp_link !== r.link;
-      if (changed) update.run(title, meta, needs, link, r.title, r.meta, r.needs_you, r.link, d, cur.id);
-      if (d && cur.status !== "done") logEvent(db, IMPORT, { item: cur.id, table: cur.table_id }, `done in ${r.source}`);
-      else if (!d && cur.status === "gone") logEvent(db, IMPORT, { item: cur.id, table: cur.table_id }, `back in ${r.source}`);
-    } else if (!r.done) {
-      ops.itemAdd(db, IMPORT, inboxName, r.title, { kind: r.kind, link: r.link, needs_you: r.needs_you, meta: r.meta, source: r.source, key: r.key });
-      db.run("UPDATE items SET imp_title = ?, imp_meta = ?, imp_needs = ?, imp_link = ? WHERE key = ?", [r.title, r.meta, r.needs_you, r.link, r.key]);
-      added++;
-    }
-  }
-  const gone = db
-    .query<{ id: number; key: string }, [string]>("SELECT id, key FROM items WHERE source LIKE ? AND status = 'open'")
-    .all(`${sourcePrefix}%`)
-    .filter((i) => !seen.has(i.key));
-  for (const g of gone) logEvent(db, IMPORT, { item: g.id }, `gone from ${sourcePrefix.replace(/^auto:|:$/g, "")} source`);
-  for (const g of gone) db.run("UPDATE items SET status = 'gone', updated_at = unixepoch() WHERE id = ?", [g.id]);
-  return { added, closed: gone.length };
-}
 
 export async function sh(cmd: string[]): Promise<string> {
   const p = Bun.spawn(cmd, { stdout: "pipe", stderr: "ignore", env: { ...process.env, CMUX_QUIET: "1" } });
@@ -269,8 +153,7 @@ export function mergePane(db: Database, from: string, to: string, tableId: numbe
 }
 
 export async function runImport(db: Database) {
-  const needs = db.transaction(() => upsert(db, needsRows(), "auto:needs:"))();
-  const prs = db.transaction(() => upsert(db, prRows(), "auto:pr:"))();
+  const sources = syncSources(db);
   const panes = await syncPanes(db);
-  return { needs, prs, ...panes };
+  return { ...sources, ...panes };
 }

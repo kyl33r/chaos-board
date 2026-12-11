@@ -2,7 +2,7 @@
 // kind, and the item_events ledger every transition appends to.
 //
 //   open ──done──▶ done          flags at any state: archived · trashed (restore clears both)
-//     └──dismiss─▶ dismissed     reopen: done | dismissed | gone → open
+//     └──dismiss─▶ dismissed     reopen: done | dismissed → open
 //   purge: a trashed item, deleted for good (the owner only)
 import type { Database } from "bun:sqlite";
 import { BoardError, item, logEvent, ownsItem, type Ctx, type Item } from "./store";
@@ -73,7 +73,7 @@ export function refusedNow(db: Database, id: number, v: Verb): string | null {
 }
 
 /** Run one lifecycle verb on one item: checked against the table and the hard rules, then logged. */
-export function transition(db: Database, ctx: Ctx, id: number, v: Verb, evidence?: string) {
+export function transition(db: Database, ctx: Ctx, id: number, v: Verb, evidence?: string, auto?: string) {
   const i = item(db, id) as Row;
   const rule = RULES[v];
   if (!rule.from(i)) throw new BoardError(`#${id}: ${rule.refused}`, "conflict", `chaos show ${id}`);
@@ -83,11 +83,23 @@ export function transition(db: Database, ctx: Ctx, id: number, v: Verb, evidence
   if (ctx.reason) data.reason = ctx.reason;
   if (rule.set) db.run(`UPDATE items SET ${rule.set}, updated_at = unixepoch() WHERE id = ?`, [id]);
   else purge(db, id);
-  itemEvent(db, ctx, id, rule.event, data);
-  logEvent(db, ctx, { item: id, table: i.table_id }, `${v === "done" ? "marked done" : rule.event}${evidence?.trim() ? `: ${evidence.trim()}` : ""}${v === "purge" ? ` (${i.title})` : ""}`);
+  // An adapter's resolve (auto) records the state it moved to and the rule that moved it.
+  if (auto) itemEvent(db, ctx, id, "auto", { to: TO[v], ...data, rule: auto });
+  else itemEvent(db, ctx, id, rule.event, data);
+  logEvent(db, ctx, { item: id, table: i.table_id }, auto ?? `${v === "done" ? "marked done" : rule.event}${evidence?.trim() ? `: ${evidence.trim()}` : ""}${v === "purge" ? ` (${i.title})` : ""}`);
   // Done closes the item's open approval: the work it approved is finished.
   if (v === "done") db.run("UPDATE approvals SET closed_at = unixepoch() WHERE item_id = ? AND closed_at IS NULL AND void_at IS NULL", [id]);
   return true;
+}
+
+const TO: Partial<Record<Verb, string>> = { done: "done", dismiss: "dismissed", reopen: "open" };
+
+/** The item's last state change (done, dismissed, reopened, or an adapter's auto), with the state it moved to. */
+export function lastStateEvent(db: Database, id: number): { kind: string; to: string } | null {
+  const e = db.query<{ kind: string; data: string }, [number]>(
+    "SELECT kind, data FROM item_events WHERE item_id = ? AND kind IN ('done', 'dismissed', 'reopened', 'auto') ORDER BY id DESC LIMIT 1").get(id);
+  if (!e) return null;
+  return { kind: e.kind, to: e.kind === "auto" ? String(JSON.parse(e.data).to) : e.kind === "reopened" ? "open" : e.kind };
 }
 
 function purge(db: Database, id: number) {

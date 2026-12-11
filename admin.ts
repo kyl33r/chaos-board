@@ -127,7 +127,7 @@ export function exportBoard(db: Database): Export {
     tables: db.query<{ name: string; parked: number; note: string }, []>("SELECT name, parked, note FROM tables ORDER BY parked, rank, id").all()
       .map((t) => ({ name: t.name, parked: !!t.parked, note: t.note })),
     tags: db.query<{ name: string; color: string; priority: number }, []>("SELECT name, color, priority FROM tags ORDER BY name").all(),
-    items: db.query<Item, []>("SELECT * FROM live_items WHERE status != 'gone' ORDER BY table_id, pinned DESC, pos, id").all().map((i) => ({
+    items: db.query<Item, []>("SELECT * FROM live_items ORDER BY table_id, pinned DESC, pos, id").all().map((i) => ({
       key: i.key, title: i.title, table: names.get(i.table_id) ?? INBOX, kind: i.kind, status: i.status, pinned: !!i.pinned,
       needs_you: !!i.needs_you, link: i.link, owner: i.owner_pane, note: i.meta, tags: tagsOf(db, i.id),
     })),

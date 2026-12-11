@@ -193,7 +193,7 @@ describe("board activity", () => {
     db.run("UPDATE items SET created_at = ? WHERE id = ?", [NOW - 2 * day - 3 * H, x]);
     transition(db, UI, x, "done");
     db.run("UPDATE events SET at = ? WHERE item_id = ? AND what LIKE 'marked done%'", [NOW - 2 * day, x]);
-    db.run("UPDATE items SET status = 'gone' WHERE id = ?", [y]);
+    db.run("UPDATE items SET status = 'dismissed' WHERE id = ?", [y]);
     db.run("INSERT INTO events (item_id, at, what) VALUES (?, ?, 'gone from pr source')", [y, NOW - day]);
 
     const a = activity(db, "7d", o);
