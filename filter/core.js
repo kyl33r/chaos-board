@@ -88,10 +88,10 @@
   }
 
   /** Does one row's facts pass one field? Undefined facts never exclude. */
-  function passes(field, x, st, now) {
+  function passes(field, x, st, now, hide) {
     switch (field) {
       case "search": return !st.search || st.search.toLowerCase().split(/\s+/).filter(Boolean).every((w) => fuzzy(w, x.text ?? ""));
-      case "is": return x.status === undefined || (st.is.length ? st.is.includes(x.status) || (st.is.includes("needs") && x.needs === true) : x.status !== "done");
+      case "is": return x.status === undefined || (st.is.length ? st.is.includes(x.status) || (st.is.includes("needs") && x.needs === true) : !(hide ?? ["done"]).includes(x.status));
       case "tags": {
         if (x.tags === undefined) return true;
         if (st.notTags.some((t) => x.tags.includes(t))) return false;
@@ -115,7 +115,7 @@
       const x = adapter.facts(row);
       const others = fields.every((f) => f === "is" || passes(f, x, st, now));
       if (others && x.status) { status[x.status]++; if (x.needs && x.status !== "needs") status.needs++; }
-      if (others && (!fields.includes("is") || passes("is", x, st, now))) visible.push(x.id);
+      if (others && (!fields.includes("is") || passes("is", x, st, now, adapter.hide))) visible.push(x.id);
     }
     return { visible, counts: { status, total: rows.length, visible: visible.length }, applies: Object.fromEntries(FIELDS.map((f) => [f, fields.includes(f)])) };
   }
@@ -123,14 +123,18 @@
   // ---- adapters: one per kind of row; facts only. Rows are the API's JSON shapes (the same on the server
   // and in the browser), enriched server-side with pane_tags / pane_states where a row has a pane. ----
   const lc = (v) => (v == null ? "" : String(v));
+  // A work item's facts, the same on every page that shows work items (Board rows, Focus steps): its run
+  // state is its status, so the status pills count and filter it the same way everywhere.
+  const itemFacts = (i) => ({ id: i.id, text: `${i.title} ${lc(i.meta ?? i.note)} ${lc(i.contributes)} ${lc(i.goal_title)} ${lc(i.claimed_by ?? i.owner_pane ?? i.owner)} ${(i.tags ?? []).join(" ")}`,
+    status: i.run_state ?? "unowned", needs: !!i.needs_you, tags: i.tags ?? [], pane: i.claimed_by || i.owner_pane || i.owner || i.pane || "", paneState: i.owner_states ?? i.pane_states ?? [], time: i.updated_at });
+  // `hide`: what a page leaves out until a status pill asks for it (the page's policy; default: done).
   const ADAPTERS = {
-    board: { page: "board", source: "board items", fields: ["search", "is", "tags", "pane", "pstate", "since"],
-      facts: (i) => ({ id: i.id, text: `${i.title} ${lc(i.meta ?? i.note)} ${lc(i.owner_pane ?? i.owner)} ${(i.tags ?? []).join(" ")}`, status: i.run_state ?? "unowned", needs: !!i.needs_you,
-        tags: i.tags ?? [], pane: i.owner_pane ?? i.owner ?? "", paneState: i.owner_states ?? [], time: i.updated_at }) },
+    board: { page: "board", source: "board items", fields: ["search", "is", "tags", "pane", "pstate", "since"], facts: itemFacts },
+    steps: { page: "goals", source: "goal steps", fields: ["search", "is", "tags", "pane", "pstate", "since"], hide: [], facts: itemFacts },
     panes: { page: "board", source: "board panes", fields: ["search", "tags", "pane", "pstate"],
       facts: (p) => ({ id: p.name, text: `${p.name} ${lc(p.table)} ${(p.tags ?? []).join(" ")}`, tags: p.pane_tags ?? p.tags ?? [], pane: p.name, paneState: p.states ?? [] }) },
     needs: { page: "needs", source: "your choices", fields: ["search", "is", "tags", "pane", "pstate", "since", "risk"],
-      facts: (r) => ({ id: r.id ?? `pane:${r.pane}`, text: `${r.title} ${lc(r.brief)} ${lc(r.pane)} ${lc(r.table)} ${(r.tags ?? []).join(" ")}`, status: r.status ?? "needs",
+      facts: (r) => ({ id: r.id ?? `pane:${r.pane}`, text: `${r.title} ${lc(r.brief)} ${lc(r.pane)} ${lc(r.table)} ${(r.tags ?? []).join(" ")}`, status: r.status ?? "needs", needs: true,
         tags: r.source === "pane" ? r.pane_tags ?? [] : r.tags ?? [], pane: r.pane ?? r.closed_owner ?? "", paneState: r.pane_states ?? [], time: r.updated_at, risk: [] }) },
     denials: { page: "needs", source: "denied calls", fields: ["search", "tags", "pane", "pstate", "since", "risk"],
       facts: (d) => ({ id: d.id, text: `${d.tool} ${lc(d.input?.command ?? d.input?.path ?? d.input?.args)} ${lc(d.reason)} ${lc(d.pane)}`,
@@ -141,14 +145,12 @@
         : { id: `p:${r.pane ?? r.name}:${r.at ?? ""}`, text: r.pane ?? r.name, tags: r.pane_tags ?? [], pane: r.pane ?? r.name, paneState: r.pane_states ?? [] } },
     schedules: { page: "schedules", source: "schedules", fields: ["search", "pane", "since"],
       facts: (s) => ({ id: s.key, text: `${s.name} ${lc(s.where)} ${lc(s.words)} ${lc(s.note)} ${lc(s.owner)} ${s.source}`, pane: s.owner ?? "", time: s.last_at ?? s.next_at ?? undefined }) },
-    goals: { page: "goals", source: "goals", fields: ["search", "tags", "pane"],
-      facts: (g) => ({ id: g.id, text: `${g.title} ${lc(g.note)} ${(g.steps ?? []).map((s) => `${s.title} ${lc(s.contributes)} ${lc(s.note)}`).join(" ")}`, tags: [...new Set([...(g.tags ?? []), ...(g.steps ?? []).flatMap((s) => s.tags ?? [])])], pane: (g.steps ?? []).find((s) => s.state === "doing")?.pane ?? "" }) },
     compute: { page: "compute", source: "running jobs", fields: ["tags", "pane", "pstate", "since"],
       facts: (j) => ({ id: j.id, text: `${lc(j.repo)} ${lc(j.check)} ${lc(j.label)} ${lc(j.pane)}`, tags: j.pane_tags ?? [], pane: j.pane ?? "", paneState: j.pane_states ?? [], time: j.started_at }) },
   };
 
   /** Which adapters each page renders; a page with none shows that filters don't apply there. */
-  const PAGES = { board: ["board", "panes"], needs: ["needs", "denials"], stats: ["stats"], compute: ["compute"], schedules: ["schedules"], goals: ["goals"], secrets: [], settings: [] };
+  const PAGES = { board: ["board", "panes"], needs: ["needs", "denials"], stats: ["stats"], compute: ["compute"], schedules: ["schedules"], goals: ["steps"], secrets: [], settings: [] };
   const pageFields = (page) => FIELDS.filter((f) => (PAGES[page] ?? []).some((a) => ADAPTERS[a].fields.includes(f)));
 
   globalThis.ChaosFilterCore = { FIELDS, STATUSES, EMPTY, parse, serialize, patch, fromFlags, apply, windowSeconds, ADAPTERS, PAGES, pageFields };

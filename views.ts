@@ -3,11 +3,11 @@
 // The Focus page is the first one built this way; Board, Needs You, Approvals and Trash follow in step 4.
 //
 //   Focus   goals (kind goal), each with its steps: the items linked to it (goal_links), in order:
-//           done (by when) → doing (claimed or running, with its pane) → waiting (needs you) → next.
+//           done (by when) → running → queued → blocked → needs you → unowned: its run state, as everywhere.
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
-import { FILTER_PROPS, fromFlags, keep } from "./filter";
-import { BoardError, item, lastReports, logEvent, ownsItem, tagsOf, type Ctx } from "./store";
+import { FILTER_PROPS, fromFlags, keep, serialize } from "./filter";
+import { BoardError, deriveRunStates, item, lastReports, logEvent, ownsItem, tagsOf, type Ctx } from "./store";
 import { availability, ROW_ACTIONS } from "./actions";
 
 export interface ViewPolicy {
@@ -23,13 +23,15 @@ export const VIEWS: Record<string, ViewPolicy> = {
   focus: { name: "focus", base: { kinds: ["goal"], states: ["open", "done"] }, groupBy: null, sort: "pos", parts: ["progress", "steps"], bulk: [] },
 };
 
-export type StepState = "done" | "doing" | "waiting" | "next";
-const ORDER: Record<StepState, number> = { done: 0, doing: 1, waiting: 2, next: 3 };
+// A step's status is its run state, the same as on every page (the status pills count and filter it):
+// done first (by when), then what's moving (running, queued), what's stuck (blocked, needs you), the rest.
+const ORDER: Record<string, number> = { done: 0, running: 1, queued: 2, blocked: 3, needs: 4, unowned: 5, parked: 6 };
 
 interface Row { id: number; title: string; kind: string; status: string; needs_you: number; owner_pane: string; claimed_by: string | null; run_state: string; link: string; meta: string; contributes: string; goal_id: number; pos: number; created_at: number; updated_at: number }
 
 export function goalsView(db: Database, a: Record<string, unknown> = {}) {
   const p = VIEWS.focus;
+  deriveRunStates(db);
   const inList = (xs: string[]) => xs.map((x) => `'${x.replace(/'/g, "")}'`).join(", ");
   const goals = db.query<Row, []>(`SELECT * FROM live_items WHERE kind IN (${inList(p.base.kinds)}) AND status IN (${inList(p.base.states)}) ORDER BY status = 'done', pinned DESC, pos, id`).all();
   // One item can be a step of several goals: one state everywhere, its own contributes line per goal.
@@ -46,16 +48,17 @@ export function goalsView(db: Database, a: Record<string, unknown> = {}) {
   const out = goals.map((g) => {
     const mine = steps.filter((s) => s.goal_id === g.id);
     const kept = mine.filter((s) => s.status !== "dismissed").map((s) => {
-      const state: StepState = s.status === "done" ? "done" : s.claimed_by || s.run_state === "running" ? "doing" : s.needs_you ? "waiting" : "next";
+      const state = s.status === "done" ? "done" : s.run_state || "unowned";
       // When and why it closed: the ledger, else the history log from before the ledger.
       const d = state === "done" ? doneAt.get(s.id) ?? legacyDone(s.id) : null;
       const data = d ? (JSON.parse(d.data) as { evidence?: string; rule?: string }) : null;
       return {
-        id: s.id, title: s.title, kind: s.kind, state, contributes: s.contributes, link: s.link || null, note: s.meta,
+        id: s.id, title: s.title, kind: s.kind, state, run_state: state, needs_you: !!s.needs_you, claimed_by: s.claimed_by, owner_pane: s.owner_pane, updated_at: s.updated_at,
+        goal_id: g.id, goal_title: g.title, contributes: s.contributes, link: s.link || null, note: s.meta,
         pane: s.claimed_by || s.owner_pane || null, tags: tagsOf(db, s.id), revision: (s as Row & { rev?: number }).rev ?? 1, last_report: reports.get(s.id) ?? null,
         actions: state === "done" ? {} : availability(db, { kind: "item", id: s.id }, ROW_ACTIONS.item),
         ...(state === "done" ? { evidence: data?.evidence ?? data?.rule ?? null, done_at: d?.at ?? s.updated_at } : {}),
-        _k: [ORDER[state], state === "done" ? (d?.at ?? s.updated_at) : s.pos, s.id],
+        _k: [ORDER[state] ?? 9, state === "done" ? (d?.at ?? s.updated_at) : s.pos, s.id],
       };
     }).sort((x, y) => { for (let i = 0; i < 3; i++) if (x._k[i] !== y._k[i]) return x._k[i] - y._k[i]; return 0; })
       .map(({ _k, ...s }) => s);
@@ -65,7 +68,10 @@ export function goalsView(db: Database, a: Record<string, unknown> = {}) {
       dropped: mine.length - kept.length, steps: kept,
     };
   });
-  return { goals: keep("goals", out, fromFlags(a)) };
+  // The shared filter applies to the steps, as on the Board; a goal shows while any of its steps does.
+  const st = fromFlags(a);
+  if (!serialize(st)) return { goals: out };
+  return { goals: out.map((g) => ({ ...g, steps: keep("steps", g.steps, st) })).filter((g) => g.steps.length) };
 }
 
 /** The goals an item moves forward, each with its line on what it adds. */

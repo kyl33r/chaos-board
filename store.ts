@@ -678,14 +678,16 @@ export function deriveRunStates(db: Database) {
   const set = db.query("UPDATE items SET run_state = ? WHERE id = ?");
   let changed = 0;
   for (const r of rows) {
-    const pane = r.owner_pane ? panes.get(r.owner_pane) : undefined;
+    // The pane working on it: whoever claimed it (a ✓ or reply hands it over), else its owner.
+    const who = r.claimed_by || r.owner_pane;
+    const pane = who ? panes.get(who) : undefined;
     const live = pane && pane !== "gone";
     const s: RunState =
       r.status !== "open" ? "done" :
       r.parked ? "parked" :
-      r.needs_you ? "needs" :
+      r.needs_you && !(r.claimed_by && live) ? "needs" : // handed to a live pane: it progresses like any other item
       live && pane === "waiting" ? "blocked" :
-      live && pane === "busy" && (r.claimed_by === r.owner_pane || openOwned.get(r.owner_pane) === 1) ? "running" :
+      live && pane === "busy" && (r.claimed_by === who || openOwned.get(who) === 1) ? "running" :
       live ? "queued" : "unowned";
     if (s !== r.run_state) { set.run(s, r.id); changed++; }
   }

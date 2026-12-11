@@ -146,9 +146,13 @@ taken until we get there."
   version's single `parent_id` migrated into links on open.
 - The Focus page (2, `/focus`) is the first `ViewPolicy` (`views.ts`, `VIEWS.focus`): base kind goal, state
   open or done. `chaos goals` and `GET /api/goals` answer it. Each goal shows done of total (dismissed steps
-  count as dropped, not in the total), a progress bar, its note, and its steps in order: done (by when, with
-  the evidence and date from `item_events`), doing (claimed or running, with its pane), waiting on the owner
-  (needs you), next. Open steps carry ✓, ✗ and the reply box through the shared Row, and every row opens the shared drawer.
+  count as dropped, not in the total), a progress bar, its note, and its steps: done first (by when, with the
+  evidence and date from `item_events`), then by run state (running, queued, blocked, needs you, unowned).
+- Steps are work items like any other: the same run state, status mark and filter facts as Board rows
+  (filter adapter `steps` shares the Board's `itemFacts`), so the status pills count, filter and look the same
+  on Board, Needs You and Focus. A page's policy only picks what is hidden by default (`hide`: the Board and
+  Needs You hide done; Focus hides nothing). An item handed to a live pane (a ✓ or reply claims it) runs
+  like any other, needs-you or not: running, queued or blocked with that pane.
 - Goals are not Board rows. Hidden goals and steps (archived, deleted) leave the page.
 
 ## Row buttons (the owner, 2026-12-11)

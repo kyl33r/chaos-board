@@ -321,7 +321,7 @@ function itemRow(i, tableName, hideTag) {
       },
     },
     lead: [
-      h("span", { class: `st st-${i.run_state ?? "unowned"}`, title: STATUS[i.run_state]?.label ?? i.run_state, "aria-label": STATUS[i.run_state]?.label ?? i.run_state, role: "img" }, STATUS[i.run_state]?.icon ?? "○"),
+      Actions.statusMark(i.run_state),
       i.pinned ? h("span", { class: "kd", title: "pinned", "aria-label": "pinned", role: "img" }, "📌") : i.kind !== "task" && i.kind !== "needs-you" ? h("span", { class: "kd", title: KIND_LABEL[i.kind] ?? i.kind, "aria-label": KIND_LABEL[i.kind] ?? i.kind, role: "img" }, KIND[i.kind] ?? "") : null,
     ].filter(Boolean),
     title: i.title,

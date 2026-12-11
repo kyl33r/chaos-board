@@ -13,6 +13,7 @@ const dir = mkdtempSync(`${tmpdir()}/chaos-goals-`);
 const db = open(`${dir}/t.db`);
 afterAll(() => { closeDb(db); rmSync(dir, { recursive: true, force: true }); });
 const agent: Ctx = { actor: "cli:worker", role: "agent", reason: "test" };
+db.run("INSERT INTO panes (name, state, surface, seen_at, session_id, pid) VALUES ('worker', 'idle', 'surface:5', unixepoch(), 'sw', 505)");
 const add = async (title: string, more: Record<string, unknown> = {}, ctx: Ctx = UI) => {
   const { parent, contributes, ...rest } = more;
   const id = ((await call(db, "item.add", { table: "Work", title, ...rest }, ctx)) as any).item.id as number;
@@ -60,9 +61,9 @@ describe("goals", () => {
     expect(goal).toMatchObject({ id: g, title: "Ship the beta", note: "the beta runs end to end for its first users", progress: { done: 1, total: 4 }, dropped: 1 });
     expect(goal.steps.map((s: any) => [s.id, s.state, s.contributes])).toEqual([
       [merged, "done", "a green build"],
-      [release, "doing", "the build the beta pins"],
-      [decide, "waiting", "data for the beta"],
-      [run, "next", "the beta's numbers"],
+      [release, "queued", "the build the beta pins"],
+      [decide, "needs", "data for the beta"],
+      [run, "unowned", "the beta's numbers"],
     ]);
     expect(goal.steps[0]).toMatchObject({ evidence: "MR !7 merged", done_at: expect.any(Number) });
     expect(goal.steps[1]).toMatchObject({ pane: "worker" });
@@ -133,5 +134,37 @@ describe("goals", () => {
     const g = await add("ship the arena", { kind: "goal" });
     await add("merge eval zebra512", { parent: g });
     expect((await goals({ text: "zebra512" })).map((x: any) => x.id)).toEqual([g]);
+  });
+});
+
+describe("one status for a work item on every page", () => {
+  test("Board, Needs You and Focus give an item the same status, so the pills count and filter it alike; a ✓'d needs-you item handed to a live pane progresses", async () => {
+    const C = (await import("../filter")).ADAPTERS ?? (globalThis as any).ChaosFilterCore.ADAPTERS;
+    const g = await add("status goal", { kind: "goal" });
+    const id = await add("handed over", { parent: g, needs_you: true, owner: "worker" });
+    const statuses = async () => {
+      const board = ((await call(db, "focus", { all: true }, UI)) as any).tables.flatMap((t: any) => t.items).find((i: any) => i.id === id);
+      const needs = (await (await (await import("../needs")).handle(db, new URL("http://x/api/needs"), new Request("http://x/api/needs")))!.json()).needs.find((x: any) => x.id === id);
+      const step = (await goalOf(g)).steps.find((s: any) => s.id === id);
+      return [C.board.facts(board).status, C.needs.facts(needs).status, C.steps.facts(step).status];
+    };
+    expect(await statuses()).toEqual(["needs", "needs", "needs"]);
+    await call(db, "claim", { id, pane: "worker" }, UI); // what a ✓ or reply does
+    expect(await statuses()).toEqual(["queued", "queued", "queued"]);
+    db.run("UPDATE panes SET state = 'busy' WHERE name = 'worker'");
+    expect(await statuses()).toEqual(["running", "running", "running"]);
+    db.run("UPDATE panes SET state = 'idle' WHERE name = 'worker'");
+    for (const k of ["board", "needs", "steps"]) expect(C[k].fields).toEqual(expect.arrayContaining(["is", "tags", "pane"]));
+    expect([C.board.hide, C.steps.hide]).toEqual([undefined, []]); // the policy picks what's hidden by default, nothing else
+  });
+
+  test("chaos goals --status filters steps like the Board: a goal shows while any step matches", async () => {
+    const g = await add("filter goal", { kind: "goal" });
+    const a = await add("filter done step", { parent: g });
+    await add("filter open step", { parent: g });
+    await call(db, "item.done", { id: a, evidence: "x" }, UI);
+    const r = ((await call(db, "goals", { status: "done", text: "filter" }, agent)) as any).goals.find((x: any) => x.id === g);
+    expect(r.steps.map((s: any) => s.title)).toEqual(["filter done step"]);
+    expect((await goalOf(g)).steps.length).toBe(2); // no filter: every step, done ones included
   });
 });

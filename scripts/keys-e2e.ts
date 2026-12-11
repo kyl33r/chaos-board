@@ -300,9 +300,15 @@ try {
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "2", code: "Digit2", windowsVirtualKeyCode: 50 });
   await until(async () => (await evaluate("location.pathname === '/focus' && /Ship demo 9/.test(document.querySelector('.goals')?.textContent ?? '')")));
   await check("2 opens Focus: the goal, 1 of 3 done, its progress bar", "(() => { const g = [...document.querySelectorAll('.goals .goal')].find((x) => /Ship demo 9/.test(x.textContent)); return !!g && /1 of 3 done/.test(g.querySelector('.gcount').textContent) && g.querySelector('.gbar').getAttribute('aria-valuenow') === '33'; })()");
-  await check("its steps in order (done, waiting on you, next), each with what it contributes", "(() => { const g = [...document.querySelectorAll('.goals .goal')].find((x) => /Ship demo 9/.test(x.textContent)); const st = [...g.querySelectorAll('.gstep')]; return st.map((x) => x.className.match(/s-(\\w+)/)[1]).join() === 'done,waiting,next' && /MR !1 merged/.test(st[0].textContent) && st.map((x) => x.querySelector('.gcontrib').textContent).join('|') === 'a green build|the owner says go|what the demo pins'; })()");
+  await check("its steps in order (done, needs you, unowned: their run states), each with what it contributes", "(() => { const g = [...document.querySelectorAll('.goals .goal')].find((x) => /Ship demo 9/.test(x.textContent)); const st = [...g.querySelectorAll('.gstep')]; return st.map((x) => x.className.match(/s-(\\w+)/)[1]).join() === 'done,needs,unowned' && /MR !1 merged/.test(st[0].textContent) && st.map((x) => x.querySelector('.gcontrib').textContent).join('|') === 'a green build|the owner says go|what the demo pins'; })()");
   await check("open steps have ✓, ✗ and the reply box; the done step has none", "(() => { const g = [...document.querySelectorAll('.goals .goal')].find((x) => /Ship demo 9/.test(x.textContent)); const st = [...g.querySelectorAll('.gstep')]; return !st[0].querySelector('.cta button, .cta input') && st.slice(1).every((x) => x.querySelector('[data-act=approve]') && x.querySelector('[data-act=trash]') && x.querySelector('.nreply')); })()");
   await check("a step shows its latest report with its age", "/📝 \\d+s ago.*tagged v1.2, building/.test([...document.querySelectorAll('.goals .gstep')].find((x) => /cut the release/.test(x.textContent))?.querySelector('.rreport')?.textContent ?? '')");
+  await check("Focus: the status pills apply and count its steps", "(() => { const c = document.querySelector('#filterrow [data-status=done]'); return !!c && !/doesn't apply/.test(c.title) && Number(c.querySelector('b')?.textContent) >= 1; })()");
+  await evaluate("document.querySelector('#filterrow [data-status=needs]').click(); 1");
+  await sleep(400);
+  await check("Focus: clicking needs you shows only the steps waiting on you", "(() => { const g = [...document.querySelectorAll('.goals .goal')].find((x) => /Ship demo 9/.test(x.textContent)); return !!g && [...g.querySelectorAll('.gstep')].map((x) => x.className.match(/s-(\\w+)/)[1]).join() === 'needs'; })()");
+  await evaluate("document.querySelector('#filterrow [data-status=needs]').click(); 1");
+  await sleep(300);
   await check("the goal is not a Board row", "fetch('/api/state').then((r) => r.text()).then((t) => !t.includes('Ship demo 9'))");
   // The Row owns click-to-open: a goal, a step (with its actions) open the shared drawer on Focus.
   const drawerOn = async (title: string) => until(async () => (await evaluate(`document.getElementById('drawer').classList.contains('open') && document.querySelector('#drawer h2')?.textContent === ${JSON.stringify(title)}`)), 5000).then(() => true).catch(() => false);
@@ -355,7 +361,7 @@ try {
   await until(async () => (await evaluate("/second report/.test(document.querySelector('.item[data-id=\"1\"] .rreport')?.textContent ?? '')")), 5000).catch(() => {});
   await check("a Board row shows its latest report", "/📝 .*second report/.test(document.querySelector('.item[data-id=\"1\"] .rreport')?.textContent ?? '')");
   await evaluate("select({ type: 'item', id: 1 }); openDrawer(); 1");
-  await until(async () => (await evaluate("!!document.querySelector('#drawer .reports li')")));
+  await until(async () => (await evaluate("document.querySelectorAll('#drawer .reports li').length === 2")), 5000).catch(() => {});
   await check("the drawer lists the item's reports, newest first", "[...document.querySelectorAll('#drawer .reports li')].map((l) => l.textContent.includes('second report') ? 2 : l.textContent.includes('first report') ? 1 : 0).join() === '2,1'");
   await check("markdown renders as elements, and HTML in a doc stays text", "(() => { const n = Markdown.render('# T\\n\\n<script>window.__x = 1</script> **bold** [l](javascript:alert(1))'); const box = document.createElement('div'); box.append(...n); return !box.querySelector('script') && !!box.querySelector('strong') && !box.querySelector('a') && box.textContent.includes('<script>'); })()");
   await evaluate("closeDrawer(); 1");

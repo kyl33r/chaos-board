@@ -170,6 +170,12 @@
         cta: buttons({ kind: "item", id: i.id }, { restore: { ok: true } }, ["restore"], { after }) })))));
   }
 
+  /** A work item's status mark (its run state, app.js STATUS): the same shape and colour on every page. */
+  function statusMark(state) {
+    const s = STATUS[state] ?? STATUS.unowned;
+    return h("span", { class: `st st-${STATUS[state] ? state : "unowned"}`, title: s.label, "aria-label": s.label, role: "img" }, s.icon);
+  }
+
   /** The row's latest report (chaos item report): what its pane last said, and how long ago. */
   function reportLine(r) {
     const s = Math.max(0, Math.floor(Date.now() / 1000) - r.at);
@@ -209,6 +215,6 @@
         h("span", { class: "cta" }, ...[].concat(p.cta ?? []).filter(Boolean))));
   }
 
-  globalThis.Actions = Object.freeze({ run, buttons, flash, LABEL, icon, approveLabel, useKinds, deleted });
+  globalThis.Actions = Object.freeze({ run, buttons, flash, LABEL, icon, approveLabel, useKinds, deleted, statusMark });
   globalThis.Row = Row;
 })();

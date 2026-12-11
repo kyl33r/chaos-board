@@ -13,7 +13,7 @@ const C = (globalThis as any).ChaosFilterCore as {
   fromFlags(a: Record<string, unknown>): FilterState; apply(a: Adapter<any>, rows: unknown[], s: FilterState, now?: number): FilterResult; windowSeconds(v: string): number;
 };
 
-export type Source = "board" | "panes" | "needs" | "denials" | "stats" | "compute" | "schedules" | "goals";
+export type Source = "board" | "panes" | "needs" | "denials" | "stats" | "compute" | "schedules" | "steps";
 
 /** The same filter flags on every read verb. */
 export const FILTER_PROPS = {
