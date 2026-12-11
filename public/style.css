@@ -67,8 +67,15 @@ button.big.open { color: var(--accent); font-weight: 600; min-width: 150px; }
 .parked .ptable { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; display: flex; gap: 8px; align-items: center; }
 #parked-sect.empty { display: none; }
 #inbox .tbody { grid-template-columns: minmax(0, 1fr); }
-#toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 6px 12px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; }
-#toast.show { opacity: 1; }
+#toast { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: 20; display: flex; flex-direction: column; align-items: center; gap: 6px; width: max-content; max-width: min(640px, calc(100vw - 32px)); pointer-events: none; }
+#toast .t { background: var(--text); color: var(--bg); padding: 6px 12px; border-radius: 6px; box-shadow: 0 4px 16px var(--shadow); overflow-wrap: anywhere; transition: opacity .25s; }
+#toast .t.err { background: var(--danger, #c0392b); color: #fff; }
+#toast .t.out { opacity: 0; }
+/* a row action's own confirmation, next to the button that was clicked */
+.rflash { font-size: 12px; padding: 1px 8px; border-radius: 999px; margin-left: 4px; white-space: normal; background: var(--surface); border: 1px solid var(--border); }
+.rflash.ok { color: var(--ok, #2e7d32); border-color: currentColor; }
+.rflash.queued { color: var(--warn-fg, #7a5200); border-color: currentColor; }
+.rflash.err { color: var(--danger, #c0392b); border-color: currentColor; }
 @media (max-width: 700px) { .tbody { grid-template-columns: 1fr; } .pane-col { border-left: 0; border-top: 1px solid var(--border); flex-direction: row; flex-wrap: wrap; } .meta { display: none; } }
 
 /* selection */

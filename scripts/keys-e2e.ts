@@ -252,6 +252,11 @@ try {
   await until(async () => !!(await evaluate("/denied/.test(document.querySelector('#drawer.open .dhead h2')?.textContent ?? '')")));
   await check("ⓘ on a denied row opens the drawer with its call, reason, retries, session and history", "(() => { const d = document.querySelector('#drawer'); return d.classList.contains('open') && !!d.querySelector('pre.dcmd') && /Reason/.test(d.textContent) && /Retries/.test(d.textContent) && /Session/.test(d.textContent) && /History/.test(d.textContent); })()");
   await evaluate("closeDrawer(); 1");
+  await evaluate("(() => { const b = [...document.querySelectorAll('.nchoice .nrow button.off')][0]; b.click(); return 1; })()");
+  await sleep(150);
+  await check("a refused button says why on its own row (not a toast)", "(() => { const f = document.querySelector('.nchoice .nrow .rflash.err'); return !!f && /✗/.test(f.textContent) && !document.querySelector('#toast .t'); })()");
+  await evaluate("toast('top check'); 1");
+  await check("toasts stack at the top center, just under the sticky nav and filter bar, and let clicks through", "(() => { const t = document.querySelector('#toast .t').getBoundingClientRect(), top = document.getElementById('top').getBoundingClientRect(); const box = getComputedStyle(document.getElementById('toast')); return t.top >= top.bottom && t.top < top.bottom + 40 && Math.abs((t.left + t.right) / 2 - innerWidth / 2) < 4 && box.pointerEvents === 'none'; })()");
   await check("the selection bar counts each action: LGTM and Done, no Continue", "(() => { const bar = document.querySelector('.nbulk'); return !!bar && /selected/.test(bar.textContent) && !!bar.querySelector('[data-act=approve]') && !bar.querySelector('[data-act=submit]') && !!bar.querySelector('[data-act=done]') && !/Continue/.test(document.querySelector('.nchoice').textContent); })()");
   await evaluate("document.querySelector('.nbulk button[aria-label=\"Clear the selection\"]').click(); 1");
   await check("/denied redirects to /needs", "(async () => (await fetch('/denied', { redirect: 'manual' })).status === 301 || new URL((await fetch('/denied')).url).pathname === '/needs')()");

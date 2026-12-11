@@ -118,11 +118,20 @@ function h(tag, attrs = {}, ...kids) {
   return el;
 }
 
-function toast(msg) {
-  const t = document.getElementById("toast");
+/**
+ * Feedback with no row to show it on (bulk results, board errors, offline): a small stack at the top
+ * center, just under the sticky nav and filter bar; clicks pass through it. A row's own actions confirm
+ * on the row instead (Actions.flash in rows.js).
+ */
+function toast(msg, kind = "") {
+  const box = document.getElementById("toast");
+  box.style.top = `${Math.round((document.getElementById("top")?.getBoundingClientRect().bottom ?? 0) + 8)}px`;
+  const t = document.createElement("div");
+  t.className = `t${kind ? ` ${kind}` : ""}`;
   t.textContent = msg;
-  t.classList.add("show");
-  setTimeout(() => t.classList.remove("show"), 2500);
+  box.append(t);
+  while (box.children.length > 3) box.firstElementChild.remove();
+  setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 250); }, kind === "err" ? 6000 : 3500);
 }
 
 /** This page's token (gate.ts): marks requests from the board page in a browser. Refreshed on demand. */

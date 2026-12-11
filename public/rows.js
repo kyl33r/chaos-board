@@ -26,13 +26,34 @@
   const icon = (id) => (typeof SETTINGS !== "undefined" && SETTINGS?.["ui.icons"]?.[id]) || ICON0[id] || "";
   const approveLabel = () => (typeof SETTINGS !== "undefined" && SETTINGS?.["approvals.button_label"]) || "🙏 LGTM";
 
+  // A row's own feedback: "✓ sent to api", "⏳ queued", "✗ <why>" next to the button clicked. Kept by row
+  // key until it expires, so a re-render (the page reloads after an action) shows it again.
+  const FLASH = new Map();
+  const keyOf = (ref) => (ref.kind === "pane" ? `pane:${ref.pane}` : `${ref.kind}:${ref.id}`);
+  function flashEl(key) {
+    const f = FLASH.get(key);
+    if (!f || f.until < Date.now()) { FLASH.delete(key); return null; }
+    return h("span", { class: `rflash ${f.kind}`, role: "status", "data-flash": key }, f.text);
+  }
+  function flash(ref, text, kind = "ok", anchor = null) {
+    const key = keyOf(ref), ms = kind === "err" ? 7000 : 5000;
+    FLASH.set(key, { text, kind, until: Date.now() + ms });
+    const sel = `.rflash[data-flash="${CSS.escape(key)}"]`;
+    document.querySelectorAll(sel).forEach((n) => n.remove());
+    const where = anchor?.isConnected ? anchor.closest(".cta") ?? anchor.parentElement : null;
+    if (where) where.append(flashEl(key)); else toast(text, kind === "err" ? "err" : "");
+    setTimeout(() => { if ((FLASH.get(key)?.until ?? 0) <= Date.now()) { FLASH.delete(key); document.querySelectorAll(sel).forEach((n) => n.remove()); } }, ms + 50);
+  }
+
   const refBody = (ref) => (ref.kind === "item" ? { item: ref.id } : ref.kind === "denial" ? { denial: ref.id } : { pane: ref.pane });
 
   /** Run one action on one row; resolves to the server's JSON, or null after a toast. */
   async function run(action, ref, extra = {}) {
     if (ref.rev !== undefined && extra.rev === undefined) extra = { ...extra, rev: ref.rev }; // the item as shown: a changed ask is refused as stale
     if (action === "done" && !confirmed("done", "Mark this done?")) return null;
-    const post = (more = {}) => uiFetch("/api/act", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, ...refBody(ref), ...extra, quiet: undefined, ...more }) });
+    const post = (more = {}) => uiFetch("/api/act", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, ...refBody(ref), ...extra, quiet: undefined, anchor: undefined, ...more }) });
+    // On the row when the click came from one; otherwise the top-center stack.
+    const say = (text, kind = "ok") => (extra.anchor ? flash(ref, text, kind, extra.anchor) : toast(text, kind === "err" ? "err" : ""));
     try {
       if (action === "copy") {
         // Start the clipboard write inside the click (WebKit allows it then); fall back to the server's pbcopy.
@@ -43,24 +64,25 @@
         } catch {
           const r2 = await post({ pbcopy: true });
           const j = r2.gone ? { ok: false, error: RELOAD } : await r2.json();
-          if (!j.ok) { toast(j.error ?? "copy failed"); return null; }
+          if (!j.ok) { say(`✗ ${j.error ?? "copy failed"}`, "err"); return null; }
         }
-        toast("copied");
+        say("✓ copied");
         return { ok: true };
       }
       const quiet = !!extra.quiet;
       const r = await post();
       if (r.gone) { toast(RELOAD); return null; } // never a gate message: the person is clearly the one clicking
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) { if (!quiet) toast(j.error ?? `${LABEL[action]} failed`); return null; }
-      if (!quiet) toast(j.note ?? j.message ?? (
-        action === "submit" ? `sent to ${j.pane}: "${String(j.text ?? "").slice(0, 60)}"`
+      if (!r.ok) { if (!quiet) say(`✗ ${j.error ?? `${LABEL[action]} failed`}`, "err"); return null; }
+      const queued = j.queued === "board" || j.queued === "pane" || j.sent === false;
+      if (!quiet) say(`${queued ? "⏳" : "✓"} ${j.note ?? j.message ?? (
+        action === "submit" || action === "approve" ? `sent to ${j.to ?? j.pane}`
         : action === "paste" ? `pasted into ${j.pane}${j.focused ? " (focused)" : ""}: press Enter there`
-        : action === "ask-master" ? "prompt in the master composer: review, then Enter"
+        : action === "ask-master" ? "in the master's composer: review, then Enter"
         : action === "open" ? (j.did ?? []).join("; ") || "opened"
-        : action === "done" ? "done" : action === "dismiss" ? "dismissed" : "ok"));
+        : action === "done" ? "done" : action === "dismiss" ? "dismissed" : action === "decline" ? "declined" : "ok")}`, queued ? "queued" : "ok");
       return j;
-    } catch { toast("offline"); return null; }
+    } catch { toast("offline: the board isn't answering", "err"); return null; }
   }
 
   /**
@@ -77,24 +99,26 @@
       const label = id === "approve" ? approveLabel() : o.labels?.[id] ?? LABEL[id];
       if (id === "submit" && o.quick) {
         const input = h("input", { "data-op": "ui:quick-reply", class: "nreply", placeholder: "reply…", "aria-label": `Reply in ${o.pane ?? "the pane"}`, disabled: !a.ok, title: a.ok ? "submitted with Enter" : a.why ?? "",
-          onkeydown: (e) => { if (e.key === "Enter" && e.target.value.trim()) { e.preventDefault(); run("submit", ref, { text: e.target.value }).then((x) => { if (x) { e.target.value = ""; after(); } }); } } });
+          onkeydown: (e) => { if (e.key === "Enter" && e.target.value.trim()) { e.preventDefault(); run("submit", ref, { text: e.target.value, anchor: e.target }).then((x) => { if (x) { e.target.value = ""; after(); } }); } } });
         out.push(h("span", { class: "nqr", title: a.ok ? "" : a.why ?? "" },
-          ...(o.quick ?? []).map((q) => h("button", { "data-op": "ui:quick-reply", "data-act": "submit", class: `big${a.ok ? "" : " off"}`, "aria-disabled": String(!a.ok), "aria-label": q.label, title: a.ok ? `${q.label}: submit "${q.text}"` : `${q.label}: ${a.why ?? "not possible now"}`, onclick: () => (a.ok ? run("submit", ref, { text: q.text }).then((x) => x && after()) : toast(`${q.label}: ${a.why ?? "not possible now"}`)) }, icon(q.label.toLowerCase()) || q.label)),
+          ...(o.quick ?? []).map((q) => h("button", { "data-op": "ui:quick-reply", "data-act": "submit", class: `big${a.ok ? "" : " off"}`, "aria-disabled": String(!a.ok), "aria-label": q.label, title: a.ok ? `${q.label}: submit "${q.text}"` : `${q.label}: ${a.why ?? "not possible now"}`, onclick: (e) => (a.ok ? run("submit", ref, { text: q.text, anchor: e.currentTarget }).then((x) => x && after()) : flash(ref, `✗ ${q.label}: ${a.why ?? "not possible now"}`, "err", e.currentTarget)) }, icon(q.label.toLowerCase()) || q.label)),
           input,
-          h("button", { "data-op": "ui:quick-reply", "data-act": "submit", class: `big${a.ok ? "" : " off"}`, "aria-disabled": String(!a.ok), "aria-label": "Submit the reply", title: a.ok ? "Submit the reply (paste and Enter)" : a.why ?? "", onclick: () => (!a.ok ? toast(`Submit: ${a.why ?? "not possible now"}`) : input.value.trim() && run("submit", ref, { text: input.value }).then((x) => { if (x) { input.value = ""; after(); } })) }, icon("submit"))));
+          h("button", { "data-op": "ui:quick-reply", "data-act": "submit", class: `big${a.ok ? "" : " off"}`, "aria-disabled": String(!a.ok), "aria-label": "Submit the reply", title: a.ok ? "Submit the reply (paste and Enter)" : a.why ?? "", onclick: (e) => (!a.ok ? flash(ref, `✗ Submit: ${a.why ?? "not possible now"}`, "err", e.currentTarget) : input.value.trim() && run("submit", ref, { text: input.value, anchor: e.currentTarget }).then((x) => { if (x) { input.value = ""; after(); } })) }, icon("submit"))));
         continue;
       }
       out.push(h("button", { "data-op": "ui:act", "data-act": id, class: `big${id === "open" ? " open" : ""}${a.ok ? "" : " off"}`, type: "button", "aria-disabled": String(!a.ok),
         title: a.ok ? `${o.titles?.[id] ?? TITLE[id] ?? label}${a.note ? ` (${a.note})` : ""}` : `${o.titles?.[id] ?? TITLE[id] ?? label}: ${a.why ?? "not possible now"}`, "aria-label": label,
-        onclick: (e) => { e.stopPropagation(); if (!a.ok) return toast(`${label}: ${a.why ?? "not possible now"}`); run(id, ref).then((x) => { if (x && a.note && id === "open") toast(a.note); if (x) after(); }); },
+        onclick: (e) => { e.stopPropagation(); const el = e.currentTarget; if (!a.ok) return flash(ref, `✗ ${label}: ${a.why ?? "not possible now"}`, "err", el); run(id, ref, { anchor: el }).then((x) => { if (x && a.note && id === "open") flash(ref, `✓ ${a.note}`, "ok", el); if (x) after(); }); },
       }, ...face(id, label, a)));
     }
     // What the board queued for this row: ⏳ queued for <pane>, with ✗ to cancel.
     if (o.queued?.length) out.unshift(h("span", { class: "spill queued", title: o.queued.map((q) => q.text).join("\n") },
       `⏳ queued for ${o.queued[0].pane}${o.queued.length > 1 ? ` (${o.queued.length})` : ""} `,
-      h("button", { "data-op": "ui:act", "data-act": "unqueue", class: "xq", title: "cancel the queued submission", "aria-label": "Cancel queued", onclick: (e) => { e.stopPropagation(); run("unqueue", ref).then((x) => x && after()); } }, "✗")));
+      h("button", { "data-op": "ui:act", "data-act": "unqueue", class: "xq", title: "cancel the queued submission", "aria-label": "Cancel queued", onclick: (e) => { e.stopPropagation(); run("unqueue", ref, { anchor: e.currentTarget }).then((x) => x && after()); } }, "✗")));
     const why = declared.filter((id) => id !== "unqueue").map((id) => avail?.[id]).find((a) => a && !a.ok && a.why);
     if (o.reason !== false && why) out.push(h("span", { class: "muted small rwhy" }, `${why.lock ? "🔒 " : ""}${why.why}`));
+    const live = flashEl(keyOf(ref));
+    if (live) out.push(live);
     return out;
   }
 
@@ -124,6 +148,6 @@
         h("span", { class: "cta" }, ...[].concat(p.cta ?? []).filter(Boolean))));
   }
 
-  globalThis.Actions = Object.freeze({ run, buttons, LABEL, icon, approveLabel });
+  globalThis.Actions = Object.freeze({ run, buttons, flash, LABEL, icon, approveLabel });
   globalThis.Row = Row;
 })();
