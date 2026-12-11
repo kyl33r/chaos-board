@@ -13,7 +13,7 @@
   const st = { sort: q.get("nsort") ?? "", desc: q.get("ndesc") !== "0" };
   let shown = []; // the rows the filter module says are visible
   let QR = []; // quick replies (setting needs.quick_replies): [{ label, text }]
-  const picked = new Set(); // row keys ticked for "Continue N"
+  const picked = new Set(); // ticked row keys (the selection bar)
   const keyOf = (r) => r.id ?? `pane:${r.pane}`;
 
   function syncUrl() {
@@ -53,13 +53,13 @@
     const body = shown.length ? shown.map((r, n) => {
       const ref = r.id !== null ? { kind: "item", id: r.id, rev: r.revision } : { kind: "pane", pane: r.pane };
       // Every needs-you row can be approved (🙏 LGTM): its pane is told, or the master when it has none.
-      // Continue / Yes / No too: a row with no pane sends them to the master, naming the item.
+      // Yes / No and the reply box too: a row with no pane sends them to the master, naming the item.
       const declared = r.id !== null ? ["approve", "submit", ...(r.pane ? ["open", "paste"] : []), "copy", "ask-master", "done"] : ["open", "submit"];
       const el = Row({
         cls: `nrow${r.status === "needs" || r.source !== "pane" ? " needs" : ""}${focusSide === "choice" && n === selChoice ? " sel" : ""}`,
         attrs: { "data-n": n },
         lead: [
-          h("input", { "data-op": "ui:quick-reply", type: "checkbox", "aria-label": `Tick ${r.title} for ${QR[0]?.label ?? "Continue"} N`, checked: picked.has(keyOf(r)), onchange: (e) => { e.target.checked ? picked.add(keyOf(r)) : picked.delete(keyOf(r)); renderChoice(); } }),
+          h("input", { "data-op": "ui:quick-reply", type: "checkbox", "aria-label": `Select ${r.title}`, checked: picked.has(keyOf(r)), onchange: (e) => { e.target.checked ? picked.add(keyOf(r)) : picked.delete(keyOf(r)); renderChoice(); } }),
         ],
         title: [h("span", { class: `nsrc src-${r.source}` }, SRC[r.source]), " ", r.title],
         brief: r.brief,
@@ -90,8 +90,7 @@
     return [h("span", { class: "nbulk" },
       h("span", { class: "muted small" }, `${sel.length} selected`),
       btn("approve", Actions.approveLabel(), "LGTM", () => bulk("approve"), can("approve")),
-      QR[0] ? btn("submit", `${Actions.icon(QR[0].label.toLowerCase()) || ""} ${QR[0].label}`.trim(), QR[0].label, () => bulk("submit", { text: QR[0].text }), can("submit")) : null,
-      noPane ? h("span", { class: "muted small" }, `(${noPane} with no pane go to the master)`) : null,
+      noPane ? h("span", { class: "muted small" }, `(${noPane} with no pane: LGTM goes to the master)`) : null,
       btn("done", Actions.icon("done"), "Done", () => bulk("done"), can("done")),
       h("button", { "data-op": "ui:act", class: "big", title: "clear the selection (Esc)", "aria-label": "Clear the selection", onclick: () => { picked.clear(); renderChoice(); } }, "⊘"))];
   }

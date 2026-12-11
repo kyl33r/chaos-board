@@ -282,6 +282,7 @@ function helpSections() {
     [["Tab"], "switch tables"],
     [[kd("row.next"), kd("row.prev")], "move inside the focused table"],
     [[kd("item.details")], "open the selected choice's pane"],
+    [["🙏 LGTM", "✓", "✗", "reply"], "approve (tells its pane, else the master), or answer Yes / No / your words (paste and Enter)"],
   ]);
   groups.set("Filter bar", [
     [["under the nav"], "one filter for every page: text, tags, status, pane state, pane, time and risk; greyed where it doesn't apply"],

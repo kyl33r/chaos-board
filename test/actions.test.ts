@@ -139,7 +139,7 @@ describe("submit = paste, then Enter, into the exact session", () => {
     await post({ action: "submit", pane: "api", text: "No" });
     expect(calls.at(-1)).toBe("focus surface:1");
     setSetting(db, UI, "needs.focus_after_submit", false);
-    expect(quickReplies(db).map((q) => q.label)).toEqual(["Continue", "Yes", "No"]);
+    expect(quickReplies(db).map((q) => q.label)).toEqual(["Yes", "No"]); // Continue is gone; the setting can add it back
   });
 });
 
@@ -220,16 +220,16 @@ describe("approval label and stale guard", () => {
 });
 
 describe("pane-less items reach the master", () => {
-  test("Continue on an item with no pane goes to the master, naming #id and its ask", async () => {
+  test("a reply on an item with no pane goes to the master, naming #id and its ask", async () => {
     status[101] = "idle"; status[102] = "idle"; pasteOk = true;
     db.run("UPDATE panes SET state = 'idle' WHERE name = 'ops'");
     setSetting(db, UI, "cmux.master_session", "s2"); // ops is the master here
     const id = ((await call(db, "item.add", { table: "Work", title: "decide wrun packaging", needs_you: true, ask: "one package per hypothesis" }, UI)) as any).item.id;
     expect(availability(db, { kind: "item", id }, ["submit"]).submit).toMatchObject({ ok: true, note: expect.stringMatching(/to the master, ops/) });
     calls = [];
-    const r = await (await post({ action: "submit", item: id, text: "Continue" }))!.json();
+    const r = await (await post({ action: "submit", item: id, text: "Yes" }))!.json();
     expect(r).toMatchObject({ ok: true, to: "ops" });
-    expect(calls[0]).toBe(`paste surface:2 Continue: #${id} one package per hypothesis`);
+    expect(calls[0]).toBe(`paste surface:2 Yes: #${id} one package per hypothesis`);
     setSetting(db, UI, "cmux.master_session", null);
   });
 });

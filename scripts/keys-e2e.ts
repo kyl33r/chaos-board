@@ -242,7 +242,7 @@ try {
   await check("every Your choice row can be selected, whatever its pane", "[...document.querySelectorAll('.nchoice .nrow input[type=checkbox]')].length >= 1 && ![...document.querySelectorAll('.nchoice .nrow input[type=checkbox]')].some((b) => b.disabled)");
   await evaluate("[...document.querySelectorAll('.nchoice .nrow input[type=checkbox]')].forEach((b) => b.click()); 1");
   await sleep(200);
-  await check("the selection bar counts each action: LGTM, Continue, Done", "(() => { const bar = document.querySelector('.nbulk'); return !!bar && /selected/.test(bar.textContent) && !!bar.querySelector('[data-act=approve]') && !!bar.querySelector('[data-act=submit]') && !!bar.querySelector('[data-act=done]'); })()");
+  await check("the selection bar counts each action: LGTM and Done, no Continue", "(() => { const bar = document.querySelector('.nbulk'); return !!bar && /selected/.test(bar.textContent) && !!bar.querySelector('[data-act=approve]') && !bar.querySelector('[data-act=submit]') && !!bar.querySelector('[data-act=done]') && !/Continue/.test(document.querySelector('.nchoice').textContent); })()");
   await evaluate("document.querySelector('.nbulk button[aria-label=\"Clear the selection\"]').click(); 1");
   await check("/denied redirects to /needs", "(async () => (await fetch('/denied', { redirect: 'manual' })).status === 301 || new URL((await fetch('/denied')).url).pathname === '/needs')()");
   for (const width of [360, 640, 1440]) {

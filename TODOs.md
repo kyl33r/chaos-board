@@ -20,4 +20,3 @@ Upcoming work, in rough order. Not started unless marked.
 - **Done vs ✓/✗.** Do rows need Done if they can be ticked (LGTM) or crossed (No)? Settle with the work-item lifecycle.
 - **Item id sigil.** `#60` reads like a GitHub/GitLab issue or PR number. Give board items their own prefix (e.g. `&60`) in the UI, CLI, approval text and footer, accept both forms for a while, and show the id on every row.
 - **Hidden behind a maximized pane.** Focus can land on a pane hidden behind a maximized one. Needs a zoom state and an unzoom command from the terminal; until then the board can't tell.
-- **Merge Continue/Yes into LGTM.** Pending the owner's call.

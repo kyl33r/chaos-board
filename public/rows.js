@@ -9,8 +9,8 @@
 (() => {
   // The one icon registry: every row action's icon, hover text and words (aria-label). Icons can be
   // overridden in Settings (ui.icons); Open stays a word, approve uses approvals.button_label.
-  const LABEL = { open: "Open", paste: "Paste", submit: "Submit", copy: "Copy prompt", "ask-master": "Ask master", done: "Done", dismiss: "Dismiss", approve: "LGTM", decline: "Decline", details: "Details", continue: "Continue", yes: "Yes", no: "No" };
-  const ICON0 = { paste: "⎘", submit: "↵", copy: "📋", "ask-master": "★", done: "☑", dismiss: "⊘", details: "ⓘ", decline: "✗", continue: "▶︎", yes: "✓", no: "✗" };
+  const LABEL = { open: "Open", paste: "Paste", submit: "Submit", copy: "Copy prompt", "ask-master": "Ask master", done: "Done", dismiss: "Dismiss", approve: "LGTM", decline: "Decline", details: "Details", yes: "Yes", no: "No" };
+  const ICON0 = { paste: "⎘", submit: "↵", copy: "📋", "ask-master": "★", done: "☑", dismiss: "⊘", details: "ⓘ", decline: "✗", yes: "✓", no: "✗" };
   const TITLE = {
     open: "Open: focus its pane (or open its link or doc)",
     paste: "Paste into its pane (no Enter); you stay on the board",
