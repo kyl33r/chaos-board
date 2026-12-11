@@ -46,6 +46,14 @@ describe("goals", () => {
     expect(goal.steps[1]).toMatchObject({ pane: "worker" });
   });
 
+  test("a step closed before the ledger shows its date and evidence from the history log", async () => {
+    const g = await add("legacy goal", { kind: "goal" });
+    const s = await add("old step", { parent: g });
+    db.run("UPDATE items SET status = 'done' WHERE id = ?", [s]);
+    db.run("INSERT INTO events (item_id, at, what, actor) VALUES (?, 1000, 'marked done: MR !9 merged', 'ui')", [s]);
+    expect((await goalOf(g)).steps[0]).toMatchObject({ state: "done", done_at: 1000, evidence: "MR !9 merged" });
+  });
+
   test("a parent must be a goal, not itself, and a goal has no parent", async () => {
     const task = await add("plain task");
     await expect(add("child", { parent: task })).rejects.toThrow(/not a goal/);

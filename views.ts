@@ -34,11 +34,19 @@ export function goalsView(db: Database, a: Record<string, unknown> = {}) {
   const goals = db.query<Row, []>(`SELECT * FROM live_items WHERE kind IN (${inList(p.base.kinds)}) AND status IN (${inList(p.base.states)}) ORDER BY status = 'done', pinned DESC, pos, id`).all();
   const steps = db.query<Row, []>("SELECT * FROM live_items WHERE parent_id IS NOT NULL ORDER BY pos, id").all();
   const doneAt = db.query<{ at: number; data: string }, [number]>("SELECT at, data FROM item_events WHERE item_id = ? AND (kind = 'done' OR (kind = 'auto' AND data LIKE '%\"to\":\"done\"%')) ORDER BY id DESC LIMIT 1");
+  const legacy = db.query<{ at: number; what: string }, [number]>("SELECT at, what FROM events WHERE item_id = ? AND (what LIKE 'marked done%' OR what LIKE 'done in %') ORDER BY id DESC LIMIT 1");
+  const legacyDone = (id: number) => {
+    const e = legacy.get(id);
+    if (!e) return null;
+    const m = /^marked done: (.+)$/.exec(e.what);
+    return { at: e.at, data: JSON.stringify(m ? { evidence: m[1] } : /^done in /.test(e.what) ? { rule: e.what } : {}) };
+  };
   const out = goals.map((g) => {
     const mine = steps.filter((s) => s.parent_id === g.id);
     const kept = mine.filter((s) => s.status !== "dismissed").map((s) => {
       const state: StepState = s.status === "done" ? "done" : s.claimed_by || s.run_state === "running" ? "doing" : s.needs_you ? "waiting" : "next";
-      const d = state === "done" ? doneAt.get(s.id) : null;
+      // When and why it closed: the ledger, else the history log from before the ledger.
+      const d = state === "done" ? doneAt.get(s.id) ?? legacyDone(s.id) : null;
       const data = d ? (JSON.parse(d.data) as { evidence?: string; rule?: string }) : null;
       return {
         id: s.id, title: s.title, kind: s.kind, state, contributes: s.contributes, link: s.link || null, note: s.meta,
