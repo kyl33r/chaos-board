@@ -14,7 +14,7 @@ const ui = ["public", "public/pages"].flatMap((d) => readdirSync(`${root}/${d}`)
 const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/state": ["focus", "tag.list"],
   "/api/op": [], // dispatches straight into the registry (checked op by op below)
-  "/api/detail": ["show"],
+  "/api/detail": ["show", "denials.show", "panes"], // an item, a denied call (?denial=) or a pane (?pane=)
   "/api/index": ["search"],
   "/api/focus": ["open"],
   "/api/panes": ["panes"],

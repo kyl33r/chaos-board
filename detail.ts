@@ -90,7 +90,7 @@ function autocompactLog(surface: string): { at: string; line: string } | null {
   return hit ? { at: hit.slice(0, 19), line: hit.slice(20) } : null;
 }
 
-async function paneDetail(db: Database, name: string) {
+export async function paneDetail(db: Database, name: string) {
   const p = db.query<Pane, [string]>("SELECT * FROM panes WHERE name = ?").get(name);
   if (!p) return { name, found: false };
   const s = sessionFor(db, p.surface);
@@ -188,4 +188,14 @@ export function searchIndex(db: Database) {
       .all()
       .map((i) => ({ id: i.id, title: i.title, link: i.link, at: i.updated_at })),
   };
+}
+
+/** A denied call's details for the drawer: its redacted call, reason, retries, session and pane, history. */
+export function denialDetail(db: Database, id: number) {
+  const { showDenial } = require("./denials") as typeof import("./denials");
+  const d = showDenial(db, id);
+  const history = db.query<{ at: number; what: string; actor: string }, [string, string]>(
+    "SELECT at, what, actor FROM events WHERE what LIKE ? OR (what LIKE 'denials %' AND (' ' || what || ' ') LIKE ?) ORDER BY at, id",
+  ).all(`denial #${id} %`, `% #${id} %`);
+  return { denial: d, history };
 }

@@ -6,7 +6,7 @@ import { codeVersion } from "./version";
 import { runImport, syncPanes } from "./importer";
 import { resources, type Resources } from "./resources";
 import { resolveDoc, resolveHandoff, perform } from "./jump";
-import { itemDetail, searchIndex } from "./detail";
+import { denialDetail, itemDetail, paneDetail, searchIndex } from "./detail";
 import { getSetting } from "./settings";
 
 const PUBLIC = `${import.meta.dir}/public`;
@@ -79,7 +79,10 @@ export function serve(port: number) {
       }
       if (url.pathname === "/api/detail") {
         try {
-          return Response.json(await itemDetail(db, Number(url.searchParams.get("item"))));
+          const q = url.searchParams;
+          if (q.get("denial")) return Response.json(denialDetail(db, Number(q.get("denial"))));
+          if (q.get("pane")) return Response.json({ pane: await paneDetail(db, String(q.get("pane"))), history: [] });
+          return Response.json(await itemDetail(db, Number(q.get("item"))));
         } catch (e) {
           return Response.json({ error: e instanceof BoardError ? e.message : String(e) }, { status: 400 });
         }

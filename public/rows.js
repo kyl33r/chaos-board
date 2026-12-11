@@ -113,8 +113,8 @@
   function Row(p) {
     return h("div", { ...(p.attrs ?? {}), class: `item row${p.cls ? ` ${p.cls}` : ""}${p.body ? " hasbody" : ""}` },
       h("span", { class: "kind" }, ...[].concat(p.lead ?? [])),
-      h("div", { class: "title" }, ...[].concat(p.title ?? [])),
-      h("span", { class: "acts" }, ...[].concat(p.acts ?? [])),
+      h("div", { class: `title${p.details ? " linkish" : ""}`, ...(p.details ? { onclick: (e) => { e.stopPropagation(); p.details(); }, title: "details (Enter or i)" } : {}) }, ...[].concat(p.title ?? [])),
+      h("span", { class: "acts" }, ...[].concat(p.acts ?? []), p.details ? h("button", { "data-op": "show", class: "dbtn", title: "Details (Enter or i)", "aria-label": "Details", onclick: (e) => { e.stopPropagation(); p.details(); } }, icon("details")) : null),
       p.brief ? h("div", { class: "brief", title: typeof p.brief === "string" ? p.brief : "" }, p.brief) : null,
       p.body ? h("div", { class: "rbody" }, ...[].concat(p.body)) : null,
       h("div", { class: "foot" },

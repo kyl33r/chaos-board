@@ -78,27 +78,70 @@ const ago = (t) => {
 };
 const kTok = (n) => `${Math.round(n / 1000)}K`;
 
-function loadDrawer(id) {
+function loadDrawer(id, q = `item=${id}`) {
   clearTimeout(drawerTimer);
   drawerTimer = setTimeout(async () => {
     drawerFor = id;
-    const r = await fetch(`/api/detail?item=${id}`);
+    const r = await fetch(`/api/detail?${q}`);
     const d = await r.json();
     if (drawerFor !== id) return;
     renderDrawer(d);
   }, drawerFor === null ? 0 : 120);
 }
 
+/** The shared drawer for any row, on any page: an item, a denied call or a waiting pane. */
+function openDetails(ref) {
+  drawer.classList.add("open");
+  if (ref.kind === "item") loadDrawer(ref.id);
+  else if (ref.kind === "denial") loadDrawer(`denial:${ref.id}`, `denial=${ref.id}`);
+  else loadDrawer(`pane:${ref.pane}`, `pane=${encodeURIComponent(ref.pane)}`);
+}
+globalThis.openDetails = openDetails;
+
 function kv(rows) {
   return h("dl", { class: "kv" }, rows.filter((r) => r && r[1] !== undefined && r[1] !== null && r[1] !== "").flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
 }
 function sect(title, ...kids) { return h("section", {}, h("h3", {}, title), ...kids); }
+
+/** A denied call: its kind's parts (the redacted call, reason, retries, session, pane) and its history. */
+function renderDenialDrawer(d) {
+  const x = d.denial;
+  const call = x.tool === "Bash" ? x.input.command : x.input.path ? `${x.tool} ${x.input.path}` : `${x.tool} ${x.input.args}`;
+  drawer.replaceChildren(h("div", { class: "dbody" },
+    h("div", { class: "dhead" }, h("span", { class: "kind" }, "⛔"), h("h2", {}, `${x.tool} denied`),
+      h("button", { "data-op": "ui:close", class: "x", title: "Close (Esc)", onclick: closeDrawer }, "✕")),
+    h("div", { class: "cta" }, ...Actions.buttons({ kind: "denial", id: x.id }, null, [], {})),
+    sect("Call", h("pre", { class: "dcmd" }, call || "(empty)"), x.input.description ? h("p", { class: "muted small" }, x.input.description) : null,
+      x.input.diff ? h("pre", { class: "ddiff" }, x.input.diff) : null),
+    sect("Denied", kv([
+      ["Reason", x.reason], ["Kind", x.kind], ["Risk", x.risk.length ? x.risk.join(", ") : "none"],
+      ["Retries", String(x.count)], ["Later", x.succeeded_later ? "an identical or same-shape call succeeded" : "—"],
+      ["State", x.state], ["Pane", x.pane ?? "—"], ["Session", x.session], ["Live", x.live ? "yes" : "no (the session ended)"],
+      ["First", ago(x.first_at)], ["Last", ago(x.at)],
+    ])),
+    sect("History", d.history.length ? h("ul", { class: "hist" }, d.history.map((e) => h("li", {}, h("span", { class: "muted" }, ago(e.at)), " ", e.what))) : h("p", { class: "muted small" }, "Nothing done with it yet."))));
+}
+
+/** A waiting pane: its state, session and context. */
+function renderPaneDrawer(d) {
+  const p = d.pane;
+  drawer.replaceChildren(h("div", { class: "dbody" },
+    h("div", { class: "dhead" }, h("span", { class: "kind" }, "⏳"), h("h2", {}, `${p.name} is waiting`),
+      h("button", { "data-op": "ui:close", class: "x", title: "Close (Esc)", onclick: closeDrawer }, "✕")),
+    sect(`Pane · ${p.name}`, p.found ? kv([
+      ["State", p.state], ["Status changed", p.session ? ago(p.session.statusAt) : "—"], ["Workspace", p.workspace],
+      ["Context", p.transcript?.context ? `${kTok(p.transcript.context.tokens)} tokens` : "—"],
+      ["", h("button", { "data-op": "open", class: "big open", onclick: () => jump({ pane: p.name }) }, `Open ${p.name}`)],
+    ]) : h("p", { class: "muted" }, "not a known pane"))));
+}
 
 /** The item as the board state has it (with its actions' availability). */
 const boardItem = (id) => (S ? [...S.focus, ...S.parked, S.inbox].flatMap((t) => t.items).find((x) => x.id === id) : null);
 
 function renderDrawer(d) {
   if (d.error) { drawer.replaceChildren(h("div", { class: "dbody" }, d.error)); return; }
+  if (d.denial) return renderDenialDrawer(d);
+  if (!d.item && d.pane) return renderPaneDrawer(d);
   const i = d.item;
   const flags = [i.needs_you ? "needs you" : "", i.pinned ? "pinned" : ""].filter(Boolean).join(", ") || "—";
   const p = d.pane;

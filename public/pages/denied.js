@@ -56,6 +56,7 @@ function row(d) {
   return Row({
     cls: `drow${risky(d) ? " risky" : ""}${on ? " on" : ""}`,
     attrs: { "data-id": d.id },
+    details: () => openDetails(ref(d)),
     lead: [h("input", { "data-op": "ui:denial-select", type: "checkbox", class: "dsel", checked: on, "aria-label": `select denial ${d.id}`, onchange: (e) => { e.target.checked ? sel.add(d.id) : sel.delete(d.id); render(); } })],
     title: [h("b", { class: "dtool" }, d.tool), " ", h("span", { class: "dkind muted small" }, KIND_LABEL[d.kind] ?? d.kind)],
     body: [inputBlock(d), h("div", { class: "dreason muted small" }, `reason: ${d.reason}`)],

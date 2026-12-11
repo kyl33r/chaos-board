@@ -241,3 +241,13 @@ test("an item's headline drops the say / run: wrapper", async () => {
   expect(labelOf(db, { kind: "item", id: a })).toBe("merge 240");
   expect(labelOf(db, { kind: "item", id: b })).toBe("bun run release:cut 0.20.1");
 });
+
+test("the drawer's detail for a denied call: its call, reason, retries, session and history", async () => {
+  const { denialDetail } = await import("../detail");
+  db.run("INSERT INTO denials (session_id, tool, kind, command, reason, hash, first_at, last_at, count) VALUES ('s9', 'Bash', 'classifier', 'rm -rf build', 'deletes files', 'hdrawer', unixepoch(), unixepoch(), 3)");
+  const id = db.query<{ id: number }, []>("SELECT id FROM denials WHERE hash = 'hdrawer'").get()!.id;
+  db.run("INSERT INTO events (item_id, actor, what) VALUES (0, 'owner', ?), (0, 'system', ?)", [`denial #${id} dismissed`, `denials closed by system: 2: #${id} #${id + 1}0`]);
+  const d = denialDetail(db, id) as any;
+  expect(d.denial).toMatchObject({ id, tool: "Bash", reason: "deletes files", count: 3, session: "s9", input: { command: "rm -rf build" } });
+  expect(d.history.map((e: any) => e.what)).toEqual([`denial #${id} dismissed`, `denials closed by system: 2: #${id} #${id + 1}0`]);
+});

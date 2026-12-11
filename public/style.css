@@ -467,3 +467,8 @@ button.off { opacity: 0.45; cursor: not-allowed; }
 /* ⏳ queued for <pane>: what the board will submit once the pane is at its prompt */
 .spill.queued { color: var(--accent); border-color: var(--accent); display: inline-flex; align-items: center; gap: 0.25rem; }
 .spill.queued .xq { background: none; border: 0; color: inherit; cursor: pointer; padding: 0 0.125rem; }
+
+/* a row whose title opens the shared drawer */
+.item > .title.linkish { cursor: pointer; }
+.item > .title.linkish:hover { text-decoration: underline; }
+.item .dbtn { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0 0.25rem; }

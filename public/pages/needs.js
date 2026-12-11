@@ -4,7 +4,7 @@
 // Stacked (narrow screens, zoom), Permission denied comes first. Shared filters (pane, tag, time) apply
 // to both; each table has its own sort, and Your choice a text filter. The filters live in the URL.
 // [ focuses the left table and ] the right one (the keymap's table.rank_up/down keys, so rebinding
-// follows), Tab toggles; j/k move inside the focused table; Enter opens the row's pane. Left is focused first.
+// follows), Tab toggles; j/k move inside the focused table; Enter or i opens its details. Left is focused first.
 (() => {
   let unsubscribe = null;
   let root = null, choice = null, denied = null, timer = null, rows = [], focusSide = "denied", selChoice = 0, selDenied = 0;
@@ -58,6 +58,7 @@
       const el = Row({
         cls: `nrow${r.status === "needs" || r.source !== "pane" ? " needs" : ""}${focusSide === "choice" && n === selChoice ? " sel" : ""}`,
         attrs: { "data-n": n },
+        details: () => openDetails(ref),
         lead: [
           h("input", { "data-op": "ui:quick-reply", type: "checkbox", "aria-label": `Select ${r.title}`, checked: picked.has(keyOf(r)), onchange: (e) => { e.target.checked ? picked.add(keyOf(r)) : picked.delete(keyOf(r)); renderChoice(); } }),
         ],
@@ -124,13 +125,13 @@
       return;
     }
     const step = act === "row.next" || act === "row.next.alt" ? 1 : act === "row.prev" || act === "row.prev.alt" ? -1 : 0;
-    if (!step && act !== "item.details") return;
+    if (!step && act !== "item.details" && e.key !== "i") return;
     e.preventDefault(); e.stopImmediatePropagation();
     if (focusSide === "choice") {
-      if (!step) { choice.querySelectorAll(".nrow")[selChoice]?.querySelector('button[data-act="open"]:not(.off)')?.click(); return; } // Enter opens
+      if (!step) { choice.querySelectorAll(".nrow")[selChoice]?.querySelector(".dbtn")?.click(); return; } // Enter or i: details
       selChoice = Math.max(0, Math.min(shown.length - 1, selChoice + step));
     } else {
-      if (!step) { denied.querySelectorAll(".drow")[selDenied]?.querySelector('button[data-act="open"]:not(.off)')?.click(); return; } // Enter opens the row's pane
+      if (!step) { denied.querySelectorAll(".drow")[selDenied]?.querySelector(".dbtn")?.click(); return; } // Enter or i: details
       selDenied = Math.max(0, Math.min(denied.querySelectorAll(".drow").length - 1, selDenied + step));
     }
     paint();
