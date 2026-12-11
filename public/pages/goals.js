@@ -20,7 +20,7 @@
     const ref = { kind: "item", id: s.id, rev: s.revision };
     const meta = s.state === "done" ? `done ${day(s.done_at)}${s.evidence ? ` · ${s.evidence}` : ""}` : s.state === "doing" && s.pane ? `${label} · ${s.pane}` : label;
     return Row({
-      cls: `gstep s-${s.state}`, attrs: { "data-id": s.id },
+      ref, cls: `gstep s-${s.state}`, attrs: { "data-id": s.id },
       lead: h("span", { title: label, "aria-label": label }, icon),
       title: [h("span", { class: "muted" }, `#${s.id} `), s.link ? h("a", { "data-op": "open", href: s.link, target: "_blank", rel: "noreferrer" }, s.title) : s.title],
       brief: s.contributes ? h("span", { class: "gcontrib" }, s.contributes) : null,
@@ -32,7 +32,7 @@
   function goal(g) {
     const pct = g.progress.total ? Math.round((100 * g.progress.done) / g.progress.total) : 0;
     return h("section", { class: "goal", "data-id": g.id },
-      h("div", { class: "ghead" },
+      h("div", { class: "ghead opens", "data-ref": `item:${g.id}`, title: "details", onclick: (e) => { if (!e.target.closest("button, a, input")) openDetails({ kind: "item", id: g.id }); } },
         h("h3", {}, h("span", { class: "gid" }, `#${g.id} `), g.title),
         h("span", { class: "gcount", title: `${g.progress.done} of ${g.progress.total} steps done${g.dropped ? `; ${g.dropped} dropped` : ""}` },
           `${g.progress.done} of ${g.progress.total} done${g.dropped ? ` · ${g.dropped} dropped` : ""}`),

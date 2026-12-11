@@ -303,15 +303,13 @@ function statePills(i) {
 function itemRow(i, tableName, hideTag) {
   const ref = { kind: "item", id: i.id, rev: i.rev };
   const row = Row({
+    ref,
+    // The Board opens through its selection (and board.click = jump goes to the pane instead).
+    open: () => { select({ type: "item", id: i.id }); if (SETTINGS["board.click"] === "jump" && i.jump) jump({ item: i.id }); else openDrawer(); },
     cls: `${i.needs_you ? "needs" : ""}${i.jump ? " jumps" : ""}`,
     attrs: {
       "data-op": "show", "data-drag-op": "item.move", draggable: "true", "data-id": i.id,
       title: [i.title, i.meta, i.owner_pane && `pane: ${i.owner_pane}`, "click or Enter: details", `o: ${i.jump ?? "no pane for this item"}`].filter(Boolean).join("\n"),
-      onclick: (e) => {
-        if (e.target.closest("button, input, form, a")) return;
-        select({ type: "item", id: i.id });
-        if (SETTINGS["board.click"] === "jump" && i.jump) jump({ item: i.id }); else openDrawer();
-      },
       ondragstart: (e) => { dragging = { type: "item", id: i.id, table: tableName }; e.dataTransfer.effectAllowed = "move"; },
       ondragend: () => { dragging = null; },
       ondragover: (e) => { if (dragging?.type === "item" && dragging.id !== i.id) { e.preventDefault(); row.classList.add("drop-before"); } },

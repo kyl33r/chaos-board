@@ -7,6 +7,7 @@ import { runImport, syncPanes } from "./importer";
 import { resources, type Resources } from "./resources";
 import { resolveDoc, resolveHandoff, perform } from "./jump";
 import { denialDetail, itemDetail, paneDetail, searchIndex } from "./detail";
+import { availability, ROW_ACTIONS } from "./actions";
 import { getSetting } from "./settings";
 
 const PUBLIC = `${import.meta.dir}/public`;
@@ -82,7 +83,9 @@ export function serve(port: number) {
           const q = url.searchParams;
           if (q.get("denial")) return Response.json(denialDetail(db, Number(q.get("denial"))));
           if (q.get("pane")) return Response.json({ pane: await paneDetail(db, String(q.get("pane"))), history: [] });
-          return Response.json(await itemDetail(db, Number(q.get("item"))));
+          // The item's row actions come with it, so the drawer works for items no Board row holds (goals, steps, deleted).
+          const id = Number(q.get("item"));
+          return Response.json({ ...(await itemDetail(db, id)), actions: availability(db, { kind: "item", id }, ROW_ACTIONS.item) });
         } catch (e) {
           return Response.json({ error: e instanceof BoardError ? e.message : String(e) }, { status: 400 });
         }

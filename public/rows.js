@@ -165,7 +165,7 @@
     const after = () => { o.after?.(); deleted(el, o); };
     el.replaceChildren(h("details", { class: "deleted", ...(deletedOpen ? { open: true } : {}), ontoggle: (e) => { deletedOpen = e.target.open; } },
       h("summary", { "data-op": "trash" }, `Deleted (${rows.length})`),
-      h("div", { class: "items" }, rows.map((i) => Row({ cls: "drow-deleted", attrs: { "data-id": i.id },
+      h("div", { class: "items" }, rows.map((i) => Row({ ref: { kind: "item", id: i.id }, cls: "drow-deleted", attrs: { "data-id": i.id },
         title: h("span", {}, h("span", { class: "muted" }, `#${i.id} `), i.title), pills: [h("span", { class: "muted small" }, `${i.kind}${i.owner_pane ? ` · ${i.owner_pane}` : ""}`)],
         cta: buttons({ kind: "item", id: i.id }, { restore: { ok: true } }, ["restore"], { after }) })))));
   }
@@ -181,11 +181,15 @@
   }
 
   /**
-   * The one row. parts: { cls, attrs, lead, title, acts, brief, body, pills, cta } → the structure every
-   * page's CSS expects (div.item > .kind, .title, .acts, .brief, .rbody, .foot > .pills + .cta).
+   * The one row. parts: { ref, open, cls, attrs, lead, title, acts, brief, body, pills, cta } → the structure
+   * every page's CSS expects (div.item > .kind, .title, .acts, .brief, .rbody, .foot > .pills + .cta).
+   * `ref` is the row's work item ({ kind: item | denial | pane, … }): the row owns click-to-open, so a click
+   * anywhere but a control (or ⓘ) opens the shared drawer on any page. `open` replaces the default opener.
    */
   function Row(p) {
-    return h("div", { ...(p.attrs ?? {}), class: `item row${p.cls ? ` ${p.cls}` : ""}${p.body ? " hasbody" : ""}` },
+    if (p.ref && !p.details) p = { ...p, details: () => (p.open ?? openDetails)(p.ref) };
+    const click = p.ref ? (e) => { if (e.target.closest("button, input, select, textarea, a, summary, label")) return; p.details(); } : undefined;
+    return h("div", { ...(p.attrs ?? {}), ...(click ? { onclick: click, "data-ref": keyOf(p.ref) } : {}), class: `item row${p.ref ? " opens" : ""}${p.cls ? ` ${p.cls}` : ""}${p.body ? " hasbody" : ""}` },
       h("span", { class: "kind" }, ...[].concat(p.lead ?? [])),
       h("div", { class: `title${p.details ? " linkish" : ""}`, ...(p.details ? { onclick: (e) => { e.stopPropagation(); p.details(); }, title: "details (Enter or i)" } : {}) }, ...[].concat(p.title ?? [])),
       h("span", { class: "acts" }, ...[].concat(p.acts ?? []), p.details ? h("button", { "data-op": "show", class: "dbtn", title: "Details (Enter or i)", "aria-label": "Details", onclick: (e) => { e.stopPropagation(); p.details(); } }, icon("details")) : null),

@@ -299,8 +299,15 @@ try {
   await until(async () => (await evaluate("location.pathname === '/focus' && /Ship demo 9/.test(document.querySelector('.goals')?.textContent ?? '')")));
   await check("2 opens Focus: the goal, 1 of 3 done, its progress bar", "(() => { const g = [...document.querySelectorAll('.goals .goal')].find((x) => /Ship demo 9/.test(x.textContent)); return !!g && /1 of 3 done/.test(g.querySelector('.gcount').textContent) && g.querySelector('.gbar').getAttribute('aria-valuenow') === '33'; })()");
   await check("its steps in order (done, waiting on you, next), each with what it contributes", "(() => { const g = [...document.querySelectorAll('.goals .goal')].find((x) => /Ship demo 9/.test(x.textContent)); const st = [...g.querySelectorAll('.gstep')]; return st.map((x) => x.className.match(/s-(\\w+)/)[1]).join() === 'done,waiting,next' && /MR !1 merged/.test(st[0].textContent) && st.map((x) => x.querySelector('.gcontrib').textContent).join('|') === 'a green build|the owner says go|what the demo pins'; })()");
-  await check("open steps have ✓, ✗ and the reply box; the done step has none", "(() => { const g = [...document.querySelectorAll('.goals .goal')].find((x) => /Ship demo 9/.test(x.textContent)); const st = [...g.querySelectorAll('.gstep')]; return !st[0].querySelector('button, input') && st.slice(1).every((x) => x.querySelector('[data-act=approve]') && x.querySelector('[data-act=trash]') && x.querySelector('.nreply')); })()");
+  await check("open steps have ✓, ✗ and the reply box; the done step has none", "(() => { const g = [...document.querySelectorAll('.goals .goal')].find((x) => /Ship demo 9/.test(x.textContent)); const st = [...g.querySelectorAll('.gstep')]; return !st[0].querySelector('.cta button, .cta input') && st.slice(1).every((x) => x.querySelector('[data-act=approve]') && x.querySelector('[data-act=trash]') && x.querySelector('.nreply')); })()");
   await check("the goal is not a Board row", "fetch('/api/state').then((r) => r.text()).then((t) => !t.includes('Ship demo 9'))");
+  // The Row owns click-to-open: a goal, a step (with its actions) open the shared drawer on Focus.
+  const drawerOn = async (title: string) => until(async () => (await evaluate(`document.getElementById('drawer').classList.contains('open') && document.querySelector('#drawer h2')?.textContent === ${JSON.stringify(title)}`)), 5000).then(() => true).catch(() => false);
+  await evaluate("[...document.querySelectorAll('.goals .goal')].find((x) => /Ship demo 9/.test(x.textContent)).querySelector('.ghead h3').click(); 1");
+  await check("Focus: clicking a goal opens the drawer on it", await drawerOn("Ship demo 9") ? "true" : "false");
+  await evaluate("closeDrawer(); [...document.querySelectorAll('.goals .gstep')].find((x) => /cut the release/.test(x.textContent)).querySelector('.brief').click(); 1");
+  await check("Focus: clicking a step opens the drawer on it, with its actions", await drawerOn("cut the release") ? "!!document.querySelector('#drawer [data-act=approve]:not(.off)')" : "false");
+  await evaluate("closeDrawer(); 1");
   await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 900, deviceScaleFactor: 1, mobile: false });
   await sleep(300);
   await check("360px: Focus fits the viewport", "document.documentElement.scrollWidth <= innerWidth");
@@ -365,6 +372,17 @@ try {
   await evaluate("document.querySelector('#deleted-board details').open = true; document.querySelector('#deleted-board .item[data-id=\"2\"] [data-act=restore]').click(); 1");
   await until(async () => (await evaluate(`!!document.querySelector('${LIVE2}')`)));
   await check("Restore under Deleted brings it back", `!!document.querySelector('${LIVE2}')`);
+  await evaluate("closeDrawer(); op('item.trash', { id: 3 }).then(() => refresh(true)); 1");
+  await until(async () => (await evaluate("!!document.querySelector('#deleted-board .item[data-id=\"3\"]')")));
+  await evaluate("document.querySelector('#deleted-board details').open = true; document.querySelector('#deleted-board .item[data-id=\"3\"] .title').click(); 1");
+  await until(async () => (await evaluate("document.querySelector('#drawer h2')?.textContent === 'item with many long tags'")), 5000).catch(() => {});
+  await check("Deleted section: clicking a row opens the drawer on it", "document.getElementById('drawer').classList.contains('open') && document.querySelector('#drawer h2')?.textContent === 'item with many long tags'");
+  await evaluate("closeDrawer(); op('item.restore', { id: 3 }).then(() => refresh(true)); 1");
+  await sleep(500);
+  await evaluate("[...document.querySelectorAll('.item:not(.drow-deleted)')].find((r) => /first item/.test(r.textContent)).querySelector('.title').click(); 1");
+  await until(async () => (await evaluate("document.querySelector('#drawer h2')?.textContent === 'first item'")), 5000).catch(() => {});
+  await check("Board: clicking a row opens the drawer on it", "document.getElementById('drawer').classList.contains('open') && document.querySelector('#drawer h2')?.textContent === 'first item'");
+  await evaluate("closeDrawer(); 1");
 
   // ---- a stale page token (the server restarted): the page fetches a fresh one and retries, silently ----
   await check("an action with a stale token still works: the page refreshes its token and retries", "(async () => { UI_TOKEN = 'stale-from-before-a-restart'; const d = (await (await fetch('/api/denials')).json()).denials[0]; const r = await Actions.run('dismiss', { kind: 'denial', id: d.id }); return !!r && UI_TOKEN !== 'stale-from-before-a-restart'; })()");
