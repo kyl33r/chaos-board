@@ -105,6 +105,7 @@ export function lastStateEvent(db: Database, id: number): { kind: string; to: st
 
 function purge(db: Database, id: number) {
   db.run("DELETE FROM item_tags WHERE item_id = ?", [id]);
+  db.run("DELETE FROM goal_links WHERE item_id = ? OR goal_id = ?", [id, id]);
   db.run("DELETE FROM items WHERE id = ?", [id]);
 }
 

@@ -139,14 +139,16 @@ interface ViewPolicy {
 "A list of major items, and how each item completed contributes towards them: one major ask, and the steps
 taken until we get there."
 
-- A goal is an item of kind `goal`; any other item names it with `parent_id` and says what it adds in
-  `contributes` (one line). A goal has no parent; a parent must be a goal. Agents attach their own items
-  (`chaos item update <id> --parent <goal> --contributes "…"`, AGENTS.md rule 8).
+- A goal is an item of kind `goal`. `goal_links (goal_id, item_id, contributes)` joins items to goals, many
+  to many: one item can move several goals forward, each link with its own one-line `contributes`. It is one
+  item, so its state (done, waiting, …) shows the same in every goal. Goals don't nest. Agents link their own
+  items (`chaos goal link <goal> <item> --contributes "…"`, `chaos goal unlink`, AGENTS.md rule 8). The first
+  version's single `parent_id` migrated into links on open.
 - The Focus page (2, `/focus`) is the first `ViewPolicy` (`views.ts`, `VIEWS.focus`): base kind goal, state
   open or done. `chaos goals` and `GET /api/goals` answer it. Each goal shows done of total (dismissed steps
   count as dropped, not in the total), a progress bar, its note, and its steps in order: done (by when, with
   the evidence and date from `item_events`), doing (claimed or running, with its pane), waiting on the owner
-  (needs you), next. Open steps carry ✓, ✗ and the reply box through the shared Row.
+  (needs you), next. Open steps carry ✓, ✗ and the reply box through the shared Row, and every row opens the shared drawer.
 - Goals are not Board rows. Hidden goals and steps (archived, deleted) leave the page.
 
 ## Row buttons (the owner, 2026-12-11)

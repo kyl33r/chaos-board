@@ -288,9 +288,10 @@ try {
   // ---- 2: Focus: goals with progress and their steps in order, each saying what it contributes ----
   await evaluate(`(async () => {
     const g = (await op('item.add', { table: 'Roadmap', title: 'Ship demo 9', kind: 'goal', note: 'the demo runs end to end' }, { quiet: true })).result.item.id;
-    const a = (await op('item.add', { table: 'Roadmap', title: 'merge the fix', parent: g, contributes: 'a green build' }, { quiet: true })).result.item.id;
-    await op('item.add', { table: 'Roadmap', title: 'say go for the run', parent: g, needs_you: true, contributes: 'the owner says go' }, { quiet: true });
-    await op('item.add', { table: 'Roadmap', title: 'cut the release', parent: g, contributes: 'what the demo pins' }, { quiet: true });
+    const add = async (title, contributes, more = {}) => { const id = (await op('item.add', { table: 'Roadmap', title, ...more }, { quiet: true })).result.item.id; await op('goal.link', { goal: g, item: id, contributes }, { quiet: true }); return id; };
+    const a = await add('merge the fix', 'a green build');
+    await add('say go for the run', 'the owner says go', { needs_you: true });
+    await add('cut the release', 'what the demo pins');
     await op('item.done', { id: a, evidence: 'MR !1 merged' }, { quiet: true });
     return 1;
   })()`);

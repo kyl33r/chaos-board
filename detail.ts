@@ -1,6 +1,7 @@
 // Item detail drawer and search index. Local reads only: board.db, the data dir's caches, the asks
 // tracker, ~/.claude/sessions (via the importer's pane map), transcript usage lines, autocompact.log.
 // From transcripts it takes token counts and timestamps only, never message text.
+import { goalLinksOf } from "./views";
 import type { Database } from "bun:sqlite";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -145,7 +146,7 @@ export async function itemDetail(db: Database, id: number) {
   const tr = trackerMatch(i, where);
   const nl = needsLine(i);
   return {
-    item: { ...i, where, note: note.join(" · ") },
+    item: { ...i, where, note: note.join(" · "), goals: goalLinksOf(db, i.id) },
     table: table.name, place,
     jump: jump ? { label: jump.label, short: jump.short } : null,
     history: db.query<{ at: number; what: string }, [number]>("SELECT at, what FROM events WHERE item_id = ? ORDER BY at, id").all(id),

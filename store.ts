@@ -42,8 +42,6 @@ export interface Item {
   ask?: string;
   rev?: number;
   owner_runs?: number;
-  parent_id?: number | null;
-  contributes?: string;
 }
 
 export interface Pane {
@@ -194,15 +192,22 @@ export function open(path = DB_PATH): Database {
   if (!itemCols.has("run_state")) db.exec("ALTER TABLE items ADD COLUMN run_state TEXT NOT NULL DEFAULT 'unowned'"); // derived, see deriveRunStates
   // The lifecycle (lifecycle.ts): restorable flags, and the append-only ledger every transition writes.
   for (const c of ["archived_at", "trashed_at"]) if (!itemCols.has(c)) db.exec(`ALTER TABLE items ADD COLUMN ${c} INTEGER`);
-  // Goals (the Focus page): a step names its goal and says what it contributes.
-  if (!itemCols.has("parent_id")) db.exec("ALTER TABLE items ADD COLUMN parent_id INTEGER");
-  if (!itemCols.has("contributes")) db.exec("ALTER TABLE items ADD COLUMN contributes TEXT NOT NULL DEFAULT ''");
+  // Goals (the Focus page): an item can move several goals forward, each link with its own line on what it adds.
+  db.exec(`CREATE TABLE IF NOT EXISTS goal_links (goal_id INTEGER NOT NULL, item_id INTEGER NOT NULL, contributes TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL DEFAULT (unixepoch()), PRIMARY KEY (goal_id, item_id))`);
+  db.exec("CREATE INDEX IF NOT EXISTS goal_links_item ON goal_links (item_id)");
   db.exec(`CREATE TABLE IF NOT EXISTS item_events (id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL, at INTEGER NOT NULL DEFAULT (unixepoch()),
     actor TEXT NOT NULL, session TEXT, kind TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}')`);
   db.exec("CREATE INDEX IF NOT EXISTS item_events_item ON item_events (item_id, at)");
   db.exec("CREATE TRIGGER IF NOT EXISTS item_events_no_update BEFORE UPDATE ON item_events BEGIN SELECT RAISE(ABORT, 'item_events is append-only'); END");
   db.exec("CREATE TRIGGER IF NOT EXISTS item_events_no_delete BEFORE DELETE ON item_events BEGIN SELECT RAISE(ABORT, 'item_events is append-only'); END");
   // What every view shows: items not archived or trashed. Views read live_items, never items.
+  // One-time: a single parent goal per item (parent_id, contributes) became goal_links.
+  if (itemCols.has("parent_id")) db.transaction(() => {
+    db.run("INSERT OR IGNORE INTO goal_links (goal_id, item_id, contributes) SELECT parent_id, id, COALESCE(contributes, '') FROM items WHERE parent_id IS NOT NULL");
+    db.exec("DROP VIEW IF EXISTS live_items; ALTER TABLE items DROP COLUMN parent_id");
+    if (itemCols.has("contributes")) db.exec("ALTER TABLE items DROP COLUMN contributes");
+  })();
   db.exec("CREATE VIEW IF NOT EXISTS live_items AS SELECT * FROM items WHERE archived_at IS NULL AND trashed_at IS NULL");
   // One-time: the importers' old "gone" state is an adapter's dismissal now (it reopens if the row comes back).
   db.transaction(() => {
@@ -309,21 +314,9 @@ export interface ItemFields {
   meta?: string;
   ask?: string;
   owner_runs?: number;
-  parent_id?: number | null;
-  contributes?: string;
 }
 
-const EDITABLE = ["title", "kind", "link", "owner_pane", "needs_you", "meta", "ask", "owner_runs", "parent_id", "contributes"] as const;
-
-/** A parent is a goal (an item of kind goal), never the item itself; a goal has no parent. */
-function checkParent(db: Database, kind: string | undefined, parent: number | null | undefined, self?: number) {
-  if (parent === undefined || parent === null) return;
-  if (kind === "goal") throw new BoardError("a goal has no parent goal", "invalid", "attach its steps to it instead: chaos item update <step> --parent <goal>");
-  if (parent === self) throw new BoardError("an item can't be its own goal", "invalid", "pass a goal's id (chaos goals)");
-  const p = db.query<{ kind: string }, [number]>("SELECT kind FROM items WHERE id = ?").get(parent);
-  if (!p) throw new BoardError(`no item #${parent}`, "not_found", "chaos goals lists the goals");
-  if (p.kind !== "goal") throw new BoardError(`#${parent} is not a goal`, "invalid", "pick one from chaos goals, or make it one: chaos item update <id> --kind goal");
-}
+const EDITABLE = ["title", "kind", "link", "owner_pane", "needs_you", "meta", "ask", "owner_runs"] as const;
 
 export const TAG_RULE = "tag names are 1–24 chars: a–z, 0–9, - _ . (one separator between letters or digits)";
 const TAG_RE = /^[a-z0-9]+(?:[-_.][a-z0-9]+)*$/;
@@ -578,11 +571,10 @@ export const ops = {
     const t = table(db, tableName_);
     if (!title.trim()) throw new BoardError("item title is empty", "invalid", 'chaos item add "Table" "What to do"');
     const kind = f.kind ?? (f.needs_you ? "needs-you" : "task");
-    checkParent(db, kind, f.parent_id);
     const pos = db.query<{ p: number }, [number]>("SELECT COALESCE(MAX(pos), 0) + 1 AS p FROM items WHERE table_id = ?").get(t.id)!.p;
     const r = db.run(
-      "INSERT INTO items (table_id, title, kind, link, owner_pane, needs_you, pinned, source, key, meta, pos, ask, owner_runs, parent_id, contributes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      [t.id, title, kind, f.link ?? "", f.owner_pane ?? "", f.needs_you ?? 0, f.pinned ?? 0, f.source ?? "manual", f.key ?? null, f.meta ?? "", pos, f.ask ?? "", f.owner_runs ?? 0, f.parent_id ?? null, f.contributes ?? ""],
+      "INSERT INTO items (table_id, title, kind, link, owner_pane, needs_you, pinned, source, key, meta, pos, ask, owner_runs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      [t.id, title, kind, f.link ?? "", f.owner_pane ?? "", f.needs_you ?? 0, f.pinned ?? 0, f.source ?? "manual", f.key ?? null, f.meta ?? "", pos, f.ask ?? "", f.owner_runs ?? 0],
     );
     const id = Number(r.lastInsertRowid);
     logEvent(db, ctx, { item: id, table: t.id }, `added to ${t.name}${f.source && f.source !== "manual" ? ` (${f.source})` : ""}`);
@@ -595,7 +587,6 @@ export const ops = {
     if (changed.includes("needs_you") && cur.needs_you && !f.needs_you && ctx.role === "agent")
       throw new BoardError(`#${id} is a needs-you item; only the owner or the master pane clears that flag`, "forbidden", "ask the master, or leave evidence with chaos item note <id> \"…\"");
     if (f.title !== undefined && !f.title.trim()) throw new BoardError("title can't be empty", "invalid", "pass a non-empty --title");
-    if (changed.includes("parent_id") || changed.includes("kind")) checkParent(db, f.kind ?? cur.kind, f.parent_id !== undefined ? f.parent_id : cur.parent_id, id);
     if (changed.includes("needs_you") && !f.needs_you && cur.kind === "needs-you" && f.kind === undefined) {
       f = { ...f, kind: "task" }; // a cleared needs-you item becomes an ordinary task
       changed.push("kind");

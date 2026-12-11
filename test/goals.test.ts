@@ -13,11 +13,33 @@ const dir = mkdtempSync(`${tmpdir()}/chaos-goals-`);
 const db = open(`${dir}/t.db`);
 afterAll(() => { closeDb(db); rmSync(dir, { recursive: true, force: true }); });
 const agent: Ctx = { actor: "cli:worker", role: "agent", reason: "test" };
-const add = async (title: string, more: Record<string, unknown> = {}, ctx: Ctx = UI) => ((await call(db, "item.add", { table: "Work", title, ...more }, ctx)) as any).item.id as number;
+const add = async (title: string, more: Record<string, unknown> = {}, ctx: Ctx = UI) => {
+  const { parent, contributes, ...rest } = more;
+  const id = ((await call(db, "item.add", { table: "Work", title, ...rest }, ctx)) as any).item.id as number;
+  if (parent !== undefined) await call(db, "goal.link", { goal: parent, item: id, ...(contributes ? { contributes } : {}) }, ctx);
+  return id;
+};
 const goals = async (a: Record<string, unknown> = {}) => ((await call(db, "goals", a, agent)) as any).goals as any[];
 const goalOf = async (id: number) => (await goals()).find((g) => g.id === id);
 
 describe("goals", () => {
+  test("an old parent_id migrates to a goal link, once, and the column goes", () => {
+    const d2 = mkdtempSync(`${tmpdir()}/chaos-goal-mig-`);
+    const a = open(`${d2}/t.db`);
+    const t = a.query<{ id: number }, []>("SELECT id FROM tables LIMIT 1").get()!.id;
+    a.run("INSERT INTO items (table_id, title, kind) VALUES (?, 'g', 'goal'), (?, 's', 'task')", [t, t]);
+    a.exec("DROP VIEW live_items; ALTER TABLE items ADD COLUMN parent_id INTEGER; ALTER TABLE items ADD COLUMN contributes TEXT NOT NULL DEFAULT ''");
+    a.run("UPDATE items SET parent_id = 1, contributes = 'old line' WHERE id = 2");
+    closeDb(a);
+    const b = open(`${d2}/t.db`);
+    expect(b.query("SELECT goal_id, item_id, contributes FROM goal_links").all()).toEqual([{ goal_id: 1, item_id: 2, contributes: "old line" }]);
+    expect(b.query<{ name: string }, []>("SELECT name FROM pragma_table_info('items')").all().map((c) => c.name)).not.toContain("parent_id");
+    expect(b.query("SELECT COUNT(*) AS n FROM live_items").get()).toEqual({ n: 2 });
+    closeDb(b);
+    closeDb(open(`${d2}/t.db`)); // a second open changes nothing
+    rmSync(d2, { recursive: true, force: true });
+  });
+
   test("goal is a stored kind, and the Focus view is a policy over it", async () => {
     const k = ((await call(db, "kinds", {}, agent)) as any).kinds.find((x: any) => x.kind === "goal");
     expect(k).toMatchObject({ stored: true });
@@ -54,22 +76,37 @@ describe("goals", () => {
     expect((await goalOf(g)).steps[0]).toMatchObject({ state: "done", done_at: 1000, evidence: "MR !9 merged" });
   });
 
-  test("a parent must be a goal, not itself, and a goal has no parent", async () => {
+  test("a link joins an item to a goal: never a goal to a goal, never an item to itself", async () => {
     const task = await add("plain task");
     await expect(add("child", { parent: task })).rejects.toThrow(/not a goal/);
     const g = await add("a goal", { kind: "goal" });
-    await expect(call(db, "item.update", { id: g, parent: g }, UI)).rejects.toThrow(/goal/);
-    await expect(add("goal under goal", { kind: "goal", parent: g })).rejects.toThrow(/goal/);
-    await expect(add("missing parent", { parent: 99999 })).rejects.toThrow(/no item #99999/);
+    await expect(call(db, "goal.link", { goal: g, item: g }, UI)).rejects.toThrow(/goal/);
+    const g2 = await add("another goal", { kind: "goal" });
+    await expect(call(db, "goal.link", { goal: g, item: g2 }, UI)).rejects.toThrow(/goal/);
+    await expect(add("missing goal", { parent: 99999 })).rejects.toThrow(/no item #99999/);
   });
 
-  test("an agent attaches its own item to a goal, and parent 0 detaches it", async () => {
+  test("one item in several goals: one state everywhere, its own contributes line in each", async () => {
+    const a = await add("goal one", { kind: "goal" }), b = await add("goal two", { kind: "goal" });
+    const s = await add("shared step", { parent: a, contributes: "half of one" });
+    await call(db, "goal.link", { goal: b, item: s, contributes: "all of two" }, UI);
+    await call(db, "item.done", { id: s, evidence: "MR !3 merged" }, UI);
+    const one = (await goalOf(a)).steps, two = (await goalOf(b)).steps;
+    expect([one[0].state, one[0].contributes, two[0].state, two[0].contributes]).toEqual(["done", "half of one", "done", "all of two"]);
+    expect(((await call(db, "show", { id: s }, UI)) as any).item.goals).toEqual([{ id: a, contributes: "half of one" }, { id: b, contributes: "all of two" }]);
+    await call(db, "goal.link", { goal: a, item: s, contributes: "most of one" }, UI); // linking again updates the line
+    expect((await goalOf(a)).steps[0].contributes).toBe("most of one");
+  });
+
+  test("an agent links its own item to a goal and unlinks it; another pane's item needs a reason", async () => {
     const g = await add("agent goal", { kind: "goal" });
     const mine = await add("agent step", { owner: "worker" }, agent);
-    await call(db, "item.update", { id: mine, parent: g, contributes: "the first half" }, agent);
+    await call(db, "goal.link", { goal: g, item: mine, contributes: "the first half" }, agent);
     expect((await goalOf(g)).steps.map((s: any) => s.id)).toEqual([mine]);
-    await call(db, "item.update", { id: mine, parent: 0 }, agent);
+    await call(db, "goal.unlink", { goal: g, item: mine }, agent);
     expect((await goalOf(g)).steps).toEqual([]);
+    const theirs = await add("their step", { owner: "someone" });
+    await expect(call(db, "goal.link", { goal: g, item: theirs }, { ...agent, reason: undefined })).rejects.toThrow(/reason/);
   });
 
   test("goals stay off the Board; a hidden goal or step leaves the Focus view", async () => {

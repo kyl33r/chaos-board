@@ -25,6 +25,7 @@ import * as adminPage from "./admin";
 import * as denialsPage from "./denials";
 import * as schedulesPage from "./schedules";
 import * as viewsPage from "./views";
+import { goalLinksOf } from "./views";
 import { CONFIG, PRODUCT } from "./config";
 
 const BoardSearch = (globalThis as any).BoardSearch as { run: (s: unknown, index: unknown, q: string) => any[]; itemFilter: (q: string) => (i: any, t: any) => boolean; sortItems: (items: any[], key: string, desc: boolean, tokens?: Record<number, number>) => any[] };
@@ -32,8 +33,7 @@ const BoardSearch = (globalThis as any).BoardSearch as { run: (s: unknown, index
 // ---- shapes ----
 
 export interface ItemOut {
-  parent?: number | null;
-  contributes?: string;
+  goals?: { id: number; contributes: string }[];
   closed_owner?: string | null;
   id: number;
   title: string;
@@ -73,7 +73,7 @@ export function itemOut(db: Database, i: Item, names = tableNames(db), position?
     id: i.id, title: i.title, table: names.get(i.table_id) ?? "?", position: position === undefined ? positionOf(db, i) : position,
     kind: i.kind, status: i.status, needs_you: !!i.needs_you, pinned: !!i.pinned, owner: i.owner_pane, link: i.link,
     priority: i.priority == null ? null : `P${i.priority}`, run_state: i.run_state ?? "unowned", closed_owner: (i as any).closed_owner || null,
-    ask: askFor(i), revision: i.rev ?? 1, owner_runs: !!i.owner_runs, approval: approvalOf(db, i), claimed_by: i.claimed_by ?? null, parent: i.parent_id ?? null, contributes: i.contributes ?? "", note: i.meta, tags: (i as Item & { tags?: string[] }).tags ?? tagsOf(db, i.id), key: i.key, updated_at: i.updated_at,
+    ask: askFor(i), revision: i.rev ?? 1, owner_runs: !!i.owner_runs, approval: approvalOf(db, i), claimed_by: i.claimed_by ?? null, goals: goalLinksOf(db, i.id), note: i.meta, tags: (i as Item & { tags?: string[] }).tags ?? tagsOf(db, i.id), key: i.key, updated_at: i.updated_at,
   };
 }
 
@@ -202,8 +202,6 @@ const ITEM_FIELDS = {
   needs_you: bool("true if the owner must act (needs-you items can only be marked done by the owner or the master)"),
   owner_runs: bool("only the owner can run it (a keychain password, an interactive login, sudo): the row offers Copy command and Open terminal instead of LGTM"),
   ask: str('the exact action you will take once the owner approves, e.g. "merge eval !512 at sha 232e7a10" (editing it voids an approval)'),
-  parent: int("the goal this item is a step toward (chaos goals lists them); 0 detaches it"),
-  contributes: str('what this step contributes to its goal, one line, e.g. "unbiased prompts for the demo"'),
 };
 
 function fieldsIn(a: any) {
@@ -211,8 +209,6 @@ function fieldsIn(a: any) {
     title: a.title, meta: a.note, link: a.link, owner_pane: a.owner, kind: a.kind, ask: a.ask,
     needs_you: a.needs_you === undefined ? undefined : a.needs_you ? 1 : 0,
     owner_runs: a.owner_runs === undefined ? undefined : a.owner_runs ? 1 : 0,
-    parent_id: a.parent === undefined ? undefined : a.parent ? Number(a.parent) : null,
-    contributes: a.contributes,
   };
 }
 

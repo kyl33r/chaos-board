@@ -2,12 +2,12 @@
 // sorts them, and the Row parts and bulk actions it offers; view() answers the page and the CLI alike.
 // The Focus page is the first one built this way; Board, Needs You, Approvals and Trash follow in step 4.
 //
-//   Focus   goals (kind goal), each with its steps: the items whose parent is the goal, in order:
+//   Focus   goals (kind goal), each with its steps: the items linked to it (goal_links), in order:
 //           done (by when) → doing (claimed or running, with its pane) → waiting (needs you) → next.
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
 import { FILTER_PROPS, fromFlags, keep } from "./filter";
-import { tagsOf } from "./store";
+import { BoardError, item, logEvent, ownsItem, tagsOf, type Ctx } from "./store";
 import { availability, ROW_ACTIONS } from "./actions";
 
 export interface ViewPolicy {
@@ -26,13 +26,14 @@ export const VIEWS: Record<string, ViewPolicy> = {
 export type StepState = "done" | "doing" | "waiting" | "next";
 const ORDER: Record<StepState, number> = { done: 0, doing: 1, waiting: 2, next: 3 };
 
-interface Row { id: number; title: string; kind: string; status: string; needs_you: number; owner_pane: string; claimed_by: string | null; run_state: string; link: string; meta: string; contributes: string; parent_id: number | null; pos: number; created_at: number; updated_at: number }
+interface Row { id: number; title: string; kind: string; status: string; needs_you: number; owner_pane: string; claimed_by: string | null; run_state: string; link: string; meta: string; contributes: string; goal_id: number; pos: number; created_at: number; updated_at: number }
 
 export function goalsView(db: Database, a: Record<string, unknown> = {}) {
   const p = VIEWS.focus;
   const inList = (xs: string[]) => xs.map((x) => `'${x.replace(/'/g, "")}'`).join(", ");
   const goals = db.query<Row, []>(`SELECT * FROM live_items WHERE kind IN (${inList(p.base.kinds)}) AND status IN (${inList(p.base.states)}) ORDER BY status = 'done', pinned DESC, pos, id`).all();
-  const steps = db.query<Row, []>("SELECT * FROM live_items WHERE parent_id IS NOT NULL ORDER BY pos, id").all();
+  // One item can be a step of several goals: one state everywhere, its own contributes line per goal.
+  const steps = db.query<Row, []>("SELECT i.*, l.goal_id, l.contributes FROM goal_links l JOIN live_items i ON i.id = l.item_id ORDER BY i.pos, i.id").all();
   const doneAt = db.query<{ at: number; data: string }, [number]>("SELECT at, data FROM item_events WHERE item_id = ? AND (kind = 'done' OR (kind = 'auto' AND data LIKE '%\"to\":\"done\"%')) ORDER BY id DESC LIMIT 1");
   const legacy = db.query<{ at: number; what: string }, [number]>("SELECT at, what FROM events WHERE item_id = ? AND (what LIKE 'marked done%' OR what LIKE 'done in %') ORDER BY id DESC LIMIT 1");
   const legacyDone = (id: number) => {
@@ -42,7 +43,7 @@ export function goalsView(db: Database, a: Record<string, unknown> = {}) {
     return { at: e.at, data: JSON.stringify(m ? { evidence: m[1] } : /^done in /.test(e.what) ? { rule: e.what } : {}) };
   };
   const out = goals.map((g) => {
-    const mine = steps.filter((s) => s.parent_id === g.id);
+    const mine = steps.filter((s) => s.goal_id === g.id);
     const kept = mine.filter((s) => s.status !== "dismissed").map((s) => {
       const state: StepState = s.status === "done" ? "done" : s.claimed_by || s.run_state === "running" ? "doing" : s.needs_you ? "waiting" : "next";
       // When and why it closed: the ledger, else the history log from before the ledger.
@@ -66,10 +67,52 @@ export function goalsView(db: Database, a: Record<string, unknown> = {}) {
   return { goals: keep("goals", out, fromFlags(a)) };
 }
 
+/** The goals an item moves forward, each with its line on what it adds. */
+export function goalLinksOf(db: Database, id: number): { id: number; contributes: string }[] {
+  return db.query<{ id: number; contributes: string }, [number]>("SELECT goal_id AS id, contributes FROM goal_links WHERE item_id = ? ORDER BY created_at, goal_id").all(id);
+}
+
+/** Link an item to a goal (again: updates its line). The goal must be a goal; the item must not be one. */
+export function goalLink(db: Database, ctx: Ctx, goal: number, id: number, contributes?: string) {
+  const g = db.query<{ kind: string; table_id: number }, [number]>("SELECT kind, table_id FROM items WHERE id = ?").get(goal);
+  if (!g) throw new BoardError(`no item #${goal}`, "not_found", "chaos goals lists the goals");
+  if (g.kind !== "goal") throw new BoardError(`#${goal} is not a goal`, "invalid", "pick one from chaos goals, or make it one: chaos item update <id> --kind goal");
+  const i = item(db, id);
+  if (i.kind === "goal") throw new BoardError(`#${id} is a goal: goals don't nest`, "invalid", "link its steps to the other goal instead");
+  const cur = db.query<{ contributes: string }, [number, number]>("SELECT contributes FROM goal_links WHERE goal_id = ? AND item_id = ?").get(goal, id);
+  const line = String(contributes ?? cur?.contributes ?? "").trim();
+  if (cur && cur.contributes === line) return false;
+  db.run("INSERT INTO goal_links (goal_id, item_id, contributes) VALUES (?, ?, ?) ON CONFLICT (goal_id, item_id) DO UPDATE SET contributes = excluded.contributes", [goal, id, line]);
+  logEvent(db, ctx, { item: id, table: i.table_id }, `${cur ? "goal link updated" : "linked"} to goal #${goal}${line ? `: ${line}` : ""}`);
+  return true;
+}
+
+export function goalUnlink(db: Database, ctx: Ctx, goal: number, id: number) {
+  const r = db.run("DELETE FROM goal_links WHERE goal_id = ? AND item_id = ?", [goal, id]);
+  if (r.changes) logEvent(db, ctx, { item: id }, `unlinked from goal #${goal}`);
+  return r.changes > 0;
+}
+
+// An agent links or unlinks its own items; another pane's item is the owner's call (--reason).
+const notOwn = (db: Database, a: any, ctx: Ctx) => { try { return !ownsItem(db, ctx.actor.replace(/^[a-z]+:/, ""), item(db, a.item)); } catch { return false; } };
+
 export const COMMANDS: Command[] = [
   {
+    name: "goal.link", tool: "goal_link",
+    summary: "Link an item to a goal it moves forward (one item can be a step of several goals), with one line on what it adds; linking again updates the line. Agents: your own items (others need --reason).",
+    props: { goal: { type: "integer", description: "the goal's id (chaos goals)" }, item: { type: "integer", description: "the item that moves it forward" }, contributes: { type: "string", description: 'what it adds to this goal, one line, e.g. "a green build for the beta"' }, reason: { type: "string", description: "why (stored in history)" } },
+    required: ["goal", "item"], positional: ["goal", "item"], write: true, ownerCall: notOwn,
+    run: (db, a, ctx) => ({ changed: goalLink(db, ctx, a.goal, a.item, a.contributes), goals: goalLinksOf(db, a.item) }),
+  },
+  {
+    name: "goal.unlink", tool: "goal_unlink", summary: "Unlink an item from one goal (its other goals keep it). Agents: your own items (others need --reason).",
+    props: { goal: { type: "integer", description: "the goal's id" }, item: { type: "integer", description: "the item" }, reason: { type: "string", description: "why (stored in history)" } },
+    required: ["goal", "item"], positional: ["goal", "item"], write: true, ownerCall: notOwn,
+    run: (db, a, ctx) => ({ changed: goalUnlink(db, ctx, a.goal, a.item), goals: goalLinksOf(db, a.item) }),
+  },
+  {
     name: "goals", tool: "goals",
-    summary: "The Focus page: each goal (a major ask) with its progress (done of total) and its steps in order: done (evidence, date), doing (its pane), waiting on the owner, next; each step says what it contributes. Attach your item to a goal with chaos item update <id> --parent <goal> --contributes \"…\". Read-only; the shared filter flags apply.",
+    summary: "The Focus page: each goal (a major ask) with its progress (done of total) and its steps in order: done (evidence, date), doing (its pane), waiting on the owner, next; each step says what it contributes. Link your item to a goal with chaos goal link <goal> <item> --contributes \"…\". Read-only; the shared filter flags apply.",
     props: { ...FILTER_PROPS },
     run: (db, a) => goalsView(db, a),
   },

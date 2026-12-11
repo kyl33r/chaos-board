@@ -9,7 +9,7 @@ beforeAll(async () => {
 });
 afterAll(() => board.cleanup());
 
-const ITEM_KEYS = ["id", "title", "table", "position", "kind", "status", "needs_you", "pinned", "owner", "link", "note", "tags", "key", "updated_at", "priority", "run_state", "claimed_by", "closed_owner", "ask", "revision", "approval", "owner_runs", "parent", "contributes"].sort();
+const ITEM_KEYS = ["id", "title", "table", "position", "kind", "status", "needs_you", "pinned", "owner", "link", "note", "tags", "key", "updated_at", "priority", "run_state", "claimed_by", "closed_owner", "ask", "revision", "approval", "owner_runs", "goals"].sort();
 
 describe("JSON shapes and exit codes", () => {
   test("item add returns ok, created and a full item with its id", async () => {
