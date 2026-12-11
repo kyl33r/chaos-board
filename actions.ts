@@ -63,10 +63,19 @@ export function labelOf(db: Database, ref: RowRef): string {
   return clip80(line);
 }
 
+/** An approval's or reply's headline: an item names itself (#id) so its pane or the master knows which one. */
+const whatOf = (db: Database, ref: RowRef) => (ref.kind === "item" ? `#${ref.id} ${labelOf(db, ref)}`.trim() : labelOf(db, ref));
+
+/** A typed or quick reply to an item: replies.template ("Re {what}: {reply}"), so the pane knows what it answers. */
+export function replyMessage(db: Database, ref: RowRef, reply: string): string {
+  if (ref.kind !== "item") return reply; // a pane's own question, or a denied call: the pane has the context
+  const tpl = String(getSetting(db, "replies.template") || "Re {what}: {reply}");
+  return tpl.includes("{reply}") ? tpl.replaceAll("{what}", whatOf(db, ref)).replaceAll("{reply}", reply.trim()) : `${tpl.replaceAll("{what}", whatOf(db, ref))} ${reply.trim()}`;
+}
+
 /** The text an approval sends: approvals.submit_template ("{submit_text}: {what}") filled in. */
 export function approvalMessage(db: Database, ref: RowRef): string {
-  // An item names itself (#id) so whoever gets it, its pane or the master, knows which decision it is.
-  const what = ref.kind === "item" ? `#${ref.id} ${labelOf(db, ref)}`.trim() : labelOf(db, ref);
+  const what = whatOf(db, ref);
   const tpl = String(getSetting(db, "approvals.submit_template") || "Approved: {what}");
   // A headline, never a context dump; with nothing to name it is just "Approved".
   const out = (what ? tpl.replaceAll("{submit_text}", approvalText(db)).replaceAll("{what}", what) : "Approved").replace(/\s+/g, " ").replace(/^[:\s]+|[:\s]+$/g, "").trim() || "Approved";
@@ -196,11 +205,10 @@ export const ACTIONS: Record<ActionId, Action> = {
       return c.ok ? (c.busy ? { ok: true, note: `queued in ${to.pane}: it's busy, so it runs after the current turn${via}` } : via ? { ok: true, note: via.trim() } : { ok: true }) : { ok: false, why: c.why, ...(c.lock ? { lock: true } : {}) };
     },
     run: async (db, ctx, ref, t, a) => {
-      let text = a.text?.trim() ? a.text : textOf(db, ref, "submit");
+      const text = a.text?.trim() ? replyMessage(db, ref, a.text) : textOf(db, ref, "submit");
       if (!text) throw new BoardError("nothing to submit", "invalid", "type a reply first");
       const toMaster = !(t.pane && t.live) && ref.kind === "item";
       const to = toMaster ? masterTarget(db)! : { pane: t.pane!, session_id: t.session_id };
-      if (toMaster) text = `${text}: #${ref.id} ${labelOf(db, ref)}`; // the master needs to know which item
       const what = ref.kind === "denial" ? `denial #${ref.id} approve & continue` : ref.kind === "item" ? `reply to item #${ref.id}${toMaster ? " (via the master)" : ""}` : "reply";
       const r = { ...(await submitReply(db, ctx, to, text, what, sourceOf(ref))), to: to.pane };
       if (ref.kind === "denial") db.run("UPDATE denials SET state = 'sent', state_at = unixepoch() WHERE id = ?", [ref.id]);

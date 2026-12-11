@@ -230,8 +230,24 @@ describe("pane-less items reach the master", () => {
     calls = [];
     const r = await (await post({ action: "submit", item: id, text: "Yes" }))!.json();
     expect(r).toMatchObject({ ok: true, to: "ops" });
-    expect(calls[0]).toBe(`paste surface:2 Yes: #${id} one package per hypothesis`);
+    expect(calls[0]).toBe(`paste surface:2 Re #${id} one package per hypothesis: Yes`);
     setSetting(db, UI, "cmux.master_session", null);
+  });
+
+  test("a typed reply names what it answers, in its own pane too; the template is a setting", async () => {
+    status[101] = "idle"; pasteOk = true;
+    const id = ((await call(db, "item.add", { table: "Work", title: "pick a plan", owner: "api", ask: "go with plan A" }, UI)) as any).item.id;
+    calls = [];
+    await post({ action: "submit", item: id, text: "no, plan B" });
+    expect(calls[0]).toBe(`paste surface:1 Re #${id} go with plan A: no, plan B`);
+    setSetting(db, UI, "replies.template", "About {what} — {reply}");
+    calls = [];
+    await post({ action: "submit", item: id, text: "Yes" });
+    expect(calls[0]).toBe(`paste surface:1 About #${id} go with plan A — Yes`);
+    setSetting(db, UI, "replies.template", "Re {what}: {reply}");
+    calls = [];
+    await post({ action: "submit", pane: "api", text: "yes" });
+    expect(calls[0]).toBe("paste surface:1 yes"); // a pane's own question: the pane has the context
   });
 });
 

@@ -64,7 +64,7 @@ try {
   check("the cursor stays in the reply box across the reload", (await ev(`document.activeElement === document.querySelector('${BOX}')`)) === true);
   await pressEnter();
   await until(async () => pastes().length >= 1, 5000).catch(() => {});
-  check("Enter submits the typed reply into the pane", pastes().at(-1) === "send --paste --surface SURF-9 -- no");
+  check("Enter submits the typed reply into the pane, naming what it answers", pastes().at(-1) === "send --paste --surface SURF-9 -- Re #1 go with plan A: no");
   check("and presses Enter there", (readFileSync(LOG, "utf8").trim().split("\n").at(-1) ?? "") === "send-key --surface SURF-9 enter");
   check("the row says where it went", /sent to fakepane/.test(await ev("document.querySelector('.nchoice .rflash')?.textContent ?? ''")));
   check("the box is empty after a submit", (await ev(`document.querySelector('${BOX}').value`)) === "");
@@ -75,7 +75,7 @@ try {
   check("the box names the row's pane", (await ev("document.querySelector('.item .nreply').ariaLabel")) === "Reply in fakepane");
   await ev("[...document.querySelectorAll('.item')].find((r) => /a plain task/.test(r.textContent)).querySelector('.nqr button[aria-label=Yes]').click()");
   await until(async () => pastes().length >= 2, 5000).catch(() => {});
-  check("Yes on a board row submits Yes", pastes().at(-1) === "send --paste --surface SURF-9 -- Yes");
+  check("Yes on a board row submits Yes, naming the item", pastes().at(-1) === "send --paste --surface SURF-9 -- Re #2 a plain task: Yes");
 
   await ev("[...document.querySelectorAll('.item')].find((r) => /a plain task/.test(r.textContent)).click()");
   await until(async () => (await ev("!!document.querySelector('#drawer .cta')")) === true, 5000).catch(() => {});
