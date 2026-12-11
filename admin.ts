@@ -5,6 +5,7 @@ import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { BoardError, INBOX, logEvent, ops, tagName, tagsOf, type Ctx, type Item } from "./store";
+import { setStatus } from "./lifecycle";
 import { getSetting, listSettings, setSetting, validateSetting, expand, SCHEMA } from "./settings";
 import { DEFAULTS } from "./defaults";
 import { PRODUCT } from "./config";
@@ -126,7 +127,7 @@ export function exportBoard(db: Database): Export {
     tables: db.query<{ name: string; parked: number; note: string }, []>("SELECT name, parked, note FROM tables ORDER BY parked, rank, id").all()
       .map((t) => ({ name: t.name, parked: !!t.parked, note: t.note })),
     tags: db.query<{ name: string; color: string; priority: number }, []>("SELECT name, color, priority FROM tags ORDER BY name").all(),
-    items: db.query<Item, []>("SELECT * FROM items WHERE status != 'gone' ORDER BY table_id, pinned DESC, pos, id").all().map((i) => ({
+    items: db.query<Item, []>("SELECT * FROM live_items WHERE status != 'gone' ORDER BY table_id, pinned DESC, pos, id").all().map((i) => ({
       key: i.key, title: i.title, table: names.get(i.table_id) ?? INBOX, kind: i.kind, status: i.status, pinned: !!i.pinned,
       needs_you: !!i.needs_you, link: i.link, owner: i.owner_pane, note: i.meta, tags: tagsOf(db, i.id),
     })),
@@ -198,7 +199,7 @@ export function importBoard(db: Database, ctx: Ctx, data: unknown, apply: boolea
       out.items.push({ ref, action: "create" });
       if (!apply) continue;
       const id = ops.itemAdd(db, ctx, table, title, { ...fields, pinned: i.pinned ? 1 : 0, key: i.key ?? null, source: "import" } as any);
-      if (i.status && i.status !== "open") ops.itemSet(db, ctx, id, "status", i.status);
+      if (i.status && i.status !== "open") setStatus(db, ctx, id, i.status);
       if (tags.length) ops.itemTag(db, ctx, id, tags, []);
       continue;
     }
@@ -215,8 +216,8 @@ export function importBoard(db: Database, ctx: Ctx, data: unknown, apply: boolea
     if (!apply) continue;
     ops.itemUpdate(db, ctx, cur.id, fields as any);
     if (curTable !== table) ops.itemMove(db, ctx, cur.id, table);
-    if (!!cur.pinned !== !!i.pinned) ops.itemSet(db, ctx, cur.id, "pinned", i.pinned ? 1 : 0);
-    if (i.status && cur.status !== i.status) ops.itemSet(db, ctx, cur.id, "status", i.status);
+    if (!!cur.pinned !== !!i.pinned) ops.itemPin(db, ctx, cur.id, !!i.pinned);
+    if (i.status && cur.status !== i.status) setStatus(db, ctx, cur.id, i.status);
     if (addTags.length) ops.itemTag(db, ctx, cur.id, addTags, []);
   }
 

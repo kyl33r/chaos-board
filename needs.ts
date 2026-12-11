@@ -34,7 +34,7 @@ export function needsList(db: Database, o: { sort?: string; desc?: boolean } = {
   releaseGoneOwners(db);
   derivePaneStates(db);
   const items = db.query<{ id: number; title: string; meta: string; owner_pane: string; closed_owner: string; source: string; link: string; created_at: number; updated_at: number; tname: string; run_state: string }, []>(
-    "SELECT i.id, i.title, i.meta, i.owner_pane, i.closed_owner, i.source, i.link, i.created_at, i.updated_at, i.run_state, t.name AS tname FROM items i JOIN tables t ON t.id = i.table_id WHERE i.status = 'open' AND i.needs_you = 1",
+    "SELECT i.id, i.title, i.meta, i.owner_pane, i.closed_owner, i.source, i.link, i.created_at, i.updated_at, i.run_state, t.name AS tname FROM live_items i JOIN tables t ON t.id = i.table_id WHERE i.status = 'open' AND i.needs_you = 1",
   ).all();
   const pf = paneFacts(db);
   const rows: NeedRow[] = items.map((i) => ({

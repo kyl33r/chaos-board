@@ -15,6 +15,7 @@ export const UI_ONLY: Record<string, string> = {
   "ui:filter": "edits the one filter (the URL's ?f=); each page then reads through its op with the same flags: focus, needs, denials, stats, compute (--filter, --tag, --status, …)",
   "ui:expand": "shows the rest of a long doc in the drawer (display only)",
   "ui:act": "a row's pane action from the action registry (actions.ts), run through POST /api/act: open, paste, submit, copy, ask-master, done, dismiss; owner actions are human only (agents must not act for the owner); the agent-safe ones are the act op",
+  "ui:undo": "Undo in the top note after Archive or Trash: runs Restore on that row (chaos item restore <id>)",
   "ui:quick-reply": "submits a reply (paste + Enter) into a pane idle at its prompt, from Needs You; human only, never an op: agents must not answer for the owner",
   "ui:denial-send": "pastes the approval (approvals.submit_text) into the agent's pane for the person to submit; human only, no op, so agents can't approve themselves (docs/permissions.md)",
   "ui:denial-select": "ticks denied rows for bulk review (display only)",

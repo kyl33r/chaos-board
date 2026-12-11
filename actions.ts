@@ -16,6 +16,7 @@
 // `chaos act` runs the agent-safe ones (copy, open as a dry run) from this same registry.
 import type { Database } from "bun:sqlite";
 import { BoardError, item, logEvent, ops, type Ctx } from "./store";
+import { refusedNow, transition, type Verb } from "./lifecycle";
 import { fromBrowserUi } from "./gate";
 import { askMaster, masterSurface, newTerminal, pasteTo, perform, resolveItem, focusSurface } from "./jump";
 import { itemPrompt } from "./prompt";
@@ -86,7 +87,7 @@ export function staleWhy(db: Database, ref: RowRef, pane: string | null): string
 }
 import type { Command } from "./api";
 
-export type ActionId = "open" | "paste" | "submit" | "copy" | "ask-master" | "done" | "dismiss" | "approve" | "decline" | "unqueue" | "terminal";
+export type ActionId = "open" | "paste" | "submit" | "copy" | "ask-master" | "done" | "dismiss" | "archive" | "trash" | "restore" | "approve" | "decline" | "unqueue" | "terminal";
 
 /** The terminal seam (tests replace it): a new terminal's surface, and typing into it without Enter. */
 export const deps = { newTerminal: (name: string) => newTerminal(name), typeInto: (surface: string, text: string) => pasteTo(surface, text) };
@@ -148,6 +149,7 @@ interface Action {
 }
 
 const need = (ok: boolean, why?: string): Avail => (ok ? { ok: true } : { ok: false, why });
+const verbGuard = (db: Database, ref: RowRef, v: Verb) => { const why = ref.kind === "item" ? refusedNow(db, ref.id, v) : "only for board items"; return need(!why, why ?? ""); };
 
 export const ACTIONS: Record<ActionId, Action> = {
   open: {
@@ -245,9 +247,13 @@ export const ACTIONS: Record<ActionId, Action> = {
   },
   done: {
     label: "Done", owner: true, kinds: ["item"],
-    guard: (db, ref) => need(ref.kind === "item" && item(db, ref.id).status === "open", "already done"),
-    run: async (db, ctx, ref) => ({ changed: ops.itemSet(db, ctx, (ref as { id: number }).id, "status", "done") }),
+    guard: (db, ref) => verbGuard(db, ref, "done"),
+    run: async (db, ctx, ref) => ({ changed: transition(db, ctx, (ref as { id: number }).id, "done") }),
   },
+  // The lifecycle verbs on every item kind (lifecycle.ts); restore brings back an archived or trashed one.
+  archive: { label: "Archive", owner: true, kinds: ["item"], guard: (db, ref) => verbGuard(db, ref, "archive"), run: async (db, ctx, ref) => ({ changed: transition(db, ctx, (ref as { id: number }).id, "archive") }) },
+  trash: { label: "Trash", owner: true, kinds: ["item"], guard: (db, ref) => verbGuard(db, ref, "trash"), run: async (db, ctx, ref) => ({ changed: transition(db, ctx, (ref as { id: number }).id, "trash") }) },
+  restore: { label: "Restore", owner: true, kinds: ["item"], guard: (db, ref) => verbGuard(db, ref, "restore"), run: async (db, ctx, ref) => ({ changed: transition(db, ctx, (ref as { id: number }).id, "restore") }) },
   approve: {
     label: "Approve", owner: true, kinds: ["item"],
     guard: (db, ref) => {
@@ -281,9 +287,9 @@ export const ACTIONS: Record<ActionId, Action> = {
     run: async (db, ctx, ref) => cancelQueued(db, ctx, sourceOf(ref)),
   },
   dismiss: {
-    label: "Dismiss", owner: true, kinds: ["denial"],
-    guard: (db, ref) => need(ref.kind === "denial" && denialRow(db, ref.id).state !== "dismissed", "already dismissed"),
-    run: async (db, ctx, ref) => dismiss(db, ctx, (ref as { id: number }).id),
+    label: "Dismiss", owner: true, kinds: ["item", "denial"],
+    guard: (db, ref) => (ref.kind === "item" ? verbGuard(db, ref, "dismiss") : need(ref.kind === "denial" && denialRow(db, ref.id).state !== "dismissed", "already dismissed")),
+    run: async (db, ctx, ref) => (ref.kind === "item" ? { changed: transition(db, ctx, ref.id, "dismiss") } : dismiss(db, ctx, (ref as { id: number }).id)),
   },
 };
 
@@ -303,8 +309,8 @@ export function availability(db: Database, ref: RowRef, ids: ActionId[]): Record
 
 /** The declared actions of each kind of row (the page renders exactly these, in this order). */
 export const ROW_ACTIONS: Record<string, ActionId[]> = {
-  item: ["open", "paste", "submit", "copy", "ask-master", "done", "approve", "decline", "unqueue", "terminal"],
-  choice: ["open", "paste", "submit", "copy", "ask-master", "done", "approve", "decline", "unqueue", "terminal"],
+  item: ["open", "paste", "submit", "copy", "ask-master", "done", "dismiss", "archive", "trash", "restore", "approve", "decline", "unqueue", "terminal"],
+  choice: ["open", "paste", "submit", "copy", "ask-master", "done", "dismiss", "archive", "trash", "restore", "approve", "decline", "unqueue", "terminal"],
   pane: ["open", "submit", "unqueue"],
   denial: ["open", "paste", "submit", "copy", "dismiss", "unqueue"],
 };

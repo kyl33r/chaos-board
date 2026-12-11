@@ -123,15 +123,22 @@ function h(tag, attrs = {}, ...kids) {
  * center, just under the sticky nav and filter bar; clicks pass through it. A row's own actions confirm
  * on the row instead (Actions.flash in rows.js).
  */
-function toast(msg, kind = "") {
+/** A note in the top-center stack; `undo` ({ label, run }) adds the one button in it (kept longer). */
+function toast(msg, kind = "", undo = null) {
   const box = document.getElementById("toast");
   box.style.top = `${Math.round((document.getElementById("top")?.getBoundingClientRect().bottom ?? 0) + 8)}px`;
   const t = document.createElement("div");
   t.className = `t${kind ? ` ${kind}` : ""}`;
   t.textContent = msg;
+  if (undo) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "undo"; b.dataset.op = "ui:undo"; b.textContent = undo.label;
+    b.onclick = () => { t.remove(); undo.run(); };
+    t.append(" ", b);
+  }
   box.append(t);
   while (box.children.length > 3) box.firstElementChild.remove();
-  setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 250); }, kind === "err" ? 6000 : 3500);
+  setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 250); }, undo ? 9000 : kind === "err" ? 6000 : 3500);
 }
 
 /** This page's token (gate.ts): marks requests from the board page in a browser. Refreshed on demand. */
@@ -181,6 +188,8 @@ async function loadSettings() {
   const r = await op("settings.list", {}, { quiet: true, refresh: false });
   if (!r.ok) return;
   for (const s of r.result.settings) { SETTINGS[s.key] = s.value; SETTING_KIND[s.key] = s.kind; }
+  const k = await op("kinds", {}, { quiet: true, refresh: false });
+  if (k.ok) Actions.useKinds(k.result.kinds);
   settingsChanged();
 }
 /** Write one setting through settings.set (actor + event). Returns the op result; the error stays with the caller when quiet. */
@@ -325,7 +334,7 @@ function itemRow(i, tableName, hideTag) {
     ],
     brief: i.kind === "pr" ? "" : i.meta,
     pills: [h("span", { class: "tagpills" }, orderTags(i.tags ?? []).filter((t) => t !== hideTag).map((t) => tagLink(t))), ...statePills(i)],
-    cta: Actions.buttons(ref, i.actions, i.owner_runs ? ["copy", "terminal", "open"] : [...(i.needs_you ? ["approve"] : []), "open", "paste", "submit", "copy", "ask-master"], { compact: true, reason: false, queued: i.queued, pane: i.owner_pane || undefined, labels: { open: i.open ?? "Open", ...(i.owner_runs ? { copy: "📋 Copy command" } : {}) } }), // Board rows: reasons on hover and click (inline on Needs You)
+    cta: Actions.buttons(ref, i.actions, i.owner_runs ? ["copy", "terminal", "open"] : [...(i.needs_you ? ["approve"] : []), "open", "paste", "submit", "copy", "ask-master"], { compact: true, reason: false, queued: i.queued, pane: i.owner_pane || undefined, kind: i.kind, labels: { open: i.open ?? "Open", ...(i.owner_runs ? { copy: "📋 Copy command" } : {}) } }), // Board rows: reasons on hover and click (inline on Needs You)
   });
   return row;
 }

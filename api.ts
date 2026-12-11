@@ -2,6 +2,7 @@
 // (`chaos mcp`) all call `call(name, input, ctx)`; each command has one JSON Schema, one
 // implementation and one result shape. Writes go through store ops, which log the actor.
 import type { Database } from "bun:sqlite";
+import { hiddenItems, KINDS, STORED_KINDS, transition, type Verb } from "./lifecycle";
 import { BoardError, INBOX, auditTags, item, itemByKey, ops, state, table, tagsOf, type Ctx, type Item, type Kind, type Position } from "./store";
 import { itemDetail, searchIndex } from "./detail";
 import { askMaster, handoffFor, perform, resolveDoc, resolveItem, resolvePane, masterSurface } from "./jump";
@@ -58,7 +59,7 @@ function tableNames(db: Database) {
 function positionOf(db: Database, i: Item): number | null {
   if (i.status !== "open") return null;
   const ids = db
-    .query<{ id: number }, [number]>("SELECT id FROM items WHERE table_id = ? AND status = 'open' ORDER BY pinned DESC, pos, id")
+    .query<{ id: number }, [number]>("SELECT id FROM live_items WHERE table_id = ? AND status = 'open' ORDER BY pinned DESC, pos, id")
     .all(i.table_id)
     .map((r) => r.id);
   return ids.indexOf(i.id) + 1 || null;
@@ -127,7 +128,6 @@ const P = {
   reason: str("why (stored in history); quote the owner's or the master's ask when changing tables or items outside your own table"),
   fields: { type: "array", items: { type: "string" }, description: "item fields to return besides id (default: all)" } as Prop,
 };
-const KINDS = ["task", "pr", "run", "idea", "needs-you"];
 
 export interface Command {
   name: string; // dotted: "item.add"
@@ -181,12 +181,21 @@ function resolveId(db: Database, a: { id?: number; key?: string }): Item {
   throw new BoardError("id or key is required", "invalid", "pass an item id (chaos search) or --key");
 }
 
+const LIFECYCLE_VERBS: [Verb, string][] = [
+  ["reopen", "Reopen a done or dismissed item."],
+  ["dismiss", "Dismiss an open item: not done, no longer needed. Agents: never a needs-you item."],
+  ["archive", "Archive an item: hidden from every view until restored (chaos trash lists it). Agents: own items only, never needs-you."],
+  ["trash", "Move an item to the trash: hidden from every view until restored or purged. The owner or the master only."],
+  ["restore", "Bring back an archived or trashed item (agents: own archived items only)."],
+  ["purge", "Delete a trashed item for good. The owner only."],
+];
+
 const ITEM_FIELDS = {
   title: str("item title"),
   note: str("free-text note / where (shown next to the title)"),
   link: str("URL (MR/PR, doc, run)"),
   owner: str("owner pane name (the pane that works on it)"),
-  kind: str("item kind", KINDS),
+  kind: str("item kind", [...STORED_KINDS]),
   needs_you: bool("true if the owner must act (needs-you items can only be marked done by the owner or the master)"),
   owner_runs: bool("only the owner can run it (a keychain password, an interactive login, sudo): the row offers Copy command and Open terminal instead of LGTM"),
   ask: str('the exact action you will take once the owner approves, e.g. "merge eval !512 at sha 232e7a10" (editing it voids an approval)'),
@@ -315,7 +324,7 @@ export const COMMANDS: Command[] = [
         const cur = itemByKey(db, a.key);
         if (cur) {
           const changed = ops.itemUpdate(db, ctx, cur.id, fieldsIn(a));
-          if (a.pinned !== undefined) ops.itemSet(db, ctx, cur.id, "pinned", a.pinned ? 1 : 0);
+          if (a.pinned !== undefined) ops.itemPin(db, ctx, cur.id, !!a.pinned);
           return { created: false, changed, item: itemOut(db, item(db, cur.id)) };
         }
       }
@@ -364,14 +373,27 @@ export const COMMANDS: Command[] = [
   {
     name: "item.pin", tool: "item_pin", summary: "Pin (on=true) or unpin an item; pinned items sit at the top of their table.",
     props: { id: P.id, on: bool("true to pin (default), false to unpin"), reason: P.reason }, required: ["id"], positional: ["id"], write: true,
-    run: (db, a, ctx) => ({ changed: ops.itemSet(db, ctx, a.id, "pinned", a.on === false ? 0 : 1), item: itemOut(db, item(db, a.id)) }),
+    run: (db, a, ctx) => ({ changed: ops.itemPin(db, ctx, a.id, a.on !== false), item: itemOut(db, item(db, a.id)) }),
   },
   {
     name: "item.done", tool: "item_done",
     summary: "Mark an item done (on=false reopens), with evidence (MR merged, run id, file). Needs-you items: only the owner or the master, or the pane an open approval was sent to (with evidence).",
     props: { id: P.id, on: bool("true = done (default), false = reopen"), evidence: str("what proves it is done (stored in history)"), reason: P.reason },
     required: ["id"], positional: ["id", "evidence"], write: true,
-    run: (db, a, ctx) => ({ changed: ops.itemSet(db, ctx, a.id, "status", a.on === false ? "open" : "done", a.evidence), item: itemOut(db, item(db, a.id)) }),
+    run: (db, a, ctx) => ({ changed: transition(db, ctx, a.id, a.on === false ? "reopen" : "done", a.evidence), item: itemOut(db, item(db, a.id)) }),
+  },
+  ...LIFECYCLE_VERBS.map(([v, summary]): Command => ({
+    name: `item.${v}`, tool: `item_${v}`, summary,
+    props: { id: P.id, reason: P.reason }, required: ["id"], positional: ["id"], write: true,
+    run: (db, a, ctx) => { transition(db, ctx, a.id, v); return v === "purge" ? { purged: a.id } : { changed: true, item: itemOut(db, item(db, a.id)) }; },
+  })),
+  {
+    name: "trash", tool: "trash", summary: "Trashed and archived items, newest first: what chaos item restore <id> brings back.", props: {},
+    run: (db) => hiddenItems(db),
+  },
+  {
+    name: "kinds", tool: "kinds", summary: "The kind registry: every kind of row, whether it is stored as an item yet, and whether it takes a reply (Yes / No and the reply box).", props: {},
+    run: () => ({ kinds: KINDS }),
   },
   {
     name: "claim", tool: "claim", summary: "Say your pane is working on an item now (shows it as running while your pane is busy); --release stops.",

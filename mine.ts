@@ -33,7 +33,7 @@ export function mineList(db: Database, a: Record<string, unknown> = {}): { entri
   const now = Math.floor(Date.now() / 1000);
   const place = new Map(db.query<{ id: number; trank: number; parked: number; inbox: number; pinned: number; priority: number | null; pos: number; ask: string | null }, []>(
     `SELECT i.id, t.rank AS trank, t.parked, (t.rank = -1) AS inbox, i.pinned, i.priority, i.pos, NULLIF(i.ask, '') AS ask
-     FROM items i JOIN tables t ON t.id = i.table_id WHERE i.status = 'open'`).all().map((r) => [r.id, r]));
+     FROM live_items i JOIN tables t ON t.id = i.table_id WHERE i.status = 'open'`).all().map((r) => [r.id, r]));
   const scored = rows.map((r) => {
     const p = r.id !== null ? place.get(r.id) : undefined;
     const group = r.source === "pane" ? 0 : !p ? 3 : p.inbox ? 2 : p.parked ? 2 : 1;

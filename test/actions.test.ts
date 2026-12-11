@@ -66,7 +66,8 @@ describe("guards", () => {
     expect(a["ask-master"]).toMatchObject({ ok: false, why: expect.stringMatching(/no master pane/) });
     expect(a.done).toEqual({ ok: true });
     expect(a.copy).toEqual({ ok: true });
-    expect(availability(db, { kind: "item", id }, ["dismiss"]).dismiss).toMatchObject({ ok: false, why: "dismiss doesn't apply to this row" });
+    expect(availability(db, { kind: "item", id }, ["dismiss"]).dismiss).toEqual({ ok: true }); // every kind can be dismissed (lifecycle.ts)
+    expect(availability(db, { kind: "pane", pane: "gone-pane" }, ["dismiss"]).dismiss).toMatchObject({ ok: false, why: "dismiss doesn't apply to this row" });
   });
 });
 

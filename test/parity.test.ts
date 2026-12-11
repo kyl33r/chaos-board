@@ -38,7 +38,7 @@ const ENDPOINT_OPS: Record<string, string[]> = {
 
 test("approving a denial has no registry op, so no CLI, MCP or agent path", () => {
   expect(COMMANDS.filter((c) => c.name.startsWith("denials.")).map((c) => c.name).sort()).toEqual(["denials.list", "denials.show"]);
-  expect(COMMANDS.filter((c) => /approve|allow|dismiss|denial.*(send|copy|rule)/.test(c.name))).toEqual([]);
+  expect(COMMANDS.filter((c) => /approve|allow|denial.*(send|copy|rule|dismiss)|^denials?\.dismiss/.test(c.name))).toEqual([]);
   for (const c of COMMANDS.filter((c) => c.name.startsWith("denials."))) expect(!!c.write).toBe(false);
   for (const k of ["ui:denial-approve", "ui:denial-send", "ui:act"]) expect(UI_ONLY[k]).toMatch(/human only|agents must not approve themselves/);
   for (const e of HUMAN_ONLY) expect(ENDPOINT_OPS[e]).toEqual([]);

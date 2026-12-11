@@ -2,6 +2,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { open, ops, UI } from "../store";
+import { transition } from "../lifecycle";
 import { activity, biggestReloads, parseSpend, refresh, sparklines, spendFor, usageReport, type StatsOpts } from "../stats";
 import type { Database } from "bun:sqlite";
 
@@ -149,7 +150,7 @@ describe("attribution", () => {
     const c = ops.itemAdd(db, UI, "Alpha", "nobody's");
     db.run("UPDATE items SET created_at = ? WHERE id = ?", [h0, a]);
     db.run("UPDATE items SET created_at = ? WHERE id IN (?, ?)", [h0 + H, b, c]);
-    ops.itemSet(db, UI, b, "status", "done");
+    transition(db, UI, b, "done");
     db.run("UPDATE events SET at = ? WHERE item_id = ? AND what LIKE 'marked done%'", [h0 + 2 * H, b]);
 
     const rows = new Map(usageReport(db, "item", "24h", o).rows.map((r) => [r.id, r]));
@@ -190,7 +191,7 @@ describe("board activity", () => {
     ops.itemAdd(db, UI, "Alpha", "still open", { needs_you: 1 });
     db.run("UPDATE items SET created_at = ?", [NOW - 2 * day]);
     db.run("UPDATE items SET created_at = ? WHERE id = ?", [NOW - 2 * day - 3 * H, x]);
-    ops.itemSet(db, UI, x, "status", "done");
+    transition(db, UI, x, "done");
     db.run("UPDATE events SET at = ? WHERE item_id = ? AND what LIKE 'marked done%'", [NOW - 2 * day, x]);
     db.run("UPDATE items SET status = 'gone' WHERE id = ?", [y]);
     db.run("INSERT INTO events (item_id, at, what) VALUES (?, ?, 'gone from pr source')", [y, NOW - day]);

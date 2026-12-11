@@ -1,6 +1,8 @@
 # Work items: one primitive, pages as policies (design)
 
-Status: proposal, not built. Asked for by the owner on 2026-12-11. It replaces today's separate row
+Status: approved by the owner on 2026-12-11 with the proposed answers to the open questions (pane-wait rows
+are stored; the old `denials` table stays read-only until `--finalize`; Done on a permission pastes nothing).
+Step 1 is built (`lifecycle.ts`); steps 2-5 follow. Asked for by the owner on 2026-12-11. It replaces today's separate row
 families (items, denied calls, synthesized pane-wait rows) with one entity that every page, the CLI and
 the agents share, so an action like Done exists on every kind instead of only some.
 
@@ -168,8 +170,11 @@ interface ViewPolicy {
 
 ## Build steps (each ships alone, tests first)
 
-1. Kind registry, lifecycle table, `item_events`; Done, Dismiss, Archive, Trash and Restore on every
-   current kind. (This also covers the queued "trash and restore" work.)
+1. **Built.** Kind registry, lifecycle table, `item_events`; Done, Dismiss, Archive, Trash and Restore on every
+   current kind. (This also covers the queued "trash and restore" work.) Notes: `claimed` stays the
+   `claimed_by` field on an open item, and the importers' `gone` stays a state until step 2 turns it into an
+   adapter's auto-dismiss. Snooze lands with pane-waits in step 3. Every view reads the `live_items` SQL
+   view (not archived, not trashed). `item_events` refuses UPDATE and DELETE with triggers.
 2. SourceAdapter with `upsertItems`; move the needs.d and PR importers onto it.
 3. Migration with dry run and revert; the denials scanner writes permission items; the pane-wait adapter.
 4. `ViewPolicy` plus `view()`; Board, Needs You, Approvals and Trash become policies; `chaos items` and

@@ -363,7 +363,7 @@ interface ItemLite { id: number; title: string; owner_pane: string; status: stri
 function itemRows(db: Database, hours: Map<string, Map<number, Agg>>, from: number, now: number, o: StatsOpts): UsageRow[] {
   const end = itemEnds(db);
   const items = db.query<ItemLite, [number]>(
-    "SELECT i.id, i.title, i.owner_pane, i.status, i.link, i.created_at, i.updated_at, t.name table_name FROM items i JOIN tables t ON t.id = i.table_id WHERE i.status = 'open' OR i.updated_at >= ?",
+    "SELECT i.id, i.title, i.owner_pane, i.status, i.link, i.created_at, i.updated_at, t.name table_name FROM live_items i JOIN tables t ON t.id = i.table_id WHERE i.status = 'open' OR i.updated_at >= ?",
   ).all(from);
   const spans = items.map((i) => ({ i, a: Math.max(i.created_at, from), b: end(i) ?? now }));
   const overlap = (s: { a: number; b: number }, h: number) => Math.max(0, Math.min(s.b, h + 3600) - Math.max(s.a, h)) / 3600;

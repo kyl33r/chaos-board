@@ -25,7 +25,9 @@ export interface Item {
   kind: Kind;
   link: string;
   owner_pane: string;
-  status: "open" | "done" | "gone";
+  status: "open" | "done" | "dismissed" | "gone";
+  archived_at?: number | null;
+  trashed_at?: number | null;
   pinned: number;
   needs_you: number;
   source: string;
@@ -188,6 +190,15 @@ export function open(path = DB_PATH): Database {
     if (!itemCols.has(c)) db.exec(`ALTER TABLE items ADD COLUMN ${c} ${t}`);
   if (!itemCols.has("closed_owner")) db.exec("ALTER TABLE items ADD COLUMN closed_owner TEXT NOT NULL DEFAULT ''"); // owner pane that closed (system cleanup)
   if (!itemCols.has("run_state")) db.exec("ALTER TABLE items ADD COLUMN run_state TEXT NOT NULL DEFAULT 'unowned'"); // derived, see deriveRunStates
+  // The lifecycle (lifecycle.ts): restorable flags, and the append-only ledger every transition writes.
+  for (const c of ["archived_at", "trashed_at"]) if (!itemCols.has(c)) db.exec(`ALTER TABLE items ADD COLUMN ${c} INTEGER`);
+  db.exec(`CREATE TABLE IF NOT EXISTS item_events (id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL, at INTEGER NOT NULL DEFAULT (unixepoch()),
+    actor TEXT NOT NULL, session TEXT, kind TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}')`);
+  db.exec("CREATE INDEX IF NOT EXISTS item_events_item ON item_events (item_id, at)");
+  db.exec("CREATE TRIGGER IF NOT EXISTS item_events_no_update BEFORE UPDATE ON item_events BEGIN SELECT RAISE(ABORT, 'item_events is append-only'); END");
+  db.exec("CREATE TRIGGER IF NOT EXISTS item_events_no_delete BEFORE DELETE ON item_events BEGIN SELECT RAISE(ABORT, 'item_events is append-only'); END");
+  // What every view shows: items not archived or trashed. Views read live_items, never items.
+  db.exec("CREATE VIEW IF NOT EXISTS live_items AS SELECT * FROM items WHERE archived_at IS NULL AND trashed_at IS NULL");
   useDatabase(db);
   if (path === DB_PATH) migrateLegacyConfig(db, LEGACY_CONFIG);
   seedIfEmpty(db);
@@ -234,6 +245,13 @@ function notInbox(t: Table) {
 }
 
 /** History row. Item events carry item_id; table events carry table_id (item_id 0). */
+/** A pane's own items: it owns it, its table is the pane's, or they share a tag. */
+export function ownsItem(db: Database, pane: string, i: Pick<Item, "id" | "owner_pane" | "table_id">) {
+  if (i.owner_pane === pane) return true;
+  if (db.query<{ table_id: number | null }, [string]>("SELECT table_id FROM panes WHERE name = ?").get(pane)?.table_id === i.table_id) return true;
+  return db.query<{ n: number }, [number, string]>("SELECT COUNT(*) AS n FROM item_tags it JOIN pane_tags pt ON pt.tag_id = it.tag_id WHERE it.item_id = ? AND pt.pane = ?").get(i.id, pane)!.n > 0;
+}
+
 export function logEvent(db: Database, ctx: Ctx, ref: { item?: number; table?: number }, what: string) {
   db.run("INSERT INTO events (item_id, table_id, what, actor, reason) VALUES (?, ?, ?, ?, ?)", [
     ref.item ?? 0, ref.table ?? null, what, ctx.actor, ctx.reason ?? "",
@@ -245,7 +263,7 @@ const tableName = (db: Database, id: number) => db.query<{ name: string }, [numb
 /** Open items of a table in display order: pinned first, then pos. */
 function displayOrder(db: Database, tableId: number, except?: number): number[] {
   return db
-    .query<{ id: number }, [number, number]>("SELECT id FROM items WHERE table_id = ? AND status = 'open' AND id != ? ORDER BY pinned DESC, pos, id")
+    .query<{ id: number }, [number, number]>("SELECT id FROM live_items WHERE table_id = ? AND status = 'open' AND id != ? ORDER BY pinned DESC, pos, id")
     .all(tableId, except ?? -1)
     .map((r) => r.id);
 }
@@ -447,11 +465,7 @@ export const ops = {
     if (ctx.role === "agent") {
       if (!ctx.reason) throw new BoardError("agents set priority with --reason", "invalid", 'chaos item priority <id> P1 --reason "…"');
       const pane = ctx.actor.replace(/^[a-z]+:/, "");
-      const p = db.query<{ table_id: number | null }, [string]>("SELECT table_id FROM panes WHERE name = ?").get(pane);
-      const shared = db.query<{ n: number }, [number, string]>(
-        "SELECT COUNT(*) AS n FROM item_tags it JOIN pane_tags pt ON pt.tag_id = it.tag_id WHERE it.item_id = ? AND pt.pane = ?",
-      ).get(id, pane)!.n;
-      if (cur.owner_pane !== pane && p?.table_id !== cur.table_id && !shared)
+      if (!ownsItem(db, pane, cur))
         throw new BoardError(`#${id} is outside ${pane}'s items (owner, table or tags)`, "forbidden", "ask the owner or the master to set it");
     }
     if ((cur as Item & { priority?: number | null }).priority === priority) return false;
@@ -527,7 +541,7 @@ export const ops = {
   tableDelete(db: Database, ctx: Ctx, name: string) {
     const t = table(db, name);
     notInbox(t);
-    const open = db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM items WHERE table_id = ? AND status = 'open'").get(t.id)!.n;
+    const open = db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM live_items WHERE table_id = ? AND status = 'open'").get(t.id)!.n;
     if (open) throw new BoardError(`table "${t.name}" has ${open} open item${open === 1 ? "" : "s"}`, "conflict", "move or finish its items first (chaos item move / board item done), then delete");
     const ib = inbox(db);
     db.run("UPDATE items SET table_id = ? WHERE table_id = ?", [ib.id, t.id]);
@@ -600,26 +614,11 @@ export const ops = {
     return db.query<{ id: number }, []>("SELECT last_insert_rowid() AS id").get()!.id;
   },
 
-  itemSet(db: Database, ctx: Ctx, id: number, field: "pinned" | "status", value: number | string, evidence?: string) {
+  itemPin(db: Database, ctx: Ctx, id: number, on: boolean) {
     const cur = item(db, id);
-    if (field === "status" && value === "done" && cur.needs_you && ctx.role === "agent") {
-      // The pane an open approval was sent to may close it (with evidence); a void or declined one gives no such right.
-      const a = db.query<{ sent_pane: string | null; sent_session: string | null }, [number, number]>(
-        "SELECT sent_pane, sent_session FROM approvals WHERE item_id = ? AND decision = 'approved' AND closed_at IS NULL AND void_at IS NULL AND item_rev = ? ORDER BY id DESC LIMIT 1",
-      ).get(id, cur.rev ?? 1);
-      const pane = ctx.actor.replace(/^[a-z]+:/, "");
-      const sentHere = !!a && (a.sent_session ? !!ctx.session && a.sent_session === ctx.session : !!a.sent_pane && a.sent_pane === pane);
-      if (!sentHere)
-        throw new BoardError(`#${id} is a needs-you item; only the owner, the master, or the pane its open approval was sent to marks it done`, "forbidden",
-          a ? `its approval went to ${a.sent_pane ?? "another pane"}: report what you did with chaos item report ${id} "…" and the owner or master closes it` : `report what you did with chaos item report ${id} "…"; the owner approves (🙏 LGTM) or the master closes it`);
-      if (!evidence?.trim()) throw new BoardError(`closing approved #${id} needs evidence`, "invalid", `chaos item done ${id} "<what proves it: MR merged, run id, file>"`);
-    }
-    if (cur[field] === value) return false;
-    db.run(`UPDATE items SET ${field} = ?, updated_at = unixepoch() WHERE id = ?`, [value, id]);
-    const what = field === "pinned" ? (value ? "pinned" : "unpinned") : value === "done" ? "marked done" : value === "open" ? "reopened" : `status → ${value}`;
-    logEvent(db, ctx, { item: id, table: cur.table_id }, evidence ? `${what}: ${evidence}` : what);
-    // Done closes the item's open approval: the master acted on it.
-    if (field === "status" && value === "done") db.run("UPDATE approvals SET closed_at = unixepoch() WHERE item_id = ? AND closed_at IS NULL AND void_at IS NULL", [id]);
+    if (!!cur.pinned === on) return false;
+    db.run("UPDATE items SET pinned = ?, updated_at = unixepoch() WHERE id = ?", [on ? 1 : 0, id]);
+    logEvent(db, ctx, { item: id, table: cur.table_id }, on ? "pinned" : "unpinned");
     return true;
   },
   paneTag(db: Database, ctx: Ctx, pane: string, tableName_: string | null) {
@@ -646,7 +645,7 @@ export type RunState = (typeof RUN_STATES)[number];
 export function deriveRunStates(db: Database) {
   const panes = new Map(db.query<{ name: string; state: string }, []>("SELECT name, state FROM panes").all().map((p) => [p.name, p.state]));
   const rows = db.query<{ id: number; status: string; needs_you: number; owner_pane: string; claimed_by: string | null; parked: number; run_state: string }, []>(
-    "SELECT i.id, i.status, i.needs_you, i.owner_pane, i.claimed_by, t.parked, i.run_state FROM items i JOIN tables t ON t.id = i.table_id WHERE i.status != 'gone'",
+    "SELECT i.id, i.status, i.needs_you, i.owner_pane, i.claimed_by, t.parked, i.run_state FROM live_items i JOIN tables t ON t.id = i.table_id WHERE i.status != 'gone'",
   ).all();
   const openOwned = new Map<string, number>();
   for (const r of rows) if (r.status === "open" && r.owner_pane) openOwned.set(r.owner_pane, (openOwned.get(r.owner_pane) ?? 0) + 1);
@@ -682,7 +681,7 @@ export function derivePaneStates(db: Database, deniedMinutes = 60) {
   const rows = db.query<{ name: string; state: string; session_id: string | null; table_parked: number | null; limited: number; pstates: string; denied: number }, []>(
     "SELECT p.name, p.state, p.session_id, t.parked AS table_parked, p.limited, p.pstates, p.denied FROM panes p LEFT JOIN tables t ON t.id = p.table_id",
   ).all();
-  const needs = new Set(db.query<{ owner_pane: string }, []>("SELECT DISTINCT owner_pane FROM items WHERE status = 'open' AND needs_you = 1 AND owner_pane != ''").all().map((r) => r.owner_pane));
+  const needs = new Set(db.query<{ owner_pane: string }, []>("SELECT DISTINCT owner_pane FROM live_items WHERE status = 'open' AND needs_you = 1 AND owner_pane != ''").all().map((r) => r.owner_pane));
   const set = db.query("UPDATE panes SET pstates = ?, denied = ? WHERE name = ?");
   for (const p of rows) {
     const denied = hasDenials && p.session_id
@@ -727,7 +726,7 @@ export interface State {
  */
 export function releaseGoneOwners(db: Database, now = Math.floor(Date.now() / 1000)) {
   const gone = db.query<{ id: number; owner_pane: string; table_id: number }, [number, number]>(
-    `SELECT id, owner_pane, table_id FROM items WHERE status = 'open' AND owner_pane != ''
+    `SELECT id, owner_pane, table_id FROM live_items WHERE status = 'open' AND owner_pane != ''
        AND owner_pane NOT IN (SELECT name FROM panes WHERE state != 'gone')
        AND (owner_pane IN (SELECT name FROM panes WHERE state = 'gone' AND seen_at <= ?)
             OR (owner_pane NOT IN (SELECT name FROM panes) AND created_at <= ?))`,
@@ -741,7 +740,7 @@ export function releaseGoneOwners(db: Database, now = Math.floor(Date.now() / 10
     db.run("UPDATE items SET closed_owner = '' WHERE owner_pane != '' AND closed_owner != ''");
     // The pane came back (a resumed session in the same pane): its items go back to it.
     for (const i of db.query<{ id: number; closed_owner: string; table_id: number }, []>(
-      "SELECT id, closed_owner, table_id FROM items WHERE status = 'open' AND owner_pane = '' AND closed_owner IN (SELECT name FROM panes WHERE state != 'gone')",
+      "SELECT id, closed_owner, table_id FROM live_items WHERE status = 'open' AND owner_pane = '' AND closed_owner IN (SELECT name FROM panes WHERE state != 'gone')",
     ).all()) {
       db.run("UPDATE items SET owner_pane = closed_owner, closed_owner = '' WHERE id = ?", [i.id]);
       logEvent(db, SYS, { item: i.id, table: i.table_id }, `owner pane ${i.closed_owner} is back: item is owned again`);
@@ -761,7 +760,7 @@ export function state(db: Database): State {
   deriveRunStates(db);
   derivePaneStates(db, Number((require("./settings") as typeof import("./settings")).getSetting(db, "panes.denied_minutes")) || 60);
   const tables = db.query<Table, []>("SELECT * FROM tables ORDER BY parked, rank, id").all();
-  const items = db.query<Item & { tags: string[] }, []>("SELECT * FROM items WHERE status = 'open' ORDER BY pinned DESC, pos, id").all();
+  const items = db.query<Item & { tags: string[] }, []>("SELECT * FROM live_items WHERE status = 'open' ORDER BY pinned DESC, pos, id").all();
   const tagRows = db.query<{ item_id: number; name: string }, []>("SELECT it.item_id, t.name FROM item_tags it JOIN tags t ON t.id = it.tag_id ORDER BY t.name").all();
   const byItem = new Map<number, string[]>();
   for (const r of tagRows) (byItem.get(r.item_id) ?? byItem.set(r.item_id, []).get(r.item_id)!).push(r.name);
@@ -777,14 +776,14 @@ export function state(db: Database): State {
   });
   return {
     tags: db
-      .query<TagInfo, []>("SELECT t.name, t.color, t.priority, COUNT(DISTINCT i.id) AS items, (SELECT COUNT(*) FROM pane_tags pt WHERE pt.tag_id = t.id) AS panes FROM tags t LEFT JOIN item_tags it ON it.tag_id = t.id LEFT JOIN items i ON i.id = it.item_id AND i.status = 'open' GROUP BY t.id ORDER BY t.name")
+      .query<TagInfo, []>("SELECT t.name, t.color, t.priority, COUNT(DISTINCT i.id) AS items, (SELECT COUNT(*) FROM pane_tags pt WHERE pt.tag_id = t.id) AS panes FROM tags t LEFT JOIN item_tags it ON it.tag_id = t.id LEFT JOIN live_items i ON i.id = it.item_id AND i.status = 'open' GROUP BY t.id ORDER BY t.name")
       .all(),
     focus: tables.filter((t) => !t.parked && t.name !== INBOX).map(view),
     parked: tables.filter((t) => t.parked).map(view),
     inbox: view(tables.find((t) => t.name === INBOX)!),
     untagged: panes.filter((p) => p.table_id === null && p.state !== "gone" && !p.tags.length),
     tagPanes: panes.filter((p) => p.tags.length),
-    done: db.query<Item, []>("SELECT * FROM items WHERE status = 'done' ORDER BY updated_at DESC LIMIT 20").all(),
+    done: db.query<Item, []>("SELECT * FROM live_items WHERE status = 'done' ORDER BY updated_at DESC LIMIT 20").all(),
   };
 }
 
@@ -812,8 +811,8 @@ export function paneTagMap(db: Database): Map<string, Set<string>> {
   const add = (p: string, t: string) => (m.get(p) ?? m.set(p, new Set()).get(p)!).add(t);
   for (const r of db.query<{ pane: string; name: string }, []>("SELECT pt.pane, t.name FROM pane_tags pt JOIN tags t ON t.id = pt.tag_id").all()) add(r.pane, r.name);
   for (const r of db.query<{ pane: string; name: string }, []>(
-    `SELECT p.pane, t.name FROM (SELECT id, owner_pane AS pane FROM items WHERE status = 'open' AND owner_pane != ''
-       UNION SELECT id, claimed_by FROM items WHERE status = 'open' AND claimed_by IS NOT NULL AND claimed_by != '') p
+    `SELECT p.pane, t.name FROM (SELECT id, owner_pane AS pane FROM live_items WHERE status = 'open' AND owner_pane != ''
+       UNION SELECT id, claimed_by FROM live_items WHERE status = 'open' AND claimed_by IS NOT NULL AND claimed_by != '') p
      JOIN item_tags it ON it.item_id = p.id JOIN tags t ON t.id = it.tag_id`,
   ).all()) add(r.pane, r.name);
   return m;

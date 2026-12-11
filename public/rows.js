@@ -9,8 +9,8 @@
 (() => {
   // The one icon registry: every row action's icon, hover text and words (aria-label). Icons can be
   // overridden in Settings (ui.icons); Open stays a word, approve uses approvals.button_label.
-  const LABEL = { open: "Open", paste: "Paste", submit: "Submit", copy: "Copy prompt", "ask-master": "Ask master", done: "Done", dismiss: "Dismiss", approve: "LGTM", decline: "Decline", details: "Details", yes: "Yes", no: "No", terminal: "Open terminal" };
-  const ICON0 = { paste: "⎘", submit: "↵", copy: "📋", "ask-master": "★", done: "☑", dismiss: "⊘", details: "ⓘ", decline: "✗", yes: "✓", no: "✗" };
+  const LABEL = { open: "Open", paste: "Paste", submit: "Submit", copy: "Copy prompt", "ask-master": "Ask master", done: "Done", dismiss: "Dismiss", approve: "LGTM", decline: "Decline", details: "Details", yes: "Yes", no: "No", terminal: "Open terminal", archive: "Archive", trash: "Trash", restore: "Restore" };
+  const ICON0 = { paste: "⎘", submit: "↵", copy: "📋", "ask-master": "★", done: "☑", dismiss: "⊘", details: "ⓘ", decline: "✗", yes: "✓", no: "✗", archive: "🗄", trash: "🗑", restore: "↩" };
   const TITLE = {
     open: "Open: focus its pane (or open its link or doc)",
     paste: "Paste into its pane (no Enter); you stay on the board",
@@ -22,6 +22,9 @@
     approve: "LGTM: approve, and tell its pane (or the master)",
     decline: "Decline",
     terminal: "Open terminal: a new terminal with the command typed in (not run); you check it and press Enter",
+    archive: "Archive: hide it from every view (chaos trash lists it; Restore brings it back)",
+    trash: "Trash: hide it until restored or purged",
+    restore: "Restore: bring it back from the archive or the trash",
   };
   const icon = (id) => (typeof SETTINGS !== "undefined" && SETTINGS?.["ui.icons"]?.[id]) || ICON0[id] || "";
   const approveLabel = () => (typeof SETTINGS !== "undefined" && SETTINGS?.["approvals.button_label"]) || "🙏 LGTM";
@@ -29,9 +32,11 @@
   // A row's own feedback: "✓ sent to api", "⏳ queued", "✗ <why>" next to the button clicked. Kept by row
   // key until it expires, so a re-render (the page reloads after an action) shows it again.
   const FLASH = new Map();
-  // What each row kind renders. reply: Submit is Yes / No and a reply box (a denied call's Submit sends its
-  // fixed approval text, so it stays one button).
-  const KINDS = { item: { reply: true }, pane: { reply: true }, denial: { reply: false } };
+  // The server's kind registry (lifecycle.ts, `chaos kinds`): reply says Submit is Yes / No and a reply box.
+  // Until it loads (or for a kind it doesn't name), items and panes take a reply; a denied call doesn't.
+  let KINDS = {};
+  const kindOf = (ref, o) => (ref.kind === "pane" ? "pane-wait" : ref.kind === "denial" ? "permission" : o.kind ?? "task");
+  const useKinds = (list) => { KINDS = Object.fromEntries(list.map((k) => [k.kind, k])); };
   // A typed reply outlives the re-render that replaces its box (pages reload every few seconds): the
   // draft by row key, and which row's box had the cursor.
   const DRAFT = new Map();
@@ -86,13 +91,15 @@
       if (r.gone) { toast(RELOAD); return null; } // never a gate message: the person is clearly the one clicking
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { if (!quiet) say(`✗ ${j.error ?? `${LABEL[action]} failed`}`, "err"); return null; }
+      // Hidden from every view: the row is gone, so the note goes to the top with Undo.
+      if (!quiet && (action === "archive" || action === "trash")) { if (typeof closeDrawer === "function") closeDrawer(); toast(action === "trash" ? "🗑 moved to the trash" : "🗄 archived", "", { label: "Undo", run: () => run("restore", ref).then((x) => { if (x) extra.after?.(); if (typeof refresh === "function") refresh(true); }) }); return j; }
       const queued = j.queued === "board" || j.queued === "pane" || j.sent === false;
       if (!quiet) say(`${queued ? "⏳" : "✓"} ${j.note ?? j.message ?? (
         action === "submit" || action === "approve" ? `sent to ${j.to ?? j.pane}`
         : action === "paste" ? `pasted into ${j.pane}${j.focused ? " (focused)" : ""}: press Enter there`
         : action === "ask-master" ? "in the master's composer: review, then Enter"
         : action === "open" ? (j.did ?? []).join("; ") || "opened"
-        : action === "done" ? "done" : action === "dismiss" ? "dismissed" : action === "decline" ? "declined" : "ok")}`, queued ? "queued" : "ok");
+        : action === "done" ? "done" : action === "dismiss" ? "dismissed" : action === "restore" ? "restored" : action === "decline" ? "declined" : "ok")}`, queued ? "queued" : "ok");
       return j;
     } catch { toast("offline: the board isn't answering", "err"); return null; }
   }
@@ -100,8 +107,8 @@
   /**
    * A row's action buttons: the actions it declares (with labels it may rename), each disabled with the
    * server's reason when it can't run now. `avail` is the row's { action: { ok, why, note } }.
-   * Options: labels { action: text }, pane (named in the reply box), compact (icons). Submit renders
-   * as the reply box on kinds that take a reply (KINDS).
+   * Options: labels { action: text }, pane (named in the reply box), kind (the item's kind), compact
+   * (icons). Submit renders as the reply box on kinds that take a reply (the kind registry).
    */
   function buttons(ref, avail, declared, o = {}) {
     const out = [];
@@ -110,13 +117,13 @@
       if (id === "unqueue") continue; // shown as the ⏳ queued chip's ✗
       const a = avail?.[id] ?? { ok: false, why: "not available" };
       const label = id === "approve" ? approveLabel() : o.labels?.[id] ?? LABEL[id];
-      if (id === "submit" && KINDS[ref.kind]?.reply) {
+      if (id === "submit" && (KINDS[kindOf(ref, o)]?.reply ?? ref.kind !== "denial")) {
         out.push(replyBox(ref, a, o, after));
         continue;
       }
       out.push(h("button", { "data-op": "ui:act", "data-act": id, class: `big${id === "open" ? " open" : ""}${a.ok ? "" : " off"}`, type: "button", "aria-disabled": String(!a.ok),
         title: a.ok ? `${o.titles?.[id] ?? TITLE[id] ?? label}${a.note ? ` (${a.note})` : ""}` : `${o.titles?.[id] ?? TITLE[id] ?? label}: ${a.why ?? "not possible now"}`, "aria-label": label,
-        onclick: (e) => { e.stopPropagation(); const el = e.currentTarget; if (!a.ok) return flash(ref, `✗ ${label}: ${a.why ?? "not possible now"}`, "err", el); run(id, ref, { anchor: el }).then((x) => { if (x && a.note && id === "open") flash(ref, `✓ ${a.note}`, "ok", el); if (x) after(); }); },
+        onclick: (e) => { e.stopPropagation(); const el = e.currentTarget; if (!a.ok) return flash(ref, `✗ ${label}: ${a.why ?? "not possible now"}`, "err", el); run(id, ref, { anchor: el, after }).then((x) => { if (x && a.note && id === "open") flash(ref, `✓ ${a.note}`, "ok", el); if (x) after(); }); },
       }, ...face(id, label, a)));
     }
     // What the board queued for this row: ⏳ queued for <pane>, with ✗ to cancel.
@@ -180,6 +187,6 @@
         h("span", { class: "cta" }, ...[].concat(p.cta ?? []).filter(Boolean))));
   }
 
-  globalThis.Actions = Object.freeze({ run, buttons, flash, LABEL, icon, approveLabel });
+  globalThis.Actions = Object.freeze({ run, buttons, flash, LABEL, icon, approveLabel, useKinds });
   globalThis.Row = Row;
 })();

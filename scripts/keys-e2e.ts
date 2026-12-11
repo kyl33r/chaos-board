@@ -324,6 +324,19 @@ try {
   await check("markdown renders as elements, and HTML in a doc stays text", "(() => { const n = Markdown.render('# T\\n\\n<script>window.__x = 1</script> **bold** [l](javascript:alert(1))'); const box = document.createElement('div'); box.append(...n); return !box.querySelector('script') && !!box.querySelector('strong') && !box.querySelector('a') && box.textContent.includes('<script>'); })()");
   await evaluate("closeDrawer(); 1");
 
+  // ---- the lifecycle from the drawer: Trash hides the row, Undo in the top note restores it ----
+  await evaluate("select({ type: 'item', id: 2 }); openDrawer(); 1");
+  await until(async () => (await evaluate("document.querySelector('#drawer h2')?.textContent === 'second item' && !!document.querySelector('#drawer [data-act=trash]')")));
+  await check("the drawer offers Dismiss, Archive and Trash", "['dismiss', 'archive', 'trash'].every((a) => document.querySelector(`#drawer [data-act=${a}]`))");
+  await evaluate("document.querySelector('#drawer [data-act=trash]').click(); 1");
+  await until(async () => (await evaluate("!!document.querySelector('#toast .undo')")));
+  await evaluate("refresh(true); 1");
+  await until(async () => (await evaluate("!document.querySelector('.item[data-id=\"2\"]')")));
+  await check("Trash hides the row and says so at the top, with Undo", "!document.querySelector('.item[data-id=\"2\"]') && /trash/.test(document.querySelector('#toast .t:last-child').textContent) && !document.getElementById('drawer').classList.contains('open')");
+  await evaluate("document.querySelector('#toast .undo').click(); 1");
+  await until(async () => (await evaluate("!!document.querySelector('.item[data-id=\"2\"]')")));
+  await check("Undo restores it", "!!document.querySelector('.item[data-id=\"2\"]')");
+
   // ---- a stale page token (the server restarted): the page fetches a fresh one and retries, silently ----
   await check("an action with a stale token still works: the page refreshes its token and retries", "(async () => { UI_TOKEN = 'stale-from-before-a-restart'; const d = (await (await fetch('/api/denials')).json()).denials[0]; const r = await Actions.run('dismiss', { kind: 'denial', id: d.id }); return !!r && UI_TOKEN !== 'stale-from-before-a-restart'; })()");
   await check("no UI text talks about the gate", "!/human only/i.test(document.body.innerText)");
