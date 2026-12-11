@@ -17,7 +17,7 @@
 import type { Database } from "bun:sqlite";
 import { BoardError, item, logEvent, ops, type Ctx } from "./store";
 import { fromBrowserUi } from "./gate";
-import { askMaster, masterSurface, pasteTo, perform, resolveItem, focusSurface } from "./jump";
+import { askMaster, masterSurface, newTerminal, pasteTo, perform, resolveItem, focusSurface } from "./jump";
 import { itemPrompt } from "./prompt";
 import { approveText, copyDenial, denialRow, dismiss, rowHooks, sendToPane } from "./denials";
 import { cancelQueued, queuedFor, replyCheck, submitReply } from "./submit";
@@ -86,7 +86,17 @@ export function staleWhy(db: Database, ref: RowRef, pane: string | null): string
 }
 import type { Command } from "./api";
 
-export type ActionId = "open" | "paste" | "submit" | "copy" | "ask-master" | "done" | "dismiss" | "approve" | "decline" | "unqueue";
+export type ActionId = "open" | "paste" | "submit" | "copy" | "ask-master" | "done" | "dismiss" | "approve" | "decline" | "unqueue" | "terminal";
+
+/** The terminal seam (tests replace it): a new terminal's surface, and typing into it without Enter. */
+export const deps = { newTerminal: (name: string) => newTerminal(name), typeInto: (surface: string, text: string) => pasteTo(surface, text) };
+
+/** The command an owner-run item asks for: its ask without a run: wrapper or backticks. */
+export function commandOf(db: Database, id: number): string {
+  const i = item(db, id);
+  return (askFor(i) || i.title).trim().replace(/^run:\s*/, "").replace(/^`(.*)`$/s, "$1").trim();
+}
+const ownerRuns = (db: Database, ref: RowRef) => ref.kind === "item" && !!item(db, ref.id).owner_runs;
 export type RowRef = { kind: "item"; id: number } | { kind: "denial"; id: number } | { kind: "pane"; pane: string };
 export interface Avail { ok: boolean; why?: string; note?: string; lock?: boolean }
 
@@ -121,6 +131,7 @@ export function resolveTarget(db: Database, ref: RowRef): Target {
 
 /** The text a row hands to paste / submit / copy. */
 function textOf(db: Database, ref: RowRef, action: ActionId): string | null {
+  if (ref.kind === "item" && action === "copy" && ownerRuns(db, ref)) return commandOf(db, ref.id); // the owner runs it: the command itself
   if (ref.kind === "item") return itemPrompt(db, item(db, ref.id));
   // An approval submits the brief approvals.submit_text (it answers whatever the pane asks now; a
   // stale command could be the wrong one). Paste and Copy still carry the exact command.
@@ -194,6 +205,19 @@ export const ACTIONS: Record<ActionId, Action> = {
       return r;
     },
   },
+  // An owner-run item: a fresh terminal (its own cmux workspace) with the command typed in, not run.
+  terminal: {
+    label: "Open terminal", owner: true, kinds: ["item"],
+    guard: (db, ref) => need(ownerRuns(db, ref) && !!commandOf(db, (ref as { id: number }).id), "only for items the owner runs"),
+    run: async (db, ctx, ref) => {
+      const id = (ref as { id: number }).id;
+      const surface = await deps.newTerminal(`run #${id}`);
+      if (!surface) throw new BoardError("couldn't open a terminal", "conflict", "Copy command and run it in any terminal");
+      if (!(await deps.typeInto(surface, commandOf(db, id)))) throw new BoardError("opened a terminal but couldn't type the command into it", "conflict", "Copy command and paste it there");
+      logEvent(db, ctx, { item: id }, "terminal opened with the command typed in (not run)");
+      return { message: `terminal open with the command typed in: check it, then press Enter` };
+    },
+  },
   copy: {
     label: "Copy", owner: false, kinds: ["item", "denial"],
     guard: () => ({ ok: true }),
@@ -226,7 +250,11 @@ export const ACTIONS: Record<ActionId, Action> = {
   },
   approve: {
     label: "Approve", owner: true, kinds: ["item"],
-    guard: (db, ref) => { const c = decideCheck(db, (ref as { id: number }).id); return c.ok ? { ok: true } : need(false, c.why); },
+    guard: (db, ref) => {
+      if (ownerRuns(db, ref)) return need(false, "only you can run it: Copy command or Open terminal, then mark it done");
+      const c = decideCheck(db, (ref as { id: number }).id);
+      return c.ok ? { ok: true } : need(false, c.why);
+    },
     // Record the decision, then tell the item's pane, or the master when it has none (the master routes
     // those decisions): the same submit rule as everywhere (busy: queued; waiting on the owner: recorded).
     run: async (db, ctx, ref, t) => {
@@ -272,8 +300,8 @@ export function availability(db: Database, ref: RowRef, ids: ActionId[]): Record
 
 /** The declared actions of each kind of row (the page renders exactly these, in this order). */
 export const ROW_ACTIONS: Record<string, ActionId[]> = {
-  item: ["open", "paste", "submit", "copy", "ask-master", "done", "approve", "decline", "unqueue"],
-  choice: ["open", "paste", "submit", "copy", "ask-master", "done", "approve", "decline", "unqueue"],
+  item: ["open", "paste", "submit", "copy", "ask-master", "done", "approve", "decline", "unqueue", "terminal"],
+  choice: ["open", "paste", "submit", "copy", "ask-master", "done", "approve", "decline", "unqueue", "terminal"],
   pane: ["open", "submit", "unqueue"],
   denial: ["open", "paste", "submit", "copy", "dismiss", "unqueue"],
 };

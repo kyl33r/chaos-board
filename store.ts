@@ -39,6 +39,7 @@ export interface Item {
   run_state?: string;
   ask?: string;
   rev?: number;
+  owner_runs?: number;
 }
 
 export interface Pane {
@@ -162,6 +163,8 @@ export function open(path = DB_PATH): Database {
   // an approval binds to both, so editing the ask voids it (approvals.ts).
   if (!itemCols.has("ask")) db.exec("ALTER TABLE items ADD COLUMN ask TEXT NOT NULL DEFAULT ''");
   if (!itemCols.has("rev")) db.exec("ALTER TABLE items ADD COLUMN rev INTEGER NOT NULL DEFAULT 1");
+  // Only the owner can run it (a keychain password, an interactive login, sudo): no LGTM to an agent.
+  if (!itemCols.has("owner_runs")) db.exec("ALTER TABLE items ADD COLUMN owner_runs INTEGER NOT NULL DEFAULT 0");
   db.exec(`CREATE TABLE IF NOT EXISTS approvals (id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL, decision TEXT NOT NULL, ask_text TEXT NOT NULL,
     item_rev INTEGER NOT NULL, actor TEXT NOT NULL, at INTEGER NOT NULL DEFAULT (unixepoch()), reason TEXT NOT NULL DEFAULT '',
     closed_at INTEGER, void_at INTEGER)`);
@@ -261,9 +264,10 @@ export interface ItemFields {
   key?: string | null;
   meta?: string;
   ask?: string;
+  owner_runs?: number;
 }
 
-const EDITABLE = ["title", "kind", "link", "owner_pane", "needs_you", "meta", "ask"] as const;
+const EDITABLE = ["title", "kind", "link", "owner_pane", "needs_you", "meta", "ask", "owner_runs"] as const;
 
 export const TAG_RULE = "tag names are 1–24 chars: a–z, 0–9, - _ . (one separator between letters or digits)";
 const TAG_RE = /^[a-z0-9]+(?:[-_.][a-z0-9]+)*$/;
@@ -523,8 +527,8 @@ export const ops = {
     if (!title.trim()) throw new BoardError("item title is empty", "invalid", 'chaos item add "Table" "What to do"');
     const pos = db.query<{ p: number }, [number]>("SELECT COALESCE(MAX(pos), 0) + 1 AS p FROM items WHERE table_id = ?").get(t.id)!.p;
     const r = db.run(
-      "INSERT INTO items (table_id, title, kind, link, owner_pane, needs_you, pinned, source, key, meta, pos, ask) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      [t.id, title, f.kind ?? (f.needs_you ? "needs-you" : "task"), f.link ?? "", f.owner_pane ?? "", f.needs_you ?? 0, f.pinned ?? 0, f.source ?? "manual", f.key ?? null, f.meta ?? "", pos, f.ask ?? ""],
+      "INSERT INTO items (table_id, title, kind, link, owner_pane, needs_you, pinned, source, key, meta, pos, ask, owner_runs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      [t.id, title, f.kind ?? (f.needs_you ? "needs-you" : "task"), f.link ?? "", f.owner_pane ?? "", f.needs_you ?? 0, f.pinned ?? 0, f.source ?? "manual", f.key ?? null, f.meta ?? "", pos, f.ask ?? "", f.owner_runs ?? 0],
     );
     const id = Number(r.lastInsertRowid);
     logEvent(db, ctx, { item: id, table: t.id }, `added to ${t.name}${f.source && f.source !== "manual" ? ` (${f.source})` : ""}`);
@@ -548,7 +552,7 @@ export const ops = {
       const v = db.run("UPDATE approvals SET void_at = unixepoch() WHERE item_id = ? AND closed_at IS NULL AND void_at IS NULL", [id]);
       if (v.changes) logEvent(db, ctx, { item: id, table: cur.table_id }, "approval void: the ask changed");
     }
-    const label = (k: string) => (k === "meta" ? "note" : k === "owner_pane" ? "owner" : k === "needs_you" ? (f.needs_you ? "needs you on" : "needs you off") : k);
+    const label = (k: string) => (k === "meta" ? "note" : k === "owner_pane" ? "owner" : k === "needs_you" ? (f.needs_you ? "needs you on" : "needs you off") : k === "owner_runs" ? (f.owner_runs ? "owner runs it" : "agents may run it") : k);
     logEvent(db, ctx, { item: id, table: cur.table_id }, `edited ${changed.map(label).join(", ")}`);
     return changed.map((k) => (k === "meta" ? "note" : k === "owner_pane" ? "owner" : k));
   },

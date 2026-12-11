@@ -37,6 +37,7 @@ export interface ItemOut {
   kind: Kind;
   status: string;
   needs_you: boolean;
+  owner_runs?: boolean;
   pinned: boolean;
   owner: string;
   link: string;
@@ -67,7 +68,7 @@ export function itemOut(db: Database, i: Item, names = tableNames(db), position?
     id: i.id, title: i.title, table: names.get(i.table_id) ?? "?", position: position === undefined ? positionOf(db, i) : position,
     kind: i.kind, status: i.status, needs_you: !!i.needs_you, pinned: !!i.pinned, owner: i.owner_pane, link: i.link,
     priority: i.priority == null ? null : `P${i.priority}`, run_state: i.run_state ?? "unowned", closed_owner: (i as any).closed_owner || null,
-    ask: askFor(i), revision: i.rev ?? 1, approval: approvalOf(db, i), claimed_by: i.claimed_by ?? null, note: i.meta, tags: (i as Item & { tags?: string[] }).tags ?? tagsOf(db, i.id), key: i.key, updated_at: i.updated_at,
+    ask: askFor(i), revision: i.rev ?? 1, owner_runs: !!i.owner_runs, approval: approvalOf(db, i), claimed_by: i.claimed_by ?? null, note: i.meta, tags: (i as Item & { tags?: string[] }).tags ?? tagsOf(db, i.id), key: i.key, updated_at: i.updated_at,
   };
 }
 
@@ -186,6 +187,7 @@ const ITEM_FIELDS = {
   owner: str("owner pane name (the pane that works on it)"),
   kind: str("item kind", KINDS),
   needs_you: bool("true if the owner must act (needs-you items can only be marked done by the owner or the master)"),
+  owner_runs: bool("only the owner can run it (a keychain password, an interactive login, sudo): the row offers Copy command and Open terminal instead of LGTM"),
   ask: str('the exact action you will take once the owner approves, e.g. "merge eval !512 at sha 232e7a10" (editing it voids an approval)'),
 };
 
@@ -193,6 +195,7 @@ function fieldsIn(a: any) {
   return {
     title: a.title, meta: a.note, link: a.link, owner_pane: a.owner, kind: a.kind, ask: a.ask,
     needs_you: a.needs_you === undefined ? undefined : a.needs_you ? 1 : 0,
+    owner_runs: a.owner_runs === undefined ? undefined : a.owner_runs ? 1 : 0,
   };
 }
 

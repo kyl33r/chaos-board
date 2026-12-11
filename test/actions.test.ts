@@ -251,3 +251,29 @@ test("the drawer's detail for a denied call: its call, reason, retries, session 
   expect(d.denial).toMatchObject({ id, tool: "Bash", reason: "deletes files", count: 3, session: "s9", input: { command: "rm -rf build" } });
   expect(d.history.map((e: any) => e.what)).toEqual([`denial #${id} dismissed`, `denials closed by system: 2: #${id} #${id + 1}0`]);
 });
+
+describe("owner-run items (owner_runs)", () => {
+  test("no LGTM; Copy command copies the bare command; Open terminal types it in a new terminal without running it", async () => {
+    const { deps: tdeps, commandOf } = await import("../actions");
+    const added = ((await call(db, "item.add", { table: "Work", title: "unpublish the bad version", needs_you: true, owner_runs: true, ask: "run: `npm unpublish @x/y@1.2.3`" }, UI)) as any).item;
+    const id = added.id;
+    expect(added.owner_runs).toBe(true);
+    const av = availability(db, { kind: "item", id }, ["approve", "copy", "terminal"]);
+    expect(av.approve).toMatchObject({ ok: false, why: expect.stringMatching(/only you can run it/) });
+    expect(av.terminal.ok).toBe(true);
+    expect(commandOf(db, id)).toBe("npm unpublish @x/y@1.2.3");
+    expect(await (await post({ action: "copy", item: id }))!.json()).toMatchObject({ text: "npm unpublish @x/y@1.2.3" });
+    const typed: string[][] = [];
+    const keep = { ...tdeps };
+    tdeps.newTerminal = async (name) => { typed.push(["new", name]); return "SURF-1"; };
+    tdeps.typeInto = async (s, t) => { typed.push(["type", s, t]); return true; };
+    const r = await (await post({ action: "terminal", item: id }))!.json();
+    Object.assign(tdeps, keep);
+    expect(r.ok).toBe(true);
+    expect(typed).toEqual([["new", `run #${id}`], ["type", "SURF-1", "npm unpublish @x/y@1.2.3"]]); // typed, never Enter
+    expect(calls.some((c) => c.startsWith("enter"))).toBe(false);
+    // An ordinary item has no Open terminal.
+    const plain = ((await call(db, "item.add", { table: "Work", title: "plain", needs_you: true }, UI)) as any).item.id;
+    expect(availability(db, { kind: "item", id: plain }, ["terminal", "approve"])).toMatchObject({ terminal: { ok: false }, approve: { ok: true } });
+  });
+});

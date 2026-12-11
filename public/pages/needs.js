@@ -54,7 +54,9 @@
       const ref = r.id !== null ? { kind: "item", id: r.id, rev: r.revision } : { kind: "pane", pane: r.pane };
       // Every needs-you row can be approved (🙏 LGTM): its pane is told, or the master when it has none.
       // Yes / No and the reply box too: a row with no pane sends them to the master, naming the item.
-      const declared = r.id !== null ? ["approve", "submit", ...(r.pane ? ["open", "paste"] : []), "copy", "ask-master", "done"] : ["open", "submit"];
+      // Only the owner can run it (a password, a login, sudo): Copy command and Open terminal, no LGTM.
+      const declared = r.owner_runs ? ["copy", "terminal", ...(r.pane ? ["open"] : []), "done"]
+        : r.id !== null ? ["approve", "submit", ...(r.pane ? ["open", "paste"] : []), "copy", "ask-master", "done"] : ["open", "submit"];
       const el = Row({
         cls: `nrow${r.status === "needs" || r.source !== "pane" ? " needs" : ""}${focusSide === "choice" && n === selChoice ? " sel" : ""}`,
         attrs: { "data-n": n },
@@ -71,7 +73,8 @@
           r.table ? h("span", { class: "muted small" }, r.table) : null,
           ...(r.tags ?? []).slice(0, 4).map((t) => h("span", { class: "tag" }, `#${t}`)),
         ],
-        cta: Actions.buttons(ref, r.actions, declared, { quick: QR, pane: r.pane, reason: true, queued: r.queued, labels: { open: r.pane ? `Open ${r.pane}` : "Open" }, after: load }),
+        cta: [r.owner_runs ? h("span", { class: "spill ownrun", title: "an agent can't run this (a password, a login or sudo)" }, "run it yourself") : null,
+          ...Actions.buttons(ref, r.actions, declared, { quick: QR, pane: r.pane, reason: !r.owner_runs, queued: r.queued, labels: { open: r.pane ? `Open ${r.pane}` : "Open", ...(r.owner_runs ? { copy: "📋 Copy command" } : {}) }, after: load })],
       });
       return el;
     })

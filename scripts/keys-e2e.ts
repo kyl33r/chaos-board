@@ -216,6 +216,7 @@ try {
   await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });
   await until(async () => (await evaluate("document.querySelectorAll('.item').length")) >= 2);
   await evaluate("op('item.add', { table: 'Work', title: 'choose a colour', needs_you: true })");
+  await evaluate("op('item.add', { table: 'Work', title: 'unpublish the bad version', needs_you: true, owner_runs: true, ask: 'run: `pkg unpublish x@1`' })");
   await sleep(400);
   await check("the Needs You nav link's badge counts your choices plus new denied calls, red for a risky one", "(async () => { await refreshNeedsBadge(); const b = document.getElementById('needs-badge'); const n = (await (await fetch('/api/needs?since=')).json()).total; return n >= 1 && !b.hidden && b.textContent === String(n + 3) && b.classList.contains('risky'); })()");
   await evaluate("document.querySelector('main.page:not([hidden])').focus()");
@@ -224,6 +225,7 @@ try {
   await sleep(300);
   await check("5 opens Needs You", "location.pathname === '/needs' && !document.getElementById('page-needs').hidden");
   await until(async () => (await evaluate("document.querySelectorAll('.needs .nrow').length")) >= 1 && (await evaluate("document.querySelectorAll('.needs .drow').length")) === 3);
+  await check("an owner-run row: 'run it yourself', 📋 Copy command and Open terminal, no LGTM", "(() => { const r = [...document.querySelectorAll('.nchoice .nrow')].find((x) => x.textContent.includes('unpublish the bad version')); return !!r && /run it yourself/.test(r.textContent) && [...r.querySelectorAll('button')].some((b) => b.textContent === '📋 Copy command') && !!r.querySelector('button[data-act=terminal]:not(.off)') && !r.querySelector('button[data-act=approve]'); })()");
   await check("Needs You: Permission denied on the left, Your choice on the right, the left focused first", "(() => { const l = document.querySelector('.ndenied').getBoundingClientRect(), r = document.querySelector('.nchoice').getBoundingClientRect(); return l.right <= r.left && /Permission denied/.test(document.querySelector('.ndenied h2').textContent) && /Your choice/.test(document.querySelector('.nchoice .tname').textContent) && [...document.querySelectorAll('.nchoice .item > .title')].some((t) => t.textContent.includes('choose a colour')) && document.querySelector('.ndenied').classList.contains('focused') && !document.querySelector('.ntable').classList.contains('focused'); })()");
   for (const key of ["]", "j"]) {
     await send("Input.dispatchKeyEvent", { type: "keyDown", key, text: key });

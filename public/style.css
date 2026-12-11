@@ -472,3 +472,4 @@ button.off { opacity: 0.45; cursor: not-allowed; }
 .item > .title.linkish { cursor: pointer; }
 .item > .title.linkish:hover { text-decoration: underline; }
 .item .dbtn { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0 0.25rem; }
+.spill.ownrun { background: var(--warn-bg, #fff4d6); color: var(--warn-fg, #7a5200); }

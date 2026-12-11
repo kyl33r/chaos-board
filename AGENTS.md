@@ -141,9 +141,9 @@ or endpoint the registry doesn't have, or when this file's op list is stale (`ch
 | `chaos search <query> [--limit --fields]` | read | Fuzzy search items, tables, panes, review docs, asks-tracker rows and merged PRs. Filters: tag:a tag:b (and) tag:a,b (or) -tag:x ostate:waiting (owner pane state) is:needs is:pinned pane:X table:"Y" state:draft\|ready\|merged; !123 or #4567 finds that MR/PR. |
 | `chaos show <id>` | read | Everything known about one item: fields, MR state, tracker and needs.d rows, owner pane status/context, history. |
 | `chaos history [id] [--table --limit]` | read | Who changed what: events for an item or a table (newest last), with actor and reason. |
-| `chaos item add <table> <title> [--note --link --owner --kind --needs-you --ask --key --pinned --reason]` | write | Add an item to a table. With key, upserts: an existing item with that key gets the given fields updated and is never moved or duplicated. |
+| `chaos item add <table> <title> [--note --link --owner --kind --needs-you --owner-runs --ask --key --pinned --reason]` | write | Add an item to a table. With key, upserts: an existing item with that key gets the given fields updated and is never moved or duplicated. |
 | `chaos item report <id> <text> [--link --reason]` | write | Append a report to an item's log: what you did, or what blocks you (newest first in the drawer and in show). Call it on your own item whenever you finish or get blocked. Append-only. |
-| `chaos item update [id] [--key --title --note --link --owner --kind --needs-you --ask --reason]` | write | Edit an item's title, note, link, owner pane, kind or needs-you flag (by id or key). |
+| `chaos item update [id] [--key --title --note --link --owner --kind --needs-you --owner-runs --ask --reason]` | write | Edit an item's title, note, link, owner pane, kind or needs-you flag (by id or key). |
 | `chaos item move <id> [table] [--position --before --reason]` | write | Move an item to another table and/or position (top, bottom, or 1-based N; default bottom). |
 | `chaos item reorder <id> <to> [--reason]` | write | Change an item's priority inside its table: up, down, top, bottom or a 1-based position. |
 | `chaos item pin <id> [--on --reason]` | write | Pin (on=true) or unpin an item; pinned items sit at the top of their table. |

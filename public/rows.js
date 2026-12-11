@@ -9,7 +9,7 @@
 (() => {
   // The one icon registry: every row action's icon, hover text and words (aria-label). Icons can be
   // overridden in Settings (ui.icons); Open stays a word, approve uses approvals.button_label.
-  const LABEL = { open: "Open", paste: "Paste", submit: "Submit", copy: "Copy prompt", "ask-master": "Ask master", done: "Done", dismiss: "Dismiss", approve: "LGTM", decline: "Decline", details: "Details", yes: "Yes", no: "No" };
+  const LABEL = { open: "Open", paste: "Paste", submit: "Submit", copy: "Copy prompt", "ask-master": "Ask master", done: "Done", dismiss: "Dismiss", approve: "LGTM", decline: "Decline", details: "Details", yes: "Yes", no: "No", terminal: "Open terminal" };
   const ICON0 = { paste: "⎘", submit: "↵", copy: "📋", "ask-master": "★", done: "☑", dismiss: "⊘", details: "ⓘ", decline: "✗", yes: "✓", no: "✗" };
   const TITLE = {
     open: "Open: focus its pane (or open its link or doc)",
@@ -21,6 +21,7 @@
     dismiss: "Dismiss",
     approve: "LGTM: approve, and tell its pane (or the master)",
     decline: "Decline",
+    terminal: "Open terminal: a new terminal with the command typed in (not run); you check it and press Enter",
   };
   const icon = (id) => (typeof SETTINGS !== "undefined" && SETTINGS?.["ui.icons"]?.[id]) || ICON0[id] || "";
   const approveLabel = () => (typeof SETTINGS !== "undefined" && SETTINGS?.["approvals.button_label"]) || "🙏 LGTM";
@@ -100,7 +101,8 @@
   /** A button's face: Open a word, approve its label, the rest their icon (the words are the aria-label). */
   function face(id, label, a) {
     const lock = a.lock ? "🔒 " : "";
-    if (id === "open") return [`${lock}${label}`];
+    if (id === "open" || id === "terminal") return [`${lock}${label}`];
+    if (id === "copy" && label !== LABEL.copy) return [`${lock}${label}`]; // "📋 Copy command" spelled out
     if (id === "approve") return [`${lock}${label}`];
     const ic = icon(id);
     return ic ? [`${lock}${ic}`] : [`${lock}${label}`];

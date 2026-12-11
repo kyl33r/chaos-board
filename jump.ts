@@ -192,6 +192,19 @@ export async function askMaster(text: string): Promise<{ sent: boolean } & Focus
 }
 
 /** Paste text into a pane's composer (`--paste`, never Enter): the person reads it and submits it. */
+/** A fresh terminal in its own cmux workspace, focused; returns its surface UUID (or null). */
+export async function newTerminal(name: string): Promise<string | null> {
+  try {
+    const out = await sh(["cmux", "workspace", "create", "--name", name, "--focus", "true"]);
+    const ref = /workspace:\d+/.exec(out)?.[0];
+    if (!ref) return null;
+    for (const w of JSON.parse(await cmux.tree()).windows ?? [])
+      for (const ws of w.workspaces ?? [])
+        if (ws.ref === ref) return ws.panes?.[0]?.surfaces?.find((s: { type?: string }) => s.type === "terminal")?.id ?? null;
+  } catch {}
+  return null;
+}
+
 export function pasteTo(surface: string, text: string): Promise<boolean> {
   return cmux.run(["cmux", "send", "--paste", "--surface", surface, "--", text]);
 }
