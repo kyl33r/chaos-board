@@ -7,7 +7,7 @@
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
 import { FILTER_PROPS, fromFlags, keep } from "./filter";
-import { BoardError, item, logEvent, ownsItem, tagsOf, type Ctx } from "./store";
+import { BoardError, item, lastReports, logEvent, ownsItem, tagsOf, type Ctx } from "./store";
 import { availability, ROW_ACTIONS } from "./actions";
 
 export interface ViewPolicy {
@@ -42,6 +42,7 @@ export function goalsView(db: Database, a: Record<string, unknown> = {}) {
     const m = /^marked done: (.+)$/.exec(e.what);
     return { at: e.at, data: JSON.stringify(m ? { evidence: m[1] } : /^done in /.test(e.what) ? { rule: e.what } : {}) };
   };
+  const reports = lastReports(db);
   const out = goals.map((g) => {
     const mine = steps.filter((s) => s.goal_id === g.id);
     const kept = mine.filter((s) => s.status !== "dismissed").map((s) => {
@@ -51,7 +52,7 @@ export function goalsView(db: Database, a: Record<string, unknown> = {}) {
       const data = d ? (JSON.parse(d.data) as { evidence?: string; rule?: string }) : null;
       return {
         id: s.id, title: s.title, kind: s.kind, state, contributes: s.contributes, link: s.link || null, note: s.meta,
-        pane: s.claimed_by || s.owner_pane || null, tags: tagsOf(db, s.id), revision: (s as Row & { rev?: number }).rev ?? 1,
+        pane: s.claimed_by || s.owner_pane || null, tags: tagsOf(db, s.id), revision: (s as Row & { rev?: number }).rev ?? 1, last_report: reports.get(s.id) ?? null,
         actions: state === "done" ? {} : availability(db, { kind: "item", id: s.id }, ROW_ACTIONS.item),
         ...(state === "done" ? { evidence: data?.evidence ?? data?.rule ?? null, done_at: d?.at ?? s.updated_at } : {}),
         _k: [ORDER[state], state === "done" ? (d?.at ?? s.updated_at) : s.pos, s.id],

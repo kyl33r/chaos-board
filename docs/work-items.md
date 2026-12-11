@@ -161,6 +161,11 @@ Every work-item row has ✓, ✗ and the reply box:
   note offers Undo, and re-imports never bring it back. "Deleted (N)", collapsed at the bottom of the Board
   and Needs You, restores any of them.
 - The reply box sends `Re {what}: {reply}` (replies.template).
+- Both end with one track line (approvals.agent_footer): `— track: board item report {id} "<progress>" · board
+  item done {id} "<evidence>"`, since panes in other repos never read this repo's AGENTS.md. Sending hands the
+  item to that pane: the ledger records a `sent` event, the pane claims it (it shows as doing under that
+  pane), any pane may report on it, and the session it was sent to may close it with evidence (needs-you
+  items too). Every row (Board, Needs You, Focus steps) shows its latest report and its age.
 
 ## CLI
 

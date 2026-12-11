@@ -271,7 +271,7 @@ main.page:focus { outline: none; }
 /* ---- item rows: title, brief, pills, buttons (multi-line, wraps at any zoom) ---- */
 .item {
   display: grid; grid-template-columns: 1.25rem minmax(0, 1fr) auto;
-  grid-template-areas: "kind title acts" ". brief brief" ". pills cta";
+  grid-template-areas: "kind title acts" ". brief brief" ". report report" ". pills cta";
   column-gap: 0.5rem; row-gap: 0.25rem; align-items: start; padding: 0.5rem clamp(0.5rem, 2vw, 0.75rem);
   border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 }
@@ -291,15 +291,15 @@ main.page:focus { outline: none; }
 .spill.pl-failed { color: var(--err, var(--bad)); border-color: color-mix(in srgb, var(--err, var(--bad)) 50%, transparent); }
 .item.needs > .title { font-weight: 700; }
 @media (max-width: 900px) {
-  .item { grid-template-areas: "kind title acts" ". brief brief" ". pills pills" ". cta cta"; }
+  .item { grid-template-areas: "kind title acts" ". brief brief" ". report report" ". pills pills" ". cta cta"; }
   .item > .cta { justify-self: end; }
 }
 
-.item { grid-template-areas: "kind title acts" ". brief brief" ". foot foot"; }
+.item { grid-template-areas: "kind title acts" ". brief brief" ". report report" ". foot foot"; }
 .item > .foot { grid-area: foot; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.375rem 0.75rem; }
 .item > .foot > .pills { flex: 1 1 14rem; min-width: 0; display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; }
 .item > .foot > .cta { margin-left: auto; }
-@media (max-width: 900px) { .item { grid-template-areas: "kind title acts" ". brief brief" ". foot foot"; } .item > .foot > .pills { flex-basis: 100%; } }
+@media (max-width: 900px) { .item { grid-template-areas: "kind title acts" ". brief brief" ". report report" ". foot foot"; } .item > .foot > .pills { flex-basis: 100%; } }
 
 /* sort controls, P-pills, row menu */
 #filterbar select { font: inherit; font-size: 0.75rem; color: var(--text); background: var(--surface); border: 0; padding: 0.125rem 0.25rem; }
@@ -375,7 +375,7 @@ button.popout:hover { color: var(--accent); }
 :root[data-view="columns"] #focus > .table { margin: 0; min-width: 0; }
 :root[data-view="columns"] #focus .tbody { grid-template-columns: minmax(0, 1fr); }
 :root[data-view="columns"] #focus .pane-col { border-left: 0; border-top: 1px solid var(--border); flex-direction: row; flex-wrap: wrap; }
-:root[data-view="columns"] #focus .item { grid-template-areas: "kind title acts" ". brief brief" ". foot foot"; }
+:root[data-view="columns"] #focus .item { grid-template-areas: "kind title acts" ". brief brief" ". report report" ". foot foot"; }
 :root[data-view="columns"] #focus .item > .foot > .pills { flex-basis: 100%; }
 :root[data-view="columns"] #focus .cta .lbl { display: none; }
 :root[data-view="columns"] #focus .cta .open .ic { display: inline; }
@@ -448,7 +448,7 @@ button.spill.handoff { cursor: pointer; background: none; color: var(--accent); 
 .item .spill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 
 /* rows with a body (a denied command, a diff): it sits between the brief and the foot */
-.item.hasbody { grid-template-areas: "kind title acts" ". brief brief" ". body body" ". foot foot"; }
+.item.hasbody { grid-template-areas: "kind title acts" ". brief brief" ". report report" ". body body" ". foot foot"; }
 .item > .rbody { grid-area: body; min-width: 0; }
 .item .rwhy { flex-basis: 100%; text-align: right; }
 .item .nqr { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; min-width: 0; }
@@ -486,3 +486,6 @@ button.off { opacity: 0.45; cursor: not-allowed; }
 details.deleted { margin: 1rem 0; border-top: 1px solid var(--line, var(--border)); padding-top: 0.5rem; }
 details.deleted > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
 details.deleted .item { opacity: 0.8; }
+
+/* A row's latest report (📝 age · pane: text), one line */
+.item > .rreport { grid-area: report; min-width: 0; font-size: 0.85em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0.1rem 0 0.15rem; }

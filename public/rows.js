@@ -170,6 +170,14 @@
         cta: buttons({ kind: "item", id: i.id }, { restore: { ok: true } }, ["restore"], { after }) })))));
   }
 
+  /** The row's latest report (chaos item report): what its pane last said, and how long ago. */
+  function reportLine(r) {
+    const s = Math.max(0, Math.floor(Date.now() / 1000) - r.at);
+    const age = s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : s < 129600 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`;
+    return h("div", { class: "rreport", title: `${r.pane ? `${r.pane}, ` : ""}${new Date(r.at * 1000).toLocaleString()}\n${r.text}` },
+      h("span", { class: "muted" }, `📝 ${age} ago${r.pane ? ` · ${r.pane}` : ""}: `), r.text);
+  }
+
   /** A button's face: Open a word, approve its label, the rest their icon (the words are the aria-label). */
   function face(id, label, a) {
     const lock = a.lock ? "🔒 " : "";
@@ -181,7 +189,7 @@
   }
 
   /**
-   * The one row. parts: { ref, open, cls, attrs, lead, title, acts, brief, body, pills, cta } → the structure
+   * The one row. parts: { ref, open, cls, attrs, lead, title, acts, brief, body, report, pills, cta } → the structure
    * every page's CSS expects (div.item > .kind, .title, .acts, .brief, .rbody, .foot > .pills + .cta).
    * `ref` is the row's work item ({ kind: item | denial | pane, … }): the row owns click-to-open, so a click
    * anywhere but a control (or ⓘ) opens the shared drawer on any page. `open` replaces the default opener.
@@ -195,6 +203,7 @@
       h("span", { class: "acts" }, ...[].concat(p.acts ?? []), p.details ? h("button", { "data-op": "show", class: "dbtn", title: "Details (Enter or i)", "aria-label": "Details", onclick: (e) => { e.stopPropagation(); p.details(); } }, icon("details")) : null),
       p.brief ? h("div", { class: "brief", title: typeof p.brief === "string" ? p.brief : "" }, p.brief) : null,
       p.body ? h("div", { class: "rbody" }, ...[].concat(p.body)) : null,
+      p.report ? reportLine(p.report) : null,
       h("div", { class: "foot" },
         h("div", { class: "pills" }, ...[].concat(p.pills ?? []).filter(Boolean)),
         h("span", { class: "cta" }, ...[].concat(p.cta ?? []).filter(Boolean))));

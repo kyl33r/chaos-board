@@ -54,7 +54,11 @@ function allowed(db: Database, ctx: Ctx, v: Verb, i: Row, evidence?: string) {
     const a = db.query<{ sent_pane: string | null; sent_session: string | null }, [number, number]>(
       "SELECT sent_pane, sent_session FROM approvals WHERE item_id = ? AND decision = 'approved' AND closed_at IS NULL AND void_at IS NULL AND item_rev = ? ORDER BY id DESC LIMIT 1",
     ).get(i.id, i.rev ?? 1);
-    const sentHere = !!a && (a.sent_session ? !!ctx.session && a.sent_session === ctx.session : !!a.sent_pane && a.sent_pane === pane);
+    // …or the pane a reply on it was sent to (the reply asked it to act and close it).
+    const r = db.query<{ data: string }, [number]>("SELECT data FROM item_events WHERE item_id = ? AND kind = 'sent' AND data LIKE '%\"via\":\"reply\"%' ORDER BY id DESC LIMIT 1").get(i.id);
+    const rs = r ? (JSON.parse(r.data) as { pane: string; session: string | null }) : null;
+    const repliedHere = !!rs && (rs.session ? !!ctx.session && rs.session === ctx.session : rs.pane === pane);
+    const sentHere = repliedHere || (!!a && (a.sent_session ? !!ctx.session && a.sent_session === ctx.session : !!a.sent_pane && a.sent_pane === pane));
     if (!sentHere)
       throw new BoardError(`#${i.id} is a needs-you item; only the owner, the master, or the pane its open approval was sent to marks it done`, "forbidden",
         a ? `its approval went to ${a.sent_pane ?? "another pane"}: report what you did with chaos item report ${i.id} "…" and the owner or master closes it` : `report what you did with chaos item report ${i.id} "…"; the owner approves (🙏 LGTM) or the master closes it`);

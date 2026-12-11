@@ -269,6 +269,14 @@ export function ownsItem(db: Database, pane: string, i: Pick<Item, "id" | "owner
   return db.query<{ n: number }, [number, string]>("SELECT COUNT(*) AS n FROM item_tags it JOIN pane_tags pt ON pt.tag_id = it.tag_id WHERE it.item_id = ? AND pt.pane = ?").get(i.id, pane)!.n > 0;
 }
 
+export interface LastReport { text: string; at: number; pane: string }
+/** Each item's latest report (item_reports), for rows: what its pane last said and when. */
+export function lastReports(db: Database): Map<number, LastReport> {
+  return new Map(db.query<LastReport & { item_id: number }, []>(
+    "SELECT r.item_id, r.text, r.at, r.pane FROM item_reports r JOIN (SELECT item_id, MAX(id) AS id FROM item_reports GROUP BY item_id) m ON m.id = r.id").all()
+    .map(({ item_id, ...r }) => [item_id, r]));
+}
+
 export function logEvent(db: Database, ctx: Ctx, ref: { item?: number; table?: number }, what: string) {
   db.run("INSERT INTO events (item_id, table_id, what, actor, reason) VALUES (?, ?, ?, ?, ?)", [
     ref.item ?? 0, ref.table ?? null, what, ctx.actor, ctx.reason ?? "",
@@ -782,7 +790,8 @@ export function state(db: Database): State {
   const tagRows = db.query<{ item_id: number; name: string }, []>("SELECT it.item_id, t.name FROM item_tags it JOIN tags t ON t.id = it.tag_id ORDER BY t.name").all();
   const byItem = new Map<number, string[]>();
   for (const r of tagRows) (byItem.get(r.item_id) ?? byItem.set(r.item_id, []).get(r.item_id)!).push(r.name);
-  for (const i of items) i.tags = byItem.get(i.id) ?? [];
+  const reports = lastReports(db);
+  for (const i of items) { i.tags = byItem.get(i.id) ?? []; (i as Item & { last_report?: LastReport | null }).last_report = reports.get(i.id) ?? null; }
   // Exited panes stay listed for panes.exited_hide_hours, then only Stats keeps them.
   const panes = db.query<Pane & { tags: string[] }, [number]>("SELECT * FROM panes WHERE state != 'gone' OR (in_tree = 1 AND seen_at > ? AND (table_id IS NOT NULL OR name IN (SELECT pane FROM pane_tags))) ORDER BY name").all(exitedCutoff(db));
   const ptags = db.query<{ pane: string; name: string }, []>("SELECT pt.pane, t.name FROM pane_tags pt JOIN tags t ON t.id = pt.tag_id ORDER BY t.name").all();

@@ -20,7 +20,7 @@
     const ref = { kind: "item", id: s.id, rev: s.revision };
     const meta = s.state === "done" ? `done ${day(s.done_at)}${s.evidence ? ` · ${s.evidence}` : ""}` : s.state === "doing" && s.pane ? `${label} · ${s.pane}` : label;
     return Row({
-      ref, cls: `gstep s-${s.state}`, attrs: { "data-id": s.id },
+      ref, report: s.last_report, cls: `gstep s-${s.state}`, attrs: { "data-id": s.id },
       lead: h("span", { title: label, "aria-label": label }, icon),
       title: [h("span", { class: "muted" }, `#${s.id} `), s.link ? h("a", { "data-op": "open", href: s.link, target: "_blank", rel: "noreferrer" }, s.title) : s.title],
       brief: s.contributes ? h("span", { class: "gcontrib" }, s.contributes) : null,

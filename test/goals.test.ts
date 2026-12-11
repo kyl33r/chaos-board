@@ -68,6 +68,16 @@ describe("goals", () => {
     expect(goal.steps[1]).toMatchObject({ pane: "worker" });
   });
 
+  test("a step shows its latest report (text, pane, when) on Focus and Needs You", async () => {
+    const g = await add("reported goal", { kind: "goal" });
+    const s = await add("reported step", { parent: g, needs_you: true });
+    await call(db, "item.report", { id: s, text: "first try failed" }, agent);
+    await call(db, "item.report", { id: s, text: "second try is green" }, agent);
+    expect((await goalOf(g)).steps[0].last_report).toMatchObject({ text: "second try is green", pane: "worker", at: expect.any(Number) });
+    const r = await (await (await import("../needs")).handle(db, new URL("http://x/api/needs"), new Request("http://x/api/needs")))!.json();
+    expect(r.needs.find((x: any) => x.id === s).last_report).toMatchObject({ text: "second try is green" });
+  });
+
   test("a step closed before the ledger shows its date and evidence from the history log", async () => {
     const g = await add("legacy goal", { kind: "goal" });
     const s = await add("old step", { parent: g });

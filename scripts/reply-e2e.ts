@@ -64,7 +64,7 @@ try {
   check("the cursor stays in the reply box across the reload", (await ev(`document.activeElement === document.querySelector('${BOX}')`)) === true);
   await pressEnter();
   await until(async () => pastes().length >= 1, 5000).catch(() => {});
-  check("Enter submits the typed reply into the pane, naming what it answers", pastes().at(-1) === "send --paste --surface SURF-9 -- Re #1 go with plan A: no");
+  check("Enter submits the typed reply into the pane, naming what it answers, with the track footer", pastes().at(-1) === "send --paste --surface SURF-9 -- Re #1 go with plan A: no — track: board item report 1 \"<progress>\" · board item done 1 \"<evidence>\"");
   check("and presses Enter there", (readFileSync(LOG, "utf8").trim().split("\n").at(-1) ?? "") === "send-key --surface SURF-9 enter");
   check("the row says where it went", /sent to fakepane/.test(await ev("document.querySelector('.nchoice .rflash')?.textContent ?? ''")));
   check("the box is empty after a submit", (await ev(`document.querySelector('${BOX}').value`)) === "");

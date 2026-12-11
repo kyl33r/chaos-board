@@ -16,7 +16,7 @@
 // `chaos act` runs the agent-safe ones (copy, open as a dry run) from this same registry.
 import type { Database } from "bun:sqlite";
 import { BoardError, item, logEvent, ops, type Ctx } from "./store";
-import { refusedNow, transition, type Verb } from "./lifecycle";
+import { itemEvent, refusedNow, transition, type Verb } from "./lifecycle";
 import { fromBrowserUi } from "./gate";
 import { askMaster, masterSurface, newTerminal, pasteTo, perform, resolveItem, focusSurface } from "./jump";
 import { itemPrompt } from "./prompt";
@@ -70,7 +70,20 @@ const whatOf = (db: Database, ref: RowRef) => (ref.kind === "item" ? `#${ref.id}
 export function replyMessage(db: Database, ref: RowRef, reply: string): string {
   if (ref.kind !== "item") return reply; // a pane's own question, or a denied call: the pane has the context
   const tpl = String(getSetting(db, "replies.template") || "Re {what}: {reply}");
-  return tpl.includes("{reply}") ? tpl.replaceAll("{what}", whatOf(db, ref)).replaceAll("{reply}", reply.trim()) : `${tpl.replaceAll("{what}", whatOf(db, ref))} ${reply.trim()}`;
+  const out = tpl.includes("{reply}") ? tpl.replaceAll("{what}", whatOf(db, ref)).replaceAll("{reply}", reply.trim()) : `${tpl.replaceAll("{what}", whatOf(db, ref))} ${reply.trim()}`;
+  return `${out}${trackFooter(db, ref)}`;
+}
+
+/** The one line every ✓ and reply on an item ends with: how its pane reports progress and closes it. */
+const trackFooter = (db: Database, ref: RowRef) => (ref.kind === "item" ? String(getSetting(db, "approvals.agent_footer") ?? "").replaceAll("{id}", String(ref.id)) : "");
+
+/**
+ * An item handed to a pane (a ✓ or a reply reached it): the ledger records where it went, which lets that
+ * session close it (lifecycle.ts), and the pane claims it, so it shows as doing under that pane.
+ */
+function handedTo(db: Database, ctx: Ctx, id: number, to: { pane: string; session_id: string | null }, via: "approval" | "reply") {
+  itemEvent(db, ctx, id, "sent", { pane: to.pane, session: to.session_id, via });
+  ops.itemClaim(db, ctx, id, to.pane);
 }
 
 /** The text an approval sends: approvals.submit_template ("{submit_text}: {what}") filled in. */
@@ -79,8 +92,7 @@ export function approvalMessage(db: Database, ref: RowRef): string {
   const tpl = String(getSetting(db, "approvals.submit_template") || "Approved: {what}");
   // A headline, never a context dump; with nothing to name it is just "Approved".
   const out = (what ? tpl.replaceAll("{submit_text}", approvalText(db)).replaceAll("{what}", what) : "Approved").replace(/\s+/g, " ").replace(/^[:\s]+|[:\s]+$/g, "").trim() || "Approved";
-  const footer = ref.kind === "item" ? String(getSetting(db, "approvals.agent_footer") ?? "").replaceAll("{id}", String(ref.id)) : "";
-  return `${out}${footer}`;
+  return `${out}${trackFooter(db, ref)}`;
 }
 
 /**
@@ -211,6 +223,7 @@ export const ACTIONS: Record<ActionId, Action> = {
       const to = toMaster ? masterTarget(db)! : { pane: t.pane!, session_id: t.session_id };
       const what = ref.kind === "denial" ? `denial #${ref.id} approve & continue` : ref.kind === "item" ? `reply to item #${ref.id}${toMaster ? " (via the master)" : ""}` : "reply";
       const r = { ...(await submitReply(db, ctx, to, text, what, sourceOf(ref))), to: to.pane };
+      if (ref.kind === "item" && a.text?.trim()) handedTo(db, ctx, ref.id, to, "reply");
       if (ref.kind === "denial") db.run("UPDATE denials SET state = 'sent', state_at = unixepoch() WHERE id = ?", [ref.id]);
       return r;
     },
@@ -280,6 +293,7 @@ export const ACTIONS: Record<ActionId, Action> = {
       try {
         const r = await submitReply(db, ctx, to, approvalMessage(db, ref), `approval of item #${(ref as { id: number }).id}`, sourceOf(ref));
         recordDelivery(db, d.approval, to, r.queued === "board" ? "queued by the board" : r.queued === "pane" ? "queued in the pane" : "sent");
+        handedTo(db, ctx, (ref as { id: number }).id, to, "approval");
         return { ...d, to: to.pane, ...r };
       } catch (e) { recordDelivery(db, d.approval, to, `not sent: ${(e as Error).message}`); return { ...d, sent: false, note: `approved; not sent: ${(e as Error).message}` }; }
     },

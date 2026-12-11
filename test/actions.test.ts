@@ -5,7 +5,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { closeDb, open, UI } from "../store";
+import { closeDb, open, UI, type Ctx } from "../store";
 import { call } from "../api";
 import { deps, replyCheck } from "../submit";
 import { ACTIONS, availability, handle, resolveTarget, ROW_ACTIONS } from "../actions";
@@ -229,7 +229,7 @@ describe("pane-less items reach the master", () => {
     calls = [];
     const r = await (await post({ action: "submit", item: id, text: "Yes" }))!.json();
     expect(r).toMatchObject({ ok: true, to: "ops" });
-    expect(calls[0]).toBe(`paste surface:2 Re #${id} one package per hypothesis: Yes`);
+    expect(calls[0]).toBe(`paste surface:2 Re #${id} one package per hypothesis: Yes${` — track: board item report ${id} "<progress>" · board item done ${id} "<evidence>"`}`);
     setSetting(db, UI, "cmux.master_session", null);
   });
 
@@ -238,11 +238,11 @@ describe("pane-less items reach the master", () => {
     const id = ((await call(db, "item.add", { table: "Work", title: "pick a plan", owner: "api", ask: "go with plan A" }, UI)) as any).item.id;
     calls = [];
     await post({ action: "submit", item: id, text: "no, plan B" });
-    expect(calls[0]).toBe(`paste surface:1 Re #${id} go with plan A: no, plan B`);
+    expect(calls[0]).toBe(`paste surface:1 Re #${id} go with plan A: no, plan B${` — track: board item report ${id} "<progress>" · board item done ${id} "<evidence>"`}`);
     setSetting(db, UI, "replies.template", "About {what} — {reply}");
     calls = [];
     await post({ action: "submit", item: id, text: "Yes" });
-    expect(calls[0]).toBe(`paste surface:1 About #${id} go with plan A — Yes`);
+    expect(calls[0]).toBe(`paste surface:1 About #${id} go with plan A — Yes${` — track: board item report ${id} "<progress>" · board item done ${id} "<evidence>"`}`);
     setSetting(db, UI, "replies.template", "Re {what}: {reply}");
     calls = [];
     await post({ action: "submit", pane: "api", text: "yes" });
@@ -291,5 +291,23 @@ describe("owner-run items (owner_runs)", () => {
     // An ordinary item has no Open terminal.
     const plain = ((await call(db, "item.add", { table: "Work", title: "plain", needs_you: true }, UI)) as any).item.id;
     expect(availability(db, { kind: "item", id: plain }, ["terminal", "approve"])).toMatchObject({ terminal: { ok: false }, approve: { ok: true } });
+  });
+});
+
+describe("a ✓ or reply hands the item to its pane", () => {
+  test("the pane claims it, may report on it and close it (with evidence); another pane may report but not close", async () => {
+    status[101] = "idle"; pasteOk = true;
+    const id = ((await call(db, "item.add", { table: "Work", title: "pick a vendor", owner: "api", needs_you: true, ask: "use vendor B" }, UI)) as any).item.id;
+    await post({ action: "submit", item: id, text: "go with B" });
+    expect(calls[0]).toContain(`board item report ${id} "<progress>" · board item done ${id} "<evidence>"`);
+    const it = ((await call(db, "show", { id }, UI)) as any).item;
+    expect(it.claimed_by).toBe("api"); // it shows as doing under api
+    const there: Ctx = { actor: "cli:api", role: "agent", session: "s1", reason: "t" };
+    const elsewhere: Ctx = { actor: "cli:ops", role: "agent", session: "s2", reason: "t" };
+    await call(db, "item.report", { id, text: "ordering from B" }, elsewhere); // anyone may report
+    await expect(call(db, "item.done", { id, evidence: "x" }, elsewhere)).rejects.toThrow(/needs-you/);
+    await expect(call(db, "item.done", { id }, there)).rejects.toThrow(/evidence/);
+    await call(db, "item.done", { id, evidence: "PO 7 sent" }, there);
+    expect(((await call(db, "show", { id }, UI)) as any).item.status).toBe("done");
   });
 });

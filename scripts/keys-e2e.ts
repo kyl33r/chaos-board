@@ -291,7 +291,8 @@ try {
     const add = async (title, contributes, more = {}) => { const id = (await op('item.add', { table: 'Roadmap', title, ...more }, { quiet: true })).result.item.id; await op('goal.link', { goal: g, item: id, contributes }, { quiet: true }); return id; };
     const a = await add('merge the fix', 'a green build');
     await add('say go for the run', 'the owner says go', { needs_you: true });
-    await add('cut the release', 'what the demo pins');
+    const rel = await add('cut the release', 'what the demo pins');
+    await op('item.report', { id: rel, text: 'tagged v1.2, building' }, { quiet: true });
     await op('item.done', { id: a, evidence: 'MR !1 merged' }, { quiet: true });
     return 1;
   })()`);
@@ -301,6 +302,7 @@ try {
   await check("2 opens Focus: the goal, 1 of 3 done, its progress bar", "(() => { const g = [...document.querySelectorAll('.goals .goal')].find((x) => /Ship demo 9/.test(x.textContent)); return !!g && /1 of 3 done/.test(g.querySelector('.gcount').textContent) && g.querySelector('.gbar').getAttribute('aria-valuenow') === '33'; })()");
   await check("its steps in order (done, waiting on you, next), each with what it contributes", "(() => { const g = [...document.querySelectorAll('.goals .goal')].find((x) => /Ship demo 9/.test(x.textContent)); const st = [...g.querySelectorAll('.gstep')]; return st.map((x) => x.className.match(/s-(\\w+)/)[1]).join() === 'done,waiting,next' && /MR !1 merged/.test(st[0].textContent) && st.map((x) => x.querySelector('.gcontrib').textContent).join('|') === 'a green build|the owner says go|what the demo pins'; })()");
   await check("open steps have ✓, ✗ and the reply box; the done step has none", "(() => { const g = [...document.querySelectorAll('.goals .goal')].find((x) => /Ship demo 9/.test(x.textContent)); const st = [...g.querySelectorAll('.gstep')]; return !st[0].querySelector('.cta button, .cta input') && st.slice(1).every((x) => x.querySelector('[data-act=approve]') && x.querySelector('[data-act=trash]') && x.querySelector('.nreply')); })()");
+  await check("a step shows its latest report with its age", "/📝 \\d+s ago.*tagged v1.2, building/.test([...document.querySelectorAll('.goals .gstep')].find((x) => /cut the release/.test(x.textContent))?.querySelector('.rreport')?.textContent ?? '')");
   await check("the goal is not a Board row", "fetch('/api/state').then((r) => r.text()).then((t) => !t.includes('Ship demo 9'))");
   // The Row owns click-to-open: a goal, a step (with its actions) open the shared drawer on Focus.
   const drawerOn = async (title: string) => until(async () => (await evaluate(`document.getElementById('drawer').classList.contains('open') && document.querySelector('#drawer h2')?.textContent === ${JSON.stringify(title)}`)), 5000).then(() => true).catch(() => false);
@@ -347,6 +349,11 @@ try {
   // ---- the drawer: reports (newest first) and inline docs, rendered without raw HTML ----
   await evaluate("op('item.report', { id: 1, text: 'first report' }).then(() => op('item.report', { id: 1, text: 'second report' })); 1");
   await sleep(500);
+  await evaluate("select({ type: 'item', id: 1 }); openDrawer(); 1");
+  await until(async () => (await evaluate("!!document.querySelector('#drawer .reports li')")));
+  await evaluate("closeDrawer(); refresh(true); 1");
+  await until(async () => (await evaluate("/second report/.test(document.querySelector('.item[data-id=\"1\"] .rreport')?.textContent ?? '')")), 5000).catch(() => {});
+  await check("a Board row shows its latest report", "/📝 .*second report/.test(document.querySelector('.item[data-id=\"1\"] .rreport')?.textContent ?? '')");
   await evaluate("select({ type: 'item', id: 1 }); openDrawer(); 1");
   await until(async () => (await evaluate("!!document.querySelector('#drawer .reports li')")));
   await check("the drawer lists the item's reports, newest first", "[...document.querySelectorAll('#drawer .reports li')].map((l) => l.textContent.includes('second report') ? 2 : l.textContent.includes('first report') ? 1 : 0).join() === '2,1'");

@@ -303,7 +303,7 @@ function statePills(i) {
 function itemRow(i, tableName, hideTag) {
   const ref = { kind: "item", id: i.id, rev: i.rev };
   const row = Row({
-    ref,
+    ref, report: i.last_report,
     // The Board opens through its selection (and board.click = jump goes to the pane instead).
     open: () => { select({ type: "item", id: i.id }); if (SETTINGS["board.click"] === "jump" && i.jump) jump({ item: i.id }); else openDrawer(); },
     cls: `${i.needs_you ? "needs" : ""}${i.jump ? " jumps" : ""}`,

@@ -3,7 +3,7 @@
 // Read-only for agents (chaos needs); clearing an item stays the owner's (the board's done button).
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
-import { derivePaneStates, releaseGoneOwners, tagsOf } from "./store";
+import { derivePaneStates, lastReports, releaseGoneOwners, tagsOf } from "./store";
 import { FILTER_PROPS, fromFlags, keep, paneFacts, serialize } from "./filter";
 import { availability, queuedOf, ROW_ACTIONS } from "./actions";
 import { askFor } from "./ask";
@@ -75,8 +75,9 @@ export async function handle(db: Database, url: URL): Promise<Response | null> {
   const q = url.searchParams;
   // Unfiltered: the page hands these to the filter module (public/filterbar.js), which decides what shows.
   // Each row carries its pane actions from the action registry (actions.ts), each ok or why not.
+  const reports = lastReports(db);
   const rows = needsList(db, { sort: q.get("sort") ?? undefined, desc: q.get("desc") !== "0" }).map((r) => ({
-    ...r, ...(r.id !== null ? (() => { const it = db.query<any, [number]>("SELECT id, title, meta, ask, rev, owner_runs FROM items WHERE id = ?").get(r.id!); return { ask: askFor(it), approval: approvalOf(db, it), revision: it.rev ?? 1, owner_runs: !!it.owner_runs }; })() : {}),
+    ...r, ...(r.id !== null ? (() => { const it = db.query<any, [number]>("SELECT id, title, meta, ask, rev, owner_runs FROM items WHERE id = ?").get(r.id!); return { ask: askFor(it), last_report: reports.get(r.id!) ?? null, approval: approvalOf(db, it), revision: it.rev ?? 1, owner_runs: !!it.owner_runs }; })() : {}),
     queued: queuedOf(db, r.id !== null ? { kind: "item", id: r.id } : { kind: "pane", pane: r.pane! }),
     actions: r.id !== null ? availability(db, { kind: "item", id: r.id }, ROW_ACTIONS.choice) : availability(db, { kind: "pane", pane: r.pane! }, ROW_ACTIONS.pane),
   }));
