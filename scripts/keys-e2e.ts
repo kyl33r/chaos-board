@@ -270,6 +270,18 @@ try {
   await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });
   await until(async () => (await evaluate("document.querySelectorAll('.item').length")) >= 2);
 
+  // ---- Schedules (page 6): key 6 opens it; this Mac is a source; read-only; fits at 360 px ----
+  await evaluate("document.querySelector('main.page:not([hidden])').focus()");
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "6", code: "Digit6", windowsVirtualKeyCode: 54, text: "6" });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "6", code: "Digit6", windowsVirtualKeyCode: 54 });
+  await until(async () => !!(await evaluate("/this Mac/.test(document.querySelector('.schedules .ssources')?.textContent ?? '')")));
+  await check("6 opens Schedules: result chips, this Mac as a source, a table or an empty note, nothing editable", "location.pathname === '/schedules' && !document.getElementById('page-schedules').hidden && document.querySelectorAll('.schedules .schip').length === 5 && /this Mac/.test(document.querySelector('.schedules .ssources').textContent) && !!(document.querySelector('.schedules .stable') || /No schedules|Nothing matches/.test(document.querySelector('.schedules').textContent)) && !document.querySelector('.schedules input, .schedules textarea')");
+  await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 900, deviceScaleFactor: 1, mobile: false });
+  await sleep(200);
+  await check("Schedules @ 360px: no page overflow", "document.documentElement.scrollWidth <= innerWidth");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await evaluate("showPage('board', true); 1");
+
   // ---- one filter for every page: each field set on one page holds on every other ----
   await evaluate("showPage('board', true); Filter.setFilter('is:queued tag:long-topic-name-00 pane:nobody pstate:idle since:7d risk:any words'); 1");
   await sleep(300);

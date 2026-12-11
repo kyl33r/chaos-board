@@ -1,9 +1,9 @@
 // Page router: the pages share one shell (nav, search, help, toast). Each page file registers
 // Pages.<name> = { mount(el), unmount() }; the board page is app.js + keys.js and is always loaded.
-// URLs: / /compute /stats /secrets /needs /settings (bookmarkable; /denied redirects to /needs); the keymap's page.* keys switch
-// (1–5, and , for Settings, the gear at the right of the header). Needs You (5) carries a badge: your choices plus new denied calls.
+// URLs: / /compute /stats /secrets /needs /schedules /settings (bookmarkable; /denied redirects to /needs); the keymap's page.* keys switch
+// (1–6, and , for Settings, the gear at the right of the header). Needs You (5) carries a badge: your choices plus new denied calls.
 const Pages = (globalThis.Pages ??= {});
-const ROUTES = { "/": "board", "/board": "board", "/compute": "compute", "/stats": "stats", "/secrets": "secrets", "/settings": "settings", "/needs": "needs", "/denied": "needs" };
+const ROUTES = { "/": "board", "/board": "board", "/compute": "compute", "/stats": "stats", "/secrets": "secrets", "/settings": "settings", "/needs": "needs", "/denied": "needs", "/schedules": "schedules" };
 let page = null;
 const PRODUCT_NAME = document.querySelector("title").textContent;
 

@@ -1,0 +1,25 @@
+.schedules .schips { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0.25rem 0 0.5rem; }
+.schedules .schip { border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 0.1rem 0.6rem; cursor: pointer; color: var(--text); }
+.schedules .schip.on { background: var(--accent, #3b6fd8); color: #fff; border-color: transparent; }
+.schedules .ssources { margin-bottom: 0.5rem; }
+.schedules .ssrc.off { text-decoration: line-through; }
+.schedules .ssrc.bad { color: var(--danger, #c0392b); }
+.schedules .swrap { overflow-x: auto; }
+.schedules .stable { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+.schedules .stable th { text-align: left; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border); padding: 0.3rem 0.5rem; white-space: nowrap; }
+.schedules .stable td { border-bottom: 1px solid var(--border); padding: 0.35rem 0.5rem; vertical-align: top; }
+.schedules .stable td.snote { color: var(--muted); max-width: 28rem; overflow-wrap: anywhere; }
+.schedules .ssrc-kind { font-size: 0.75rem; border: 1px solid var(--border); border-radius: 4px; padding: 0 0.3rem; color: var(--muted); }
+.schedules .sflag { margin-left: 0.4rem; font-size: 0.75rem; font-weight: 600; border-radius: 4px; padding: 0 0.35rem; }
+.schedules .sflag.f-never-ran, .schedules .sflag.f-inactive { background: var(--warn-bg, #fff4d6); color: var(--warn-fg, #7a5200); }
+.schedules .sflag.f-failed { background: var(--danger, #c0392b); color: #fff; }
+.schedules .sres.r-ok { color: var(--ok, #2e7d32); }
+.schedules .sres.r-failed { color: var(--danger, #c0392b); font-weight: 600; }
+.schedules .sres.r-never { color: var(--warn-fg, #7a5200); font-weight: 600; }
+.schedules .sres.r-unknown { color: var(--muted); }
+.schedules tr.r-inactive td { opacity: 0.7; }
+@media (max-width: 700px) {
+  .schedules .stable thead { display: none; }
+  .schedules .stable tr { display: block; border-bottom: 1px solid var(--border); padding: 0.4rem 0; }
+  .schedules .stable td { display: block; border: 0; padding: 0.1rem 0.25rem; }
+}

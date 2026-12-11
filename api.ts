@@ -22,6 +22,7 @@ import { askFor } from "./ask";
 import { approvalOf } from "./approvals";
 import * as adminPage from "./admin";
 import * as denialsPage from "./denials";
+import * as schedulesPage from "./schedules";
 import { CONFIG, PRODUCT } from "./config";
 
 const BoardSearch = (globalThis as any).BoardSearch as { run: (s: unknown, index: unknown, q: string) => any[]; itemFilter: (q: string) => (i: any, t: any) => boolean; sortItems: (items: any[], key: string, desc: boolean, tokens?: Record<number, number>) => any[] };
@@ -578,7 +579,7 @@ export const COMMANDS: Command[] = [
 ];
 
 /** Page modules add their own commands (and HTTP routes, see server.ts). */
-export const PAGES = [computePage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, actionsPage, minePage, approvalsPage];
+export const PAGES = [computePage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, actionsPage, minePage, approvalsPage, schedulesPage];
 COMMANDS.push(...PAGES.flatMap((p) => p.COMMANDS));
 
 /**
