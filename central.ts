@@ -77,8 +77,13 @@ m=$(stat -f %Lp "$f" 2>/dev/null || stat -c %a "$f" 2>/dev/null || echo ?)
 echo "fp $h $m"`;
 }
 
-function ensure(db: Database) {
-  db.exec(`CREATE TABLE IF NOT EXISTS secret_targets (name TEXT NOT NULL, host TEXT NOT NULL, path TEXT NOT NULL,
+export function ensure(db: Database) {
+  db.exec(`CREATE TABLE IF NOT EXISTS secret_allow (name TEXT NOT NULL, argv TEXT NOT NULL, added_at INTEGER NOT NULL DEFAULT (unixepoch()), PRIMARY KEY (name, argv));
+    CREATE TABLE IF NOT EXISTS secret_uses (id INTEGER PRIMARY KEY, at INTEGER NOT NULL DEFAULT (unixepoch()), actor TEXT NOT NULL, session TEXT, pane TEXT NOT NULL DEFAULT '',
+      host TEXT NOT NULL DEFAULT '', names TEXT NOT NULL, command TEXT NOT NULL, decision TEXT NOT NULL, why TEXT NOT NULL DEFAULT '');
+    CREATE TRIGGER IF NOT EXISTS secret_uses_no_update BEFORE UPDATE ON secret_uses BEGIN SELECT RAISE(ABORT, 'secret_uses is append-only'); END;
+    CREATE TRIGGER IF NOT EXISTS secret_uses_no_delete BEFORE DELETE ON secret_uses BEGIN SELECT RAISE(ABORT, 'secret_uses is append-only'); END;
+    CREATE TABLE IF NOT EXISTS secret_targets (name TEXT NOT NULL, host TEXT NOT NULL, path TEXT NOT NULL,
       pushed_at INTEGER, pushed_fp TEXT, checked_at INTEGER, state TEXT NOT NULL DEFAULT 'never pushed', detail TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (name, host));
     CREATE TABLE IF NOT EXISTS secret_values (name TEXT PRIMARY KEY, fp TEXT NOT NULL, set_at INTEGER NOT NULL);
@@ -170,12 +175,14 @@ export function statusSecrets(db: Database) {
   const vals = new Map(db.query<{ name: string; fp: string; set_at: number }, []>("SELECT * FROM secret_values").all().map((r) => [r.name, r]));
   const targets = db.query<{ name: string; host: string; path: string; pushed_at: number | null; checked_at: number | null; state: string; detail: string }, []>(
     "SELECT name, host, path, pushed_at, checked_at, state, detail FROM secret_targets ORDER BY name, host").all();
-  const names = [...new Set([...targets.map((t) => t.name), ...vals.keys()])].sort();
+  const allow = db.query<{ name: string; argv: string }, []>("SELECT name, argv FROM secret_allow ORDER BY added_at, argv").all();
+  const names = [...new Set([...targets.map((t) => t.name), ...vals.keys(), ...allow.map((a) => a.name)])].sort();
   return {
     primary: primary(db) || deps.here()[0],
     secrets: names.map((n) => ({
       name: n, set: vals.has(n), fingerprint: vals.get(n)?.fp ?? null, set_at: vals.get(n)?.set_at ?? null,
       targets: targets.filter((t) => t.name === n).map(({ name: _n, ...t }) => t),
+      allowed: allow.filter((a) => a.name === n).map((a) => JSON.parse(a.argv) as string[]),
       commands: { set: `chaos secrets set ${n}`, push: `chaos secrets push ${n}`, verify: `chaos secrets verify ${n}` },
     })),
   };

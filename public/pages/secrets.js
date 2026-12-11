@@ -2,10 +2,11 @@
 // the server refuses values, and nothing here ever fetches one. Uses h(), toast() and jump() from app.js.
 (() => {
 const LABEL = { expired: "expired", expiring: "expiring", unknown: "unknown", ok: "ok" };
-let root = null, timer = null, data = null, filter = "", reveal = null, checking = false, central = null, verifying = false;
+let root = null, timer = null, data = null, filter = "", reveal = null, checking = false, central = null, verifying = false, uses = [];
 
 async function load() {
   try { central = await (await fetch("/api/central-secrets")).json(); } catch { central = null; }
+  try { const r = await op("secrets.uses", { limit: 30 }, { quiet: true, refresh: false }); uses = r.ok ? r.result.uses : []; } catch { uses = []; }
   try {
     const r = await fetch("/api/secrets");
     data = await r.json();
@@ -107,7 +108,7 @@ function centralSection() {
       h("button", { "data-op": "secrets.verify", class: "big", disabled: verifying, title: "Fingerprint each host's copy and compare (never reads a value)", onclick: verifyNow }, verifying ? "Verifying…" : "Verify now")),
     !rows.length ? h("p", { class: "muted small" }, c.secrets.length ? "Nothing matches the filter." : "None yet. Declare one: chaos secrets need <NAME> <host> <path>, then chaos secrets set <NAME> and chaos secrets push <NAME>.")
     : h("table", { class: "stable ctable" },
-      h("thead", {}, h("tr", {}, ...["Name", "Set", "Host", "File", "State", "Last push", "Commands"].map((t) => h("th", {}, t)))),
+      h("thead", {}, h("tr", {}, ...["Name", "Set", "Host", "File", "State", "Last push", "Agents may run", "Commands"].map((t) => h("th", {}, t)))),
       h("tbody", {}, rows.flatMap((x) => (x.targets.length ? x.targets : [null]).map((t, n) => h("tr", { "data-name": x.name },
         h("td", {}, n ? "" : x.name),
         h("td", {}, n ? "" : x.set ? h("span", { title: `fingerprint ${x.fingerprint}` }, `yes, ${when(x.set_at)}`) : h("span", { class: "muted" }, "not set")),
@@ -115,7 +116,21 @@ function centralSection() {
         h("td", { class: "mono small" }, t?.path ?? ""),
         h("td", {}, t ? h("span", { class: `chip st-${STATE_CLS[t.state] ?? "unknown"}`, title: t.detail || t.state }, t.state) : ""),
         h("td", { class: "small" }, t?.pushed_at ? when(t.pushed_at) : "–"),
+        h("td", { class: "mono small" }, n ? "" : x.allowed?.length ? x.allowed.map((a) => h("div", {}, a.join(" "))) : h("span", { class: "muted" }, "nothing (board secrets allow)")),
         h("td", {}, n ? "" : h("span", { class: "ccmds" }, copyBtn(x.commands.set, "📋 set"), copyBtn(x.commands.push, "📋 push"), copyBtn(x.commands.verify, "📋 verify")))))))));
+}
+
+// Every attempt to use a central secret (secret-guard.ts), newest first; refused and blocked stand out.
+function usesSection() {
+  if (!uses.length) return null;
+  const bad = uses.filter((u) => u.decision !== "allowed").length;
+  return h("details", { class: "suses", ...(bad ? { open: true } : {}) },
+    h("summary", { "data-op": "secrets.uses" }, `Secret use (${uses.length} latest${bad ? `, ${bad} refused or blocked` : ""})`),
+    h("table", { class: "stable" },
+      h("thead", {}, h("tr", {}, ...["When", "Who", "Host", "Secret", "Command", "Decision", "Why"].map((t) => h("th", {}, t)))),
+      h("tbody", {}, uses.map((u) => h("tr", { class: `use-${u.decision}` },
+        h("td", { class: "small" }, when(u.at)), h("td", {}, u.pane || u.actor), h("td", {}, u.host), h("td", {}, u.names.join(", ")),
+        h("td", { class: "mono small" }, u.command), h("td", {}, h("span", { class: `chip st-${u.decision === "allowed" ? "ok" : "expired"}` }, u.decision)), h("td", { class: "small" }, u.why))))));
 }
 
 function render() {
@@ -144,7 +159,7 @@ function render() {
       ...machines.map((m) => group(m, rest.filter((s) => (s.machine || "?") === m), { note: local.has(m.toLowerCase()) ? "this machine: probed on Check now" : "not probed" })));
 
   const pos = root.querySelector(".sfilter")?.selectionStart;
-  root.replaceChildren(h("section", { class: "secrets" }, head, centralSection(), body));
+  root.replaceChildren(h("section", { class: "secrets" }, head, centralSection(), usesSection(), body));
   const f = root.querySelector(".sfilter");
   if (f && document.activeElement !== f && pos != null && filter) { f.focus(); f.setSelectionRange(pos, pos); }
   if (reveal) {

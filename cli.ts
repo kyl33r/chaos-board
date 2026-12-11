@@ -139,9 +139,35 @@ More: ${B} help <command>, AGENTS.md. Every op:`;
 
 const registerLine = async () => (await import("./mcp")).registerCommand();
 
+async function secretsCommand(argv: string[]) {
+  const dash = argv.indexOf("--");
+  const head = dash < 0 ? argv.slice(2) : argv.slice(2, dash);
+  const cmd = dash < 0 ? [] : argv.slice(dash + 1);
+  const as = head.includes("--as") ? head[head.indexOf("--as") + 1] : undefined;
+  const names = head.filter((w, i) => !w.startsWith("--") && head[i - 1] !== "--as");
+  const db = open();
+  try {
+    const ctx = await actorFor(db, "cli", { as });
+    if (argv[1] === "run") {
+      const { runWithSecrets } = await import("./secret-guard");
+      process.exitCode = await runWithSecrets(db, ctx, names, cmd, { out: (s) => process.stdout.write(s), err: (s) => process.stderr.write(s) });
+      return;
+    }
+    if (names.length !== 1 || !cmd.length) throw new BoardError(`board secrets ${argv[1]} NAME -- <command words>`, "invalid", `e.g. ${B} secrets ${argv[1]} DEMO_KEY -- glab api`);
+    console.log(JSON.stringify({ ok: true, ...((await call(db, `secrets.${argv[1]}`, { name: names[0], command: JSON.stringify(cmd) }, ctx)) as object) }, null, 2));
+  } catch (e) {
+    const b = e instanceof BoardError ? e : new BoardError(String((e as Error).message), "conflict", "");
+    console.error(`${B}: ${b.message}\n  fix: ${b.fix}`);
+    process.exitCode = b.code === "invalid" ? 2 : 1;
+  }
+}
+
 // ---- main ----
 
 async function main(argv: string[]) {
+  // board secrets run NAME… -- <command> · board secrets allow|disallow NAME -- <command>: the command
+  // after -- is taken as is (its flags are its own).
+  if (argv[0] === "secrets" && ["run", "allow", "disallow"].includes(argv[1] ?? "")) return secretsCommand(argv);
   const { words, flags } = parse(argv);
   const json = flags.json !== undefined && flags.json !== false;
   const payload = typeof flags.json === "string" ? flags.json : null;

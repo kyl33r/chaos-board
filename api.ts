@@ -26,6 +26,7 @@ import * as denialsPage from "./denials";
 import * as schedulesPage from "./schedules";
 import * as viewsPage from "./views";
 import * as centralPage from "./central";
+import * as guardPage from "./secret-guard";
 import { goalLinksOf } from "./views";
 import { CONFIG, PRODUCT } from "./config";
 
@@ -605,7 +606,7 @@ export const COMMANDS: Command[] = [
 ];
 
 /** Page modules add their own commands (and HTTP routes, see server.ts). */
-export const PAGES = [computePage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, actionsPage, minePage, approvalsPage, schedulesPage, viewsPage, centralPage];
+export const PAGES = [computePage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, actionsPage, minePage, approvalsPage, schedulesPage, viewsPage, centralPage, guardPage];
 COMMANDS.push(...PAGES.flatMap((p) => p.COMMANDS));
 
 /**
