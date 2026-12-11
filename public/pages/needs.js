@@ -163,6 +163,7 @@
       addEventListener("keydown", onKey, true);
       unsubscribe = Filter.subscribe("needs", () => renderChoice());
     },
+    reload() { load(); Pages.denied?.reload?.(); },
     unmount() {
       clearInterval(timer?.i);
       Pages.denied?.unmount();

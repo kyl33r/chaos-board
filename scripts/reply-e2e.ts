@@ -29,6 +29,7 @@ cli(["table", "new", "Roadmap"]);
 cli(["item", "add", "Roadmap", "pick a plan", "--owner", "fakepane", "--needs-you", "--ask", "go with plan A"]);
 cli(["item", "add", "Roadmap", "a plain task", "--owner", "fakepane"]);
 cli(["import"]); // the pane sync, so the page loads with fakepane live
+cli(["settings", "set", "onboarding.done", "true"]); // no start guide: it would take the cursor
 const server = Bun.spawn(["bun", `${import.meta.dir}/../cli.ts`, "serve"], { env, stdout: "ignore", stderr: "ignore" });
 const browser = Bun.spawn([BROWSER, "--headless=new", `--remote-debugging-port=${CDP}`, `--user-data-dir=${dir}/profile`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdout: "ignore", stderr: "ignore" });
 
@@ -70,6 +71,21 @@ try {
   check("the box is empty after a submit", (await ev(`document.querySelector('${BOX}').value`)) === "");
 
   await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/` });
+  // Typed text holds the live refresh (the draft and the cursor stay); an empty box doesn't.
+  await until(async () => (await ev("!!document.querySelector('.item[data-id=\"1\"] .nreply:not([disabled])')")) === true);
+  const other = await ev("op('item.add', { table: 'Roadmap', title: 'leaves while I type' }, { quiet: true }).then((r) => r.result.item.id)");
+  await until(async () => (await ev(`!!document.querySelector('.item[data-id="${other}"]')`)) === true);
+  await ev("document.querySelector('.item[data-id=\"1\"] .nreply').focus()");
+  await send("Input.insertText", { text: "half a reply" });
+  await ev("window.__box = document.activeElement; 1");
+  await ev(`op('item.archive', { id: ${other} }, { quiet: true, refresh: false }); 1`);
+  await sleep(1500);
+  check("typed text in a reply box holds the live refresh: the same box keeps the draft and the cursor", (await ev("window.__box.isConnected && document.activeElement === window.__box && window.__box.value === 'half a reply'")) === true);
+  await ev("document.activeElement.value = ''; document.activeElement.dispatchEvent(new Event('input', { bubbles: true })); 1");
+  await ev(`op('item.restore', { id: ${other} }, { quiet: true, refresh: false }).then(() => op('item.archive', { id: ${other} }, { quiet: true, refresh: false })); 1`);
+  await sleep(1500);
+  check("an empty reply box with the cursor doesn't hold it: the archived row leaves", (await ev(`!document.querySelector('.item:not(.drow-deleted)[data-id="${other}"]')`)) === true);
+
   await until(async () => (await ev("document.querySelectorAll('.item .nreply:not([disabled])').length")) >= 2);
   check("every board row has ✓, ✗ and the reply box, and no LGTM or Yes/No", (await ev("[...document.querySelectorAll('.item')].every((r) => r.querySelector('[data-act=approve]')?.textContent === '✓' && r.querySelector('[data-act=trash]')?.textContent === '✗' && !!r.querySelector('.nreply') && !/LGTM|Yes|No\\b/.test(r.querySelector('.cta').textContent))")) === true);
   check("the box names the row's pane", (await ev("document.querySelector('.item .nreply').ariaLabel")) === "Reply in fakepane");

@@ -309,6 +309,19 @@ try {
   await check("Focus: clicking needs you shows only the steps waiting on you", "(() => { const g = [...document.querySelectorAll('.goals .goal')].find((x) => /Ship demo 9/.test(x.textContent)); return !!g && [...g.querySelectorAll('.gstep')].map((x) => x.className.match(/s-(\\w+)/)[1]).join() === 'needs'; })()");
   await evaluate("document.querySelector('#filterrow [data-status=needs]').click(); 1");
   await sleep(300);
+  // Focus follows live changes like the Board: a step archived from the drawer leaves at once (it used to wait for the 30 s reload).
+  await evaluate("[...document.querySelectorAll('.goals .gstep')].find((x) => /cut the release/.test(x.textContent)).querySelector('.brief').click(); 1");
+  await until(async () => (await evaluate("document.querySelector('#drawer h2')?.textContent === 'cut the release' && !!document.querySelector('#drawer [data-act=archive]:not(.off)')")));
+  await evaluate("document.querySelector('#drawer [data-act=archive]').click(); 1");
+  {
+    const t0 = Date.now(); let gone = false;
+    while (Date.now() - t0 < 2000) { if (!(await evaluate("[...document.querySelectorAll('.goals .gstep')].some((x) => /cut the release/.test(x.textContent))"))) { gone = true; break; } await sleep(100); }
+    await check("Focus: a step archived from the drawer leaves within 2 s", gone ? "true" : "false");
+  }
+  await evaluate("closeDrawer(); op('trash', {}, { quiet: true, refresh: false }).then(() => 1); 1");
+  await evaluate("(async () => { const r = await op('trash', {}, { quiet: true, refresh: false }); const it = r.result.archived.find((x) => x.title === 'cut the release'); if (it) await op('item.restore', { id: it.id }, { quiet: true }); })(); 1");
+  await until(async () => (await evaluate("[...document.querySelectorAll('.goals .gstep')].some((x) => /cut the release/.test(x.textContent))")), 3000).catch(() => {});
+  await check("Focus: and a restore from elsewhere brings it back within a few seconds", "[...document.querySelectorAll('.goals .gstep')].some((x) => /cut the release/.test(x.textContent))");
   await check("the goal is not a Board row", "fetch('/api/state').then((r) => r.text()).then((t) => !t.includes('Ship demo 9'))");
   // The Row owns click-to-open: a goal, a step (with its actions) open the shared drawer on Focus.
   const drawerOn = async (title: string) => until(async () => (await evaluate(`document.getElementById('drawer').classList.contains('open') && document.querySelector('#drawer h2')?.textContent === ${JSON.stringify(title)}`)), 5000).then(() => true).catch(() => false);
@@ -366,6 +379,23 @@ try {
   await check("markdown renders as elements, and HTML in a doc stays text", "(() => { const n = Markdown.render('# T\\n\\n<script>window.__x = 1</script> **bold** [l](javascript:alert(1))'); const box = document.createElement('div'); box.append(...n); return !box.querySelector('script') && !!box.querySelector('strong') && !box.querySelector('a') && box.textContent.includes('<script>'); })()");
   await evaluate("closeDrawer(); 1");
 
+  // ---- an archived row leaves at once, even with the cursor in an (empty) reply box; typed text holds the refresh ----
+  {
+    const live = (id: number) => `!!document.querySelector('.item:not(.drow-deleted)[data-id="${id}"]')`;
+    const goneWithin = async (id: number, ms: number) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (!(await evaluate(live(id)))) return true; await sleep(100); } return false; };
+    const ids = await evaluate(`(async () => { const a = (await op('item.add', { table: 'Roadmap', title: 'archive me from elsewhere' }, { quiet: true })).result.item.id; const b = (await op('item.add', { table: 'Roadmap', title: 'archive me by click' }, { quiet: true })).result.item.id; const c = (await op('item.add', { table: 'Roadmap', title: 'keep typing here' }, { quiet: true })).result.item.id; await refresh(true); return [a, b, c]; })()`);
+    const [a, b, c] = ids as number[];
+    await until(async () => (await evaluate(live(c))));
+    await evaluate(`document.querySelector('.item[data-id="${c}"] .nreply').focus(); 1`);
+    await evaluate(`op('item.archive', { id: ${a} }, { quiet: true, refresh: false }); 1`); // a write from elsewhere: only live sync refreshes
+    await check("a row archived elsewhere leaves the Board within 2 s while an empty reply box has the cursor", await goneWithin(a, 2000) ? "true" : "false");
+    await evaluate(`document.querySelector('.item[data-id="${b}"] [data-act=trash]').click(); 1`);
+    await check("a row's own ✗ removes it within 1 s, no forced refresh", await goneWithin(b, 1000) ? "true" : "false");
+    await evaluate("document.querySelectorAll('#toast .t').forEach((t) => t.remove()); 1");
+    await evaluate(`Promise.all([${a}, ${b}, ${c}].map((id) => op('item.restore', { id }, { quiet: true, refresh: false }).then(() => op('item.trash', { id }, { quiet: true, refresh: false })).then(() => op('item.purge', { id }, { quiet: true, refresh: false })))).then(() => refresh(true)); 1`);
+    await sleep(800);
+  }
+
   // ---- ✗ deletes: the row leaves every view, Undo in the top note restores it; so does Restore under Deleted ----
   const LIVE2 = `.item:not(.drow-deleted)[data-id="2"]`;
   await evaluate("select({ type: 'item', id: 2 }); openDrawer(); 1");
@@ -378,7 +408,7 @@ try {
   await check("✗ hides the row and says so at the top, with Undo", `!document.querySelector('${LIVE2}') && /deleted/.test(document.querySelector('#toast .t:last-child').textContent) && !document.getElementById('drawer').classList.contains('open')`);
   await until(async () => (await evaluate("/Deleted \\(1\\)/.test(document.querySelector('#deleted-board summary')?.textContent ?? '')")));
   await check("a collapsed Deleted (1) section at the bottom of the board lists it with Restore", "!document.querySelector('#deleted-board details').open && !!document.querySelector('#deleted-board .item[data-id=\"2\"] [data-act=restore]')");
-  await evaluate("document.querySelector('#toast .undo').click(); 1");
+  await evaluate("[...document.querySelectorAll('#toast .undo')].at(-1).click(); 1");
   await until(async () => (await evaluate(`!!document.querySelector('${LIVE2}')`)));
   await check("Undo restores it, and the Deleted section empties", "!document.querySelector('#deleted-board details')");
   await evaluate("op('item.trash', { id: 2 }).then(() => refresh(true)); 1");

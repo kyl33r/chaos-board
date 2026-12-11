@@ -64,6 +64,7 @@
       timer = setInterval(load, POLL_MS);
       unsubscribe = Filter.subscribe("goals", render);
     },
+    reload: () => load(),
     unmount() { clearInterval(timer); unsubscribe?.(); root = null; },
   };
 })();

@@ -223,7 +223,7 @@ const liveBus = "BroadcastChannel" in self ? new BroadcastChannel("chaos-live") 
 function onLiveChange() {
   liveHeard = Date.now();
   clearTimeout(liveTimer);
-  liveTimer = setTimeout(() => { refresh(); if (typeof refreshPanes === "function") refreshPanes(); }, 100);
+  liveTimer = setTimeout(() => { reloadViews(); if (typeof refreshPanes === "function") refreshPanes(); }, 100);
 }
 function openStream() {
   live = new EventSource("/api/events");
@@ -487,8 +487,24 @@ function render(s) {
   if (first) applyView();
 }
 
+/** Is the person typing? Only a text box that holds text holds back a live refresh (not an empty reply box, not a checkbox). */
+function typing() {
+  const a = document.activeElement;
+  if (!a) return false;
+  if (a.isContentEditable || a.tagName === "TEXTAREA") return true;
+  return a.tagName === "INPUT" && ["text", "search", ""].includes(a.type) && a.value.trim() !== "";
+}
+/**
+ * Bring what the person sees up to date: the Board's state and, on any other page, that page's rows
+ * (Pages[name].reload). Live sync and every row action call it, so a change shows at once on every page.
+ */
+function reloadViews(force) {
+  refresh(force);
+  const p = typeof currentPage === "function" ? currentPage() : "board";
+  if (p !== "board" && (force || !typing())) Pages[p]?.reload?.();
+}
 async function refresh(force) {
-  if (!force && (dragging || document.activeElement?.tagName === "INPUT")) return;
+  if (!force && (dragging || typing())) return;
   try {
     const s = await (await fetch("/api/state")).json();
     const mine = document.querySelector('meta[name="build"]')?.content;

@@ -86,6 +86,7 @@
       if (r.gone) { toast(RELOAD); return null; } // never a gate message: the person is clearly the one clicking
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { if (!quiet) say(`✗ ${j.error ?? `${LABEL[action]} failed`}`, "err"); return null; }
+      if (typeof reloadViews === "function") reloadViews(true); // the row leaves or changes at once, on any page
       // Hidden from every view: the row is gone, so the note goes to the top with Undo.
       if (!quiet && (action === "archive" || action === "trash")) { if (typeof closeDrawer === "function") closeDrawer(); toast(action === "trash" ? "✗ deleted" : "🗄 archived", "", { label: "Undo", run: () => run("restore", ref).then((x) => { if (x) extra.after?.(); if (typeof refresh === "function") refresh(true); }) }); return j; }
       const queued = j.queued === "board" || j.queued === "pane" || j.sent === false;

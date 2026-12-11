@@ -151,6 +151,7 @@ function syncUrl() {
     unsubscribe = Filter.subscribe("needs", render);
     timer = setInterval(() => { if (!sel.size && !busy) load(); }, 30_000);
   },
+  reload() { if (root && !sel.size && !busy) load(); },
   unmount() {
     unsubscribe?.();
     clearInterval(timer);
