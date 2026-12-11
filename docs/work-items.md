@@ -134,6 +134,21 @@ interface ViewPolicy {
 - The Row renders parts from the kind registry (a permission's command block, a PR's state pills, a
   pane-wait's pane chip) and the actions the registry allows for that kind and state.
 
+## Goals: the Focus page (the owner, 2026-12-11)
+
+"A list of major items, and how each item completed contributes towards them: one major ask, and the steps
+taken until we get there."
+
+- A goal is an item of kind `goal`; any other item names it with `parent_id` and says what it adds in
+  `contributes` (one line). A goal has no parent; a parent must be a goal. Agents attach their own items
+  (`chaos item update <id> --parent <goal> --contributes "…"`, AGENTS.md rule 8).
+- The Focus page (2, `/focus`) is the first `ViewPolicy` (`views.ts`, `VIEWS.focus`): base kind goal, state
+  open or done. `chaos goals` and `GET /api/goals` answer it. Each goal shows done of total (dismissed steps
+  count as dropped, not in the total), a progress bar, its note, and its steps in order: done (by when, with
+  the evidence and date from `item_events`), doing (claimed or running, with its pane), waiting on the owner
+  (needs you), next. Open steps carry ✓, ✗ and the reply box through the shared Row.
+- Goals are not Board rows. Hidden goals and steps (archived, deleted) leave the page.
+
 ## Row buttons (the owner, 2026-12-11)
 
 Every work-item row has ✓, ✗ and the reply box:

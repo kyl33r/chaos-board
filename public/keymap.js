@@ -8,11 +8,12 @@
   /** @type {{ id: string, group: string, label: string, key: string, global?: boolean }[]} */
   const ACTIONS = [
     { id: "page.board", op: "focus", group: "Pages", label: "Board", key: "1", global: true },
-    { id: "page.compute", op: "compute", group: "Pages", label: "Compute", key: "2", global: true },
-    { id: "page.stats", op: "stats", group: "Pages", label: "Stats", key: "3", global: true },
-    { id: "page.secrets", op: "secret.list", group: "Pages", label: "Secrets", key: "4", global: true },
-    { id: "page.needs", op: "needs", group: "Pages", label: "Needs You", key: "5", global: true },
-    { id: "page.schedules", op: "schedules", group: "Pages", label: "Schedules", key: "6", global: true },
+    { id: "page.goals", op: "goals", group: "Pages", label: "Focus", key: "2", global: true },
+    { id: "page.compute", op: "compute", group: "Pages", label: "Compute", key: "3", global: true },
+    { id: "page.stats", op: "stats", group: "Pages", label: "Stats", key: "4", global: true },
+    { id: "page.secrets", op: "secret.list", group: "Pages", label: "Secrets", key: "5", global: true },
+    { id: "page.needs", op: "needs", group: "Pages", label: "Needs You", key: "6", global: true },
+    { id: "page.schedules", op: "schedules", group: "Pages", label: "Schedules", key: "7", global: true },
     { id: "page.settings", op: "settings.list", group: "Pages", label: "Settings", key: ",", global: true },
     { id: "theme.cycle", op: "settings.set", group: "Pages", label: "next theme", key: "T", global: true },
     { id: "help", op: "ui:help", group: "Pages", label: "this help", key: "?", global: true },

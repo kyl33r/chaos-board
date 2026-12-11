@@ -141,12 +141,14 @@
         : { id: `p:${r.pane ?? r.name}:${r.at ?? ""}`, text: r.pane ?? r.name, tags: r.pane_tags ?? [], pane: r.pane ?? r.name, paneState: r.pane_states ?? [] } },
     schedules: { page: "schedules", source: "schedules", fields: ["search", "pane", "since"],
       facts: (s) => ({ id: s.key, text: `${s.name} ${lc(s.where)} ${lc(s.words)} ${lc(s.note)} ${lc(s.owner)} ${s.source}`, pane: s.owner ?? "", time: s.last_at ?? s.next_at ?? undefined }) },
+    goals: { page: "goals", source: "goals", fields: ["search", "tags", "pane"],
+      facts: (g) => ({ id: g.id, text: `${g.title} ${lc(g.note)} ${(g.steps ?? []).map((s) => `${s.title} ${lc(s.contributes)} ${lc(s.note)}`).join(" ")}`, tags: [...new Set([...(g.tags ?? []), ...(g.steps ?? []).flatMap((s) => s.tags ?? [])])], pane: (g.steps ?? []).find((s) => s.state === "doing")?.pane ?? "" }) },
     compute: { page: "compute", source: "running jobs", fields: ["tags", "pane", "pstate", "since"],
       facts: (j) => ({ id: j.id, text: `${lc(j.repo)} ${lc(j.check)} ${lc(j.label)} ${lc(j.pane)}`, tags: j.pane_tags ?? [], pane: j.pane ?? "", paneState: j.pane_states ?? [], time: j.started_at }) },
   };
 
   /** Which adapters each page renders; a page with none shows that filters don't apply there. */
-  const PAGES = { board: ["board", "panes"], needs: ["needs", "denials"], stats: ["stats"], compute: ["compute"], schedules: ["schedules"], secrets: [], settings: [] };
+  const PAGES = { board: ["board", "panes"], needs: ["needs", "denials"], stats: ["stats"], compute: ["compute"], schedules: ["schedules"], goals: ["goals"], secrets: [], settings: [] };
   const pageFields = (page) => FIELDS.filter((f) => (PAGES[page] ?? []).some((a) => ADAPTERS[a].fields.includes(f)));
 
   globalThis.ChaosFilterCore = { FIELDS, STATUSES, EMPTY, parse, serialize, patch, fromFlags, apply, windowSeconds, ADAPTERS, PAGES, pageFields };

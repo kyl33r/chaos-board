@@ -220,10 +220,10 @@ try {
   await sleep(400);
   await check("the Needs You nav link's badge counts your choices plus new denied calls, red for a risky one", "(async () => { await refreshNeedsBadge(); const b = document.getElementById('needs-badge'); const n = (await (await fetch('/api/needs?since=')).json()).total; return n >= 1 && !b.hidden && b.textContent === String(n + 3) && b.classList.contains('risky'); })()");
   await evaluate("document.querySelector('main.page:not([hidden])').focus()");
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "5", code: "Digit5", windowsVirtualKeyCode: 53, text: "5" });
-  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "5", code: "Digit5", windowsVirtualKeyCode: 53 });
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "6", code: "Digit6", windowsVirtualKeyCode: 54, text: "6" });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "6", code: "Digit6", windowsVirtualKeyCode: 54 });
   await sleep(300);
-  await check("5 opens Needs You", "location.pathname === '/needs' && !document.getElementById('page-needs').hidden");
+  await check("6 opens Needs You", "location.pathname === '/needs' && !document.getElementById('page-needs').hidden");
   await until(async () => (await evaluate("document.querySelectorAll('.needs .nrow').length")) >= 1 && (await evaluate("document.querySelectorAll('.needs .drow').length")) === 3);
   await check("an owner-run row: 'run it yourself', 📋 Copy command and Open terminal, no ✓", "(() => { const r = [...document.querySelectorAll('.nchoice .nrow')].find((x) => x.textContent.includes('unpublish the bad version')); return !!r && /run it yourself/.test(r.textContent) && [...r.querySelectorAll('button')].some((b) => b.textContent === '📋 Copy command') && !!r.querySelector('button[data-act=terminal]:not(.off)') && !r.querySelector('button[data-act=approve]'); })()");
   await check("Needs You: Permission denied on the left, Your choice on the right, the left focused first", "(() => { const l = document.querySelector('.ndenied').getBoundingClientRect(), r = document.querySelector('.nchoice').getBoundingClientRect(); return l.right <= r.left && /Permission denied/.test(document.querySelector('.ndenied h2').textContent) && /Your choice/.test(document.querySelector('.nchoice .tname').textContent) && [...document.querySelectorAll('.nchoice .item > .title')].some((t) => t.textContent.includes('choose a colour')) && document.querySelector('.ndenied').classList.contains('focused') && !document.querySelector('.ntable').classList.contains('focused'); })()");
@@ -277,14 +277,35 @@ try {
 
   // ---- Schedules (page 6): key 6 opens it; this Mac is a source; read-only; fits at 360 px ----
   await evaluate("document.querySelector('main.page:not([hidden])').focus()");
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "6", code: "Digit6", windowsVirtualKeyCode: 54, text: "6" });
-  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "6", code: "Digit6", windowsVirtualKeyCode: 54 });
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "7", code: "Digit7", windowsVirtualKeyCode: 55, text: "7" });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "7", code: "Digit7", windowsVirtualKeyCode: 55 });
   await until(async () => !!(await evaluate("/this Mac/.test(document.querySelector('.schedules .ssources')?.textContent ?? '')")));
-  await check("6 opens Schedules: result chips, this Mac as a source, a table or an empty note, nothing editable", "location.pathname === '/schedules' && !document.getElementById('page-schedules').hidden && document.querySelectorAll('.schedules .schip').length === 5 && /this Mac/.test(document.querySelector('.schedules .ssources').textContent) && !!(document.querySelector('.schedules .stable') || /No schedules|Nothing matches/.test(document.querySelector('.schedules').textContent)) && !document.querySelector('.schedules input, .schedules textarea')");
+  await check("7 opens Schedules: result chips, this Mac as a source, a table or an empty note, nothing editable", "location.pathname === '/schedules' && !document.getElementById('page-schedules').hidden && document.querySelectorAll('.schedules .schip').length === 5 && /this Mac/.test(document.querySelector('.schedules .ssources').textContent) && !!(document.querySelector('.schedules .stable') || /No schedules|Nothing matches/.test(document.querySelector('.schedules').textContent)) && !document.querySelector('.schedules input, .schedules textarea')");
   await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 900, deviceScaleFactor: 1, mobile: false });
   await sleep(200);
   await check("Schedules @ 360px: no page overflow", "document.documentElement.scrollWidth <= innerWidth");
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  // ---- 2: Focus: goals with progress and their steps in order, each saying what it contributes ----
+  await evaluate(`(async () => {
+    const g = (await op('item.add', { table: 'Roadmap', title: 'Ship demo 9', kind: 'goal', note: 'the demo runs end to end' }, { quiet: true })).result.item.id;
+    const a = (await op('item.add', { table: 'Roadmap', title: 'merge the fix', parent: g, contributes: 'a green build' }, { quiet: true })).result.item.id;
+    await op('item.add', { table: 'Roadmap', title: 'say go for the run', parent: g, needs_you: true, contributes: 'the owner says go' }, { quiet: true });
+    await op('item.add', { table: 'Roadmap', title: 'cut the release', parent: g, contributes: 'what the demo pins' }, { quiet: true });
+    await op('item.done', { id: a, evidence: 'MR !1 merged' }, { quiet: true });
+    return 1;
+  })()`);
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "2", code: "Digit2", windowsVirtualKeyCode: 50, text: "2" });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "2", code: "Digit2", windowsVirtualKeyCode: 50 });
+  await until(async () => (await evaluate("location.pathname === '/focus' && /Ship demo 9/.test(document.querySelector('.goals')?.textContent ?? '')")));
+  await check("2 opens Focus: the goal, 1 of 3 done, its progress bar", "(() => { const g = [...document.querySelectorAll('.goals .goal')].find((x) => /Ship demo 9/.test(x.textContent)); return !!g && /1 of 3 done/.test(g.querySelector('.gcount').textContent) && g.querySelector('.gbar').getAttribute('aria-valuenow') === '33'; })()");
+  await check("its steps in order (done, waiting on you, next), each with what it contributes", "(() => { const g = [...document.querySelectorAll('.goals .goal')].find((x) => /Ship demo 9/.test(x.textContent)); const st = [...g.querySelectorAll('.gstep')]; return st.map((x) => x.className.match(/s-(\\w+)/)[1]).join() === 'done,waiting,next' && /MR !1 merged/.test(st[0].textContent) && st.map((x) => x.querySelector('.gcontrib').textContent).join('|') === 'a green build|the owner says go|what the demo pins'; })()");
+  await check("open steps have ✓, ✗ and the reply box; the done step has none", "(() => { const g = [...document.querySelectorAll('.goals .goal')].find((x) => /Ship demo 9/.test(x.textContent)); const st = [...g.querySelectorAll('.gstep')]; return !st[0].querySelector('button, input') && st.slice(1).every((x) => x.querySelector('[data-act=approve]') && x.querySelector('[data-act=trash]') && x.querySelector('.nreply')); })()");
+  await check("the goal is not a Board row", "fetch('/api/state').then((r) => r.text()).then((t) => !t.includes('Ship demo 9'))");
+  await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 900, deviceScaleFactor: 1, mobile: false });
+  await sleep(300);
+  await check("360px: Focus fits the viewport", "document.documentElement.scrollWidth <= innerWidth");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+
   await evaluate("showPage('board', true); 1");
 
   // ---- one filter for every page: each field set on one page holds on every other ----

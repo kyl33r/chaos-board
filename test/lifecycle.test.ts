@@ -69,9 +69,9 @@ async function at(kind: string, start: Shape) {
 describe("one lifecycle for every kind", () => {
   test("the verbs and kinds under test are the registry's", () => {
     expect([...VERBS].sort()).toEqual(["archive", "dismiss", "done", "purge", "reopen", "restore", "trash"]);
-    expect([...STORED_KINDS].sort()).toEqual(["idea", "needs-you", "pr", "run", "task"]);
+    expect([...STORED_KINDS].sort()).toEqual(["goal", "idea", "needs-you", "pr", "run", "task"]);
   });
-  for (const kind of ["task", "run", "idea", "pr", "needs-you"])
+  for (const kind of ["task", "run", "idea", "pr", "needs-you", "goal"])
     for (const [name, start, v, end] of TABLE)
       test(`${kind}: ${name} --${v}--> ${end ? JSON.stringify(end) : "refused"}`, async () => {
         const id = await at(kind, start);
@@ -180,6 +180,6 @@ describe("the kind registry", () => {
   test("says which row kinds take a reply (Yes / No and the reply box)", async () => {
     const k = ((await call(db, "kinds", {}, agent)) as any).kinds;
     const reply = Object.fromEntries(k.map((x: any) => [x.kind, x.reply]));
-    expect(reply).toEqual({ task: true, run: true, idea: true, pr: true, "needs-you": true, "pane-wait": true, permission: false });
+    expect(reply).toEqual({ task: true, run: true, idea: true, pr: true, "needs-you": true, goal: false, "pane-wait": true, permission: false });
   });
 });

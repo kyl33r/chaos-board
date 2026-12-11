@@ -15,6 +15,7 @@ export const KINDS: readonly KindSpec[] = [
   { kind: "idea", stored: true, reply: true, summary: "something to think about later" },
   { kind: "pr", stored: true, reply: true, summary: "a pull or merge request" },
   { kind: "needs-you", stored: true, reply: true, summary: "a decision only the owner makes" },
+  { kind: "goal", stored: true, reply: false, summary: "a major ask (the Focus page): its steps are the items that name it as their parent" },
   { kind: "pane-wait", stored: false, reply: true, summary: "a pane waiting for input" },
   { kind: "permission", stored: false, reply: false, summary: "a denied tool call; its Submit sends the approval text, so no reply box" },
 ];

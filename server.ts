@@ -110,7 +110,7 @@ export function serve(port: number) {
         const t = !tags.length ? "" : getSetting(db, "filter.tag_mode") === "any" ? `tag:${tags.join(",")}` : tags.map((x) => `tag:${x}`).join(" ");
         return Response.json({ filter: [String(getSetting(db, "board.default_filter") ?? ""), t].join(" ").trim() });
       }
-      const path = ["/", "/board", "/compute", "/stats", "/secrets", "/settings", "/needs", "/schedules"].includes(url.pathname) || /^\/item\/\d+$/.test(url.pathname) ? "/index.html" : url.pathname;
+      const path = ["/", "/board", "/compute", "/stats", "/secrets", "/settings", "/needs", "/schedules", "/focus"].includes(url.pathname) || /^\/item\/\d+$/.test(url.pathname) ? "/index.html" : url.pathname;
       if (path.includes("..")) return new Response("no", { status: 400 });
       const f = Bun.file(PUBLIC + path);
       if (!(await f.exists())) return new Response("not found", { status: 404 });
