@@ -2,9 +2,10 @@
 // the server refuses values, and nothing here ever fetches one. Uses h(), toast() and jump() from app.js.
 (() => {
 const LABEL = { expired: "expired", expiring: "expiring", unknown: "unknown", ok: "ok" };
-let root = null, timer = null, data = null, filter = "", reveal = null, checking = false;
+let root = null, timer = null, data = null, filter = "", reveal = null, checking = false, central = null, verifying = false;
 
 async function load() {
+  try { central = await (await fetch("/api/central-secrets")).json(); } catch { central = null; }
   try {
     const r = await fetch("/api/secrets");
     data = await r.json();
@@ -84,6 +85,39 @@ function group(title, rows, opts = {}) {
       h("tbody", {}, rows.map((s) => row(s, opts.showMachine)))));
 }
 
+// Central secrets (central.ts): the primary machine pushes each to the hosts that need it. The page shows
+// where each goes and how it stands, and copies the commands; set and push run only in the owner's terminal.
+const STATE_CLS = { present: "ok", stale: "expiring", missing: "expired", unreachable: "unknown", "never pushed": "unknown", pushed: "ok", failed: "expired", unknown: "unknown" };
+async function verifyNow() {
+  verifying = true; render();
+  const r = await op("secrets.verify", {}, { quiet: true, refresh: false });
+  verifying = false;
+  if (!r.ok) toast(`verify: ${r.error ?? "failed"}`, "err");
+  await load();
+}
+function copyBtn(cmd, label) {
+  return h("button", { "data-op": "ui:copy-text", class: "big", title: `Copy: ${cmd}`, onclick: async (e) => { try { await navigator.clipboard.writeText(cmd); toast(`copied: ${cmd}`); } catch { toast(cmd); } e.currentTarget.blur(); } }, label);
+}
+function centralSection() {
+  const c = central;
+  if (!c?.secrets) return null;
+  const rows = c.secrets.filter((x) => !filter || x.name.toLowerCase().includes(filter.toLowerCase()));
+  return h("div", { class: "central" },
+    h("h3", {}, "Central ", h("span", { class: "muted" }, `kept on ${c.primary} and pushed to the hosts that need them; run set and push in your own terminal there`),
+      h("button", { "data-op": "secrets.verify", class: "big", disabled: verifying, title: "Fingerprint each host's copy and compare (never reads a value)", onclick: verifyNow }, verifying ? "Verifying…" : "Verify now")),
+    !rows.length ? h("p", { class: "muted small" }, c.secrets.length ? "Nothing matches the filter." : "None yet. Declare one: chaos secrets need <NAME> <host> <path>, then chaos secrets set <NAME> and chaos secrets push <NAME>.")
+    : h("table", { class: "stable ctable" },
+      h("thead", {}, h("tr", {}, ...["Name", "Set", "Host", "File", "State", "Last push", "Commands"].map((t) => h("th", {}, t)))),
+      h("tbody", {}, rows.flatMap((x) => (x.targets.length ? x.targets : [null]).map((t, n) => h("tr", { "data-name": x.name },
+        h("td", {}, n ? "" : x.name),
+        h("td", {}, n ? "" : x.set ? h("span", { title: `fingerprint ${x.fingerprint}` }, `yes, ${when(x.set_at)}`) : h("span", { class: "muted" }, "not set")),
+        h("td", {}, t?.host ?? h("span", { class: "muted" }, "no host yet")),
+        h("td", { class: "mono small" }, t?.path ?? ""),
+        h("td", {}, t ? h("span", { class: `chip st-${STATE_CLS[t.state] ?? "unknown"}`, title: t.detail || t.state }, t.state) : ""),
+        h("td", { class: "small" }, t?.pushed_at ? when(t.pushed_at) : "–"),
+        h("td", {}, n ? "" : h("span", { class: "ccmds" }, copyBtn(x.commands.set, "📋 set"), copyBtn(x.commands.push, "📋 push"), copyBtn(x.commands.verify, "📋 verify")))))))));
+}
+
 function render() {
   if (!root) return;
   const all = data?.secrets ?? [];
@@ -110,7 +144,7 @@ function render() {
       ...machines.map((m) => group(m, rest.filter((s) => (s.machine || "?") === m), { note: local.has(m.toLowerCase()) ? "this machine: probed on Check now" : "not probed" })));
 
   const pos = root.querySelector(".sfilter")?.selectionStart;
-  root.replaceChildren(h("section", { class: "secrets" }, head, body));
+  root.replaceChildren(h("section", { class: "secrets" }, head, centralSection(), body));
   const f = root.querySelector(".sfilter");
   if (f && document.activeElement !== f && pos != null && filter) { f.focus(); f.setSelectionRange(pos, pos); }
   if (reveal) {

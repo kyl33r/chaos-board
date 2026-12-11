@@ -51,6 +51,7 @@ export const SCHEMA: Record<string, Spec> = {
   "cmux.master_session": { kind: "string?", default: null, group: "integrations", help: "the coordinating master pane: its Claude session id (survives cmux restarts and --resume), its pane name, or its surface UUID; resolved live" },
   "cmux.master_surface": { kind: "string?", default: null, group: "integrations", help: "legacy: a surface:N ref of the master pane (breaks when cmux restarts); use cmux.master_session. Migrated to it on the next pane sync", legacy: "masterSurface" },
   "compute.host_probe": { kind: "command?", default: null, group: "integrations", help: "command that reaches a host (ssh target appended); null = no remote probes", legacy: "hostProbe" },
+  "secrets.primary": { kind: "string", default: "", group: "integrations", help: "the machine whose Keychain holds the central secrets and pushes them to the other hosts (empty: this machine). Moving it: chaos secrets set each one there, then change this" },
   "compute.host_ssh": { kind: "record", default: {}, group: "integrations", help: "fleetq host name → ssh target", legacy: "hostSsh" },
   "compute.probe_ttl_s": { kind: "int", default: 60, min: 15, max: 3600, group: "integrations", help: "seconds a remote probe result is reused" },
   "stats.claude_dir": { kind: "string", default: DEFAULTS.claudeDir, group: "integrations", help: "Claude Code home (projects/ and sessions/)", legacy: "claudeDir" },

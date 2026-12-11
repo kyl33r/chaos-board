@@ -351,6 +351,10 @@ try {
   await evaluate("showPage('secrets', true); 1");
   await sleep(200);
   await check("Secrets: the bar says filters don't apply here, everything greyed but kept", "/filters don't apply here/.test(document.querySelector('#filterrow .fna').textContent) && document.querySelectorAll('#filterrow .na').length >= 6");
+  await evaluate("op('settings.set', { key: 'compute.host_ssh', value: JSON.stringify({ alpha: 'alpha.example' }) }, { quiet: true, refresh: false }).then(() => op('secrets.need', { name: 'DEMO_KEY', host: 'alpha', path: '~/svc/demo.env' }, { quiet: true, refresh: false })).then(() => { showPage('board', true); showPage('secrets', true); }); 1");
+  await until(async () => (await evaluate("!!document.querySelector('.secrets .central tr[data-name=DEMO_KEY]')")), 5000).catch(() => {});
+  await check("Secrets: Central lists where each goes and how it stands, with copy-the-command buttons", "(() => { const r = document.querySelector('.secrets .central tr[data-name=DEMO_KEY]'); return !!r && /alpha/.test(r.textContent) && /never pushed/.test(r.textContent) && /not set/.test(r.textContent) && [...r.querySelectorAll('button')].map((b) => b.title).join('|') === 'Copy: chaos secrets set DEMO_KEY|Copy: chaos secrets push DEMO_KEY|Copy: chaos secrets verify DEMO_KEY'; })()");
+  await check("Secrets: the page has no field that could take a value", "!document.querySelector('.secrets input[type=password], .secrets textarea, .secrets .central input')");
   await evaluate("showPage('compute', true); 1");
   await sleep(200);
   await check("Compute: status, risk and text say they don't apply; tags, pane, pane state and time do", "/doesn't apply here: text, status, risk/.test(document.querySelector('#filterrow .fna').textContent) && !document.querySelector('#filterrow .fgroup:not(.fstatus)').classList.contains('na')");

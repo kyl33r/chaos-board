@@ -173,6 +173,27 @@ async function main(argv: string[]) {
       const { runImport } = await import("./importer");
       return console.log(JSON.stringify(await runImport(open())));
     }
+    case "secrets": {
+      // set and push take a value (set) or move one (push): the owner's, in a real terminal, never an op
+      // (no MCP, HTTP or page path). Everything else under `secrets` is a registry op.
+      if (words[1] !== "set" && words[1] !== "push") break;
+      const central = await import("./central");
+      const db = open();
+      const ctx = await actorFor(db, "cli", { as: flags.as === undefined ? undefined : String(flags.as) });
+      const tty = !!process.stdin.isTTY && !!process.stdout.isTTY;
+      try {
+        if (words[1] === "set") {
+          if (!words[2]) throw new BoardError("which secret?", "invalid", `${B} secrets set <NAME>`);
+          if (tty && ctx.role === "owner") console.log(`${B}: the Keychain asks for ${words[2]} (twice); paste it there, it doesn't echo.`);
+          await central.setSecret(db, ctx, words[2], { tty });
+          return console.log(`${B}: ${words[2]} is set. Next: ${B} secrets push ${words[2]}`);
+        }
+        const r = await central.pushSecrets(db, ctx, { tty, name: words[2], host: flags.host === undefined ? undefined : String(flags.host) });
+        for (const x of r) console.log(`${x.name} → ${x.host}: ${x.state}${x.detail ? ` (${x.detail})` : ""}`);
+        if (r.some((x) => x.state !== "pushed")) process.exitCode = 1;
+        return;
+      } catch (e) { return e instanceof BoardError ? fail(e) : fail(new BoardError(String((e as Error).message), "conflict", "")); }
+    }
     case "seed": {
       const { seedIfEmpty } = await import("./seed");
       return console.log(seedIfEmpty(open()) ? "created the first table" : "board not empty; nothing to do");
