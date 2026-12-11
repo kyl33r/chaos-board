@@ -85,8 +85,9 @@ test("the CLI's caller: CMUX_SURFACE_ID (a UUID) finds its pane; the pane runnin
   const { actorFor } = await import("../api");
   setSetting(db, UI, "cmux.master_session", "sess-master");
   const NEW = db.query<{ surface: string }, []>("SELECT surface FROM panes WHERE name = 'master'").get()!.surface;
-  expect(await actorFor(db, "cli", { env: { CMUX_SURFACE_ID: NEW } })).toEqual({ actor: "cli:master", role: "master" });
-  expect(await actorFor(db, "cli", { env: { CMUX_SURFACE_ID: WORKER } })).toEqual({ actor: "cli:worker", role: "agent" });
-  expect(await actorFor(db, "cli", { env: { OM_PANE: "master" } })).toEqual({ actor: "cli:master", role: "master" }); // by session
+  expect(await actorFor(db, "cli", { env: { CMUX_SURFACE_ID: NEW } })).toMatchObject({ actor: "cli:master", role: "master" });
+  expect(await actorFor(db, "cli", { env: { CMUX_SURFACE_ID: WORKER } })).toMatchObject({ actor: "cli:worker", role: "agent" });
+  expect((await actorFor(db, "cli", { env: { CMUX_SURFACE_ID: WORKER } })).session).toBe(db.query<{ s: string | null }, []>("SELECT session_id AS s FROM panes WHERE name = 'worker'").get()!.s); // an approval's target is matched by it
+  expect(await actorFor(db, "cli", { env: { OM_PANE: "master" } })).toMatchObject({ actor: "cli:master", role: "master" }); // by session
   expect(await actorFor(db, "cli", { env: {} })).toEqual({ actor: "cli", role: "owner" });
 });

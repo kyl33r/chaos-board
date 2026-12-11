@@ -21,7 +21,7 @@ import { askMaster, masterSurface, newTerminal, pasteTo, perform, resolveItem, f
 import { itemPrompt } from "./prompt";
 import { approveText, copyDenial, denialRow, dismiss, rowHooks, sendToPane } from "./denials";
 import { cancelQueued, queuedFor, replyCheck, submitReply } from "./submit";
-import { decide, decideCheck } from "./approvals";
+import { decide, decideCheck, recordDelivery } from "./approvals";
 import { askFor } from "./ask";
 import { getSetting } from "./settings";
 
@@ -260,11 +260,14 @@ export const ACTIONS: Record<ActionId, Action> = {
     run: async (db, ctx, ref, t) => {
       const d = decide(db, ctx, (ref as { id: number }).id, "approved");
       const to = t.pane && t.live ? { pane: t.pane, session_id: t.session_id } : masterTarget(db);
-      if (!to) return { ...d, sent: false, note: "approved (no pane and no master to tell)" };
+      if (!to) { recordDelivery(db, d.approval, null, "not sent: no pane and no master"); return { ...d, sent: false, note: "approved (no pane and no master to tell)" }; }
       const c = replyCheck(db, to);
-      if (!c.ok) return { ...d, sent: false, note: `approved; ${c.why}` };
-      try { return { ...d, to: to.pane, ...(await submitReply(db, ctx, to, approvalMessage(db, ref), `approval of item #${(ref as { id: number }).id}`, sourceOf(ref))) }; }
-      catch (e) { return { ...d, sent: false, note: `approved; not sent: ${(e as Error).message}` }; }
+      if (!c.ok) { recordDelivery(db, d.approval, to, `not sent: ${c.why}`); return { ...d, sent: false, note: `approved; ${c.why}` }; }
+      try {
+        const r = await submitReply(db, ctx, to, approvalMessage(db, ref), `approval of item #${(ref as { id: number }).id}`, sourceOf(ref));
+        recordDelivery(db, d.approval, to, r.queued === "board" ? "queued by the board" : r.queued === "pane" ? "queued in the pane" : "sent");
+        return { ...d, to: to.pane, ...r };
+      } catch (e) { recordDelivery(db, d.approval, to, `not sent: ${(e as Error).message}`); return { ...d, sent: false, note: `approved; not sent: ${(e as Error).message}` }; }
     },
   },
   decline: {

@@ -368,7 +368,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "item.done", tool: "item_done",
-    summary: "Mark an item done (on=false reopens), with evidence (MR merged, run id, file). Needs-you items: only the owner or the master.",
+    summary: "Mark an item done (on=false reopens), with evidence (MR merged, run id, file). Needs-you items: only the owner or the master, or the pane an open approval was sent to (with evidence).",
     props: { id: P.id, on: bool("true = done (default), false = reopen"), evidence: str("what proves it is done (stored in history)"), reason: P.reason },
     required: ["id"], positional: ["id", "evidence"], write: true,
     run: (db, a, ctx) => ({ changed: ops.itemSet(db, ctx, a.id, "status", a.on === false ? "open" : "done", a.evidence), item: itemOut(db, item(db, a.id)) }),
@@ -710,7 +710,7 @@ export async function actorFor(db: Database, via: "cli" | "mcp", opts: { as?: st
   const masterSession = CONFIG.masterSession;
   const session = db.query<{ session_id: string | null }, [string]>("SELECT session_id FROM panes WHERE name = ?").get(pane)?.session_id ?? null;
   const master = (!!MASTER_SURFACE && surface === MASTER_SURFACE) || (!!masterName && pane === masterName) || (!!masterSession && session === masterSession);
-  return { actor: `${via}:${pane}`, role: master ? "master" : "agent" };
+  return { actor: `${via}:${pane}`, role: master ? "master" : "agent", session };
 }
 
 /** The ops list for AGENTS.md and `chaos help agents`, generated from the registry so it can't drift. */

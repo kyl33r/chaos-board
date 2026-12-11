@@ -61,7 +61,10 @@ Errors are `{"ok":false,"error":{"code","message","fix"}}`, with codes `not_foun
    outside your own table, only when the owner or the master asked, and quote the ask:
    `--reason 'owner: "put Roadmap first"'`. An agent pane without a reason is refused.
 2. **Hard rules (enforced).** A table with open items can't be deleted. Needs-you items are marked
-   done only by the owner or the master pane. Agents can't clear the needs-you flag either.
+   done only by the owner or the master pane, or by the pane an open approval was sent to (🙏 LGTM
+   names it in `chaos approvals --pending`), with evidence: `chaos item done <id> "<evidence>"`. A void
+   (the ask changed) or declined approval gives no such right; `chaos item report <id> "…"` is always
+   open. Agents can't clear the needs-you flag either.
 3. **No secrets.** Never put secret values in titles, notes, links, reasons or evidence.
 4. **File your PRs.** One item per PR, with `--key pr:<repo>!<n>`, the link and your topic tag.
 5. **Done means evidence.** `chaos item done <id> "<merged PR, run id, file>"`.
@@ -147,7 +150,7 @@ or endpoint the registry doesn't have, or when this file's op list is stale (`ch
 | `chaos item move <id> [table] [--position --before --reason]` | write | Move an item to another table and/or position (top, bottom, or 1-based N; default bottom). |
 | `chaos item reorder <id> <to> [--reason]` | write | Change an item's priority inside its table: up, down, top, bottom or a 1-based position. |
 | `chaos item pin <id> [--on --reason]` | write | Pin (on=true) or unpin an item; pinned items sit at the top of their table. |
-| `chaos item done <id> [evidence] [--on --reason]` | write | Mark an item done (on=false reopens), with evidence (MR merged, run id, file). Needs-you items: only the owner or the master. |
+| `chaos item done <id> [evidence] [--on --reason]` | write | Mark an item done (on=false reopens), with evidence (MR merged, run id, file). Needs-you items: only the owner or the master, or the pane an open approval was sent to (with evidence). |
 | `chaos claim <id> [--release --pane --reason]` | write | Say your pane is working on an item now (shows it as running while your pane is busy); --release stops. |
 | `chaos item priority <id> <priority> [--reason]` | write | Set an item's agent priority P0-P3 (or none): urgency as agents see it, separate from the owner's manual order. Agents: own items only, with --reason. |
 | `chaos item tag <id> [tags] [--add --remove --reason]` | write | Add or remove tags on an item: tags "+a +b -c" (or add/remove lists). Tags are created on first use. |
@@ -198,7 +201,7 @@ or endpoint the registry doesn't have, or when this file's op list is stale (`ch
 | `chaos needs [--sort --desc --filter --tag --tag-mode --status --pane --pane-state --since --risk --text]` | read | Everything waiting on the owner's choice: needs-you items and imported prompts, plus panes waiting for input. Read-only; clearing is the owner's. |
 | `chaos act <action> [--item --denial --pane]` | read | Run an agent-safe row action from the board's action registry: copy (the row's prompt or command text) or open (where it would jump; a dry run). Owner actions (paste, submit, ask-master, done, dismiss) are the owner's, on the page. |
 | `chaos mine [--k --filter --tag --tag-mode --status --pane --pane-state --since --risk --text]` | read | What's next for the owner: one ranked list (panes waiting on them, then needs-you items in board order: table rank, pinned, priority, manual order), each with the one-line ask (say "…" / the command), link, pane, age and why it ranks there. Read-only; -k N (default 5, max 10); the shared filter flags apply. |
-| `chaos approvals [--pending]` | read | The owner's decisions on needs-you items' asks: approved (pending until you act), declined, closed (done) or void (the ask changed). --pending lists only what the owner approved and nobody acted on yet: your inbox. Act exactly on ask_text at item_revision, then chaos item report <id> "<what I did>" and chaos item done <id>. Read-only: deciding is the owner's. |
+| `chaos approvals [--pending]` | read | The owner's decisions on needs-you items' asks: approved (pending until you act), declined, closed (done) or void (the ask changed). --pending lists only what the owner approved and nobody acted on yet: your inbox. Each says where it was sent (sent_to, sent_session) and how (delivery). Act exactly on ask_text at item_revision, then chaos item report <id> "<what I did>" and chaos item done <id> "<evidence>": the pane it was sent to may close it while it's pending. Read-only: deciding is the owner's. |
 | `chaos schedules [--fresh --filter --tag --tag-mode --status --pane --pane-state --since --risk --text]` | read | Every scheduled task the board can see, read-only: launchd and crontab on this Mac and the Compute hosts, systemd --user timers on Linux hosts, GitLab pipeline schedules of the configured projects, and manual entries. Each with the schedule in words, next and last run, last result (ok, failed, never, unknown), enabled, owner and note. --fresh skips the cache; the shared filter flags apply (text, owner as pane, time). |
 | `chaos schedule add [--name --where --cron --tz --owner --note --link --reason]` | write | Add a manual schedule, for one the board can't discover (a cloud routine). Owner only. |
 | `chaos schedule rm <id> [--reason]` | write | Remove a manual schedule by id (discovered ones can't be edited here). Owner only. |

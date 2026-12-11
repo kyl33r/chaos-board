@@ -131,7 +131,7 @@ Write (pass --reason on every write):
   batch: echo '[{"table":"Work","title":"A"},{"table":"Work","title":"B"}]' | ${B} item add --json -
 Rules:
   1. Ranking or parking tables, and reordering items outside your own work, is the owner's call: only when the owner or the master asked, quoting the ask in --reason.
-  2. Hard: a table with open items can't be deleted; needs-you items are marked done (or un-flagged) only by the owner or the master.
+  2. Hard: a table with open items can't be deleted; needs-you items are marked done (or un-flagged) only by the owner or the master, or done by the pane an open approval was sent to, with evidence.
   3. Never put secret values on the board. Tags: 1-24 chars a-z 0-9 - _ . only.
   4. File your PRs as items with your topic tag; mark items done with evidence. Theme and density settings are the owner's; leave them.
 Identity: OM_PANE, else the cmux surface (CMUX_SURFACE_ID). Errors: {ok:false,error:{code,message,fix}}; exit 1 = board error, 2 = bad input.

@@ -76,3 +76,38 @@ test("LGTM on an item with no pane goes to the master, naming #id and the ask, w
     expect(paste).toContain(`Approved: #${id} remove code_run (no consumers) — after: board item done ${id} "<evidence>"`);
   } finally { cmux.run = orig.run; deps.status = orig.status; }
 });
+
+test("the pane an open approval was sent to closes the item (evidence required); others can't; an edited ask removes the right", async () => {
+  const { cmux } = await import("../jump");
+  const { deps } = await import("../submit");
+  const orig = { run: cmux.run, status: deps.status };
+  cmux.run = async () => true;
+  deps.status = () => "idle";
+  try {
+    db.run("INSERT INTO panes (name, state, surface, seen_at, session_id, pid) VALUES ('worker', 'idle', 'WWWWWWWW-0000-4000-8000-000000000001', unixepoch(), 'sess-w', 78)");
+    const sent: Ctx = { actor: "cli:worker", role: "agent", session: "sess-w" };
+    const other: Ctx = { actor: "cli:bystander", role: "agent", session: "sess-b" };
+    const sameNameNewSession: Ctx = { actor: "cli:worker", role: "agent", session: "sess-w2" };
+    const add = async (title: string, ask: string) => ((await call(db, "item.add", { table: "Work", title, needs_you: true, owner: "worker", ask }, agent)) as any).item.id as number;
+
+    const id = await add("merge 600", "merge !600");
+    await expect(call(db, "item.done", { id, evidence: "merged" }, sent)).rejects.toThrow(/its open approval was sent to/); // not approved yet
+    expect((await act({ action: "approve", item: id }))!.status).toBe(200);
+    expect((await pending()).find((r: any) => r.item === id)).toMatchObject({ sent_to: "worker", sent_session: "sess-w", delivery: "sent" });
+    await expect(call(db, "item.done", { id, evidence: "merged" }, other)).rejects.toThrow(/forbidden|marks it done/);
+    await expect(call(db, "item.done", { id, evidence: "merged" }, sameNameNewSession)).rejects.toThrow(/marks it done/); // matched by session
+    await expect(call(db, "item.done", { id }, sent)).rejects.toThrow(/needs evidence/);
+    await call(db, "item.report", { id, text: "merged !600" }, other); // reporting is open either way
+    await call(db, "item.done", { id, evidence: "!600 merged at abc123" }, sent);
+    expect(((await call(db, "approvals", {}, agent)) as any).approvals.find((r: any) => r.item === id).state).toBe("closed");
+
+    const edited = await add("merge 601", "merge !601");
+    await act({ action: "approve", item: edited });
+    await call(db, "item.update", { id: edited, ask: "merge !601 and !602" }, agent); // voids the approval
+    await expect(call(db, "item.done", { id: edited, evidence: "merged" }, sent)).rejects.toThrow(/marks it done/);
+
+    const declined = await add("merge 603", "merge !603");
+    await act({ action: "decline", item: declined, text: "no" });
+    await expect(call(db, "item.done", { id: declined, evidence: "merged" }, sent)).rejects.toThrow(/marks it done/);
+  } finally { cmux.run = orig.run; deps.status = orig.status; }
+});

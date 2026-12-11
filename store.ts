@@ -68,6 +68,8 @@ export interface Ctx {
   actor: string;
   role: "owner" | "master" | "agent" | "import";
   reason?: string;
+  /** The calling pane's Claude session (actorFor), so an approval's target can close what it was sent. */
+  session?: string | null;
   /** Set by the server only for a request from the board page in a browser (gate.ts). */
   browser?: boolean;
 }
@@ -169,6 +171,18 @@ export function open(path = DB_PATH): Database {
     item_rev INTEGER NOT NULL, actor TEXT NOT NULL, at INTEGER NOT NULL DEFAULT (unixepoch()), reason TEXT NOT NULL DEFAULT '',
     closed_at INTEGER, void_at INTEGER)`);
   db.exec("CREATE INDEX IF NOT EXISTS approvals_item ON approvals (item_id, at)");
+  // Where an approval went (pane, session) and how (sent, queued in the pane, queued by the board, not sent).
+  const apCols = new Set(db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('approvals')").all().map((c) => c.name));
+  for (const [c, t] of [["sent_pane", "TEXT"], ["sent_session", "TEXT"], ["delivery", "TEXT"], ["sent_at", "INTEGER"]] as const)
+    if (!apCols.has(c)) db.exec(`ALTER TABLE approvals ADD COLUMN ${c} ${t}`);
+  // Approvals from before that was recorded: their pane and delivery from the submit event (no session: the
+  // pane name then stands in for it).
+  if (!apCols.has("delivery"))
+    for (const r of db.query<{ id: number; item_id: number; at: number }, []>("SELECT id, item_id, at FROM approvals WHERE decision = 'approved' AND sent_pane IS NULL").all()) {
+      const e = db.query<{ what: string }, [string, number, number]>("SELECT what FROM events WHERE what LIKE ? AND at BETWEEN ? AND ? ORDER BY id LIMIT 1").get(`approval of item #${r.item_id} submitted to %`, r.at, r.at + 10);
+      const m = e && /^approval of item #\d+ submitted to (.+?)( \(queued in the pane[^)]*\)| \(queued by the board[^)]*\))?: /.exec(e.what);
+      if (m) db.run("UPDATE approvals SET sent_pane = ?, delivery = ?, sent_at = ? WHERE id = ?", [m[1], m[2] ? (m[2].includes("board") ? "queued by the board" : "queued in the pane") : "sent", r.at, r.id]);
+    }
   // What the importer last wrote, so it never overwrites a field someone edited since (see importer upsert).
   for (const [c, t] of [["imp_title", "TEXT"], ["imp_meta", "TEXT"], ["imp_needs", "INTEGER"], ["imp_link", "TEXT"]] as const)
     if (!itemCols.has(c)) db.exec(`ALTER TABLE items ADD COLUMN ${c} ${t}`);
@@ -588,8 +602,18 @@ export const ops = {
 
   itemSet(db: Database, ctx: Ctx, id: number, field: "pinned" | "status", value: number | string, evidence?: string) {
     const cur = item(db, id);
-    if (field === "status" && value === "done" && cur.needs_you && ctx.role === "agent")
-      throw new BoardError(`#${id} is a needs-you item; only the owner or the master pane marks it done`, "forbidden", 'ask the master to close it: board ask-master <id>, or leave evidence with board item update <id> --note "…"');
+    if (field === "status" && value === "done" && cur.needs_you && ctx.role === "agent") {
+      // The pane an open approval was sent to may close it (with evidence); a void or declined one gives no such right.
+      const a = db.query<{ sent_pane: string | null; sent_session: string | null }, [number, number]>(
+        "SELECT sent_pane, sent_session FROM approvals WHERE item_id = ? AND decision = 'approved' AND closed_at IS NULL AND void_at IS NULL AND item_rev = ? ORDER BY id DESC LIMIT 1",
+      ).get(id, cur.rev ?? 1);
+      const pane = ctx.actor.replace(/^[a-z]+:/, "");
+      const sentHere = !!a && (a.sent_session ? !!ctx.session && a.sent_session === ctx.session : !!a.sent_pane && a.sent_pane === pane);
+      if (!sentHere)
+        throw new BoardError(`#${id} is a needs-you item; only the owner, the master, or the pane its open approval was sent to marks it done`, "forbidden",
+          a ? `its approval went to ${a.sent_pane ?? "another pane"}: report what you did with chaos item report ${id} "…" and the owner or master closes it` : `report what you did with chaos item report ${id} "…"; the owner approves (🙏 LGTM) or the master closes it`);
+      if (!evidence?.trim()) throw new BoardError(`closing approved #${id} needs evidence`, "invalid", `chaos item done ${id} "<what proves it: MR merged, run id, file>"`);
+    }
     if (cur[field] === value) return false;
     db.run(`UPDATE items SET ${field} = ?, updated_at = unixepoch() WHERE id = ?`, [value, id]);
     const what = field === "pinned" ? (value ? "pinned" : "unpinned") : value === "done" ? "marked done" : value === "open" ? "reopened" : `status → ${value}`;
