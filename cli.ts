@@ -162,6 +162,25 @@ async function secretsCommand(argv: string[]) {
   }
 }
 
+// Commands that are CLI-only (they take a value, move one, or run a child with one): never registry ops.
+const CLI_ONLY: Record<string, string[]> = {
+  secrets: [
+    `${B} secrets set <NAME>\n      The owner, in a terminal, on the primary: the Keychain's hidden prompt takes the value (asked twice). docs/central-secrets.md`,
+    `${B} secrets push [NAME] [--host H]\n      The owner, in a terminal, on the primary: send it to the hosts that need it (ssh, value on stdin, a 0600 env file).`,
+    `${B} secrets run NAME... -- <command>\n      Run an allowed command with the secret in its environment only; its output is redacted; every attempt is logged. docs/secret-guardrails.md`,
+    `${B} secrets allow|disallow NAME -- <command words>\n      The owner: which commands may use a secret (resolved executable + argument prefix).`,
+  ],
+};
+
+/** Help for a group word (`board secrets`, `board item`): every command under it, or null. */
+function groupHelp(words: string[]): string | null {
+  const g = words.join(".");
+  const cmds = COMMANDS.filter((c) => c.name.startsWith(`${g}.`) && !(g === "secrets" && /^secrets\.(dis)?allow$/.test(c.name)));
+  const extra = CLI_ONLY[g] ?? [];
+  if (!cmds.length && !extra.length) return null;
+  return [`${B} ${words.join(" ")}: ${cmds.length + extra.length} commands (each takes --help)`, "", ...extra.map((e) => `  ${e}`), ...cmds.map((c) => `  ${usage(c)}\n      ${c.summary}`)].join("\n");
+}
+
 // ---- main ----
 
 async function main(argv: string[]) {
@@ -243,13 +262,13 @@ async function main(argv: string[]) {
       if (words[1] === "agents") return console.log(`${AGENTS_BRIEF}\n${COMMANDS.map((c) => `  ${usage(c)}`).join("\n")}`);
       if (words[1] === "mcp") return console.log(`${B} mcp: MCP server on stdio. Register it (user scope) with:\n  ${await registerLine()}`);
       const t = words.length > 1 ? findCommand(words.slice(1)) : null;
-      if (words.length > 1 && !t) return fail(new BoardError(`no command "${words.slice(1).join(" ")}"`, "invalid", `${B} help`));
+      if (words.length > 1 && !t) { const g = groupHelp(words.slice(1)); return g ? console.log(g) : fail(new BoardError(`no command "${words.slice(1).join(" ")}"`, "invalid", `${B} help`)); }
       return console.log(t ? commandHelp(t) : overview());
     }
   }
 
   const t = findCommand(words);
-  if (!t) return fail(new BoardError(`no command "${words.join(" ")}"`, "invalid", `${B} help (all commands), ${B} help agents (the short guide)`));
+  if (!t) { const g = groupHelp(words); return g ? console.log(g) : fail(new BoardError(`no command "${words.join(" ")}"`, "invalid", `${B} help (all commands), ${B} help agents (the short guide)`)); }
   if (flags.help) return console.log(commandHelp(t));
   const c = t.command;
 

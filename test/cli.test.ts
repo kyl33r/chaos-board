@@ -155,3 +155,14 @@ describe("reorder", () => {
     expect((await cli(["item", "edit", id, "--title", "renamed"])).out.item.title).toBe("renamed");
   });
 });
+
+describe("help on a group word", () => {
+  test("board secrets --help lists every secrets command, the CLI-only set, push and run included; an unknown word still fails", async () => {
+    for (const args of [["secrets", "--help"], ["help", "secrets"]]) {
+      const r = await run(board.env, args);
+      expect(r.code).toBe(0);
+      for (const w of ["secrets set <NAME>", "secrets push", "secrets run NAME", "secrets allow", "secrets verify", "secrets need"]) expect(r.stdout).toContain(w);
+    }
+    expect((await run(board.env, ["nosuchgroup", "--help"])).code).not.toBe(0);
+  });
+});
