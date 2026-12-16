@@ -228,7 +228,7 @@ or endpoint the registry doesn't have, or when this file's op list is stale (`ch
 | `chaos secrets status` | read | Central secrets: the primary machine, each secret (set or not, its fingerprint), the hosts that need it with their last push and check, and the commands. Never a value. |
 | `chaos secrets need <name> <host> <path> [--reason]` | write | Declare that a host needs a secret, in which env file (a path it sources). The owner only. chaos secrets push sends it. |
 | `chaos secrets unneed <name> <host> [--reason]` | write | A host no longer needs a secret (its file is left as it is). The owner only. |
-| `chaos secrets verify [name]` | read | Check each host's copy by fingerprint: present, stale (differs from the last set), missing, unreachable. Agents may run it; it never reads a value. |
+| `chaos secrets verify [name]` | read | Check each host's copy by fingerprint: present, stale (differs from the last set), missing, unreachable. Agents may run it; it never reads a value. Present proves the push, not that the key works: test that with chaos secrets run NAME -- <a cheap API call>. |
 | `chaos secrets allow <name> [--command --reason]` | write | Let a command use a secret through board secrets run: its resolved executable and an argument prefix. Shells, env, printenv, cat and interpreters with inline code are never allowed. The owner only. |
 | `chaos secrets disallow <name> [--command --reason]` | write | Remove a command from a secret's allowlist. The owner only. |
 | `chaos secrets uses [--limit]` | read | Every attempt to use a central secret, newest first: who, session, pane, host, names, the command (redacted), allowed / refused / blocked, why. |

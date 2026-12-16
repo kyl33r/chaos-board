@@ -24,6 +24,9 @@ const PATH_RE = /^(~\/|\/)[A-Za-z0-9._/-]{1,200}$/;
 export const deps = {
   /** Store a value under `name` through `security`'s own hidden prompt (it reads the terminal itself). */
   keychainSet: async (name: string, _typed?: string): Promise<void> => {
+    // Bracketed-paste mode off first: with it on, the terminal wraps a paste in ESC[200~ … ESC[201~ and
+    // the Keychain's hidden prompt stores those 12 bytes as part of the value.
+    if (process.stdout.isTTY) process.stdout.write("\x1b[?2004l");
     const p = Bun.spawn(["security", "add-generic-password", "-U", "-s", SERVICE, "-a", name, "-w"], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
     if ((await p.exited) !== 0) throw new BoardError(`the Keychain didn't store ${name}`, "conflict", "unlock the login keychain and try again");
   },
@@ -111,6 +114,17 @@ function ownerAtTerminal(ctx: Ctx, tty: boolean) {
   if (!tty) throw new BoardError("run it in your own terminal (it needs one)", "invalid", "open a terminal and run the same command there");
 }
 const validName = (n: string) => { if (!NAME_RE.test(n)) throw new BoardError(`"${n}" is not an env var NAME (A-Z, 0-9, _)`, "invalid", "e.g. DEMO_API_KEY"); };
+/** What's wrong with a value's bytes, as counts only (never the value): null when it's clean. */
+export function dirt(v: string): string | null {
+  const markers = (v.match(/\x1b\[20[01]~/g) ?? []).length;
+  const bare = v.replace(/\x1b\[20[01]~/g, "");
+  const control = (bare.match(/[\x00-\x1f\x7f]/g) ?? []).length;
+  const edge = bare.length - bare.replace(/^[\s\x00-\x1f\x7f]+|[\s\x00-\x1f\x7f]+$/g, "").length;
+  if (!markers && !control && !edge) return null;
+  const parts = [markers && `${markers} bracketed-paste markers`, control && `${control} control bytes`, edge && `${edge} leading or trailing whitespace or control characters`].filter(Boolean);
+  const clean = bare.replace(/[\x00-\x1f\x7f]/g, "").trim();
+  return `${v.length} characters, with ${parts.join(", ")}; ${clean.length} characters without them`;
+}
 const hostOk = (h: string) => h in CONFIG.hostSsh || deps.here().includes(h.toLowerCase());
 const hostArg = (h: string) => (deps.here().includes(h.toLowerCase()) && !(h in CONFIG.hostSsh) ? null : h);
 
@@ -122,10 +136,12 @@ export async function setSecret(db: Database, ctx: Ctx, name: string, o: { tty: 
   await deps.keychainSet(name, o.typed);
   const v = await deps.keychainGet(name);
   if (!v) { await deps.keychainDelete(name); throw new BoardError(`${name}: empty value refused (nothing stored)`, "invalid", `chaos secrets set ${name}, and paste the value at the prompt`); }
+  const bad = dirt(v);
+  if (bad) { await deps.keychainDelete(name); throw new BoardError(`${name}: value refused, nothing stored. It had ${bad}`, "invalid", `chaos secrets set ${name} again; if it repeats, type it rather than paste, or paste in another terminal`); }
   ensure(db);
   db.run("INSERT INTO secret_values (name, fp, set_at) VALUES (?, ?, unixepoch()) ON CONFLICT(name) DO UPDATE SET fp = excluded.fp, set_at = excluded.set_at", [name, fingerprint(db, v)]);
   logEvent(db, ctx, {}, `secret ${name} set in the Keychain`);
-  return { name, set: true };
+  return { name, set: true, length: v.length };
 }
 
 /** The owner, in a terminal, on the primary: push each needed secret (or one, or to one host) over ssh, value on stdin. */
@@ -136,10 +152,12 @@ export async function pushSecrets(db: Database, ctx: Ctx, o: { tty: boolean; nam
   const targets = db.query<{ name: string; host: string; path: string }, []>("SELECT name, host, path FROM secret_targets ORDER BY name, host").all()
     .filter((t) => (!o.name || t.name === o.name) && (!o.host || t.host === o.host));
   if (!targets.length) throw new BoardError("nothing to push", "invalid", "declare where it goes first: chaos secrets need <NAME> <host> <path>");
-  const out: { name: string; host: string; state: string; detail: string }[] = [];
+  const out: { name: string; host: string; state: string; detail: string; length?: number }[] = [];
   for (const t of targets) {
     const v = await deps.keychainGet(t.name);
     if (!v) { out.push({ name: t.name, host: t.host, state: "not set", detail: `chaos secrets set ${t.name} first` }); continue; }
+    const bad = dirt(v);
+    if (bad) { out.push({ name: t.name, host: t.host, state: "refused", detail: `the stored value has control bytes (${bad}): chaos secrets set ${t.name} again`, length: v.length }); continue; }
     const fp = fingerprint(db, v);
     const r = await deps.run(hostArg(t.host), pushScript(t.name, t.path), v);
     const ok = r.code === 0 && /pushed/.test(r.out);
@@ -147,7 +165,7 @@ export async function pushSecrets(db: Database, ctx: Ctx, o: { tty: boolean; nam
     const detail = ok ? "" : r.code === 255 ? "ssh failed" : `exit ${r.code}`;
     db.run("UPDATE secret_targets SET state = ?, detail = ?, pushed_at = CASE WHEN ? THEN unixepoch() ELSE pushed_at END, pushed_fp = CASE WHEN ? THEN ? ELSE pushed_fp END WHERE name = ? AND host = ?", [state, detail, ok ? 1 : 0, ok ? 1 : 0, fp, t.name, t.host]);
     logEvent(db, ctx, {}, `secret ${t.name} pushed to ${t.host}: ${state}`);
-    out.push({ name: t.name, host: t.host, state, detail });
+    out.push({ name: t.name, host: t.host, state, detail, length: v.length });
   }
   return out;
 }
@@ -219,7 +237,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "secrets.verify", tool: "secrets_verify",
-    summary: "Check each host's copy by fingerprint: present, stale (differs from the last set), missing, unreachable. Agents may run it; it never reads a value.",
+    summary: "Check each host's copy by fingerprint: present, stale (differs from the last set), missing, unreachable. Agents may run it; it never reads a value. Present proves the push, not that the key works: test that with chaos secrets run NAME -- <a cheap API call>.",
     props: { name: { type: "string", description: "one secret (default: all)" } }, positional: ["name"],
     run: async (db, a) => ({ targets: await verifySecrets(db, a.name) }),
   },

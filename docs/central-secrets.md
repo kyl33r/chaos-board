@@ -13,8 +13,8 @@ other machine out.
 | --- | --- | --- |
 | `chaos secrets need <NAME> <host> <path>` | owner | Declare that `host` needs `NAME` in the env file `path` (a file that host sources). `host` is a name from `compute.host_ssh`, or this machine. |
 | `chaos secrets unneed <NAME> <host>` | owner | Remove one host (its file is left as it is). |
-| `chaos secrets set <NAME>` | owner, in a terminal, on the primary | The Keychain's own prompt takes the value (hidden, asked twice). An empty value is refused and removed. The board stores a fingerprint only. |
-| `chaos secrets push [NAME] [--host H]` | owner, in a terminal, on the primary | Send each needed secret to its hosts over ssh. |
+| `chaos secrets set <NAME>` | owner, in a terminal, on the primary | The Keychain's own prompt takes the value (hidden, asked twice). An empty value is refused and removed, and so is one with control bytes (a terminal's bracketed-paste markers `ESC[200~`/`ESC[201~` included) or leading or trailing whitespace; the refusal gives counts only. It prints the stored length so a wrong one shows. The board stores a fingerprint only. |
+| `chaos secrets push [NAME] [--host H]` | owner, in a terminal, on the primary | Send each needed secret to its hosts over ssh, printing each value's length. A stored value with control bytes is refused. |
 | `chaos secrets verify [NAME]` | anyone, agents too | Fingerprint each host's copy and compare: present, stale, missing, unreachable. |
 | `chaos secrets status` | anyone | What the Secrets page shows: the primary, each secret, its hosts and states, the commands. |
 
@@ -32,6 +32,9 @@ and they refuse without a terminal (an agent's shell has none) or without the ow
 - **Verify:** the host sources its file in a subshell and prints `sha256(salt + value)`, cut to 16 hex
   characters, and the file's mode. The board compares that with the fingerprint from the last `set`. The
   salt is random per board. Verify never reads the Keychain. A file mode other than 600 is flagged.
+- **Present is not working.** A matching fingerprint proves the host has the value last set, not that the
+  key is valid. Test the key live with a cheap call through the guardrail (docs/secret-guardrails.md):
+  `chaos secrets run NAME -- <command>`, allowed first with `chaos secrets allow`.
 
 ## Moving the primary (for example to another Mac)
 

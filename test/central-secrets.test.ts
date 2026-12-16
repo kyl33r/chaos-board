@@ -69,10 +69,35 @@ describe("set, push, verify", () => {
     expect(((await call(db, "secrets.status", {}, agent)) as any).secrets[0]).toMatchObject({ set: true, fingerprint: expect.stringMatching(/^[0-9a-f]{16}$/) });
   });
 
+  test("set refuses paste markers, other control bytes and edge whitespace, says how many, and stores nothing; it reports only the length", async () => {
+    const PASTE = `\x1b[200~${DUMMY}\x1b[201~`;
+    for (const bad of [PASTE, ` ${DUMMY}`, `${DUMMY}\r\n`, `dummy\x07value`]) {
+      const err = await setSecret(db, OWNER, "BAD_KEY", { tty: true, typed: bad }).then(() => null, (e: Error) => e.message);
+      expect(err).toMatch(/refused.*nothing stored/);
+      expect(err).not.toContain("dummy");
+      expect(keychain.has("BAD_KEY")).toBe(false);
+    }
+    const msg = await setSecret(db, OWNER, "BAD_KEY", { tty: true, typed: PASTE }).catch((e: Error) => e.message);
+    expect(msg).toMatch(/2 bracketed-paste markers/);
+    expect(msg).toMatch(new RegExp(`${DUMMY.length} characters without them`));
+    expect(await setSecret(db, OWNER, "BAD_KEY", { tty: true, typed: "a-clean-dummy" })).toEqual({ name: "BAD_KEY", set: true, length: 13 });
+    keychain.delete("BAD_KEY"); db.run("DELETE FROM secret_values WHERE name = 'BAD_KEY'");
+  });
+
+  test("push refuses a stored value that carries control bytes and reports each value's length, never the value", async () => {
+    await need("BAD_KEY", "alpha", "~/svc/bad.env");
+    keychain.set("BAD_KEY", "\x1b[200~dummy\x1b[201~");
+    const r = await pushSecrets(db, OWNER, { tty: true, name: "BAD_KEY" });
+    expect(r).toEqual([{ name: "BAD_KEY", host: "alpha", state: "refused", detail: expect.stringMatching(/control bytes.*secrets set BAD_KEY/), length: 17 }]);
+    expect(existsSync(`${homes.alpha}/svc/bad.env`)).toBe(false);
+    keychain.delete("BAD_KEY");
+    await call(db, "secrets.unneed", { name: "BAD_KEY", host: "alpha" }, OWNER);
+  });
+
   test("push writes a 0600 env file on each host from stdin; the value is never in argv, the log or the output", async () => {
     writeFileSync(`${homes.beta}/demo.env`, "export OTHER_VAR='keep me'\nexport DEMO_KEY='old'\n");
     const r = await pushSecrets(db, OWNER, { tty: true });
-    expect(r.map((x: any) => [x.host, x.state])).toEqual([["alpha", "pushed"], ["beta", "pushed"]]);
+    expect(r.map((x: any) => [x.host, x.state, x.length])).toEqual([["alpha", "pushed", DUMMY.length], ["beta", "pushed", DUMMY.length]]);
     const alpha = `${homes.alpha}/svc/demo.env`;
     expect(statSync(alpha).mode & 0o777).toBe(0o600);
     const sourced = Bun.spawnSync(["sh", "-c", `. '${alpha}'; printf %s "$DEMO_KEY"`]).stdout.toString();
