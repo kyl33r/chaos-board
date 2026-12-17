@@ -489,3 +489,13 @@ details.deleted .item { opacity: 0.8; }
 
 /* A row's latest report (📝 age · pane: text), one line */
 .item > .rreport { grid-area: report; min-width: 0; font-size: 0.85em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0.1rem 0 0.15rem; }
+
+/* Game mode (public/game.js): the bar under the header and the confetti layer. */
+#game-hud { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; padding: 4px 16px; font-size: 12px; border-bottom: 1px solid var(--border); }
+#game-hud .lv { font-weight: 600; }
+#game-hud .bar { width: 120px; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+#game-hud .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .8s cubic-bezier(.2, .8, .2, 1); }
+#game-hud .combo { font-weight: 600; color: var(--accent); }
+#game-hud .next { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch; }
+.game-confetti { position: fixed; inset: 0; pointer-events: none; z-index: 9999; }
+@media (prefers-reduced-motion: reduce) { #game-hud .bar i { transition: none; } }
