@@ -47,6 +47,12 @@ try {
   await until(async () => (await ev("!!document.querySelector('.item')")) === true);
   await sleep(500);
   check("off: no game bar", (await ev("document.getElementById('game-hud').hidden")) === true);
+  const Q = { key: "?", code: "Slash", windowsVirtualKeyCode: 191, modifiers: 8, text: "?" };
+  await send("Input.dispatchKeyEvent", { type: "keyDown", ...Q }); await send("Input.dispatchKeyEvent", { type: "keyUp", ...Q });
+  await sleep(400);
+  check("the ? help lists G: game mode on / off", /G\s*game mode on \/ off/.test(await ev("document.body.innerText")));
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }); await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await sleep(300);
 
   await ev("document.body.focus(); 1");
   await pressG();

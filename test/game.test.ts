@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { closeDb, open, UI, type Ctx } from "../store";
 import { call } from "../api";
-import { drain, gameDeps, gameFile, levelOf, load, questsFor, rankOf, statusLines, streakOf, xpFor } from "../game";
+import { drain, gameDeps, gameFile, levelOf, load, questsFor, rankOf, statusLines, statusRow, streakOf, xpFor } from "../game";
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-game-`);
 const db = open(`${dir}/t.db`);
@@ -67,6 +67,14 @@ describe("off is a no-op", () => {
     expect(rb.replace(/"(updated_at|created_at|age_s)":\d+/g, "")).toBe(ra.replace(/"(updated_at|created_at|age_s)":\d+/g, ""));
     expect(drain().lines).toEqual([]);
     expect(load(db).xp).toBe(0);
+  });
+});
+
+describe("finding it", () => {
+  test("chaos status gets one row saying it's off and how to turn it on; help names it", () => {
+    expect(statusRow(db)).toBe("game mode: off, turn on with chaos game on");
+    const help = Bun.spawnSync(["bun", `${import.meta.dir}/../cli.ts`, "--help"], { env: { ...process.env, CHAOS_DB: `${dir}/t.db`, CHAOS_CONFIG: "/nonexistent" } }).stdout.toString();
+    expect(help.split("\n").slice(0, 5).some((l) => /^Game mode: .*chaos game on .*G\.$/.test(l))).toBe(true);
   });
 });
 

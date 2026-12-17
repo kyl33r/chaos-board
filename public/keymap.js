@@ -16,7 +16,7 @@
     { id: "page.schedules", op: "schedules", group: "Pages", label: "Schedules", key: "7", global: true },
     { id: "page.settings", op: "settings.list", group: "Pages", label: "Settings", key: ",", global: true },
     { id: "theme.cycle", op: "settings.set", group: "Pages", label: "next theme", key: "T", global: true },
-    { id: "game.toggle", op: "game.set", group: "Pages", label: "game mode on / off", key: "G", global: true },
+    { id: "game.toggle", op: "game.set", group: "Pages", label: "game mode on / off: XP, streaks and confetti for closing items", key: "G", global: true },
     { id: "help", op: "ui:help", group: "Pages", label: "this help", key: "?", global: true },
     { id: "search", op: "search", group: "Search", label: "open search", key: "/", global: true },
     { id: "search.ctrl", op: "search", group: "Search", label: "open or close search", key: "Ctrl-k", global: true },

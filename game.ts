@@ -6,7 +6,7 @@ import type { Database } from "bun:sqlite";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Command } from "./api";
-import { env } from "./config";
+import { env, PRODUCT } from "./config";
 import { BoardError, type Ctx } from "./store";
 
 export interface GameState {
@@ -202,6 +202,14 @@ export function statusLines(db: Database) {
     ...(g.next ? [`Next: #${g.next.id} ${g.next.title.slice(0, 40)} (${g.next.why})`] : []),
     ...[...g.goals, ...g.tags.map((t) => ({ ...t, name: `#${t.name}` }))].slice(0, 8).map((p) => `${bar(p.done, p.total)} ${p.done}/${p.total} ${p.name.slice(0, 30)}`),
   ];
+}
+
+/** The one row `chaos status` adds: whether game mode is on, and how to turn it on. */
+export function statusRow(db: Database) {
+  const s = load(db);
+  if (!s.on) return `game mode: off, turn on with ${PRODUCT.cli} game on`;
+  const l = levelOf(s.xp).level;
+  return `game mode: on · level ${l} · ${rankOf(l)} · ${s.xp} XP (${PRODUCT.cli} game status)`;
 }
 
 /** After `chaos mine` with the mode on: the quick-win nudge and the open quests count. */

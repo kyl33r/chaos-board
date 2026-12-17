@@ -37,6 +37,8 @@ close the oldest item, hit a 3× combo, close a P0 or P1. Each pays once a day.
 
 ## Where it shows
 
+- **Finding it:** `chaos --help` names it near the top, `chaos status` adds one row (`game mode: off, turn
+  on with chaos game on`, or the level when on), and the web page's `?` help lists `G`.
 - **Terminal:** after `chaos item done`, short lines on stderr (stdout stays the command's result): the XP,
   the combo, a boss, a finished quest, a level-up. After `chaos mine`: the quick win and quests left.
 - **Web:** a bar under the header with the level, XP and streak. A score plays confetti and a `+XP` toast.
