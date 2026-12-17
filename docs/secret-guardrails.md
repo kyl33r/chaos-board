@@ -48,7 +48,7 @@ refusal or a block also raises a macOS notification on that machine.
 
 The person at a terminal is the owner: `board secrets set` and `push` need no flag. An agent runs
 `secrets push` only when the owner allows it (`board perms allow "secrets push DEMO_KEY --host alpha"`),
-and never `secrets set`. `--as owner` is deprecated and logged. See docs/permissions.md.
+and never `secrets set`. There is no `--as` flag. See docs/permissions.md.
 
 ## The PreToolUse hook (the owner installs it)
 

@@ -60,7 +60,7 @@ chaos perms accept                    # trust the file after editing it by hand
 ### An agent can't widen its own allowlist
 
 - `chaos perms` changes are CLI only: no MCP, HTTP or page path. They need the owner at a real terminal,
-  never `--as owner` and never a granted allow rule.
+  never a granted allow rule.
 - The board keeps the hash of the file it last wrote. A file changed any other way is not trusted. Its
   deny rules still count, and its allow and ask rules are ignored until the owner runs `chaos perms accept`.
 - The PreToolUse hook (docs/secret-guardrails.md) blocks an Edit or Write of the file, a shell write to it,
@@ -72,10 +72,10 @@ chaos perms accept                    # trust the file after editing it by hand
 writes the database directly gets past this. So it deters and audits; it is not a security boundary. A
 separate OS user for agents would be.
 
-### `--as owner` (deprecated)
+### No `--as` flag
 
-It still works for one release. Each use prints a deprecation line and is logged with the real caller.
-It goes away in the next release. At a terminal you don't need it; for an agent, add an allow rule.
+There is no flag that makes a caller the owner. A leftover `--as` is refused with a pointer to
+`chaos perms`. At a terminal you're the owner already; for an agent, the owner adds an allow rule.
 
 ## Denied actions page (design)
 

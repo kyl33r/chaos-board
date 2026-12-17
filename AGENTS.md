@@ -108,8 +108,8 @@ so does a terminal: the person at a tty is the owner even inside a pane (your sh
 pane is the one at `masterSurface` in the config.
 
 What you may run beyond your own items is the owner's allowlist (`chaos perms list`, docs/permissions.md).
-`chaos perms check <command>` says which rule decides it. You can't change the rules. `--as owner` is
-deprecated and logged; don't use it.
+`chaos perms check <command>` says which rule decides it. You can't change the rules. There is no
+`--as` flag.
 
 ## Config
 

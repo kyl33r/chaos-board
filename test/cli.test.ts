@@ -90,7 +90,7 @@ describe("hard rules", () => {
     expect(agent.out.error.code).toBe("forbidden");
     const stillOpen = (await cli(["focus"])).out.tables.find((t: any) => t.name === "Roadmap").items.some((i: any) => String(i.id) === id);
     expect(stillOpen).toBe(true);
-    const owner = await cli(["item", "done", id, "approved", "--as", "owner"], { pane: "pane:worker" });
+    const owner = await cli(["item", "done", id, "approved"]); // no pane: the owner's own shell
     expect(owner.code).toBe(0);
     expect(owner.out.item.status).toBe("done");
   });

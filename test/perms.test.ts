@@ -56,12 +56,11 @@ describe("who is calling", () => {
     expect((await actorFor(db, "mcp", { env, tty: true })).role).toBe("agent"); // MCP is never the person
   });
 
-  test("--as owner still works for one release, says it's deprecated, and is logged", async () => {
-    let said = "";
-    const ctx = await actorFor(db, "cli", { as: "owner", env: { OM_PANE: "worker" }, tty: false, warn: (m) => { said = m; } });
-    expect(ctx.role).toBe("owner");
-    expect(said).toMatch(/--as owner is deprecated.*chaos perms allow/);
-    expect(uses().at(-1)).toMatchObject({ actor: "cli:worker", decision: "allowed", why: expect.stringMatching(/--as owner/) });
+  test("--as is gone: a clear error that points at chaos perms, and nothing runs", () => {
+    const p = Bun.spawnSync(["bun", `${import.meta.dir}/../cli.ts`, "game", "on", "--as", "owner"], { env: { ...process.env, CHAOS_DB: `${dir}/t.db`, CHAOS_CONFIG: "/nonexistent" } });
+    expect(p.exitCode).toBe(2);
+    expect(p.stderr.toString()).toMatch(/--as is gone[\s\S]*perms allow/);
+    expect(existsSync(`${dir}/game.json`)).toBe(false); // game on never ran
   });
 });
 
@@ -98,7 +97,7 @@ describe("the rules applied", () => {
 describe("an agent can't widen its own allowlist", () => {
   test("editing the rules needs the owner at a real terminal; an allow rule never grants it", async () => {
     await expect(editRules(db, agent, { tty: false }, "allow", "*")).rejects.toThrow(/owner, at a terminal/);
-    await expect(editRules(db, OWNER_TTY, { tty: false }, "allow", "*")).rejects.toThrow(/owner, at a terminal/); // --as owner from a script
+    await expect(editRules(db, OWNER_TTY, { tty: false }, "allow", "*")).rejects.toThrow(/owner, at a terminal/); // the owner role without a terminal (a script)
     await expect(editRules(db, { ...agent, role: "owner", granted: "allow: *" }, { tty: true }, "allow", "*")).rejects.toThrow(/owner, at a terminal/);
   });
 

@@ -145,15 +145,21 @@ More: ${B} help <command>, AGENTS.md. Every op:`;
 
 const registerLine = async () => (await import("./mcp")).registerCommand();
 
+/** An error for a person, outside main's --json handling: the message, the fix, exit 2 (invalid) or 1. */
+function failPlain(e: unknown) {
+  const b = e instanceof BoardError ? e : new BoardError(String((e as Error).message), "conflict", "");
+  console.error(`${B}: ${b.message}\n  fix: ${b.fix}`);
+  process.exitCode = b.code === "invalid" ? 2 : 1;
+}
+
 async function secretsCommand(argv: string[]) {
   const dash = argv.indexOf("--");
   const head = dash < 0 ? argv.slice(2) : argv.slice(2, dash);
   const cmd = dash < 0 ? [] : argv.slice(dash + 1);
-  const as = head.includes("--as") ? head[head.indexOf("--as") + 1] : undefined;
-  const names = head.filter((w, i) => !w.startsWith("--") && head[i - 1] !== "--as");
+  const names = head.filter((w) => !w.startsWith("--"));
   const db = open();
   try {
-    const ctx = gate(db, await actorFor(db, "cli", { as, tty: TTY }), `secrets ${argv[1]} ${names.join(" ")}${cmd.length ? ` -- ${cmd.join(" ")}` : ""}`.replace(/\s+/g, " ").trim(), names);
+    const ctx = gate(db, await actorFor(db, "cli", { tty: TTY }), `secrets ${argv[1]} ${names.join(" ")}${cmd.length ? ` -- ${cmd.join(" ")}` : ""}`.replace(/\s+/g, " ").trim(), names);
     if (argv[1] === "run") {
       const { runWithSecrets } = await import("./secret-guard");
       process.exitCode = await runWithSecrets(db, ctx, names, cmd, { out: (s) => process.stdout.write(s), err: (s) => process.stderr.write(s) });
@@ -161,30 +167,24 @@ async function secretsCommand(argv: string[]) {
     }
     if (names.length !== 1 || !cmd.length) throw new BoardError(`board secrets ${argv[1]} NAME -- <command words>`, "invalid", `e.g. ${B} secrets ${argv[1]} DEMO_KEY -- glab api`);
     console.log(JSON.stringify({ ok: true, ...((await call(db, `secrets.${argv[1]}`, { name: names[0], command: JSON.stringify(cmd) }, ctx)) as object) }, null, 2));
-  } catch (e) {
-    const b = e instanceof BoardError ? e : new BoardError(String((e as Error).message), "conflict", "");
-    console.error(`${B}: ${b.message}\n  fix: ${b.fix}`);
-    process.exitCode = b.code === "invalid" ? 2 : 1;
-  }
+  } catch (e) { failPlain(e); }
 }
 
 /** chaos perms … (docs/permissions.md): CLI only. Raw words: a pattern or command keeps its --flags. */
 async function permsCommand(argv: string[]) {
   if (argv.includes("--help") || argv.includes("-h")) return console.log(groupHelp(["perms"]));
-  const asAt = argv.indexOf("--as");
-  const as = asAt < 0 ? undefined : argv[asAt + 1];
-  const words = asAt < 0 ? argv : [...argv.slice(0, asAt), ...argv.slice(asAt + 2)];
+  const words = argv;
   const p = await import("./perms");
   const db = open();
   try {
-    const ctx = await actorFor(db, "cli", { as, tty: TTY });
+    const ctx = await actorFor(db, "cli", { tty: TTY });
     const verb = words[1] ?? "list", rest = words.slice(2).join(" ").trim();
     if (verb === "list") return console.log(p.listLines(db).join("\n"));
     if (verb === "check") { if (!rest) throw new BoardError("check which command?", "invalid", `${B} perms check secrets push DEMO_KEY --host alpha`); return console.log(p.checkLines(db, ctx, rest).join("\n")); }
     if (!["allow", "ask", "deny", "rm", "accept"].includes(verb)) throw new BoardError(`no command "perms ${verb}"`, "invalid", `${B} perms list|check|allow|ask|deny|rm|accept`);
-    await p.editRules(db, ctx, { tty: TTY && as === undefined }, verb as "allow", rest);
+    await p.editRules(db, ctx, { tty: TTY }, verb as "allow", rest);
     console.log(verb === "accept" ? "Trusted the file as it is." : verb === "rm" ? `Removed: ${rest}` : `${verb}: ${rest}`);
-  } catch (e) { fail(e instanceof BoardError ? e : new BoardError(String((e as Error).message), "conflict", "")); }
+  } catch (e) { failPlain(e); }
 }
 
 // Commands that are CLI-only (they take a value, move one, or run a child with one): never registry ops.
@@ -219,6 +219,9 @@ function groupHelp(words: string[]): string | null {
 async function main(argv: string[]) {
   // board secrets run NAME… -- <command> · board secrets allow|disallow NAME -- <command>: the command
   // after -- is taken as is (its flags are its own).
+  const own = argv.indexOf("--") < 0 ? argv : argv.slice(0, argv.indexOf("--"));
+  if (own.some((w) => w === "--as" || w.startsWith("--as=")))
+    return failPlain(new BoardError("--as is gone: at a terminal you're the owner already; an agent runs what the owner's rules allow", "invalid", `drop --as; the owner grants an agent a command with ${B} perms allow "<command>" (${B} perms --help)`));
   if (argv[0] === "secrets" && ["run", "allow", "disallow"].includes(argv[1] ?? "")) return secretsCommand(argv);
   if (argv[0] === "perms") return permsCommand(argv);
   const { words, flags } = parse(argv);
@@ -258,7 +261,7 @@ async function main(argv: string[]) {
       if (words[1] !== "set" && words[1] !== "push") break;
       const central = await import("./central");
       const db = open();
-      const who = await actorFor(db, "cli", { as: flags.as === undefined ? undefined : String(flags.as), tty: TTY });
+      const who = await actorFor(db, "cli", { tty: TTY });
       const ctx = gate(db, who, `secrets ${words.slice(1).join(" ")}${flags.host !== undefined ? ` --host ${flags.host}` : ""}`, words[2] ? [words[2]] : []);
       const tty = !!process.stdin.isTTY && !!process.stdout.isTTY;
       try {
@@ -311,7 +314,7 @@ async function main(argv: string[]) {
   // Input: --json '<object|array>' or --json - (stdin: JSON, or one object per line); else positional words plus flags.
   let inputs: Record<string, unknown>[];
   let batch = false;
-  const { as, json: _json, ...rest } = flags;
+  const { json: _json, ...rest } = flags;
   if (payload !== null) {
     const text = payload === "-" ? await new Response(Bun.stdin.stream()).text() : payload;
     let v: unknown;
@@ -338,7 +341,7 @@ async function main(argv: string[]) {
   }
 
   const db = open();
-  const ctx = await actorFor(db, "cli", { as: as === undefined ? undefined : String(as), tty: TTY });
+  const ctx = await actorFor(db, "cli", { tty: TTY });
   const results: object[] = [];
   let code = 0;
   for (const input of inputs) {

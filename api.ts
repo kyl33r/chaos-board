@@ -30,7 +30,6 @@ import * as guardPage from "./secret-guard";
 import * as gamePage from "./game";
 import { goalLinksOf } from "./views";
 import { canonical, gate } from "./perms";
-import { logUse } from "./secret-guard";
 import { CONFIG, PRODUCT } from "./config";
 
 const BoardSearch = (globalThis as any).BoardSearch as { run: (s: unknown, index: unknown, q: string) => any[]; itemFilter: (q: string) => (i: any, t: any) => boolean; sortItems: (items: any[], key: string, desc: boolean, tokens?: Record<number, number>) => any[] };
@@ -717,16 +716,12 @@ async function cmuxSurface(): Promise<string | null> {
  * The calling pane: OM_PANE, else the cmux surface (CMUX_SURFACE_ID → surface ref → pane name).
  * A terminal (tty) is the person, the owner, even inside a pane: agents' shells have none. No pane: a
  * plain shell (scripts) counts as the owner too; an MCP client without a pane is "mcp:unknown", an agent.
- * The master pane (config masterSurface) has role "master". --as owner is deprecated (logged, warned).
+ * The master pane (config masterSurface) has role "master". Agents get more only from the owner's rules
+ * (perms.ts); there is no flag that makes a caller the owner.
  */
-export async function actorFor(db: Database, via: "cli" | "mcp", opts: { as?: string; env?: Record<string, string | undefined>; tty?: boolean; warn?: (m: string) => void } = {}): Promise<Ctx> {
-  if (opts.as !== undefined && opts.as !== "owner") throw new BoardError(`--as only takes "owner"`, "invalid", "drop --as: at a terminal you're the owner already");
+export async function actorFor(db: Database, via: "cli" | "mcp", opts: { env?: Record<string, string | undefined>; tty?: boolean } = {}): Promise<Ctx> {
   if (via === "cli" && opts.tty) return { actor: "cli:owner", role: "owner" };
-  const real = await callerOf(db, via, opts.env ?? process.env);
-  if (opts.as !== "owner" || real.role === "owner") return real;
-  (opts.warn ?? ((m: string) => console.error(m)))(`${PRODUCT.cli}: --as owner is deprecated and goes away next release. At a terminal you're the owner already; for an agent, the owner adds a rule: ${PRODUCT.cli} perms allow "<command>"`);
-  logUse(db, { actor: real.actor, session: real.session, pane: real.actor.replace(/^(cli|mcp):/, ""), host: "", names: [], command: "--as owner", decision: "allowed", why: "--as owner (deprecated)" });
-  return { actor: `${via}:owner`, role: "owner" };
+  return callerOf(db, via, opts.env ?? process.env);
 }
 
 async function callerOf(db: Database, via: "cli" | "mcp", env: Record<string, string | undefined>): Promise<Ctx> {
