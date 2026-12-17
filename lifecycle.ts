@@ -6,6 +6,7 @@
 //   purge: a trashed item, deleted for good (the owner only)
 import type { Database } from "bun:sqlite";
 import { BoardError, item, logEvent, ownsItem, type Ctx, type Item } from "./store";
+import { beforeDone } from "./game";
 
 /** What each kind of row is. `stored`: an items row today (pane-wait and permission join in step 3). */
 export interface KindSpec { kind: string; stored: boolean; reply: boolean; summary: string }
@@ -83,6 +84,7 @@ export function transition(db: Database, ctx: Ctx, id: number, v: Verb, evidence
   const rule = RULES[v];
   if (!rule.from(i)) throw new BoardError(`#${id}: ${rule.refused}`, "conflict", `chaos show ${id}`);
   allowed(db, ctx, v, i, evidence);
+  if (v === "done" && !auto) beforeDone(db, ctx, id);
   const data: Record<string, unknown> = STATE_VERBS.has(v) ? { from: i.status } : {};
   if (evidence?.trim()) data.evidence = evidence.trim();
   if (ctx.reason) data.reason = ctx.reason;

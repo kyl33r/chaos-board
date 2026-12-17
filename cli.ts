@@ -22,6 +22,9 @@ const ALIASES: Alias[] = [
   { words: "item owner", command: "item.update", positional: ["id", "owner"], summary: "Set an item's owner pane." },
   { words: "item edit", command: "item.update", positional: ["id"], summary: "Edit fields: item edit <id> --title … --kind … --note …" },
   { words: "denials", command: "denials.list", positional: [], summary: "Denied tool calls, read-only: denials [--pane --tool --since --risk --state]." },
+  { words: "game on", command: "game.set", set: { on: "on" }, positional: [], summary: "Turn game mode on: XP, streaks, quests for closing items." },
+  { words: "game off", command: "game.set", set: { on: "off" }, positional: [], summary: "Turn game mode off (nothing scored or printed)." },
+  { words: "game sound", command: "game.set", positional: ["sound"], summary: "A bell on each score: game sound on|off." },
   { words: "table create", command: "table.new", positional: ["name"], summary: "Same as table new." },
 ];
 
@@ -316,9 +319,16 @@ async function main(argv: string[]) {
     }
   }
   const out: any = batch ? { ok: code === 0, results } : results[0];
-  if (json) console.log(JSON.stringify(out));
+  const game = await import("./game");
+  if (!json && c.name === "game.status") console.log(game.statusLines(db).join("\n"));
+  else if (!json && c.name === "game.set" && out.ok) console.log(`Game mode ${out.on ? "on" : "off"}${out.sound ? ", sound on" : ""}.`);
+  else if (json) console.log(JSON.stringify(out));
   else if (out.ok === false && out.error) console.error(`${B}: ${out.error.message}\n  fix: ${out.error.fix}`);
   else console.log(JSON.stringify(out, null, 2));
+  // Game mode on: the score lines for the person at the terminal, on stderr (stdout stays the result).
+  const g = game.drain();
+  const extra = [...g.lines, ...(c.name === "mine" ? game.mineLines(db) : [])];
+  if (extra.length) process.stderr.write(`${g.bell ? "\x07" : ""}${extra.join("\n")}\n`);
   process.exitCode = code;
 }
 
