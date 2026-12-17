@@ -81,7 +81,7 @@ export const IMPORT: Ctx = { actor: "import", role: "import" };
 export function open(path = DB_PATH): Database {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true }); // a fresh install's data folder
   const db = new Database(path, { create: true });
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000; PRAGMA foreign_keys = ON;");
+  db.exec("PRAGMA busy_timeout = 3000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;"); // the timeout first: switching to WAL takes a lock too
   db.exec(`
     CREATE TABLE IF NOT EXISTS tables (
       id INTEGER PRIMARY KEY,
