@@ -220,8 +220,9 @@ export async function perform(j: Jump): Promise<string[]> {
     // Open the viewer in the workspace the person is looking at (the board's own), not the server's.
     const { active } = await liveSurfaces();
     const env = { ...process.env, ...(active ? { CMUX_WORKSPACE_ID: active.workspace } : {}) };
-    const p = Bun.spawn(["cmux", "markdown", "open", j.doc], { stdout: "ignore", stderr: "ignore", env });
-    if ((await p.exited) === 0) did.push(`opened ${j.doc.replace(dataDir() + "/", "")}`);
+    let code = 1;
+    try { code = await Bun.spawn(["cmux", "markdown", "open", j.doc], { stdout: "ignore", stderr: "ignore", env }).exited; } catch {} // no cmux installed
+    if (code === 0) did.push(`opened ${j.doc.replace(dataDir() + "/", "")}`);
   } else if (j.master && masterSurface()) {
     const r = await focusSurface(masterSurface()!);
     did.push(r.focused ? `focused master pane (${r.focused})` : `couldn't focus the master pane: ${r.why}`);

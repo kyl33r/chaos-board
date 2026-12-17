@@ -33,7 +33,8 @@ export function serve(port: number) {
   if (parent) setInterval(() => { try { process.kill(parent, 0); } catch { process.exit(0); } }, 1000);
   // Can this server drive cmux? (Its socket only accepts processes started inside cmux.)
   let cmuxOk: boolean | null = null;
-  Bun.spawn(["cmux", "identify", "--json"], { stdout: "ignore", stderr: "ignore" }).exited.then((c) => (cmuxOk = c === 0)).catch(() => (cmuxOk = false));
+  // Bun.spawn throws at once when cmux isn't installed: a board without cmux still serves.
+  try { Bun.spawn(["cmux", "identify", "--json"], { stdout: "ignore", stderr: "ignore" }).exited.then((c) => (cmuxOk = c === 0)).catch(() => (cmuxOk = false)); } catch { cmuxOk = false; }
   for (const b of auditTags(db)) console.warn(`tag audit: ${b.shown}: ${b.problem} (rename with: chaos tag rename)`);
   let res: Resources = { hosts: [], status: { lines: [], at: null }, at: 0 };
   const refreshRes = () => resources().then((r) => (res = r)).catch(() => {});
