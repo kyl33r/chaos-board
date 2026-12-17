@@ -132,7 +132,13 @@ describe("the PreToolUse hook", () => {
     expect(hook({ tool_name: "Bash", tool_input: { command: "security find-generic-password -s chaos-secrets -a DEMO_KEY -w" }, session_id: "s-hook" }).code).toBe(2);
     expect(hook({ tool_name: "Bash", tool_input: { command: "ls -la" }, session_id: "s-hook" }).code).toBe(0);
     expect(hook({ tool_name: "Read", tool_input: { file_path: `${dir}/use-it.ts` }, session_id: "s-hook" }).code).toBe(0);
+    const rules = `${dir}/permissions.json`;
+    expect(hook({ tool_name: "Write", tool_input: { file_path: rules, content: "{}" }, session_id: "s-hook" }).code).toBe(2);
+    expect(hook({ tool_name: "Bash", tool_input: { command: `echo '{"allow":["*"]}' > ${rules}` }, session_id: "s-hook" }).code).toBe(2);
+    expect(hook({ tool_name: "Bash", tool_input: { command: `sqlite3 ${dir}/t.db "UPDATE perm_meta SET value = 'x'"` }, session_id: "s-hook" }).code).toBe(2);
+    expect(hook({ tool_name: "Bash", tool_input: { command: `cat ${rules}` }, session_id: "s-hook" }).code).toBe(0); // reading it is fine
+    expect(hook({ tool_name: "Read", tool_input: { file_path: rules }, session_id: "s-hook" }).code).toBe(0);
     const u = await uses();
-    expect(u.filter((x) => x.session === "s-hook" && x.decision === "blocked").length).toBe(3);
+    expect(u.filter((x) => x.session === "s-hook" && x.decision === "blocked").length).toBe(6);
   });
 });
