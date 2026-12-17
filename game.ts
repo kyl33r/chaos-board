@@ -157,9 +157,14 @@ const oldestOpen = (db: Database) => db.query<{ id: number; title: string; creat
 
 /** Lines for the person at the terminal, waiting to be printed (the CLI drains them after an op). */
 let pending: string[] = [];
-/** Bells to ring: 1 a score, 2 a quest, 3 a level-up (0 with sound off). */
-let bell = 0;
-export function drain() { const out = { lines: pending, bell }; pending = []; bell = 0; return out; }
+/** The terminal's sound: a bell pattern per sound (ms before each bell). The page plays the theme's synth. */
+export const BELLS: Record<string, number[]> = { coin: [0], chest: [0, 90], quest: [0, 160, 160], zone: [0, 120, 120, 120], level: [0, 200, 200, 200, 400, 120], boss: [0, 450, 450] };
+/** Which sound each event plays, on the page and in the terminal. */
+export const SOUND_OF: Record<GameEvent["kind"], string> = { score: "coin", loot: "chest", badge: "chest", quest: "quest", zone: "zone", level: "level", boss: "boss" };
+const LOUDEST = ["level", "boss", "zone", "quest", "chest", "coin"];
+/** The bell pattern to ring after this command, or null (sound off, or nothing scored). */
+let bell: string | null = null;
+export function drain() { const out = { lines: pending, bell: bell ? BELLS[bell] : null }; pending = []; bell = null; return out; }
 
 /** Called by the lifecycle on an owner's done, before the item moves (so the boss check sees it open). */
 export function beforeDone(db: Database, ctx: Ctx, id: number) {
@@ -196,7 +201,6 @@ export function beforeDone(db: Database, ctx: Ctx, id: number) {
     `SELECT g.name FROM item_tags t JOIN tags g ON g.id = t.tag_id WHERE t.item_id = ?
      AND NOT EXISTS (SELECT 1 FROM item_tags t2 JOIN live_items o ON o.id = t2.item_id WHERE t2.tag_id = t.tag_id AND o.status = 'open' AND o.kind != 'goal' AND o.id != ?)`).all(id, id))
     ev({ kind: "zone", zone: z.name });
-  let rings = 1;
   for (const q of s.today.quests) {
     if (s.today.won.includes(q) || !questMet(q, s.today)) continue;
     s.today.won.push(q);
@@ -205,7 +209,6 @@ export function beforeDone(db: Database, ctx: Ctx, id: number) {
     const slot = lootFor(`${today}:${q}`, s.titles);
     if (!s.titles.includes(slot)) s.titles.push(slot);
     ev({ kind: "loot", loot: slot });
-    rings = Math.max(rings, 2);
   }
   if (s.today.quests.length && s.today.quests.every((q) => s.today.won.includes(q)) && !s.today.won.includes("*")) { s.today.won.push("*"); s.full_runs++; }
   for (const b of BADGES) {
@@ -214,7 +217,7 @@ export function beforeDone(db: Database, ctx: Ctx, id: number) {
     ev({ kind: "badge", badge: b.id });
   }
   const after = levelOf(s.xp).level;
-  if (after > before) { ev({ kind: "level", level: after }); rings = 3; }
+  if (after > before) ev({ kind: "level", level: after });
   save(db, s);
   const t = themeOf(s);
   const lines: string[] = [];
@@ -227,7 +230,11 @@ export function beforeDone(db: Database, ctx: Ctx, id: number) {
   const streak = streakOf(s.days, now);
   if (s.today.done === 1 && streak >= 2) lines.push(`${streak}-day ${t.words.streak}`);
   pending.push(...lines);
-  if (s.sound) bell = Math.max(bell, rings);
+  if (s.sound) {
+    const played = s.events.filter((e) => e.seq >= first).map((e) => SOUND_OF[e.kind]);
+    const top = LOUDEST.find((x) => played.includes(x)) ?? null;
+    if (top && (!bell || LOUDEST.indexOf(top) < LOUDEST.indexOf(bell))) bell = top;
+  }
 }
 
 /** A score this big or more gets the bigger announcement. */
@@ -347,16 +354,23 @@ export interface Campaign { id: number; title: string; done: number; total: numb
 
 export const MAP = { width: 1000, cols: 3, zoneW: 300, zoneH: 240, gap: 25, perRow: 5, step: 52, maxNodes: 20 } as const;
 
-/** Where each zone and node sits: zones in a 3-column grid, nodes along a winding path inside each zone. */
+/** Where each zone and node sits: zones in a 3-column grid, each as tall as its path needs (a grid row as
+ * tall as its tallest zone), nodes along a winding path inside each zone. */
 export function layout(zones: { name: string; n: number }[]) {
+  const rowsOf = (n: number) => Math.max(1, Math.ceil(Math.min(n, MAP.maxNodes) / MAP.perRow));
+  const hOf = (n: number) => Math.min(MAP.zoneH, Math.max(130, 64 + rowsOf(n) * 44 + 8)); // room for the cleared ribbon under one row
+  const gridRows: number[] = [];
+  zones.forEach((z, i) => { const r = Math.floor(i / MAP.cols); gridRows[r] = Math.max(gridRows[r] ?? 0, hOf(z.n)); });
+  const top = gridRows.map((_, r) => gridRows.slice(0, r).reduce((a, h) => a + h + MAP.gap, MAP.gap / 2));
   return zones.map((z, i) => {
-    const x = (i % MAP.cols) * (MAP.zoneW + MAP.gap) + MAP.gap / 2, y = Math.floor(i / MAP.cols) * (MAP.zoneH + MAP.gap) + MAP.gap / 2;
+    const r = Math.floor(i / MAP.cols);
+    const x = (i % MAP.cols) * (MAP.zoneW + MAP.gap) + MAP.gap / 2, y = top[r];
     const nodes = Array.from({ length: Math.min(z.n, MAP.maxNodes) }, (_, k) => {
       const row = Math.floor(k / MAP.perRow), col = k % MAP.perRow;
       const c = row % 2 ? MAP.perRow - 1 - col : col; // back and forth: a path, not a grid
       return { x: x + 46 + c * MAP.step, y: y + 64 + row * 44 };
     });
-    return { name: z.name, x, y, w: MAP.zoneW, h: MAP.zoneH, nodes };
+    return { name: z.name, x, y, w: MAP.zoneW, h: gridRows[r], nodes };
   });
 }
 
@@ -395,7 +409,7 @@ export function mapData(db: Database) {
     const done = steps.filter((s) => s.status === "done").length;
     return { id: g.id, title: g.title, done, total: steps.length, cleared: steps.length > 0 && done === steps.length, steps: steps.map((s) => ({ id: s.id, title: s.title, done: s.status === "done", here: s.id === here })) };
   });
-  return { width: MAP.width, height: Math.ceil(Math.max(1, zones.length) / MAP.cols) * (MAP.zoneH + MAP.gap), zones, campaigns, here };
+  return { width: MAP.width, height: zones.length ? Math.max(...zones.map((z) => z.y + z.h)) + MAP.gap / 2 : MAP.gap, zones, campaigns, here };
 }
 
 const box = (lines: string[]) => {
@@ -482,6 +496,14 @@ export const COMMANDS: Command[] = [
       if (!a.name || a.name === "list") return { themes: list };
       setGame(db, ctx, { theme: String(a.name) });
       return { themes: list.map((x) => ({ ...x, current: x.id === a.name })) };
+    },
+  },
+  {
+    name: "game.sounds", tool: "game_sounds",
+    summary: "Game mode's sounds: each one, which events play it, its synth settings in the current theme (for the page) and its terminal bell pattern. chaos game sound test plays each once.",
+    props: {}, run: (db) => {
+      const t = themeOf(load(db));
+      return { theme: t.id, sound: load(db).sound, sounds: Object.keys(BELLS).map((name) => ({ name, events: Object.entries(SOUND_OF).filter(([, v]) => v === name).map(([k]) => k), synth: t.sounds[name as keyof typeof t.sounds], bells: BELLS[name] })) };
     },
   },
   {

@@ -28,7 +28,7 @@ export const COLOR_KEYS = ["bg", "panel", "text", "muted", "accent", "glow", "do
 export const WORD_KEYS = ["task", "campaign", "boss", "here", "cleared", "zone", "xp", "level", "streak", "combo", "badges", "loot", "map", "character", "questlog", "untagged", "hp"] as const;
 export const COPY_KEYS = ["score", "bigScore", "quest", "loot", "badge", "level", "levelSub", "boss", "zone", "streakRisk"] as const;
 export const GLYPH_KEYS = ["done", "open", "here", "boss", "path", "campaign", "heart"] as const;
-export const SOUND_KEYS = ["coin", "quest", "level", "boss", "chest"] as const;
+export const SOUND_KEYS = ["coin", "quest", "level", "boss", "chest", "zone"] as const;
 export const ART_KEYS = ["node", "boss", "chest", "crest"] as const;
 const WAVES = ["sine", "square", "sawtooth", "triangle"];
 

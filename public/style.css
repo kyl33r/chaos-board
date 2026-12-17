@@ -490,12 +490,76 @@ details.deleted .item { opacity: 0.8; }
 /* A row's latest report (📝 age · pane: text), one line */
 .item > .rreport { grid-area: report; min-width: 0; font-size: 0.85em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0.1rem 0 0.15rem; }
 
-/* Game mode (public/game.js): the bar under the header and the confetti layer. */
-#game-hud { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; padding: 4px 16px; font-size: 12px; border-bottom: 1px solid var(--border); }
-#game-hud .lv { font-weight: 600; }
-#game-hud .bar { width: 120px; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
-#game-hud .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .8s cubic-bezier(.2, .8, .2, 1); }
-#game-hud .combo { font-weight: 600; color: var(--accent); }
+/* Game mode (public/game.js, game-fx.js): the HUD bar, the announcement layer, cards and the level-up.
+   Colors and font come from the game theme as --g-* variables, set only while the mode is on. */
+#game-hud { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; padding: 4px 16px; font-size: 12px; border-bottom: 1px solid var(--border);
+  background: var(--g-bg, var(--surface)); color: var(--g-text, var(--text)); font-family: var(--g-font, inherit); }
+#game-hud .muted { color: var(--g-muted, var(--muted)); }
+#game-hud .lv { font-weight: 600; color: var(--g-glow, var(--text)); }
+#game-hud .bar { width: 120px; height: 6px; border-radius: 3px; background: var(--g-path, var(--border)); overflow: hidden; }
+#game-hud .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--g-accent, var(--accent)), var(--g-glow, var(--accent))); transition: width .8s cubic-bezier(.2, .8, .2, 1); }
 #game-hud .next { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch; }
+.g-streak { display: inline-flex; align-items: center; gap: 4px; }
+.g-flame { display: inline-block; width: 10px; height: 13px; color: var(--g-open, var(--muted)); }
+.g-flame svg { width: 100%; height: 100%; display: block; }
+.g-streak.lit .g-flame { color: #ff8a3d; filter: drop-shadow(0 0 3px #ffb347); animation: g-flicker 1.4s ease-in-out infinite alternate; }
+@keyframes g-flicker { from { transform: scale(1) rotate(-3deg); } to { transform: scale(1.12) rotate(3deg); } }
+.g-risk { color: var(--g-boss, var(--danger, #c0392b)); font-weight: 600; }
+.g-pips { display: inline-flex; gap: 4px; }
+.g-pip { width: 22px; height: 6px; border-radius: 3px; background: var(--g-path, var(--border)); overflow: hidden; }
+.g-pip i { display: block; height: 100%; background: var(--g-accent, var(--accent)); transition: width .6s ease; }
+.g-pip.done i { background: var(--g-done, var(--accent)); }
+.g-pip.tick { animation: g-pop .6s ease; }
+.g-combo { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--g-glow, var(--accent)); }
+.g-combo .g-meter { width: 60px; height: 5px; border-radius: 3px; background: var(--g-path, var(--border)); overflow: hidden; }
+.g-combo .g-meter i { display: block; height: 100%; background: var(--g-glow, var(--accent)); transition: width 1s linear; }
+@keyframes g-pop { 0% { transform: scale(1); } 40% { transform: scale(1.5); } 100% { transform: scale(1); } }
+
 .game-confetti { position: fixed; inset: 0; pointer-events: none; z-index: 9999; }
-@media (prefers-reduced-motion: reduce) { #game-hud .bar i { transition: none; } }
+#game-layer { position: fixed; top: 96px; left: 50%; transform: translateX(-50%); z-index: 9997; display: flex; flex-direction: column; align-items: center; gap: 8px; width: max-content; max-width: min(680px, calc(100vw - 32px)); pointer-events: none; }
+.g-note { pointer-events: auto; cursor: pointer; background: var(--g-panel, var(--surface)); color: var(--g-text, var(--text)); font-family: var(--g-font, inherit);
+  border: 1px solid var(--g-accent, var(--border)); border-radius: 10px; padding: 8px 16px; box-shadow: 0 8px 28px rgba(0, 0, 0, .35), 0 0 18px color-mix(in srgb, var(--g-glow, transparent) 35%, transparent);
+  animation: g-in .35s cubic-bezier(.2, 1.4, .4, 1); transition: opacity .25s, transform .25s; overflow-wrap: anywhere; }
+.g-note.out { opacity: 0; transform: translateY(-8px); }
+@keyframes g-in { from { opacity: 0; transform: translateY(-14px) scale(.9); } to { opacity: 1; transform: none; } }
+.g-announce { font-size: 17px; font-weight: 600; text-align: center; }
+.g-announce.big { font-size: 22px; padding: 12px 22px; border-width: 2px; color: var(--g-glow, var(--text)); text-shadow: 0 0 12px color-mix(in srgb, var(--g-glow, transparent) 60%, transparent); }
+.g-announce.zone { border-color: var(--g-done, var(--accent)); color: var(--g-done, var(--text)); }
+.g-announce.boss { border-color: var(--g-boss, var(--accent)); color: var(--g-boss, var(--text)); }
+.g-card { display: flex; align-items: center; gap: 12px; text-align: left; }
+.g-card b { display: block; }
+.g-art { display: inline-block; line-height: 0; }
+.g-art svg { width: 100%; height: 100%; }
+.g-chest .chest { width: 44px; height: 44px; color: var(--g-glow, var(--accent)); transform-origin: 50% 80%; }
+.g-chest:not(.open) .chest { animation: g-wobble .5s ease-in-out infinite alternate; }
+.g-chest.open .chest { animation: g-open .5s ease-out forwards; filter: drop-shadow(0 0 10px var(--g-glow, gold)); }
+.g-chest .g-loot { display: block; font-weight: 600; color: var(--g-glow, var(--accent)); }
+@keyframes g-wobble { from { transform: rotate(-6deg); } to { transform: rotate(6deg); } }
+@keyframes g-open { 0% { transform: scale(1); } 50% { transform: scale(1.35) translateY(-4px); } 100% { transform: scale(1.15); } }
+.g-badge .g-icon { font-size: 26px; color: var(--g-glow, var(--accent)); }
+.g-float { position: fixed; z-index: 9999; pointer-events: none; transform: translateX(-50%); font: 700 18px var(--g-font, inherit); color: var(--g-glow, var(--accent)); text-shadow: 0 1px 6px rgba(0, 0, 0, .5); animation: g-float 1.5s ease-out forwards; }
+@keyframes g-float { from { opacity: 1; transform: translate(-50%, 0) scale(1.2); } to { opacity: 0; transform: translate(-50%, -56px) scale(1); } }
+
+#game-levelup { position: fixed; inset: 0; z-index: 9998; display: grid; place-items: center; cursor: pointer; font-family: var(--g-font, inherit); color: var(--g-text, #fff);
+  background: radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--g-accent, #888) 45%, transparent), color-mix(in srgb, var(--g-bg, #000) 92%, transparent) 70%); animation: g-fade .3s ease-out; }
+@keyframes g-fade { from { opacity: 0; } }
+.g-lv-box { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; padding: 24px; }
+.g-lv-box .crest { width: 150px; height: 150px; color: var(--g-glow, var(--accent)); filter: drop-shadow(0 0 18px var(--g-glow, gold)); animation: g-crest 1.2s cubic-bezier(.2, 1.4, .4, 1), g-glow 1.6s ease-in-out .8s infinite alternate; }
+@keyframes g-crest { from { transform: scale(.2) rotate(-40deg); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes g-glow { to { filter: drop-shadow(0 0 32px var(--g-glow, gold)); } }
+.g-lv-box h2 { margin: 6px 0 0; font-size: 44px; letter-spacing: .12em; color: var(--g-glow, inherit); text-shadow: 0 0 24px var(--g-glow, transparent); animation: g-in .5s .2s both cubic-bezier(.2, 1.4, .4, 1); }
+.g-lv-sub { margin: 0; font-size: 22px; font-weight: 600; }
+.g-unlocked { list-style: none; margin: 4px 0 0; padding: 0; color: var(--g-done, inherit); font-weight: 600; }
+.g-skip { margin-top: 14px; font: inherit; font-size: 15px; padding: 6px 20px; border-radius: 8px; cursor: pointer; background: var(--g-accent, var(--accent)); color: var(--g-bg, #fff); border: 0; }
+.g-rings { position: absolute; left: 50%; top: 99px; width: 0; height: 0; pointer-events: none; }
+.g-rings i { position: absolute; left: -80px; top: -80px; width: 160px; height: 160px; border-radius: 50%; border: 3px solid var(--g-glow, var(--accent)); opacity: 0; animation: g-ring 1.6s ease-out infinite; }
+@keyframes g-ring { from { transform: scale(.3); opacity: .9; } to { transform: scale(3.2); opacity: 0; } }
+/* Reduced motion: the level-up is a still banner at the top, nothing moves. */
+#game-levelup.static { inset: 96px auto auto 50%; transform: translateX(-50%); display: block; background: var(--g-panel, var(--surface)); border: 2px solid var(--g-glow, var(--accent)); border-radius: 12px; box-shadow: 0 8px 28px rgba(0, 0, 0, .35); animation: none; }
+#game-levelup.static .g-lv-box { flex-direction: column; padding: 14px 28px; }
+#game-levelup.static .crest { width: 56px; height: 56px; animation: none; }
+#game-levelup.static h2 { font-size: 24px; animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  #game-hud .bar i, .g-pip i, .g-combo .g-meter i { transition: none; }
+  .g-note, .g-float, .g-pip.tick, .g-chest .chest, .g-streak.lit .g-flame, #game-levelup, .g-lv-box .crest, .g-lv-box h2 { animation: none !important; }
+}

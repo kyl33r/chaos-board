@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="/pages/settings.css">
 <link rel="stylesheet" href="/pages/denied.css">
 <link rel="stylesheet" href="/pages/needs.css">
+<link rel="stylesheet" href="/pages/map.css">
 <script src="/themes.js"></script>
 <script src="/appearance.js"></script>
 </head>
@@ -28,6 +29,7 @@
     <a href="/secrets" data-page="secrets" data-op="secret.list"><kbd>5</kbd><span class="long">Secrets</span><span class="short">Keys</span></a>
     <a href="/needs" data-page="needs" data-op="needs" id="needs-link" title="Needs You: your choices and denied tool calls" aria-label="Needs You"><kbd>6</kbd><span>Needs You</span><span id="needs-badge" class="nbadge" hidden></span></a>
     <a href="/schedules" data-page="schedules" data-op="schedules" title="Schedules: every scheduled task, read-only"><kbd>7</kbd><span class="long">Schedules</span><span class="short">Cron</span></a>
+    <a href="/map" data-page="map" data-op="game.map" id="map-link" title="Game mode: the map, quests and your character" hidden><kbd>M</kbd><span>Map</span></a>
   </nav>
   <button id="popout-btn" class="big" data-op="view.url" title="Open this view in a new window" aria-label="Pop out this view">⧉</button>
   <button id="search-btn" data-op="search" class="big" title="Search (/ or ⌘K)" aria-label="Search"><span class="ic">⌕</span><span class="lbl"> Search</span> <kbd>⌘K</kbd></button>
@@ -73,6 +75,7 @@
 <main id="page-needs" class="page" hidden></main>
 <main id="page-schedules" class="page" hidden></main>
 <main id="page-goals" class="page" hidden></main>
+<main id="page-map" class="page" hidden></main>
 <aside id="drawer" aria-label="Item details"></aside>
 <div id="palette" role="dialog" aria-label="Search">
   <div class="pbox">
@@ -113,7 +116,9 @@
 <script src="/pages/needs.js"></script>
 <script src="/pages/schedules.js"></script>
 <script src="/pages/goals.js"></script>
+<script src="/game-fx.js"></script>
 <script src="/game.js"></script>
+<script src="/pages/map.js"></script>
 <script src="/nav.js"></script>
 <script src="/tour.js"></script>
 </body>

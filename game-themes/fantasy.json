@@ -37,7 +37,8 @@
     "quest": { "wave": "sine", "notes": [523.25, 659.25, 783.99, 1046.5, 1318.5], "step": 0.08, "dur": 0.55, "gain": 0.2 },
     "level": { "wave": "sawtooth", "notes": [392, 523.25, 659.25, 783.99, 1046.5], "step": 0.13, "dur": 0.7, "gain": 0.12, "filter": 1800 },
     "boss": { "wave": "sawtooth", "notes": [98, 49], "step": 0.3, "dur": 1.2, "gain": 0.3, "filter": 500, "noise": true },
-    "chest": { "wave": "sine", "notes": [659.25, 987.77, 1318.5], "step": 0.05, "dur": 0.4, "gain": 0.18 }
+    "chest": { "wave": "sine", "notes": [659.25, 987.77, 1318.5], "step": 0.05, "dur": 0.4, "gain": 0.18 },
+    "zone": { "wave":  "triangle", "notes":  [587.33, 739.99, 880, 1174.66, 1479.98, 1760], "step":  0.06, "dur":  0.9, "gain":  0.16 }
   },
   "art": {
     "node": "<svg viewBox='0 0 24 24'><circle cx='12' cy='12' r='9' fill='currentColor'/><path d='M12 5l1.8 4.6 4.9.3-3.8 3.1 1.2 4.8L12 15.2 7.9 17.8l1.2-4.8-3.8-3.1 4.9-.3z' fill='#14112a' opacity='.55'/></svg>",

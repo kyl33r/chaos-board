@@ -159,7 +159,8 @@ describe("on", () => {
 describe("the map, quests, badges, loot", () => {
   test("layout: zones in a 3-wide grid, nodes along a back-and-forth path inside their zone, never outside it", () => {
     const z = layout([{ name: "a", n: 7 }, { name: "b", n: 2 }, { name: "c", n: 0 }, { name: "d", n: 40 }]);
-    expect(z.map((x) => [x.x, x.y])).toEqual([[12.5, 12.5], [337.5, 12.5], [662.5, 12.5], [12.5, 277.5]]);
+    expect(z.map((x) => [x.x, x.y])).toEqual([[12.5, 12.5], [337.5, 12.5], [662.5, 12.5], [12.5, 197.5]]);
+    expect(z.map((x) => x.h)).toEqual([160, 160, 160, 240]); // as tall as the row's longest path (7 nodes: 2 rows), at most 240
     expect(z[0].nodes.slice(4, 7).map((n) => n.x)).toEqual([266.5, 266.5, 214.5]); // row 2 runs back
     expect(z[3].nodes.length).toBe(MAP.maxNodes);
     for (const zone of z) for (const n of zone.nodes) {

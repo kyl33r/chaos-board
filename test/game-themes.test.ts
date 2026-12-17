@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { closeDb, open, UI } from "../store";
 import { call } from "../api";
-import { drain, load, mapData, status } from "../game";
+import { BELLS, drain, load, mapData, SOUND_OF, status } from "../game";
 import { DEFAULT_THEME, loadTheme, themeIds, validate } from "../game-theme";
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-gthemes-`);
@@ -70,5 +70,24 @@ describe("announcements", () => {
     expect(new Set(levels).size).toBe(levels.length);
     expect(boxes.join("\n")).toMatch(/╔═+╗\n║ +● ◉ ✧ ASCENSION ✧ ◉ ● +║/);
     expect(boxes.filter((b) => b.includes("ASCENSION")).length).toBe(levels.length);
+  });
+});
+
+describe("sounds", () => {
+  test("every event kind has a sound every theme defines, and a terminal bell pattern", () => {
+    for (const id of themeIds()) for (const name of Object.values(SOUND_OF)) expect([id, name, !!loadTheme(id).sounds[name as "coin"]]).toEqual([id, name, true]);
+    for (const name of Object.values(SOUND_OF)) expect(BELLS[name]?.length).toBeGreaterThan(0);
+  });
+
+  test("off by default: no bell; on: a score rings the coin pattern, a level-up the level pattern", async () => {
+    const a = await add("bell a");
+    await call(db, "item.done", { id: a }, UI);
+    expect(drain().bell).toBeNull();
+    await call(db, "game.set", { sound: "on" }, UI);
+    let rang: (number[] | null)[] = [];
+    for (let i = 0; i < 25; i++) { const id = await add(`bell ${i}`); await call(db, "item.done", { id }, UI); rang.push(drain().bell); }
+    expect(rang).toContainEqual(BELLS.coin);
+    expect(rang).toContainEqual(BELLS.level);
+    expect((await call(db, "game.sounds", {}, UI) as any).sounds.find((x: any) => x.name === "zone")).toMatchObject({ events: ["zone"], bells: BELLS.zone, synth: loadTheme(load(db).theme).sounds.zone });
   });
 });

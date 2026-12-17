@@ -1,40 +1,26 @@
 # A gamified sibling ("Chaos Quest"): verdict
 
-**Verdict: not worth building as a separate product yet.** Keep the local prototype, and decide after two
-weeks of game mode in the board itself.
+**Verdict, revised: the map lives in the board.** A separate app is not worth building. Everything it
+would have shown (a map, quests, a boss, badges) is now part of game mode (docs/game.md), on the same
+page and in the same terminal where items get closed.
 
-## Why not yet
+## Why in the board, not beside it
 
-- **The board is where the work gets closed.** Game mode (docs/game.md) puts the reward on the same
-  keystroke that closes an item. A second app is a second place to look, and that adds the friction game
-  mode exists to remove.
-- **The novelty fades.** XP and confetti lose their pull within weeks. A whole product built on that
-  pull needs evidence that it lasts: streak lengths, and whether the mode stays on.
-- **Little new data.** Quests, campaigns and zones are items, goals and tags under other names. A sibling
-  adds a view, not a capability.
+- **The reward belongs on the keystroke that closes the item.** Game mode announces each score where
+  the item was closed, and the map lights the node in the same moment. A second app is a second place to
+  look, and that adds the friction game mode exists to remove.
+- **No new data.** Quests, campaigns and zones are items, goals and tags under other names. A sibling would
+  add a view, not a capability.
+- **Themes cover the "different game" itch.** A whole new look is a theme file (docs/game-themes.md), not
+  a new app.
 
-## What would change the verdict
+## What would change it
 
-- Game mode stays on for two weeks and the streak holds: the loop works, and a richer screen may be
-  worth it.
-- The map view gets opened on its own, not only as a novelty: the board lacks an overview it offers.
-- Several people share one board: team quests and a leaderboard need a home that a single-owner board
-  doesn't have.
+- Several people share one board: team quests and a leaderboard need a home a single-owner board lacks.
+- A mobile companion that only shows progress, if the web page doesn't serve that well.
 
-## The prototype
+## The old prototype
 
-A local folder next to the board, not a published repo: `quest.ts`, about 90 lines. It reads the board
-through its own CLI (`chaos game status --json`, `chaos goals --json`) and writes nothing. One screen:
-
-| Board | Quest |
-| --- | --- |
-| Item | Quest |
-| Goal | Campaign, with its steps |
-| Tag | Zone, with a progress bar ("cleared" when done) |
-| Oldest open item | Boss fight, HP from days open |
-| Today's quests | Daily run |
-| Level, streak, combo | Badge inventory: First Blood, Triple Combo, Frenzy, Week Streak, Closer, Legend, Full Run |
-
-`bun quest.ts` draws it once, `--watch` redraws every 5 seconds, and `--json` prints the data it read.
-Two tests cover the screen. Since it only reads the board's CLI, it can become its own repo later with no
-change to the board.
+A local folder next to the board (not published) drew the same map read-only from `chaos game status
+--json` and `chaos goals --json`. It's superseded by `chaos game map` and the map page, and can be
+deleted.

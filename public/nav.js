@@ -1,9 +1,9 @@
 // Page router: the pages share one shell (nav, search, help, toast). Each page file registers
 // Pages.<name> = { mount(el), unmount() }; the board page is app.js + keys.js and is always loaded.
-// URLs: / /focus /compute /stats /secrets /needs /schedules /settings (bookmarkable; /denied redirects to /needs); the keymap's page.* keys switch
+// URLs: / /focus /compute /stats /secrets /needs /schedules /settings /map (game mode only) (bookmarkable; /denied redirects to /needs); the keymap's page.* keys switch
 // (1–7, and , for Settings, the gear at the right of the header). Needs You (6) carries a badge: your choices plus new denied calls.
 const Pages = (globalThis.Pages ??= {});
-const ROUTES = { "/": "board", "/board": "board", "/compute": "compute", "/stats": "stats", "/secrets": "secrets", "/settings": "settings", "/needs": "needs", "/denied": "needs", "/schedules": "schedules", "/focus": "goals" };
+const ROUTES = { "/": "board", "/board": "board", "/compute": "compute", "/stats": "stats", "/secrets": "secrets", "/settings": "settings", "/needs": "needs", "/denied": "needs", "/schedules": "schedules", "/focus": "goals", "/map": "map" };
 let page = null;
 const PRODUCT_NAME = document.querySelector("title").textContent;
 
@@ -40,7 +40,7 @@ document.addEventListener("keydown", (e) => {
   if (typeof movePending !== "undefined" && movePending) return; // m then 1–9 moves an item
   const action = Keymap.action(e);
   const n = action?.startsWith("page.") ? action.slice(5) : null;
-  if (n && Object.values(ROUTES).includes(n)) { e.preventDefault(); e.stopImmediatePropagation(); showPage(n, true); }
+  if (n && Object.values(ROUTES).includes(n) && Pages[n]?.enabled?.() !== false) { e.preventDefault(); e.stopImmediatePropagation(); showPage(n, true); }
 }, true);
 showPage(ROUTES[location.pathname] ?? (/^\/item\/\d+$/.test(location.pathname) ? "board" : "board"), false);
 

@@ -18,6 +18,7 @@ export const UI_ONLY: Record<string, string> = {
   "ui:undo": "Undo in the top note after Archive or Trash: runs Restore on that row (chaos item restore <id>)",
   "ui:quick-reply": "submits a reply (paste + Enter) into a pane idle at its prompt, from Needs You; human only, never an op: agents must not answer for the owner",
   "ui:denial-send": "pastes the approval (approvals.submit_text) into the agent's pane for the person to submit; human only, no op, so agents can't approve themselves (docs/permissions.md)",
+  "ui:audition": "plays one of the game theme's sounds on the page (WebAudio); the terminal has no sound to audition",
   "ui:denial-select": "ticks denied rows for bulk review (display only)",
 };
 
