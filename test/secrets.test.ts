@@ -245,7 +245,7 @@ describe("checks", () => {
     const specs: Record<string, string> = {
       "gh-main": "gh:dev-main", "gh-old": "gh:dev-old", "gh-none": "gh:nobody", "lab": "glab:dev-lab",
       "agent": "ssh-agent:work-laptop", "kc-yes": "keychain:present-item", "kc-no": "keychain:absent-item@~/Library/Keychains/x.keychain-db",
-      "p-yes": `path:${import.meta.dir}`, "p-no": "path:/definitely/not/here",
+      "p-yes": "path:/bin", "p-no": "path:/definitely/not/here", // a fixed path: a checkout under a random temp folder looks like a secret to the value guard
     };
     for (const [name, check] of Object.entries(specs)) addSecret(db, CLI, { name, kind: "api-key", machine: "laptop", check });
     const f = fake();
