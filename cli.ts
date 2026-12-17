@@ -28,6 +28,7 @@ const ALIASES: Alias[] = [
   { words: "game on", command: "game.set", set: { on: "on" }, positional: [], summary: "Turn game mode on: XP, streaks, quests for closing items." },
   { words: "game off", command: "game.set", set: { on: "off" }, positional: [], summary: "Turn game mode off (nothing scored or printed)." },
   { words: "game sound", command: "game.set", positional: ["sound"], summary: "A bell on each score: game sound on|off." },
+  { words: "game volume", command: "game.set", positional: ["volume"], summary: "The page's master volume: game volume 0.4 (0 to 1)." },
   { words: "table create", command: "table.new", positional: ["name"], summary: "Same as table new." },
 ];
 
@@ -358,14 +359,18 @@ async function main(argv: string[]) {
   const out: any = batch ? { ok: code === 0, results } : results[0];
   const game = await import("./game");
   if (!json && c.name === "game.status") console.log(game.statusLines(db).join("\n"));
-  else if (!json && c.name === "game.set" && out.ok) console.log(`Game mode ${out.on ? "on" : "off"}${out.sound ? ", sound on" : ""}.`);
+  else if (!json && c.name === "game.map") console.log(game.mapLines(db).join("\n"));
+  else if (!json && c.name === "game.theme" && out.ok) console.log(out.themes.map((x: any) => `${x.current ? "▸" : " "} ${x.id.padEnd(10)} ${x.label}`).join("\n"));
+  else if (!json && c.name === "game.set" && out.ok) console.log(`Game mode ${out.on ? "on" : "off"}, sound ${out.sound ? "on" : "off"}, volume ${Math.round(out.volume * 100)}%, theme ${out.theme}.`);
   else if (json) console.log(JSON.stringify(out));
   else if (out.ok === false && out.error) console.error(`${B}: ${out.error.message}\n  fix: ${out.error.fix}`);
   else console.log(JSON.stringify(out, null, 2));
   // Game mode on: the score lines for the person at the terminal, on stderr (stdout stays the result).
   const g = game.drain();
   const extra = [...g.lines, ...(c.name === "mine" ? game.mineLines(db) : [])];
-  if (extra.length) process.stderr.write(`${g.bell ? "\x07" : ""}${extra.join("\n")}\n`);
+  if (extra.length) process.stderr.write(`${extra.join("\n")}\n`);
+  // Distinct bells, spaced so a terminal rings each: one a score, two a quest, three a level-up.
+  for (let i = 0; i < g.bell; i++) { process.stderr.write("\x07"); if (i < g.bell - 1) await Bun.sleep(180); }
   process.exitCode = code;
 }
 

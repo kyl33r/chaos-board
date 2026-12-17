@@ -31,6 +31,8 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/goals": ["goals"],
   "/api/central-secrets": ["secrets.status"],
   "/api/game": ["game.status"],
+  "/api/game/map": ["game.map"],
+  "/api/game/theme": ["game.theme"],
   "/api/act": [],
   "/api/health": [],
   "/api/ui-nonce": [], // the page's token again after a restart (same-origin only) // chaos up / status: is the board up (no op; the CLI asks it over HTTP) // the action registry: owner actions human only; copy/open also the act op

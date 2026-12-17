@@ -1,0 +1,48 @@
+{
+  "id": "plain",
+  "label": "Plain",
+  "font": "system-ui, -apple-system, 'Segoe UI', sans-serif",
+  "colors": { "bg": "#ffffff", "panel": "#f4f4f5", "text": "#18181b", "muted": "#71717a", "accent": "#2563eb", "glow": "#2563eb", "done": "#16a34a", "open": "#a1a1aa", "here": "#2563eb", "boss": "#dc2626", "path": "#d4d4d8" },
+  "ranks": { "1": "Rookie", "3": "Fixer", "5": "Closer", "8": "Finisher", "12": "Machine", "16": "Legend" },
+  "badges": {
+    "first_blood": { "name": "First Blood", "icon": "1" },
+    "triple_combo": { "name": "Triple Combo", "icon": "3" },
+    "frenzy": { "name": "Frenzy", "icon": "5" },
+    "week_streak": { "name": "Week Streak", "icon": "7" },
+    "closer": { "name": "Closer", "icon": "C" },
+    "legend": { "name": "Legend", "icon": "L" },
+    "full_run": { "name": "Full Run", "icon": "R" }
+  },
+  "quests": { "clear3": "Close 3 items", "clear5": "Close 5 items", "asks3": "Clear 3 asks", "boss": "Close the oldest item", "combo3": "Hit a 3× combo", "high": "Close a P0 or P1" },
+  "loot": ["the Unblocker", "Inbox Diver", "Ticket Tamer", "Backlog Breaker", "Merge Monk", "Bug Whisperer", "Queue Crusher", "Loose-End Hunter", "Deadline Dodger", "Keeper of Lists"],
+  "zones": [],
+  "words": { "task": "item", "campaign": "Goal", "boss": "Boss", "here": "Next", "cleared": "cleared", "zone": "Tag", "xp": "XP", "level": "Level", "streak": "streak", "combo": "combo", "badges": "Badges", "loot": "Titles", "map": "Map", "character": "Character", "questlog": "Quests", "untagged": "untagged", "hp": "days" },
+  "copy": {
+    "score": "+{xp} XP  #{id} {title}",
+    "bigScore": "+{xp} XP  #{id} {title}",
+    "quest": "Quest done: {quest} (+{xp})",
+    "loot": "Title: {loot}",
+    "badge": "Badge: {badge}",
+    "level": "LEVEL UP",
+    "levelSub": "Level {level} · {rank}",
+    "boss": "Boss down: #{id} {title}",
+    "zone": "Tag cleared: {zone}",
+    "streakRisk": "{streak}-day streak: score today to keep it"
+  },
+  "glyphs": { "done": "●", "open": "○", "here": "◉", "boss": "☠", "path": "━", "campaign": "⚑", "heart": "♥" },
+  "particles": { "count": 50, "colors": ["#2563eb", "#16a34a", "#f59e0b"], "shapes": ["circle"] },
+  "motion": { "shake": 0, "rings": 1, "burst": 0.6 },
+  "sounds": {
+    "coin": { "wave": "sine", "notes": [880], "step": 0.05, "dur": 0.1, "gain": 0.15 },
+    "quest": { "wave": "sine", "notes": [660, 880], "step": 0.08, "dur": 0.2, "gain": 0.15 },
+    "level": { "wave": "sine", "notes": [523.25, 659.25, 783.99], "step": 0.1, "dur": 0.3, "gain": 0.15 },
+    "boss": { "wave": "triangle", "notes": [220, 110], "step": 0.15, "dur": 0.4, "gain": 0.2 },
+    "chest": { "wave": "sine", "notes": [740, 988], "step": 0.05, "dur": 0.2, "gain": 0.12 }
+  },
+  "art": {
+    "node": "<svg viewBox='0 0 24 24'><circle cx='12' cy='12' r='9' fill='currentColor'/></svg>",
+    "boss": "<svg viewBox='0 0 48 48'><rect x='8' y='8' width='32' height='32' rx='6' fill='currentColor'/></svg>",
+    "chest": "<svg viewBox='0 0 48 48'><rect x='8' y='16' width='32' height='24' rx='3' fill='currentColor'/></svg>",
+    "crest": "<svg viewBox='0 0 120 120'><circle cx='60' cy='60' r='50' fill='none' stroke='currentColor' stroke-width='6'/></svg>"
+  }
+}

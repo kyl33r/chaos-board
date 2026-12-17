@@ -1,0 +1,48 @@
+{
+  "id": "fantasy",
+  "label": "Enchanted Realms",
+  "font": "ui-serif, Georgia, 'Iowan Old Style', 'Palatino Linotype', serif",
+  "colors": { "bg": "#14112a", "panel": "#1f1a3d", "text": "#f3ecff", "muted": "#a99fd0", "accent": "#c79bff", "glow": "#ffd27a", "done": "#7cf0c4", "open": "#6b6290", "here": "#ffd27a", "boss": "#ff6b6b", "path": "#4a4275" },
+  "ranks": { "1": "Apprentice", "3": "Adept", "5": "Sorcerer", "8": "Spellwright", "12": "Archmage", "16": "Starweaver" },
+  "badges": {
+    "first_blood": { "name": "First Spark", "icon": "✦" },
+    "triple_combo": { "name": "Threefold Charm", "icon": "☘" },
+    "frenzy": { "name": "Wildfire Chain", "icon": "🜂" },
+    "week_streak": { "name": "Seven Moons", "icon": "☾" },
+    "closer": { "name": "Sorcerer's Seal", "icon": "✪" },
+    "legend": { "name": "Starweaver's Crown", "icon": "♛" },
+    "full_run": { "name": "The Full Rite", "icon": "❂" }
+  },
+  "quests": { "clear3": "Banish 3 tasks", "clear5": "Banish 5 tasks", "asks3": "Answer 3 summons", "boss": "Slay the eldest beast", "combo3": "Weave a 3× chain", "high": "Vanquish a P0 or P1 omen" },
+  "loot": ["Ember Wand", "Moonlit Tome", "Sigil of Quiet", "Feather of Haste", "Lantern of Ash", "Glass Rune", "Thornward Charm", "Starlit Compass", "Phial of Dawn", "Spell of Undoing"],
+  "zones": ["Whispering Woods", "Ember Peaks", "Crystal Caves", "Mistfen Marsh", "Gloamreach Vale", "Sunken Archive", "Hollow Spire", "Briar Hollow", "Lumen Shoals", "Stormglass Steppe", "Ashen Barrows", "Verdigris Keep"],
+  "words": { "task": "task", "campaign": "Quest line", "boss": "Dragon", "here": "You are here", "cleared": "cleansed", "zone": "Realm", "xp": "XP", "level": "Level", "streak": "streak", "combo": "chain", "badges": "Relics of honor", "loot": "Relics", "map": "Realm Map", "character": "Character", "questlog": "Quest Log", "untagged": "The Uncharted Wilds", "hp": "HP" },
+  "copy": {
+    "score": "✦ Quest complete: {title}  +{xp} XP",
+    "bigScore": "✦✦ A mighty deed: {title}  +{xp} XP",
+    "quest": "Quest fulfilled: {quest}  +{xp} XP",
+    "loot": "A chest opens: {loot}",
+    "badge": "A relic of honor: {badge}",
+    "level": "✧ ASCENSION ✧",
+    "levelSub": "You rise to Level {level}: {rank}",
+    "boss": "The dragon falls: {title}",
+    "zone": "{zone} is cleansed",
+    "streakRisk": "Your {streak}-day streak fades at midnight: complete one task"
+  },
+  "glyphs": { "done": "●", "open": "○", "here": "◉", "boss": "☠", "path": "━", "campaign": "⚑", "heart": "♥" },
+  "particles": { "count": 120, "colors": ["#ffd27a", "#c79bff", "#7cf0c4", "#ff9de2", "#9ad8ff"], "shapes": ["star", "spark", "circle"] },
+  "motion": { "shake": 10, "rings": 4, "burst": 1.4 },
+  "sounds": {
+    "coin": { "wave": "triangle", "notes": [1318.5, 1760], "step": 0.06, "dur": 0.14, "gain": 0.22 },
+    "quest": { "wave": "sine", "notes": [523.25, 659.25, 783.99, 1046.5, 1318.5], "step": 0.08, "dur": 0.55, "gain": 0.2 },
+    "level": { "wave": "sawtooth", "notes": [392, 523.25, 659.25, 783.99, 1046.5], "step": 0.13, "dur": 0.7, "gain": 0.12, "filter": 1800 },
+    "boss": { "wave": "sawtooth", "notes": [98, 49], "step": 0.3, "dur": 1.2, "gain": 0.3, "filter": 500, "noise": true },
+    "chest": { "wave": "sine", "notes": [659.25, 987.77, 1318.5], "step": 0.05, "dur": 0.4, "gain": 0.18 }
+  },
+  "art": {
+    "node": "<svg viewBox='0 0 24 24'><circle cx='12' cy='12' r='9' fill='currentColor'/><path d='M12 5l1.8 4.6 4.9.3-3.8 3.1 1.2 4.8L12 15.2 7.9 17.8l1.2-4.8-3.8-3.1 4.9-.3z' fill='#14112a' opacity='.55'/></svg>",
+    "boss": "<svg viewBox='0 0 48 48'><path d='M6 30c6-2 9-8 12-14 2 5 5 7 9 7 3 0 6-3 8-7 1 5 3 9 7 11-3 1-5 3-6 6-4-2-8-1-11 2-3-3-7-4-11-2-1-2-4-3-8-3z' fill='currentColor'/><circle cx='22' cy='24' r='1.6' fill='#ffd27a'/><circle cx='30' cy='24' r='1.6' fill='#ffd27a'/></svg>",
+    "chest": "<svg viewBox='0 0 48 48'><rect x='8' y='20' width='32' height='20' rx='3' fill='#8a5a2b'/><path d='M8 22c0-8 7-12 16-12s16 4 16 12z' fill='#a8703a'/><rect x='21' y='22' width='6' height='8' rx='1' fill='#ffd27a'/></svg>",
+    "crest": "<svg viewBox='0 0 120 120'><polygon points='60,6 110,34 110,86 60,114 10,86 10,34' fill='none' stroke='#ffd27a' stroke-width='4'/><polygon points='60,22 96,42 96,78 60,98 24,78 24,42' fill='#c79bff' opacity='.35'/><path d='M60 34l7 17 18 1-14 11 5 18-16-10-16 10 5-18-14-11 18-1z' fill='#ffd27a'/></svg>"
+  }
+}

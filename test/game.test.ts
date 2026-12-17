@@ -5,7 +5,10 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { closeDb, open, UI, type Ctx } from "../store";
 import { call } from "../api";
-import { drain, gameDeps, gameFile, levelOf, load, questsFor, rankOf, statusLines, statusRow, streakOf, xpFor } from "../game";
+import { BADGES, bossHp, drain, gameDeps, gameFile, layout, levelOf, load, lootFor, mapData, mapLines, MAP, questMet, QUESTS, questsFor, rankOf, status, statusLines, statusRow, streakOf, xpFor } from "../game";
+import { loadTheme } from "../game-theme";
+import { LOOT_SLOTS } from "../game-ids";
+const plain = loadTheme("plain");
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-game-`);
 const db = open(`${dir}/t.db`);
@@ -36,7 +39,8 @@ describe("the math", () => {
 
   test("levels start at 0, 100, 300, 600, 1000 XP; ranks by level", () => {
     expect([0, 99, 100, 299, 300, 600, 1000].map((x) => levelOf(x).level)).toEqual([1, 1, 2, 2, 3, 4, 5]);
-    expect([1, 3, 5, 8, 12, 16, 40].map(rankOf)).toEqual(["Rookie", "Fixer", "Closer", "Finisher", "Machine", "Legend", "Legend"]);
+    expect([1, 3, 5, 8, 12, 16, 40].map((l) => rankOf(l, plain))).toEqual(["Rookie", "Fixer", "Closer", "Finisher", "Machine", "Legend", "Legend"]);
+    expect([1, 3, 5, 12].map((l) => rankOf(l))).toEqual(["Apprentice", "Adept", "Sorcerer", "Archmage"]); // the default theme
   });
 
   test("a streak counts consecutive days to today, survives until a day is missed", () => {
@@ -81,7 +85,8 @@ describe("finding it", () => {
 describe("on", () => {
   test("only the owner turns it on", async () => {
     await expect(call(db, "game.set", { on: "on" }, agent)).rejects.toThrow(/owner/);
-    expect(await call(db, "game.set", { on: "on" }, UI)).toEqual({ on: true, sound: false });
+    expect(await call(db, "game.set", { on: "on" }, UI)).toMatchObject({ on: true, sound: false, volume: 0.5, theme: "fantasy" });
+    await call(db, "game.theme", { name: "plain" }, UI); // the tests below read the plain theme's words
   });
 
   test("a done scores once; reopen and done again scores nothing", async () => {
@@ -91,7 +96,7 @@ describe("on", () => {
     await done(id);
     const gained = load(db).xp - before;
     expect(gained).toBeGreaterThanOrEqual(10);
-    expect(drain().lines[0]).toMatch(new RegExp(`^\\+\\d+ XP  #${id} score me`));
+    expect(drain().lines.join("\n")).toMatch(new RegExp(`│ \\+\\d+ XP  #${id} score me │`));
     await reopen(id);
     await done(id);
     await reopen(id);
@@ -123,7 +128,7 @@ describe("on", () => {
     const ids = [await add("c1"), await add("c2"), await add("c3")];
     const oldest = (db.query("SELECT id FROM live_items WHERE status = 'open' AND kind != 'goal' ORDER BY created_at, id LIMIT 1").get() as any).id;
     await done(oldest);
-    expect(drain().lines.join("\n")).toMatch(/Boss down/);
+    expect(drain().lines.join("\n")).toMatch(/Boss down: #\d+/);
     for (const id of ids.filter((i) => i !== oldest)) { now += 60; await done(id); }
     expect(load(db).combo).toBe(1 + ids.filter((i) => i !== oldest).length);
     now += 3600;
@@ -148,5 +153,74 @@ describe("on", () => {
     expect(gameFile(db)).toBe(`${dir}/game.json`);
     expect(existsSync(gameFile(db))).toBe(true);
     expect(db.query("SELECT name FROM sqlite_master WHERE name LIKE '%game%'").all()).toEqual([]);
+  });
+});
+
+describe("the map, quests, badges, loot", () => {
+  test("layout: zones in a 3-wide grid, nodes along a back-and-forth path inside their zone, never outside it", () => {
+    const z = layout([{ name: "a", n: 7 }, { name: "b", n: 2 }, { name: "c", n: 0 }, { name: "d", n: 40 }]);
+    expect(z.map((x) => [x.x, x.y])).toEqual([[12.5, 12.5], [337.5, 12.5], [662.5, 12.5], [12.5, 277.5]]);
+    expect(z[0].nodes.slice(4, 7).map((n) => n.x)).toEqual([266.5, 266.5, 214.5]); // row 2 runs back
+    expect(z[3].nodes.length).toBe(MAP.maxNodes);
+    for (const zone of z) for (const n of zone.nodes) {
+      expect(n.x).toBeGreaterThan(zone.x); expect(n.x).toBeLessThan(zone.x + zone.w);
+      expect(n.y).toBeGreaterThan(zone.y); expect(n.y).toBeLessThan(zone.y + zone.h);
+    }
+  });
+
+  test("map data: tags are zones, untagged last; the oldest open item is the zone's gate at the end; cleared zones say so", async () => {
+    const a = await add("map one"), b = await add("map two"), c = await add("map three");
+    for (const id of [a, b, c]) await call(db, "item.tag", { id, tags: "+mapzone" }, UI);
+    db.run("UPDATE items SET created_at = created_at - 5 * 86400 WHERE id = ?", [a]);
+    const m = mapData(db);
+    const zone = m.zones.find((z) => z.name === "mapzone")!;
+    expect(zone.nodes.at(-1)).toMatchObject({ id: a, boss: true, done: false });
+    expect(zone.nodes.at(-1)!.hp).toBeGreaterThanOrEqual(5);
+    expect(m.zones.at(-1)!.name).toBe("untagged");
+    expect(m.zones.filter((z) => z.nodes.some((n) => n.here)).length).toBe(1);
+    for (const id of [a, b, c]) await done(id);
+    expect(mapData(db).zones.find((z) => z.name === "mapzone")).toMatchObject({ cleared: true, done: 3, total: 3 });
+    expect(mapLines(db).join("\n")).toMatch(/mapzone +3\/3  ★ cleared\n   ●━●━●/);
+  });
+
+  test("quest progress counts toward each goal; a quest pays and drops loot once", () => {
+    const t = { day: "d", done: 2, asks: 0, boss: false, high: false, combo: 2, quests: [], won: [] };
+    expect(QUESTS.clear3.cur(t)).toBe(2);
+    expect(questMet("clear3", t)).toBe(false);
+    expect(questMet("clear3", { ...t, done: 3 })).toBe(true);
+    expect(questMet("combo3", { ...t, combo: 3 })).toBe(true);
+    expect(lootFor("2026-12-10:clear3", [])).toBeLessThan(LOOT_SLOTS);
+    const all = Array.from({ length: LOOT_SLOTS }, (_, i) => i);
+    const k = lootFor("k", []);
+    expect(lootFor("k", [k])).not.toBe(k); // the first one not owned
+    expect(lootFor("k", all.filter((i) => i !== 7))).toBe(7);
+  });
+
+  test("badges unlock by their rule and say how; the unlock is an event the page plays once", () => {
+    const base = load(db);
+    const got = (id: string, patch: object) => BADGES.find((b) => b.id === id)!.got({ ...base, ...patch }, T0);
+    expect(got("first_blood", { xp: 0 })).toBe(false);
+    expect(got("first_blood", { xp: 1 })).toBe(true);
+    expect(got("frenzy", { best_combo: 4 })).toBe(false);
+    expect(got("frenzy", { best_combo: 5 })).toBe(true);
+    expect(got("closer", { xp: 999 })).toBe(false);
+    expect(got("closer", { xp: 1000 })).toBe(true);
+    expect(BADGES.every((b) => b.how.length > 0)).toBe(true);
+    const s = status(db);
+    expect(s.badges.find((b) => b.id === "first_blood")!.unlocked).toBe(true);
+    const seqs = s.events.map((e) => e.seq);
+    expect(new Set(seqs).size).toBe(seqs.length);
+    expect(s.events.some((e) => e.kind === "badge" && e.badge === "first_blood")).toBe(true);
+  });
+
+  test("boss HP is days open, at least 1", () => {
+    expect(bossHp(T0, T0)).toBe(1);
+    expect(bossHp(T0 - 9 * 86400, T0)).toBe(9);
+  });
+
+  test("sound is off by default; volume is 0 to 1", async () => {
+    expect(load({ filename: `${dir}/none/x.db` } as any).sound).toBe(false);
+    await expect(call(db, "game.set", { volume: 3 }, UI)).rejects.toThrow(/volume is 0 to 1/);
+    expect(await call(db, "game.set", { volume: 0.2 }, UI)).toMatchObject({ volume: 0.2 });
   });
 });

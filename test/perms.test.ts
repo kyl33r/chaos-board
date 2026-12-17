@@ -72,7 +72,7 @@ describe("the rules applied", () => {
 
   test("allow lets an agent run an owner-only command as the owner, logged", async () => {
     await editRules(db, OWNER_TTY, { tty: true }, "allow", "game set *");
-    expect(await call(db, "game.set", { on: "off" }, agent)).toEqual({ on: false, sound: false });
+    expect(await call(db, "game.set", { on: "off" }, agent)).toMatchObject({ on: false, sound: false, volume: 0.5 });
     expect(uses().at(-1)).toMatchObject({ actor: "cli:worker", command: "game set off", decision: "allowed", why: "allow: game set *" });
   });
 
@@ -109,6 +109,6 @@ describe("an agent can't widen its own allowlist", () => {
     await expect(call(db, "tag.list", {}, agent)).rejects.toThrow(/denied/);
     await editRules(db, OWNER_TTY, { tty: true }, "accept");
     expect(loadRules(db).trusted).toBe(true);
-    expect(await call(db, "game.set", { on: "off" }, agent)).toEqual({ on: false, sound: false });
+    expect(await call(db, "game.set", { on: "off" }, agent)).toMatchObject({ on: false, sound: false, volume: 0.5 });
   });
 });
