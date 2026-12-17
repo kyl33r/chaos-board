@@ -111,7 +111,7 @@ function onPrimary(db: Database) {
 }
 function ownerAtTerminal(ctx: Ctx, tty: boolean) {
   if (ctx.role !== "owner") throw new BoardError("only the owner sets and pushes secrets", "forbidden", "agents can run chaos secrets verify");
-  if (!tty) throw new BoardError("run it in your own terminal (it needs one)", "invalid", "open a terminal and run the same command there");
+  if (!tty && !ctx.granted) throw new BoardError("run it in your own terminal (it needs one)", "invalid", "open a terminal and run the same command there");
 }
 const validName = (n: string) => { if (!NAME_RE.test(n)) throw new BoardError(`"${n}" is not an env var NAME (A-Z, 0-9, _)`, "invalid", "e.g. DEMO_API_KEY"); };
 /** What's wrong with a value's bytes, as counts only (never the value): null when it's clean. */
@@ -131,7 +131,7 @@ const hostArg = (h: string) => (deps.here().includes(h.toLowerCase()) && !(h in 
 /** The owner, in a terminal, on the primary: the Keychain prompts for the value; the board keeps a fingerprint. */
 export async function setSecret(db: Database, ctx: Ctx, name: string, o: { tty: boolean; typed?: string }) {
   validName(name);
-  ownerAtTerminal(ctx, o.tty);
+  ownerAtTerminal({ ...ctx, granted: undefined }, o.tty); // the Keychain's hidden prompt needs a person: no rule grants set
   onPrimary(db);
   await deps.keychainSet(name, o.typed);
   const v = await deps.keychainGet(name);

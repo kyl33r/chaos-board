@@ -103,8 +103,13 @@ closes the approval. Deciding is the owner's only.
 ## Who you are
 
 The actor comes from `OM_PANE` (a pane name) or, failing that, from the cmux surface of
-`CMUX_SURFACE_ID` (looked up with `cmux identify`). The CLI with neither counts as the owner (`cli`).
-`--as owner` is for the human only. The master pane is the one at `masterSurface` in the config.
+`CMUX_SURFACE_ID` (looked up with `cmux identify`). The CLI with neither counts as the owner (`cli`), and
+so does a terminal: the person at a tty is the owner even inside a pane (your shell has none). The master
+pane is the one at `masterSurface` in the config.
+
+What you may run beyond your own items is the owner's allowlist (`chaos perms list`, docs/permissions.md).
+`chaos perms check <command>` says which rule decides it. You can't change the rules. `--as owner` is
+deprecated and logged; don't use it.
 
 ## Config
 

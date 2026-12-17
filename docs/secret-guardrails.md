@@ -44,12 +44,20 @@ Claude session, pane, host, the secret names, the command (redacted), allowed / 
 why. `board secrets uses` lists it; the Secrets page shows the latest, opened when any were refused. A
 refusal or a block also raises a macOS notification on that machine.
 
+## Who counts as the owner
+
+The person at a terminal is the owner: `board secrets set` and `push` need no flag. An agent runs
+`secrets push` only when the owner allows it (`board perms allow "secrets push DEMO_KEY --host alpha"`),
+and never `secrets set`. `--as owner` is deprecated and logged. See docs/permissions.md.
+
 ## The PreToolUse hook (the owner installs it)
 
 `scripts/hooks/secret-guard.ts` runs before each tool call in Claude Code. It blocks and logs:
 
 - a Read, Edit, Write or Grep of one of this machine's pushed env files (Grep on a folder holding one, too);
 - a Bash command that names one of those files (`~/…`, `$HOME/…` or the full path);
+- an Edit or Write of the command allowlist (`permissions.json`), a shell write to it, or a command naming
+  its hash table (`perm_meta`): only the owner changes the rules (docs/permissions.md);
 - a Bash `security` call on the board's Keychain service (`chaos-secrets`) that would print a value
   (`find-generic-password`, `-w`, `-g`, `dump-keychain`).
 

@@ -88,8 +88,8 @@ export function logUse(db: Database, u: { actor: string; session?: string | null
   ensure(db);
   db.run("INSERT INTO secret_uses (actor, session, pane, host, names, command, decision, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     [u.actor, u.session ?? null, u.pane, u.host, JSON.stringify(u.names), u.command.slice(0, 2000), u.decision, u.why]);
-  logEvent(db, { actor: u.actor, role: "agent" }, {}, `secret ${u.names.join(", ")} ${u.decision} for ${u.pane || u.actor} on ${u.host}${u.why ? `: ${u.why}` : ""}`);
-  if (u.decision !== "allowed") gdeps.notify(`${u.pane || u.actor}: ${u.names.join(", ")} ${u.decision} (${u.why})`);
+  logEvent(db, { actor: u.actor, role: "agent" }, {}, `${u.names.length ? `secret ${u.names.join(", ")}` : u.command.slice(0, 60)} ${u.decision} for ${u.pane || u.actor} on ${u.host}${u.why ? `: ${u.why}` : ""}`);
+  if (u.decision !== "allowed") gdeps.notify(`${u.pane || u.actor}: ${u.names.length ? u.names.join(", ") : u.command.slice(0, 60)} ${u.decision} (${u.why})`);
 }
 
 /** The value of `name` here: the primary's Keychain, or on a host the env file the primary pushed. */

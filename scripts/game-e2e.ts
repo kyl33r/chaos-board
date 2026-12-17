@@ -16,7 +16,7 @@ const PORT = (() => { const s = Bun.serve({ port: 0, fetch: () => new Response()
 const dir = mkdtempSync(`${tmpdir()}/chaos-game-`);
 const env: Record<string, string> = { ...(process.env as Record<string, string>), CHAOS_DB: `${dir}/board.db`, CHAOS_CONFIG: "/nonexistent", CHAOS_DATA_DIR: dir, CHAOS_CLAUDE_DIR: dir, CHAOS_PORT: String(PORT), CHAOS_PARENT_PID: String(process.pid) };
 for (const k of Object.keys(env)) if (/^(FOCUS_|OM_PANE$|CMUX_|CLAUDE)/.test(k)) delete env[k];
-const cli = (args: string[]) => Bun.spawnSync(["bun", `${import.meta.dir}/../cli.ts`, ...args, "--as", "owner"], { env });
+const cli = (args: string[]) => Bun.spawnSync(["bun", `${import.meta.dir}/../cli.ts`, ...args], { env }); // no pane: a plain shell is the owner
 cli(["item", "add", "Work", "close me for XP"]);
 cli(["item", "add", "Work", "and me"]);
 cli(["settings", "set", "onboarding.done", "true"]);

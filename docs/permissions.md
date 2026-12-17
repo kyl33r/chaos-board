@@ -1,15 +1,94 @@
-# Denied actions page (design)
+# Permissions
+
+## Who may run what: the command allowlist
+
+The person at a terminal is the owner. An agent gets what its own items allow, plus what the owner's
+allowlist grants. It works like Claude Code's permission rules.
+
+### The file
+
+`permissions.json` next to the database (mode 0600; `CHAOS_PERMISSIONS_FILE` overrides):
+
+```json
+{
+  "allow": ["item done *", "secrets push DEMO_KEY --host alpha"],
+  "ask": ["secrets push *"],
+  "deny": ["secrets push * --host beta", "table delete *"]
+}
+```
+
+| Rule | An agent's command that matches it |
+| --- | --- |
+| `deny` | Refused, even a command agents may run anyway. |
+| `ask` | Refused, and added to the owner's Needs You list with the exact command to run. |
+| `allow` | Runs as the owner, an owner-only command too. Logged as granted. |
+| none | Unchanged: the command's own checks apply. Owner-only commands refuse agents. |
+
+Deny beats ask beats allow, whatever the order in the file. The owner is never held by the rules.
+
+### Patterns
+
+A pattern is matched against the command line the CLI spells: its words, then the positionals, then
+`--flag value` for the rest (never `--reason`). `chaos perms check` prints it.
+
+- Exact: `secrets push DEMO_KEY --host alpha`.
+- `*` matches anything, spaces included: `item done *`, `secrets push * --host beta`.
+- A trailing ` *` also matches the bare prefix: `secrets *` matches `secrets`.
+- Scope per secret or per host by writing it in: `secrets push DEMO_KEY *`, `secrets push * --host alpha`.
+
+Two limits: `item done *` also covers a reopen (`item done 12 --on false`). An allow rule never grants
+`secrets set`: the Keychain's hidden prompt needs a person. It can grant `secrets push`.
+
+### Who is calling
+
+- A terminal is the owner: any of stdin, stdout or stderr is a tty. That holds inside a cmux pane too.
+- No pane (a script, launchd): the owner, as before.
+- A pane with no terminal (an agent's shell), or any MCP client: an agent, or the master on the master
+  pane. The rules apply to both.
+- The board page in a browser: the owner.
+
+### Commands
+
+```
+chaos perms list                      # the rules and the file
+chaos perms check <command…>          # which rule decides it for an agent, and why
+chaos perms allow|ask|deny <pattern>  # the owner, at a terminal
+chaos perms rm <pattern>              # the owner, at a terminal
+chaos perms accept                    # trust the file after editing it by hand
+```
+
+### An agent can't widen its own allowlist
+
+- `chaos perms` changes are CLI only: no MCP, HTTP or page path. They need the owner at a real terminal,
+  never `--as owner` and never a granted allow rule.
+- The board keeps the hash of the file it last wrote. A file changed any other way is not trusted. Its
+  deny rules still count, and its allow and ask rules are ignored until the owner runs `chaos perms accept`.
+- The PreToolUse hook (docs/secret-guardrails.md) blocks an Edit or Write of the file, a shell write to it,
+  and any command naming the hash table (`perm_meta`).
+- Every rule decision goes to the guard log (`secret_uses`, append-only, `chaos secrets uses`): allowed or
+  refused, which rule, the caller, its session. A refusal raises a notification.
+
+**The limit.** Agents run as the same OS user as the owner. An agent that fakes a terminal (`script`) or
+writes the database directly gets past this. So it deters and audits; it is not a security boundary. A
+separate OS user for agents would be.
+
+### `--as owner` (deprecated)
+
+It still works for one release. Each use prints a deprecation line and is logged with the real caller.
+It goes away in the next release. At a terminal you don't need it; for an agent, add an allow rule.
+
+## Denied actions page (design)
 
 Status: built (denials.ts, public/pages/denied.js, public/denials-core.js, gate.ts; shown on the Needs You page, needs.ts and public/pages/needs.js). The owner approved both open decisions below.
 
-## Goal
+### Goal
 
 Agents get tool calls denied: by the permission classifier, by the person answering "no", or by a hook.
 Today those denials are scattered across transcripts. This page lists recent denials in one place, shows
 exactly what each call would have done, and lets the **person** act on one or many of them. The board
 never performs the action itself.
 
-## What it reads (a scope change, called out)
+### What it reads (a scope change, called out)
 
 Until now the board reads only usage fields and timestamps from transcripts, never content. This page
 needs more: the **tool call** that was denied and the denial text. Nothing else is read: no assistant or
@@ -36,7 +115,7 @@ Rules:
 - **Privacy.** The page is for the owner. Agents can list denials read-only (`chaos denials --json`) because
   that is useful for self-correction, and they see the same redacted text.
 
-## Acting on a denial: human only
+### Acting on a denial: human only
 
 Each row offers exactly three options: Send to pane, Copy and Dismiss. The page is for getting a denied
 call to its pane fast; it never changes permission rules or settings files.
@@ -73,7 +152,7 @@ Hard rules:
      `denials.resolve_after_minutes` (default 30). Hidden by default.
    - Read side: `chaos denials --state closed|resolved`, `--include-closed`. Dismiss stays the person's.
 
-## Page
+### Page
 
 - Its place: the left-hand table, "Permission denied", of the **Needs You** page (key 5, keymap action
   `page.needs`, route `/needs`; `/denied` redirects there). The right-hand table, "Your choice", lists
@@ -94,7 +173,7 @@ Hard rules:
 - Layout: the same responsive and zoom rules as other pages, with tables becoming cards at narrow
   widths and diffs scrolling inside their own box.
 
-## Ops
+### Ops
 
 | Op | CLI | Notes |
 | --- | --- | --- |
@@ -108,7 +187,7 @@ The human-only actions are `POST /api/denials/{send,copy,dismiss}`, one id per c
 browser's `Sec-Fetch-Site: same-origin`; any `x-chaos-actor` other than `ui` is refused). No action asks
 for a risk confirmation; high risk is a label.
 
-## Tests
+### Tests
 
 - Synthetic transcripts covering all three denial kinds, an Edit diff, a Write, a retried-then-succeeded
   call and identical retries. Assert the parsed rows are right and contain no other message text.
@@ -119,7 +198,7 @@ for a risk confirmation; high risk is a label.
 - Send is one click with no confirmation; bulk "Send N" pastes each selected row into its own pane and skips rows without a live pane. There is no batch setting.
 - Responsive: no overflow at 360 px and 200% zoom.
 
-## Decisions (approved by the owner)
+### Decisions (approved by the owner)
 
 - Reading the denied tool-call inputs from transcripts, redacted (above).
 - Send to pane is one click; bulk Send N has no batches (2026-12-10).

@@ -74,6 +74,8 @@ export interface Ctx {
   session?: string | null;
   /** Set by the server only for a request from the board page in a browser (gate.ts). */
   browser?: boolean;
+  /** Set when an agent runs a command as the owner because an allow rule matched (perms.ts). */
+  granted?: string;
 }
 export const UI: Ctx = { actor: "ui", role: "owner" };
 export const IMPORT: Ctx = { actor: "import", role: "import" };

@@ -4,8 +4,11 @@
 import { open, BoardError } from "./store";
 import { BY_NAME, COMMANDS, actorFor, call, errorOut, propsOf, toolName, usage, type Command } from "./api";
 import { CONFIG, PRODUCT } from "./config";
+import { gate } from "./perms";
 
 const B = PRODUCT.cli;
+/** A person at a terminal: any of the three is a tty. Agents' shells have none. */
+const TTY = !!(process.stdin.isTTY || process.stdout.isTTY || process.stderr.isTTY);
 
 /** CLI shorthands: fixed inputs plus their own positional order, run as the target command. */
 interface Alias { words: string; command: string; set?: Record<string, unknown>; positional: string[]; summary: string }
@@ -150,7 +153,7 @@ async function secretsCommand(argv: string[]) {
   const names = head.filter((w, i) => !w.startsWith("--") && head[i - 1] !== "--as");
   const db = open();
   try {
-    const ctx = await actorFor(db, "cli", { as });
+    const ctx = gate(db, await actorFor(db, "cli", { as, tty: TTY }), `secrets ${argv[1]} ${names.join(" ")}${cmd.length ? ` -- ${cmd.join(" ")}` : ""}`.replace(/\s+/g, " ").trim(), names);
     if (argv[1] === "run") {
       const { runWithSecrets } = await import("./secret-guard");
       process.exitCode = await runWithSecrets(db, ctx, names, cmd, { out: (s) => process.stdout.write(s), err: (s) => process.stderr.write(s) });
@@ -165,6 +168,25 @@ async function secretsCommand(argv: string[]) {
   }
 }
 
+/** chaos perms … (docs/permissions.md): CLI only. Raw words: a pattern or command keeps its --flags. */
+async function permsCommand(argv: string[]) {
+  if (argv.includes("--help") || argv.includes("-h")) return console.log(groupHelp(["perms"]));
+  const asAt = argv.indexOf("--as");
+  const as = asAt < 0 ? undefined : argv[asAt + 1];
+  const words = asAt < 0 ? argv : [...argv.slice(0, asAt), ...argv.slice(asAt + 2)];
+  const p = await import("./perms");
+  const db = open();
+  try {
+    const ctx = await actorFor(db, "cli", { as, tty: TTY });
+    const verb = words[1] ?? "list", rest = words.slice(2).join(" ").trim();
+    if (verb === "list") return console.log(p.listLines(db).join("\n"));
+    if (verb === "check") { if (!rest) throw new BoardError("check which command?", "invalid", `${B} perms check secrets push DEMO_KEY --host alpha`); return console.log(p.checkLines(db, ctx, rest).join("\n")); }
+    if (!["allow", "ask", "deny", "rm", "accept"].includes(verb)) throw new BoardError(`no command "perms ${verb}"`, "invalid", `${B} perms list|check|allow|ask|deny|rm|accept`);
+    await p.editRules(db, ctx, { tty: TTY && as === undefined }, verb as "allow", rest);
+    console.log(verb === "accept" ? "Trusted the file as it is." : verb === "rm" ? `Removed: ${rest}` : `${verb}: ${rest}`);
+  } catch (e) { fail(e instanceof BoardError ? e : new BoardError(String((e as Error).message), "conflict", "")); }
+}
+
 // Commands that are CLI-only (they take a value, move one, or run a child with one): never registry ops.
 const CLI_ONLY: Record<string, string[]> = {
   secrets: [
@@ -172,6 +194,14 @@ const CLI_ONLY: Record<string, string[]> = {
     `${B} secrets push [NAME] [--host H]\n      The owner, in a terminal, on the primary: send it to the hosts that need it (ssh, value on stdin, a 0600 env file).`,
     `${B} secrets run NAME... -- <command>\n      Run an allowed command with the secret in its environment only; its output is redacted; every attempt is logged. docs/secret-guardrails.md`,
     `${B} secrets allow|disallow NAME -- <command words>\n      The owner: which commands may use a secret (resolved executable + argument prefix).`,
+    `Who may run these: at a terminal you're the owner. Agents get what ${B} perms allows them (docs/permissions.md).`,
+  ],
+  perms: [
+    `${B} perms list\n      The rules: allow, ask and deny command patterns, and the file they live in.`,
+    `${B} perms check <command…>\n      Which rule decides that command for an agent, and why.`,
+    `${B} perms allow|ask|deny <pattern>\n      The owner, at a terminal: add a rule. * matches anything; deny beats ask beats allow.`,
+    `${B} perms rm <pattern>\n      The owner, at a terminal: remove a rule.`,
+    `${B} perms accept\n      The owner, at a terminal: trust the file after editing it by hand.`,
   ],
 };
 
@@ -181,7 +211,7 @@ function groupHelp(words: string[]): string | null {
   const cmds = COMMANDS.filter((c) => c.name.startsWith(`${g}.`) && !(g === "secrets" && /^secrets\.(dis)?allow$/.test(c.name)));
   const extra = CLI_ONLY[g] ?? [];
   if (!cmds.length && !extra.length) return null;
-  return [`${B} ${words.join(" ")}: ${cmds.length + extra.length} commands (each takes --help)`, "", ...extra.map((e) => `  ${e}`), ...cmds.map((c) => `  ${usage(c)}\n      ${c.summary}`)].join("\n");
+  return [`${B} ${words.join(" ")}: ${cmds.length + extra.filter((e) => e.startsWith(B)).length} commands (each takes --help)`, "", ...extra.map((e) => `  ${e}`), ...cmds.map((c) => `  ${usage(c)}\n      ${c.summary}`)].join("\n");
 }
 
 // ---- main ----
@@ -190,6 +220,7 @@ async function main(argv: string[]) {
   // board secrets run NAME… -- <command> · board secrets allow|disallow NAME -- <command>: the command
   // after -- is taken as is (its flags are its own).
   if (argv[0] === "secrets" && ["run", "allow", "disallow"].includes(argv[1] ?? "")) return secretsCommand(argv);
+  if (argv[0] === "perms") return permsCommand(argv);
   const { words, flags } = parse(argv);
   const json = flags.json !== undefined && flags.json !== false;
   const payload = typeof flags.json === "string" ? flags.json : null;
@@ -227,7 +258,8 @@ async function main(argv: string[]) {
       if (words[1] !== "set" && words[1] !== "push") break;
       const central = await import("./central");
       const db = open();
-      const ctx = await actorFor(db, "cli", { as: flags.as === undefined ? undefined : String(flags.as) });
+      const who = await actorFor(db, "cli", { as: flags.as === undefined ? undefined : String(flags.as), tty: TTY });
+      const ctx = gate(db, who, `secrets ${words.slice(1).join(" ")}${flags.host !== undefined ? ` --host ${flags.host}` : ""}`, words[2] ? [words[2]] : []);
       const tty = !!process.stdin.isTTY && !!process.stdout.isTTY;
       try {
         if (words[1] === "set") {
@@ -306,7 +338,7 @@ async function main(argv: string[]) {
   }
 
   const db = open();
-  const ctx = await actorFor(db, "cli", { as: as === undefined ? undefined : String(as) });
+  const ctx = await actorFor(db, "cli", { as: as === undefined ? undefined : String(as), tty: TTY });
   const results: object[] = [];
   let code = 0;
   for (const input of inputs) {

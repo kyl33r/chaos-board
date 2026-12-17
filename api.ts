@@ -29,6 +29,8 @@ import * as centralPage from "./central";
 import * as guardPage from "./secret-guard";
 import * as gamePage from "./game";
 import { goalLinksOf } from "./views";
+import { canonical, gate } from "./perms";
+import { logUse } from "./secret-guard";
 import { CONFIG, PRODUCT } from "./config";
 
 const BoardSearch = (globalThis as any).BoardSearch as { run: (s: unknown, index: unknown, q: string) => any[]; itemFilter: (q: string) => (i: any, t: any) => boolean; sortItems: (items: any[], key: string, desc: boolean, tokens?: Record<number, number>) => any[] };
@@ -672,6 +674,7 @@ export async function call(db: Database, name: string, input: Record<string, unk
   const c = BY_NAME.get(name);
   if (!c) throw new BoardError(`unknown command "${name}"`, "invalid", "chaos help");
   const a = validate(c, input);
+  if (ctx.role !== "owner") ctx = gate(db, ctx, canonical(name, a), name.startsWith("secrets.") && typeof a.name === "string" ? [a.name] : []);
   const reason = typeof a.reason === "string" && a.reason.trim() ? a.reason : undefined;
   if (c.write && ctx.role === "agent" && !reason && c.ownerCall?.(db, a, ctx))
     throw new BoardError(
@@ -712,13 +715,21 @@ async function cmuxSurface(): Promise<string | null> {
 
 /**
  * The calling pane: OM_PANE, else the cmux surface (CMUX_SURFACE_ID → surface ref → pane name).
- * No pane: a plain shell (scripts, the human) counts as the owner, as does --as owner; an MCP client
- * without a pane is "mcp:unknown", an agent. The master pane (config masterSurface) has role "master".
+ * A terminal (tty) is the person, the owner, even inside a pane: agents' shells have none. No pane: a
+ * plain shell (scripts) counts as the owner too; an MCP client without a pane is "mcp:unknown", an agent.
+ * The master pane (config masterSurface) has role "master". --as owner is deprecated (logged, warned).
  */
-export async function actorFor(db: Database, via: "cli" | "mcp", opts: { as?: string; env?: Record<string, string | undefined> } = {}): Promise<Ctx> {
-  const env = opts.env ?? process.env;
-  if (opts.as === "owner") return { actor: `${via}:owner`, role: "owner" };
-  if (opts.as) throw new BoardError(`--as only takes "owner"`, "invalid", "drop --as, or pass --as owner (the human owner only)");
+export async function actorFor(db: Database, via: "cli" | "mcp", opts: { as?: string; env?: Record<string, string | undefined>; tty?: boolean; warn?: (m: string) => void } = {}): Promise<Ctx> {
+  if (opts.as !== undefined && opts.as !== "owner") throw new BoardError(`--as only takes "owner"`, "invalid", "drop --as: at a terminal you're the owner already");
+  if (via === "cli" && opts.tty) return { actor: "cli:owner", role: "owner" };
+  const real = await callerOf(db, via, opts.env ?? process.env);
+  if (opts.as !== "owner" || real.role === "owner") return real;
+  (opts.warn ?? ((m: string) => console.error(m)))(`${PRODUCT.cli}: --as owner is deprecated and goes away next release. At a terminal you're the owner already; for an agent, the owner adds a rule: ${PRODUCT.cli} perms allow "<command>"`);
+  logUse(db, { actor: real.actor, session: real.session, pane: real.actor.replace(/^(cli|mcp):/, ""), host: "", names: [], command: "--as owner", decision: "allowed", why: "--as owner (deprecated)" });
+  return { actor: `${via}:owner`, role: "owner" };
+}
+
+async function callerOf(db: Database, via: "cli" | "mcp", env: Record<string, string | undefined>): Promise<Ctx> {
   const MASTER_SURFACE = masterSurface();
   const masterName = MASTER_SURFACE ? db.query<{ name: string }, [string]>("SELECT name FROM panes WHERE surface = ?").get(MASTER_SURFACE)?.name : undefined;
   let pane = env.OM_PANE || "";
