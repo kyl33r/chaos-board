@@ -164,12 +164,16 @@ async function secretsCommand(argv: string[]) {
   const names = head.filter((w) => !w.startsWith("--"));
   const db = open();
   try {
-    const ctx = gate(db, await actorFor(db, "cli", { tty: TTY }), `secrets ${argv[1]} ${names.join(" ")}${cmd.length ? ` -- ${cmd.join(" ")}` : ""}`.replace(/\s+/g, " ").trim(), names);
     if (argv[1] === "run") {
-      const { runWithSecrets } = await import("./secret-guard");
-      process.exitCode = await runWithSecrets(db, ctx, names, cmd, { out: (s) => process.stdout.write(s), err: (s) => process.stderr.write(s) });
+      const g = await import("./secret-guard");
+      const a = g.parseRun(argv.slice(2));
+      const ctx = gate(db, await actorFor(db, "cli", { tty: TTY }), a.line, a.names);
+      const o = { out: (s: string) => { process.stdout.write(s); }, err: (s: string) => { process.stderr.write(s); } };
+      process.exitCode = a.host ? await g.runOnHost(db, ctx, a, o) : await g.runWithSecrets(db, ctx, a.names, a.cmd, o);
       return;
     }
+    if (head.some((w) => w.startsWith("--"))) throw new BoardError(`secrets ${argv[1]} takes no flags`, "invalid", `a secret on a host is granted with ${B} perms allow "secrets run NAME --host H --cwd DIR -- <command>" (docs/central-secrets.md)`);
+    const ctx = gate(db, await actorFor(db, "cli", { tty: TTY }), `secrets ${argv[1]} ${names.join(" ")}${cmd.length ? ` -- ${cmd.join(" ")}` : ""}`.replace(/\s+/g, " ").trim(), names);
     if (names.length !== 1 || !cmd.length) throw new BoardError(`board secrets ${argv[1]} NAME -- <command words>`, "invalid", `e.g. ${B} secrets ${argv[1]} DEMO_KEY -- glab api`);
     console.log(JSON.stringify({ ok: true, ...((await call(db, `secrets.${argv[1]}`, { name: names[0], command: JSON.stringify(cmd) }, ctx)) as object) }, null, 2));
   } catch (e) { failPlain(e); }
@@ -198,6 +202,7 @@ const CLI_ONLY: Record<string, string[]> = {
     `${B} secrets set <NAME>\n      The owner, in a terminal, on the primary: the Keychain's hidden prompt takes the value (asked twice). docs/central-secrets.md`,
     `${B} secrets push [NAME] [--host H]\n      The owner, in a terminal, on the primary: send it to the hosts that need it (ssh, value on stdin, a 0600 env file).`,
     `${B} secrets run NAME... -- <command>\n      Run an allowed command with the secret in its environment only; its output is redacted; every attempt is logged. docs/secret-guardrails.md`,
+    `${B} secrets run NAME... --host H [--cwd DIR] -- <command>\n      On the primary: run it on host H with the value sent over ssh on stdin, for that command only; nothing written there. The owner, or an agent with an exact perms allow rule. docs/central-secrets.md`,
     `${B} secrets allow|disallow NAME -- <command words>\n      The owner: which commands may use a secret (resolved executable + argument prefix).`,
     `Who may run these: at a terminal you're the owner. Agents get what ${B} perms allows them (docs/permissions.md).`,
   ],

@@ -17,8 +17,8 @@ import { BoardError, logEvent, type Ctx } from "./store";
 import { localNames } from "./secrets-probe";
 
 const SERVICE = "chaos-secrets"; // the Keychain service every value lives under (account = the name)
-const NAME_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
-const PATH_RE = /^(~\/|\/)[A-Za-z0-9._/-]{1,200}$/;
+export const NAME_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
+export const PATH_RE = /^(~\/|\/)[A-Za-z0-9._/-]{1,200}$/;
 
 /** Seams for tests: the Keychain, this machine's names, and running a script on a host (stdin = the value). */
 export const deps = {
@@ -48,10 +48,18 @@ export const deps = {
     clearTimeout(t);
     return { code: await p.exited, out };
   },
+  /** Like run, streaming the script's stdout and stderr (no timeout: the caller's command may be long). */
+  stream: async (host: string | null, script: string, stdin: string, out: (s: Uint8Array) => Promise<void>, err: (s: Uint8Array) => Promise<void>): Promise<number> => {
+    const argv = host ? ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", CONFIG.hostSsh[host] ?? host, `sh -c ${shq(script)}`] : ["sh", "-c", script];
+    const p = Bun.spawn(argv, { stdin: new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
+    const pump = async (s: ReadableStream<Uint8Array>, w: (c: Uint8Array) => Promise<void>) => { for await (const c of s) await w(c); };
+    await Promise.all([pump(p.stdout, out), pump(p.stderr, err)]);
+    return await p.exited;
+  },
 };
 
-const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-const fileOf = (path: string) => (path.startsWith("~/") ? `"$HOME"/${shq(path.slice(2))}` : shq(path));
+export const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+export const fileOf = (path: string) => (path.startsWith("~/") ? `"$HOME"/${shq(path.slice(2))}` : shq(path));
 
 /** Write NAME into the env file from stdin: 0600, other lines kept, the old NAME line replaced. */
 export function pushScript(name: string, path: string) {
@@ -105,7 +113,7 @@ function salt(db: Database) {
 const fingerprint = (db: Database, value: string) => createHash("sha256").update(salt(db) + value).digest("hex").slice(0, 16);
 
 const primary = (db: Database) => String(getSetting(db, "secrets.primary") ?? "").trim();
-function onPrimary(db: Database) {
+export function onPrimary(db: Database) {
   const p = primary(db);
   if (p && !deps.here().includes(p.toLowerCase())) throw new BoardError(`the primary is ${p}: set and push run there`, "conflict", `run it on ${p}, or move the primary: chaos settings set secrets.primary <this machine>`);
 }

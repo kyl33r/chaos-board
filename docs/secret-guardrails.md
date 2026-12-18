@@ -20,6 +20,8 @@ board secrets run KEY_A KEY_B -- ./deploy.sh staging
 - The value goes into that command's environment only: never the caller's shell, the command line, a new
   file or a log.
 - On the primary the value comes from its Keychain; on a host, from the env file the primary pushed there.
+- `--host H [--cwd DIR]` runs the command on a host instead. The value goes from the primary's Keychain over
+  ssh on stdin, for that command only. It needs the owner or an exact `perms allow` rule (docs/central-secrets.md).
 - The command's stdout and stderr are redacted for the value: raw, split across writes, base64, base64url,
   url-encoded and JSON-escaped forms become `[redacted NAME]`.
 - The command's exit code comes back unchanged; a refusal exits 126.

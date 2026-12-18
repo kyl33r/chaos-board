@@ -5,6 +5,8 @@
 //   run        the value goes into that child's environment only (never argv, a file, the caller's env or a
 //              log); the child's stdout and stderr are redacted for it (raw, split across chunks, base64,
 //              base64url, url-encoded, JSON-escaped).
+//   on a host  --host H: the value from the primary's Keychain over ssh on stdin, exported for that command
+//              only; the owner, or an agent through an exact perms allow rule.
 //   log        every attempt, append-only (secret_uses): who, session, pane, host, names, the command
 //              (redacted), allowed / refused / blocked, why. A refusal raises a notification.
 // Same OS user: this deters and audits; it is not a boundary (a separate user for agents would be).
@@ -13,7 +15,8 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename } from "node:path";
 import type { Command } from "./api";
-import { deps, ensure } from "./central";
+import { deps, dirt, ensure, fileOf, NAME_RE, onPrimary, PATH_RE, shq } from "./central";
+import { CONFIG } from "./config";
 import { getSetting } from "./settings";
 import { BoardError, logEvent, type Ctx } from "./store";
 import { redact } from "./prompt";
@@ -124,24 +127,99 @@ export async function runWithSecrets(db: Database, ctx: Ctx, names: string[], ar
     if (!v) return refuse(`${n} isn't available on ${who.host}`);
     values.push([n, v]);
   }
-  const red = new Redactor(values);
-  // The values first (named markers), then any other token-shaped text; the markers are kept intact.
-  const line = new Redactor(values);
-  const marks: string[] = [];
-  const masked = (line.push(argv.join(" ")) + line.end()).replace(/\[redacted [A-Z0-9_]+\]/g, (m) => `\u0000${marks.push(m) - 1}\u0000`);
-  logUse(db, { ...who, command: redact(masked).replace(/\u0000(\d+)\u0000/g, (_, i) => marks[Number(i)]), decision: "allowed", why: "" });
+  logUse(db, { ...who, command: loggedLine(values, argv.join(" ")), decision: "allowed", why: "" });
   const env: Record<string, string> = { ...(process.env as Record<string, string>) };
   for (const [n, v] of values) env[n] = v;
   const p = Bun.spawn(argv, { env, stdin: "inherit", stdout: "pipe", stderr: "pipe" });
-  const errRed = new Redactor(values);
-  const pump = async (s: ReadableStream<Uint8Array>, r: Redactor, w: (x: string) => void) => {
-    const dec = new TextDecoder();
-    for await (const c of s) { const x = r.push(dec.decode(c, { stream: true })); if (x) w(x); }
-    const tail = r.push(dec.decode()) + r.end();
-    if (tail) w(tail);
-  };
-  await Promise.all([pump(p.stdout, red, o.out), pump(p.stderr, errRed, o.err)]);
+  const so = scrubbed(values, o.out), se = scrubbed(values, o.err);
+  const pump = async (s: ReadableStream<Uint8Array>, w: ReturnType<typeof scrubbed>) => { for await (const c of s) await w.write(c); w.end(); };
+  await Promise.all([pump(p.stdout, so), pump(p.stderr, se)]);
   return await p.exited;
+}
+
+/** A byte sink that redacts every form of the values before passing text on. */
+function scrubbed(values: [string, string][], w: (s: string) => void) {
+  const r = new Redactor(values), dec = new TextDecoder();
+  return {
+    write: async (c: Uint8Array) => { const x = r.push(dec.decode(c, { stream: true })); if (x) w(x); },
+    end: () => { const t = r.push(dec.decode()) + r.end(); if (t) w(t); },
+  };
+}
+
+/** The command line as it is logged: the values as named markers, then any other token-shaped text redacted. */
+function loggedLine(values: [string, string][], line: string) {
+  const red = new Redactor(values);
+  const marks: string[] = [];
+  const masked = (red.push(line) + red.end()).replace(/\[redacted [A-Z0-9_]+\]/g, (m) => `\u0000${marks.push(m) - 1}\u0000`);
+  return redact(masked).replace(/\u0000(\d+)\u0000/g, (_, i) => marks[Number(i)]);
+}
+
+// ---- on a host: board secrets run NAME --host H [--cwd DIR] -- <command> ----
+
+export interface RunArgs { names: string[]; host: string | null; cwd: string | null; cmd: string[]; line: string }
+
+/** The words after `secrets run`: names, --host, --cwd, then `--` and the command. `line` is what the rules match. */
+export function parseRun(words: string[]): RunArgs {
+  const dash = words.indexOf("--");
+  const head = dash < 0 ? words : words.slice(0, dash);
+  const cmd = dash < 0 ? [] : words.slice(dash + 1);
+  const names: string[] = [];
+  let host: string | null = null, cwd: string | null = null;
+  for (let i = 0; i < head.length; i++) {
+    const w = head[i];
+    const m = /^--(host|cwd)(?:=(.*))?$/.exec(w);
+    if (!m) { if (w.startsWith("--")) throw new BoardError(`secrets run takes --host and --cwd, not ${w}`, "invalid", "board secrets run NAME [--host H] [--cwd DIR] -- <command>"); names.push(w); continue; }
+    const v = m[2] ?? head[++i];
+    if (!v) throw new BoardError(`--${m[1]} needs a value`, "invalid", "board secrets run NAME --host mini --cwd ~/app -- bun install");
+    if (m[1] === "host") host = v; else cwd = v.startsWith(`${gdeps.home()}/`) ? `~/${v.slice(gdeps.home().length + 1)}` : v;
+  }
+  if (cwd && !host) throw new BoardError("--cwd goes with --host", "invalid", "board secrets run NAME --host mini --cwd ~/app -- <command>");
+  const line = `secrets run ${names.join(" ")}${host ? ` --host ${host}` : ""}${cwd ? ` --cwd ${cwd}` : ""}${cmd.length ? ` -- ${cmd.join(" ")}` : ""}`.replace(/\s+/g, " ").trim();
+  return { names, host, cwd, cmd, line };
+}
+
+/** The script the host runs: one value per line on stdin, exported for the command only. It carries no value. */
+export function hostRunScript(names: string[], cwd: string | null, argv: string[]) {
+  return `set -u
+${names.map((n) => `IFS= read -r v || [ -n "\${v-}" ] || { echo "no value for ${n}" >&2; exit 3; }
+${n}=$v; export ${n}; unset v`).join("\n")}
+${cwd ? `cd ${fileOf(cwd)} || { echo "no directory ${cwd.replace(/[^A-Za-z0-9._/~-]/g, "")}" >&2; exit 4; }\n` : ""}exec ${argv.map(shq).join(" ")} </dev/null`;
+}
+
+/**
+ * Run `argv` on `host` with the named secrets from this machine's Keychain (the primary), sent over ssh on
+ * stdin and exported for that one command. Nothing is written on either machine. The owner only: an agent
+ * gets the owner's role for it through an exact `board perms allow` rule (perms.gate), nothing else.
+ */
+export async function runOnHost(db: Database, ctx: Ctx, a: RunArgs, o: { out: (s: string) => void; err: (s: string) => void }) {
+  ensure(db);
+  const host = a.host!;
+  const who = { actor: ctx.actor, session: ctx.session ?? null, pane: paneOf(ctx), host, names: a.names };
+  const refuse = (why: string) => { logUse(db, { ...who, command: redact(a.line), decision: "refused", why }); o.err(`board secrets: refused: ${why}\n`); return 126; };
+  if (!a.names.length || !a.cmd.length) return refuse("give secret names and a command: board secrets run NAME --host H -- <command>");
+  const badName = a.names.find((n) => !NAME_RE.test(n));
+  if (badName) return refuse(`"${badName}" is not a secret NAME`);
+  if (!(host in CONFIG.hostSsh)) return refuse(`unknown host "${host}" (compute.host_ssh)`);
+  if (a.cwd && !PATH_RE.test(a.cwd)) return refuse("--cwd is a plain path (~/… or /…; letters, digits, . _ - /)");
+  if (a.cmd.some((w) => !w || /[\s\x00-\x1f\x7f]/.test(w))) return refuse("command words can't be empty or hold spaces or control characters (the rules match them as written)");
+  const never = neverAllowed(a.cmd);
+  if (never) return refuse(never);
+  if (ctx.role !== "owner") return refuse(`an agent runs a secret on a host only by the owner's exact rule: board perms allow "${a.line}"`);
+  try { onPrimary(db); } catch (e) { return refuse((e as Error).message); }
+  const values: [string, string][] = [];
+  for (const n of a.names) {
+    const v = await deps.keychainGet(n);
+    if (!v) return refuse(`${n} isn't set on this machine (the owner runs board secrets set ${n})`);
+    const bad = dirt(v);
+    if (bad) return refuse(`the stored ${n} has ${bad}: the owner runs board secrets set ${n} again`);
+    values.push([n, v]);
+  }
+  logUse(db, { ...who, command: loggedLine(values, a.line), decision: "allowed", why: ctx.granted ?? "the owner" });
+  const so = scrubbed(values, o.out), se = scrubbed(values, o.err);
+  const code = await deps.stream(host, hostRunScript(a.names, a.cwd, a.cmd), values.map(([, v]) => `${v}\n`).join(""), so.write, se.write);
+  so.end(); se.end();
+  if (code === 255) o.err(`board secrets: ssh to ${host} failed (exit 255)\n`);
+  return code;
 }
 
 const ownerOnly = (ctx: Ctx) => { if (ctx.role !== "owner") throw new BoardError("only the owner edits who may use a secret", "forbidden", "ask the owner"); };

@@ -14,7 +14,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { env, PRODUCT } from "./config";
 import { BoardError, INBOX, type Ctx } from "./store";
-import { logUse } from "./secret-guard";
+import { logUse, parseRun } from "./secret-guard";
 import { deps } from "./central";
 
 export interface Rules { allow: string[]; ask: string[]; deny: string[] }
@@ -89,13 +89,20 @@ export async function editRules(db: Database, ctx: Ctx, o: { tty: boolean }, ver
   const cur = loadRules(db);
   if (verb === "accept") { save(db, cur.file); return cur.file; }
   if (!cur.trusted) throw new BoardError(`${cur.path} changed outside the board`, "conflict", `check it: ${PRODUCT.cli} perms list; then trust it: ${PRODUCT.cli} perms accept`);
-  const p = pattern.trim().replace(/\s+/g, " ");
+  const p = runLine(pattern);
   if (!p || p.length > 200) throw new BoardError("a pattern is 1 to 200 characters", "invalid", `e.g. ${PRODUCT.cli} perms allow "item done *"`);
   const r = cur.file;
   for (const d of LISTS) r[d] = r[d].filter((x) => x !== p);
   if (verb !== "rm") r[verb].push(p);
   save(db, r);
   return r;
+}
+
+/** A `secrets run` line as the CLI matches it (a --cwd under the home folder written ~/…); anything else trimmed. */
+function runLine(s: string) {
+  const t = s.trim().replace(/\s+/g, " ");
+  if (!/^secrets run /.test(t)) return t;
+  try { return parseRun(t.split(" ").slice(2)).line; } catch { return t; }
 }
 
 // --- applying them --------------------------------------------------------------------------------
@@ -124,12 +131,14 @@ export function gate(db: Database, ctx: Ctx, cmd: string, names: string[] = []):
 
 /** chaos perms check <command…>: which rule decides, for whom, and why. One fact per row. */
 export function checkLines(db: Database, ctx: Ctx, cmd: string) {
+  cmd = runLine(cmd);
   const l = loadRules(db);
   const { decision, rule } = decide(l.rules, cmd);
   const you = ctx.role === "owner" ? "You: the owner (never held by the rules)" : `You: ${ctx.actor}, an agent`;
   const what = decision === "deny" ? `deny, by "${rule}" (deny beats ask and allow)`
     : decision === "ask" ? `ask, by "${rule}": refused, and put on the owner's Needs You list`
     : decision === "allow" ? `allow, by "${rule}": an agent runs it as the owner`
+    : /^secrets run \S.* --host \S+/.test(cmd) ? "no rule: refused (a secret on a host needs an exact allow rule)"
     : "no rule: the command's own checks apply (owner-only commands refuse agents)";
   return [you, `Command: ${cmd}`, `For agents: ${what}`, ...(l.trusted ? [] : [`${l.path} changed outside the board: only its deny rules count (${PRODUCT.cli} perms accept)`])];
 }
