@@ -20,6 +20,7 @@ import * as livePage from "./live";
 import * as needsPage from "./needs";
 import * as actionsPage from "./actions";
 import * as minePage from "./mine";
+import * as briefPage from "./brief";
 import * as approvalsPage from "./approvals";
 import { askFor } from "./ask";
 import { approvalOf } from "./approvals";
@@ -614,8 +615,19 @@ export const COMMANDS: Command[] = [
 ];
 
 /** Page modules add their own commands (and HTTP routes, see server.ts). */
-export const PAGES = [computePage, procsPage, runsPage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, actionsPage, minePage, approvalsPage, schedulesPage, viewsPage, centralPage, guardPage, gamePage];
+export const PAGES = [computePage, procsPage, runsPage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, actionsPage, minePage, briefPage, approvalsPage, schedulesPage, viewsPage, centralPage, guardPage, gamePage];
 COMMANDS.push(...PAGES.flatMap((p) => p.COMMANDS));
+// Compact reads (brief.ts): --short and --ids on the lists the master reads most.
+briefPage.withShort(COMMANDS.find((c) => c.name === "focus")!, async (_db, a, _ctx, run) => {
+  const r = await run();
+  return r.needs ? r.needs.map((i: any) => i.id) : [...r.tables, ...(a.all ? r.parked : []), r.inbox].flatMap((t: any) => (Array.isArray(t.items) ? t.items.map((i: any) => i.id) : []));
+});
+briefPage.withShort(COMMANDS.find((c) => c.name === "mine")!, async (_db, _a, _ctx, run) => {
+  const es = (await run()).entries as { id: number | null; pane: string | null; ask: string; title: string }[];
+  // A pane waiting on the owner has no item: its own line, first, as mine ranks it.
+  return { ids: es.flatMap((e) => (e.id != null ? [e.id] : [])), head: es.filter((e) => e.id == null).map((e) => `pane ${e.pane ?? "?"} waiting | ${e.title.slice(0, 60)} | needs: ${e.ask}`) };
+});
+briefPage.withShort(COMMANDS.find((c) => c.name === "show")!, (db, a) => { item(db, a.id); return [a.id]; });
 
 /**
  * Published MCP tool name: `<PRODUCT.toolPrefix>_<id>`. Renaming the server renames every tool. Ids written

@@ -31,6 +31,7 @@ const ALIASES: Alias[] = [
   { words: "game notify", command: "game.set", positional: ["notify"], summary: "A cmux notification on level-ups and milestones: game notify on|off." },
   { words: "game sound test", command: "game.sounds", positional: [], summary: "Audition each sound once: the terminal rings its bell pattern; the map page plays the theme's synth." },
   { words: "game volume", command: "game.set", positional: ["volume"], summary: "The page's master volume: game volume 0.4 (0 to 1)." },
+  { words: "item show", command: "show", positional: ["id"], summary: "Same as show: item show <id> [--short]." },
   { words: "table create", command: "table.new", positional: ["name"], summary: "Same as table new." },
 ];
 
@@ -421,12 +422,14 @@ async function main(argv: string[]) {
   else if (!json && c.name === "game.theme" && out.ok) console.log(out.themes.map((x: any) => `${x.current ? "▸" : " "} ${x.id.padEnd(10)} ${x.label}`).join("\n"));
   else if (!json && c.name === "game.set" && out.ok) console.log(`Game mode ${out.on ? "on" : "off"}, sound ${out.sound ? "on" : "off"}, volume ${Math.round(out.volume * 100)}%, theme ${out.theme}, notifications ${out.notify ? "on" : "off"}.`);
   else if (!json && c.name === "procs" && out.ok && out.markdown) process.stdout.write(out.markdown);
+  else if (!json && out.ok && typeof out.compact === "string") { if (out.compact) console.log(out.compact); } // --short, --ids, brief (brief.ts)
   else if (json) console.log(JSON.stringify(out));
   else if (out.ok === false && out.error) console.error(`${B}: ${out.error.message}\n  fix: ${out.error.fix}`);
   else console.log(JSON.stringify(out, null, 2));
   // Game mode on: the score lines for the person at the terminal, on stderr (stdout stays the result).
   const g = game.drain();
-  const extra = [...g.lines, ...(c.name === "mine" ? [...game.digestLines(db, ctx.role === "owner"), ...game.mineLines(db)] : [])];
+  // A compact read (--short, --ids, brief) stays compact: no score lines, and the digest stays unread.
+  const extra = typeof out.compact === "string" ? [] : [...g.lines, ...(c.name === "mine" ? [...game.digestLines(db, ctx.role === "owner"), ...game.mineLines(db)] : [])];
   if (extra.length) process.stderr.write(`${extra.join("\n")}\n`);
   // The loudest sound this command earned, as its bell pattern (spaced so a terminal rings each bell).
   for (const ms of g.bell ?? []) { if (ms) await Bun.sleep(ms); process.stderr.write("\x07"); }
