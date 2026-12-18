@@ -118,14 +118,15 @@
   function hostSection(x) {
     const title = h("h3", {}, x.host, " ", h("span", { class: "muted" }, x.local ? "this machine" : "ssh"));
     if (!x.reachable)
-      return h("section", { class: "pcard unreachable", "data-host": x.host }, title, h("p", { class: "cbad" }, `Unreachable: ${x.error ?? "no answer"}. Tried again with backoff; no rows are shown until it answers.`));
+      return h("section", { class: "pcard unreachable", "data-host": x.host }, title, h("p", { class: "cbad" }, `Unreachable: ${x.error ?? "no answer"}. Tried again with backoff; no rows are shown until it answers.`), ProbeTimes.block(x.reads, data.at));
     let rows;
     if (ui.mode === "tree") rows = treeRows(x.host, x.roots);
     else { rows = []; walk(x.roots, (n) => { if ((!ui.all || ui.system || !n.noise) && matches(n)) rows.push([n, 0, false, false]); }); rows.sort((a, b) => b[0].cpu - a[0].cpu); }
     const shown = rows.slice(0, MAX_ROWS);
     const line = ui.all ? `${x.count} processes, ${x.relevant} the work needs` : `${x.shown} the work needs · ${x.other} other`;
     return h("section", { class: "pcard", "data-host": x.host }, title,
-      h("p", { class: "muted small pcount" }, `${line} · read ${x.at ? ago(Math.max(0, Math.round((Date.now() - x.at) / 1000))) : "?"} ago`),
+      h("p", { class: "muted small pcount" }, line),
+      ProbeTimes.block(x.reads, data.at),
       shown.length
         ? h("div", { class: "pwrap" }, h("table", { class: "ctable ptable" }, head(COLS), h("tbody", {}, shown.map(([n, d, kids, isOpen]) => row(x.host, n, d, kids, isOpen)))))
         : h("p", { class: "muted cempty" }, filtering() ? "no process matches" : "nothing the work needs here"),

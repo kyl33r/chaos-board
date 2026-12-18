@@ -69,6 +69,7 @@
         h("h2", {}, x.name, " ", h("span", { class: "muted" }, coord ? "coordinator" : "fleetq host")),
         h("span", { class: `cprobe ${x.probe.ok ? "ok" : "bad"}`, title: x.probe.error ?? "host probe ok" }, x.probe.ok ? "● probe ok" : `● probe err: ${x.probe.error}`),
         h("span", { class: "calerts" }, x.alerts.filter((a) => a !== "probe").map((a) => h("span", { class: "chip hot" }, "⚠ ", ALERT[a] ?? a)))),
+      ProbeTimes.block(x.reads, data?.at),
       h("div", { class: "cstats" },
         runStat(x.name),
         stat(coord ? "fleetq slots, all hosts" : "fleetq slots", `${r.active}/${r.slots}`, coord ? "fleetq adapter" : `fleetq adapter · heavy ${r.heavy_active}/${r.heavy_slots}`),

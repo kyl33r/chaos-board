@@ -70,3 +70,8 @@
 #page-compute .ccard.runs .rmachines { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
 #page-compute .ccard.runs tr.run-stale td, #page-compute .ccard.runs tr.run-failed td { color: var(--muted); }
 #page-compute .ccard.runs .untracked h3 { margin-top: 12px; }
+#page-compute .probes { font-size: 12px; color: var(--muted); margin: 2px 0 8px; display: grid; gap: 1px; }
+#page-compute .probe .pkind { display: inline-block; min-width: 5.5em; color: var(--text); }
+#page-compute .probe .pok { color: var(--ok, #2a9d4b); }
+#page-compute .probe .pbad { color: var(--bad); }
+#page-compute .probe.bad .pnext { color: var(--bad); }

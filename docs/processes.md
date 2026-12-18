@@ -49,6 +49,34 @@ machine, ssh with and without the shared connection, the bytes read and served, 
 `sh scripts/procs-soak.sh <seconds>` runs a scratch server (a fresh database with only this board's host
 settings, so it can't reach cmux) and prints its CPU per hour, children included.
 
+## Probe times
+
+Each machine shows one line per kind of read the board makes of it, on the Compute page (host cards and
+Processes cards), in `board brief`, in PROCESSES.md and in `board procs|compute --json`:
+
+```
+process 12:41:07 · 14 s ago · ok · next in 16 s (every 30 s: page open)
+health  12:41:02 · 19 s ago · error: ssh probe failed · retry in 41 s (every 60 s: on demand, cached 60 s; page open)
+```
+
+| kind | what | cadence |
+| --- | --- | --- |
+| process | the process poller (this doc) | `procs.poll_s` (30 s) while a Compute page is open ("page open") or a run is running ("run active"); else `procs.idle_poll_s` (300 s, "idle"). A machine that misses backs off ("backing off (N missed)"): the next time is its retry. |
+| health | the Compute page's host probe (load, top processes) | on demand: each Compute page poll for this machine, and every 60 s per remote host (cached) |
+| fleetq | `fleetq --json queues` and `jobs` | each Compute page poll, and with every process pass. fleetq runs on one machine; the others show that read. |
+| schedule | the Schedules read (crontab, launchd) | on demand, cached `compute.probe_ttl_s` |
+
+An on-demand read has a next time only while a page that asks for it is open; otherwise it says "next when
+asked". Opening the Compute page after an idle spell starts a process read at once, so the page opens on
+fresh times. The page counts down once a second in the browser, from the times it was sent, corrected for
+clock skew, with no extra requests.
+
+The times live in the `probes` table (kind, host, last attempt, ok, error, cadence, why, next attempt), so
+the CLI shows what the server last did. `board procs --json` carries `last_probe_at`, `last_probe_ok`,
+`last_probe_error`, `next_probe_at`, `cadence_s` and `cadence_why` per machine from the process read, and
+`board compute --json` the same from the health probe; both list every kind in `reads`. Times are ms since
+the epoch.
+
 ## Redaction
 
 A command line is redacted while it is parsed. The raw text is never kept, served or written. These are
@@ -166,7 +194,8 @@ unreachable host, the markdown and the tag commands. `test/procs-items.test.ts` 
 model: several items per process and per run, a pane with two items, tag and untag with `--primary`,
 relevance, my items and the items × machines totals. `test/procs-cost.test.ts` covers the cadence, idle
 ticks, the end marker, the cwd filter and its cap (the real script, with a fake `ps` and `lsof`), and the
-304. They run on fixtures only.
+page's 304 answers. `test/probes.test.ts` covers the probe times: each read, a retry, a page opening, the
+on-demand reads, and where the times show. They run on fixtures only.
 
 `scripts/procs-e2e.ts` runs the page in a real browser. A fake `compute.host_probe` stands in for ssh: one
 made-up host answers with a fixture table, the other never answers. The script registers itself as a Claude

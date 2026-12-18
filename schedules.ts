@@ -14,6 +14,7 @@ import { CONFIG } from "./config";
 import { BoardError, cacheGet, cachePut, logEvent, type Ctx } from "./store";
 import { FILTER_PROPS, fromFlags, keep } from "./filter";
 import { hostArgv } from "./compute";
+import * as probes from "./probes";
 
 // ---- the shape (the `chaos schedules --json` contract) ----
 
@@ -373,6 +374,7 @@ export async function listSchedules(db: Database, o: { fresh?: boolean; now?: nu
     if (hit) return hit;
     const f = await SOURCE_KINDS[s.kind].discover(s.target, now);
     cachePut(key, f);
+    if (s.kind === "host") probes.record({ kind: "schedule", host: s.target === "local" ? probes.here() : s.target, at: now * 1000, ok: f.ok, error: f.error, cadence_s: ttl, why: `on demand, cached ${ttl} s`, next_at: null });
     return f;
   }));
   const schedules = [...found.flatMap((f) => f?.rows ?? []), ...manualRows(db, now)];

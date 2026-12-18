@@ -11,6 +11,7 @@ import { cpus, freemem, homedir, hostname, loadavg, totalmem } from "node:os";
 import type { Command } from "./api";
 import { CONFIG } from "./config";
 import { cacheGet, cachePut } from "./store";
+import * as probes from "./probes";
 import { FILTER_PROPS, fromFlags, keep, paneFacts } from "./filter";
 
 // ---- shapes (the `chaos compute --json` contract) ----
@@ -296,6 +297,7 @@ export function probeHost(host: string, run: Exec = exec, now = Date.now(), cfg:
     if (stored) return Promise.resolve(stored);
   }
   const value = run(hostArgv(cfg.hostProbe, target, PROBE_SCRIPT), 12_000).then((out): Remote => {
+    probes.record({ kind: "health", host, at: now, ok: out != null, error: out == null ? "ssh probe failed" : null, cadence_s: PROBE_TTL_MS / 1000, why: "on demand, cached 60 s", next_at: null });
     if (out == null) return { load: null, needsDisk: false, procs: { list: [], at: now, error: "ssh probe failed", source: "ssh" } };
     const p = parseProbe(out);
     const r: Remote = { load: p.load, needsDisk: p.needsDisk, procs: { list: p.procs, at: now, error: null, source: "ssh" } };
@@ -359,6 +361,8 @@ export function snapshot(opts: { run?: Exec; now?: number; probe?: boolean } = {
 
 async function gather(run: Exec, now: number, probe: boolean): Promise<ComputeOut> {
   const [queues, jobs, ps] = await Promise.all([fleetqJson(run, "queues"), fleetqJson(run, "jobs"), run(PS, 5_000)]);
+  probes.record({ kind: "fleetq", host: probes.here(), at: now, ok: queues != null && jobs != null, error: queues == null || jobs == null ? "fleetq --json didn't answer" : null, cadence_s: 5, why: "each Compute page poll", next_at: null });
+  probes.record({ kind: "health", host: probes.here(), at: now, ok: ps != null, error: ps == null ? "ps failed" : null, cadence_s: 5, why: "each Compute page poll", next_at: null });
   const remote: Inputs["remote"] = {};
   if (probe)
     await Promise.all((queues?.hosts ?? []).map(async (h: any) => {
@@ -394,7 +398,7 @@ export const COMMANDS: Command[] = [
       ...FILTER_PROPS,
     },
     run: async (db, a) => {
-      const raw = withFacts(db, await snapshot({ probe: a.probe !== false }));
+      const raw = withProbes(db, withFacts(db, await snapshot({ probe: a.probe !== false })));
       const st = fromFlags(a);
       const s = { ...raw, hosts: raw.hosts.map((h) => ({ ...h, jobs: keep("compute", h.jobs, st) })) };
       return a.host ? { ...s, hosts: s.hosts.filter((h) => h.name === a.host), alerts: s.alerts.filter((x) => x.host === a.host) } : s;
@@ -404,7 +408,13 @@ export const COMMANDS: Command[] = [
 
 export async function handle(db: Database, url: URL, _req: Request): Promise<Response | null> {
   if (url.pathname !== "/api/compute") return null;
-  return Response.json(withFacts(db, await snapshot({ probe: url.searchParams.get("probe") !== "0" }))); // the page applies the shared filter
+  return Response.json(withProbes(db, withFacts(db, await snapshot({ probe: url.searchParams.get("probe") !== "0" })))); // the page applies the shared filter
+}
+
+/** Each host with its probe times (probes.ts): the flat fields from the health probe, and every kind of read in `reads`. */
+function withProbes<T extends { hosts: { name: string }[] }>(db: Database, s: T): T {
+  const ps = probes.view(db);
+  return { ...s, hosts: s.hosts.map((h) => { const reads = probes.forHost(ps, h.name); return { ...h, ...probes.fields(reads.find((p) => p.kind === "health")), reads }; }) };
 }
 
 /** Each job with the facts the shared filter needs: its pane's tags and states, and when it started. */

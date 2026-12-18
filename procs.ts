@@ -16,6 +16,7 @@ import { redact } from "./prompt";
 import { valueReason } from "./secrets";
 import { getSetting } from "./settings";
 import { BoardError } from "./store";
+import * as probes from "./probes";
 import { adapt, heavy, heavyNow, list as runList, paneItems, type Heavy, type Run } from "./runs";
 
 // ---- shapes ----
@@ -283,8 +284,18 @@ const slots = new Map<string, Slot>();
 let timer: ReturnType<typeof setInterval> | null = null;
 let watchedAt = 0;
 /** A page that shows processes or runs asked for them (the Compute page polls while it's open). */
-export const noteWatch = (t = Date.now()) => { watchedAt = t; };
+export const noteWatch = (t = Date.now()): Promise<unknown> => {
+  if (t - watchedAt > 10_000) probes.notePage(t); // for the CLI's view of on-demand reads; at most every 10 s
+  const woke = t - watchedAt >= WATCH_MS;
+  watchedAt = t;
+  // A page opened after an idle spell: read now at the page's cadence, so it opens on fresh times.
+  return woke && timer && pollDb ? pass(pollDb) : Promise.resolve();
+};
+let pollDb: Database | null = null, inflight: Promise<unknown> | null = null;
+/** The poller's pass, one at a time: a page waking it joins the pass under way instead of reading twice. */
+const pass = (db: Database) => (inflight ??= pollOnce(db).catch(() => {}).finally(() => { inflight = null; }));
 const WATCH_MS = 60_000;
+const CADENCE_WHY = { watched: "page open", "run open": "run active", idle: "idle: no page open, no run" } as const;
 
 /**
  * The read interval now: procs.poll_s while someone is watching (a Compute page asked within a minute) or a
@@ -299,8 +310,19 @@ export function cadence(db: Database, now = Date.now()): { s: number | null; why
 }
 
 /** One pass: each host whose turn it is is read again; an unreachable one keeps its last error, not stale rows. Nothing else runs when no host was due. */
+let lastCadence = "";
 export async function pollOnce(db: Database, run: Exec = exec, now = Date.now(), ts = targets()) {
-  const { s: everyS } = cadence(db, now);
+  const c = cadence(db, now);
+  const everyS = c.s;
+  // The cadence changed (a page opened, the last run ended): every machine's next read moves now.
+  if (`${everyS}|${c.why}` !== lastCadence) {
+    lastCadence = `${everyS}|${c.why}`;
+    probes.reschedule(db, "process", (p) => {
+      const s = slots.get(p.host);
+      return everyS == null ? { cadence_s: null, why: "paused while idle (procs.idle_poll_s 0)", next_at: null }
+        : { cadence_s: everyS, why: s?.misses ? `backing off (${s.misses} missed)` : CADENCE_WHY[c.why], next_at: (s?.at ?? p.at) + backoff(everyS, s?.misses ?? 0) * 1000 };
+    });
+  }
   if (everyS == null) return false;
   let read = 0;
   await Promise.all(ts.map(async (t) => {
@@ -312,6 +334,7 @@ export async function pollOnce(db: Database, run: Exec = exec, now = Date.now(),
     s.last = r;
     s.at = now;
     slots.set(t.host, s);
+    probes.record({ kind: "process", host: t.host, at: now, ok: r.reachable, error: r.error, cadence_s: everyS, why: s.misses ? `backing off (${s.misses} missed)` : CADENCE_WHY[c.why], next_at: now + backoff(everyS, s.misses) * 1000 }, db);
   }));
   if (read) afterPass(db);
   return read > 0;
@@ -319,11 +342,12 @@ export async function pollOnce(db: Database, run: Exec = exec, now = Date.now(),
 
 export function startPoller(db: Database) {
   if (timer || getSetting(db, "procs.poll_s") === 0) return;
-  const tick = () => pollOnce(db).catch(() => {});
+  pollDb = db;
+  const tick = () => pass(db);
   tick();
   timer = setInterval(tick, 5_000); // each host keeps its own schedule; this only checks whose turn it is
 }
-export function stopPoller() { if (timer) clearInterval(timer); timer = null; slots.clear(); counts = {}; views = null; version = 0; watchedAt = 0; }
+export function stopPoller() { if (timer) clearInterval(timer); timer = null; pollDb = null; slots.clear(); counts = {}; views = null; version = 0; watchedAt = 0; lastCadence = ""; }
 
 /** The current rows per host: the poller's, or a fresh read when it isn't running (the CLI). */
 async function current(db: Database, run: Exec = exec): Promise<HostProcs[]> {
@@ -343,6 +367,7 @@ export function tagContext(db: Database, rules = loadRules()): TagContext {
     const r = Bun.spawnSync(["fleetq", "--json", "jobs"], { stdout: "pipe", stderr: "ignore" });
     const q = JSON.parse(r.stdout.toString() || "{}");
     jobsOk = r.exitCode === 0 && Array.isArray(q.jobs);
+    probes.record({ kind: "fleetq", host: probes.here(), at: Date.now(), ok: jobsOk, error: jobsOk ? null : "fleetq --json jobs failed", cadence_s: 5, why: "each Compute page poll", next_at: null }, db);
     jobs = (q.jobs ?? []).map((x: any) => x.job ?? x).filter((j: any) => j.state === "running" && j.started_at_ms).map((j: any) => {
       const labels: string[] = j.labels ?? [];
       return { host: j.host, started_s: Math.floor(j.started_at_ms / 1000), id: String(j.id).slice(0, 8), pane: labels.find((l) => l.startsWith("pane="))?.slice(5) ?? null, label: labels.join(",") || null };
@@ -449,7 +474,7 @@ const chips = (tags: Tag[]) => tags.filter((t) => t.item != null).map((t) => `${
  * their subtree's totals), then untracked heavy, panes with no item, and a line per machine. Relevant
  * processes only, every item.
  */
-export function markdown(views: HostView[], at = Date.now(), untracked: Heavy[] = [], runs: Run[] = []): string {
+export function markdown(views: HostView[], at = Date.now(), untracked: Heavy[] = [], runs: Run[] = [], reads: probes.Probe[] = []): string {
   const lines = [`# Processes`, "", `Generated ${new Date(at).toISOString().slice(0, 19).replace("T", " ")} UTC by the board. Commands are redacted. Only processes the work needs: tagged to an item, under an open run, untracked heavy, or a Claude pane's (\`chaos procs --show all\` lists every one). **#N** is a process's primary item.`, ""];
   const items = byItem(views, runs, null, (i) => flatten(views.flatMap((h) => h.roots)).flatMap((n) => n.tags).find((t) => t.item === i)?.title ?? null);
   const hosts = views.map((h) => h.host);
@@ -485,6 +510,11 @@ export function markdown(views: HostView[], at = Date.now(), untracked: Heavy[] 
     ? `| ${cell(h.host)}${h.local ? " (this machine)" : ""} | ${h.at ? ago(Math.round((at - h.at) / 1000)) : "?"} ago | ${h.count} | ${h.shown} | ${h.other} |`
     : `| ${cell(h.host)} | **unreachable:** ${cell(h.error ?? "no answer")} | | | |`);
   lines.push("");
+  if (reads.length) {
+    lines.push("## Probe times", "", `As of ${new Date(at).toTimeString().slice(0, 8)}. The Compute page counts down live.`, "");
+    for (const h of [...new Set(reads.map((p) => p.host))]) lines.push(`- **${cell(h)}**: ${reads.filter((p) => p.host === h).map((p) => cell(probes.line(p, at))).join("; ")}`);
+    lines.push("");
+  }
   return lines.join("\n");
 }
 
@@ -504,7 +534,7 @@ function afterPass(db: Database) {
   counts = next;
   views = vs; version++;
   const path = mdPath(db);
-  if (path) writeAtomic(path, markdown(vs, Date.now(), heavyNow().filter((x) => !x.tracked), runList(db)));
+  if (path) writeAtomic(path, markdown(vs, Date.now(), heavyNow().filter((x) => !x.tracked), runList(db), probes.view(db)));
 }
 
 /** The answer for a page or the CLI: relevant processes (or every one) for my items (or all), and the items × machines summary. */
@@ -516,7 +546,9 @@ export function answer(db: Database, hosts: HostView[], o: { show?: string; scop
   const title = db.query<{ title: string }, [number]>("SELECT title FROM live_items WHERE id = ?");
   const items = byItem(hosts, runs, mine, (i) => title.get(i)?.title ?? null, all);
   const rel = relevant(hosts, runs, untracked, mine);
-  const out = o.show === "all" ? hosts.map((h, i) => ({ ...h, shown: h.count, other: 0, relevant: rel[i].shown })) : rel.map((h, i) => ({ ...h, relevant: h.shown, total: hosts[i].count }));
+  const ps = probes.view(db);
+  const withProbes = <T extends { host: string }>(h: T) => { const reads = probes.forHost(ps, h.host); return { ...h, ...probes.fields(reads.find((p) => p.kind === "process")), reads }; };
+  const out = (o.show === "all" ? hosts.map((h, i) => ({ ...h, shown: h.count, other: 0, relevant: rel[i].shown })) : rel.map((h, i) => ({ ...h, relevant: h.shown, total: hosts[i].count }))).map(withProbes);
   return { show: o.show === "all" ? "all" : "relevant", scope: mine ? "mine" : "all", hosts: out, items, machines: hosts.map((h) => h.host), untracked };
 }
 
@@ -540,7 +572,7 @@ export const COMMANDS: Command[] = [
       let hosts = view(db, await current(db));
       if (a.host) hosts = hosts.filter((h) => h.host === a.host);
       const r = answer(db, hosts, { show: a.show, scope: a.scope });
-      if (a.md) return { markdown: markdown(hosts, Date.now(), r.untracked, runList(db)) };
+      if (a.md) return { markdown: markdown(hosts, Date.now(), r.untracked, runList(db), probes.view(db)) };
       const keepNode = (n: Node): Node | null => {
         const kids = n.children.map(keepNode).filter((x): x is Node => !!x);
         const self = (a.system || !n.noise || r.show === "relevant") && (a.item == null || n.tags.some((t) => t.item === a.item));
@@ -601,8 +633,8 @@ export const COMMANDS: Command[] = [
 /** GET /api/procs[?show=all][&scope=all]: the poller's last pass (a fresh read when it isn't running), relevant processes for my items by default; 304 while unchanged. */
 export async function handle(db: Database, url: URL, req: Request): Promise<Response | null> {
   if (url.pathname !== "/api/procs") return null;
-  noteWatch();
-  const tag = `"p${version}-${url.search}"`;
+  await noteWatch();
+  const tag = `"p${version}-${probes.stamp(db)}-${url.search}"`;
   if (views && req.headers.get("if-none-match") === tag) return new Response(null, { status: 304, headers: { etag: tag, "cache-control": "no-cache" } });
   const hs = views ?? view(db, await current(db));
   const q = url.searchParams;
