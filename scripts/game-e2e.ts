@@ -77,7 +77,7 @@ async function levelUp() {
   throw new Error("no level-up");
 }
 const results: [string, boolean][] = [];
-const check = (label: string, ok: boolean) => { results.push([label, ok]); console.log(`${ok ? "ok  " : "FAIL"} ${label}`); };
+const check = (label: string, ok: boolean, got?: unknown) => { results.push([label, ok]); console.log(`${ok ? "ok  " : "FAIL"} ${label}${ok || got === undefined ? "" : `  (got ${JSON.stringify(got)})`}`); };
 
 try {
   await until(async () => (await fetch(`http://127.0.0.1:${PORT}/api/state`)).ok);
@@ -170,13 +170,20 @@ try {
   await sleep(3500);
   await shot("map");
 
+  // Two level-ups back to back: the first one's overlay may still be queued or showing when the second lands
+  // (on some days the earlier dones already cross a level, since the day's quests pay different XP). Every
+  // overlay is recorded with the level its banner names; each level gets its own, in order, once.
+  await levelUp();
   const mLevel = await mark();
-  await ev("window.__lv = 0; new MutationObserver((m) => m.forEach((r) => r.addedNodes.forEach((n) => { if (n.id === 'game-levelup') window.__lv++; }))).observe(document.body, { childList: true }); 1");
+  await ev("window.__lvs = []; new MutationObserver((m) => m.forEach((r) => r.addedNodes.forEach((n) => { if (n.id === 'game-levelup') window.__lvs.push(Number((n.querySelector('.g-lv-sub')?.textContent.match(/\\d+/) ?? [])[0])); }))).observe(document.body, { childList: true }); 1");
   const lv = await levelUp();
-  await until(async () => (await ev("window.__lv")) > 0, 20_000).catch(() => {});
+  const current = "Number((document.querySelector('#game-levelup .g-lv-sub')?.textContent.match(/\\d+/) ?? [])[0])";
+  await until(async () => (await ev(current)) === lv || undefined, 20_000).catch(() => {});
   check(`level ${lv}: a full-screen overlay`, (await ev("(() => { const o = document.getElementById('game-levelup'); if (!o || o.classList.contains('static')) return false; const r = o.getBoundingClientRect(); return r.width >= innerWidth && r.height >= innerHeight; })()")) === true);
   check("with the crest, rings and a particle burst", (await ev("!!document.querySelector('#game-levelup .crest svg') && document.querySelectorAll('#game-levelup .g-rings i').length > 0 && document.querySelectorAll('canvas.game-confetti').length > 0")) === true);
-  check("and the new level in the banner", (await ev("document.querySelector('#game-levelup .g-lv-sub').textContent")).includes(String(lv)));
+  check("and the new level in the banner", (await ev(current)) === lv, await ev(current));
+  const lvs = (await ev("window.__lvs")) as number[];
+  check("two level-ups back to back: each level its own banner, in order", lvs.at(-1) === lv && lvs.every((x, i) => i === 0 || x > lvs[i - 1]), lvs);
   check("a level-up plays level", (await log(mLevel)).some((x) => x.name === "level" && sameShape(x, T0.sounds.level.notes)));
   await sleep(700);
   await shot("levelup");
@@ -184,7 +191,7 @@ try {
   await sleep(300);
   check("Escape skips it", (await ev("!document.getElementById('game-levelup')")) === true);
   await sleep(1500);
-  check("it played once", (await ev("window.__lv")) === 1);
+  check("it played once", ((await ev("window.__lvs")) as number[]).filter((x) => x === lv).length === 1, await ev("window.__lvs"));
   await until(async () => (await game()).quests.some((q: any) => q.done), 15_000).catch(() => {});
   await sleep(3000);
   const names = (await log(0)).map((x) => x.name);
