@@ -46,8 +46,20 @@
 #page-compute .ptable td { max-width: 260px; }
 #page-compute .ptoggle { display: inline-block; width: 1.2em; border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0; }
 #page-compute .psub { font-family: inherit; }
-#page-compute .ptag { border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; text-decoration: none; color: var(--text); white-space: nowrap; }
-#page-compute .ptag.src-inherited { color: var(--muted); border-style: dashed; }
+#page-compute .ptag { border: 1px solid var(--accent, var(--text)); border-radius: 4px; padding: 0 4px; margin-right: 4px; text-decoration: none; color: var(--text); white-space: nowrap; }
+#page-compute .ptag.primary { background: var(--accent, var(--text)); color: var(--bg); }
+#page-compute .ptag.also { background: transparent; }
+#page-compute .ptag.src-inherited { border-style: dashed; opacity: 0.8; }
+#page-compute .pchips { white-space: normal; }
+#page-compute .ichip { border: 1px solid var(--accent, var(--text)); border-radius: 4px; padding: 0 4px; margin-right: 3px; text-decoration: none; }
+#page-compute .ichip.primary { background: var(--accent, var(--text)); color: var(--bg); }
+#page-compute .pkids { font-family: inherit; }
+#page-compute .pmatrixwrap { margin-bottom: 12px; }
+#page-compute .pmatrix td, #page-compute .pmatrix th { padding: 2px 8px; }
+#page-compute .pmatrix tr.on td { background: var(--hover, rgba(127, 127, 127, 0.12)); }
+#page-compute .pmatrix a { text-decoration: none; }
+#page-compute .pitemhead { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 10px; }
+#page-compute .pall .pother { margin-left: 2px; }
 #page-compute .punassigned { color: var(--muted); }
 #page-compute .ptagbtn { margin-left: 6px; font-size: 11px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); cursor: pointer; }
 #page-compute .ptagform { display: inline-flex; gap: 4px; }

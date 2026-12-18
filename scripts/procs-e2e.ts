@@ -1,11 +1,14 @@
 #!/usr/bin/env bun
 // Real-browser test of the Compute page's Processes section on a throwaway board. Two made-up remote hosts
 // stand behind a fake ssh (compute.host_probe): fixture-a answers with a fixture process table (with a fake
-// token in one command line), fixture-b never answers. Checks: a section per machine, fixture-b shown as
-// unreachable, the tree with inherited tags and folding, rows by CPU, search and the unassigned filter, tagging
-// from the page, ?item= for one item, the Board row's running count, PROCESSES.md, and that the fake token
-// appears nowhere: not in the page, not in /api/procs, not in the markdown.
+// token in one command line), fixture-b never answers. This script registers itself as a Claude pane, so the
+// server and browser it starts run under a pane. Checks: by default only what the work needs (tagged, untracked
+// heavy, a pane's) with the rest counted; a process serving three items (chips, the primary first, inherited
+// by its worker); a pane folded to one line; show all processes; the items × machines table for my items and
+// all items, linking into By item and By machine; tagging from the page; ?item=; the Board row's count;
+// PROCESSES.md (items first); and that the fake token appears nowhere.
 // Usage: bun scripts/procs-e2e.ts [browser-binary]   (default: CHAOS_BROWSER, then common install paths)
+import { Database } from "bun:sqlite";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
@@ -33,8 +36,12 @@ writeFileSync(`${dir}/ps-a.txt`, `#ps
    20    10 runner          10:00  40.0 409600 R    bun run demo --cases events --token ${FAKE}
    21    20 runner          09:59  20.0 102400 S    node lane.js --lane a
    22    20 runner          09:59  10.0 102400 S    node lane.js --lane b
+   25     1 runner          20:00   5.0 102400 S    bun eval --all --set real
+   26    25 runner          19:00  30.0 102400 R    bun eval-worker.ts
    30     1 runner          50:00  75.0 204800 R    python3 train.py --epochs 3
    40     1 runner          01:00   0.5   4096 S    tail -f build.log
+   50     1 _mds      3-00:00:00   0.1   2048 S    /usr/libexec/mds
+   60     1 runner     1-23:00:00 100.0 204800 R    bun sweep-loop.ts --forever
 #cwd
 20 /work/demo
 21 /work/demo
@@ -46,11 +53,18 @@ writeFileSync(`${dir}/fake-ssh.sh`, `case "$1" in fixture-a) cat "${dir}/ps-a.tx
 
 const demo = cli(["item", "add", "Work", "Demo run"])?.item?.id as number;
 const train = cli(["item", "add", "Work", "Training job"])?.item?.id as number;
+const [A, B] = [cli(["item", "add", "Work", "Real-feed migration"])?.item?.id, cli(["item", "add", "Work", "Equal lanes"])?.item?.id] as number[];
+const C = cli(["item", "add", "Work", "Rerun (another pane's)", "--owner", "pane-z"])?.item?.id as number;
 cli(["settings", "set", "onboarding.done", "true"]);
 cli(["settings", "set", "compute.host_probe", JSON.stringify(["/bin/sh", `${dir}/fake-ssh.sh`])]);
 cli(["settings", "set", "compute.host_ssh", JSON.stringify({ "fixture-a": "fixture-a", "fixture-b": "fixture-b" })]);
 cli(["settings", "set", "procs.path_items", JSON.stringify({ "/work/demo": String(demo) })]);
 cli(["settings", "set", "procs.poll_s", "2"]);
+for (const [item, primary] of [[A, false], [B, true], [C, false]] as const) cli(["proc", "tag", "eval --all", String(item), ...(primary ? ["--primary"] : [])]);
+// This script is a Claude pane on this machine: the server and the browser run under it.
+const raw = new Database(`${dir}/board.db`);
+raw.run("INSERT INTO panes (name, state, pid, seen_at) VALUES ('pane-e2e', 'idle', ?, ?)", [process.pid, 4_000_000_000]); // seen "later", so the importer's sweep (no cmux here) keeps it
+raw.close();
 
 const server = Bun.spawn(["bun", `${import.meta.dir}/../cli.ts`, "serve"], { env, stdout: "ignore", stderr: "ignore" });
 const browser = Bun.spawn([BROWSER, "--headless=new", `--remote-debugging-port=${CDP}`, `--user-data-dir=${dir}/profile`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdout: "ignore", stderr: "ignore" });
@@ -67,7 +81,7 @@ const results: [string, boolean][] = [];
 const check = (label: string, ok: boolean, got?: unknown) => { results.push([label, ok]); console.log(`${ok ? "ok  " : "FAIL"} ${label}${ok || got === undefined ? "" : `  (got ${JSON.stringify(got)})`}`); };
 const open = async (path: string) => {
   await send("Page.navigate", { url: `http://127.0.0.1:${PORT}${path}` });
-  await until(async () => (await ev("document.querySelectorAll('#procs .pcard').length")) >= 3 || undefined);
+  await until(async () => (await ev("document.querySelectorAll('#procs .pcard').length")) >= (path.includes("item=") ? 1 : 3) || undefined);
   await sleep(300);
 };
 const pidsA = () => ev("[...document.querySelectorAll('#procs .pcard[data-host=\"fixture-a\"] .prow')].map(r => Number(r.dataset.pid))");
@@ -89,42 +103,63 @@ try {
   const hosts = (await ev("[...document.querySelectorAll('#procs .pcard')].map(c => c.dataset.host)")) as string[];
   check("a section per machine: this one, fixture-a, fixture-b", hosts.length === 3 && hosts.includes("fixture-a") && hosts.includes("fixture-b"), hosts);
   check("fixture-b is shown as unreachable, with no rows", (await ev("(() => { const c = document.querySelector('#procs .pcard[data-host=\"fixture-b\"]'); return c.classList.contains('unreachable') && /Unreachable/.test(c.textContent) && !c.querySelector('.prow'); })()")) === true);
-  const tree = (await pidsA()) as number[];
-  check("the tree folds the system root, puts the tagged subtree first, then by CPU", JSON.stringify(tree) === JSON.stringify([10, 20, 30, 40]) || JSON.stringify(tree) === JSON.stringify([10, 20, 21, 22, 30, 40]), tree);
-  await until(async () => String(await chipOf(20)).includes("Demo run") || undefined, 10_000).catch(() => {});
-  check("the run is tagged to its item by its directory: #id title", String(await chipOf(20)) === `#${demo} Demo run`, await chipOf(20));
-  if (!tree.includes(21)) await click('#procs .pcard[data-host="fixture-a"] .prow[data-pid="20"] .ptoggle');
+  await until(async () => ((await pidsA()) as number[]).includes(60) || undefined, 15_000).catch(() => {});
+  const rel = ((await pidsA()) as number[]).sort((a, b) => a - b);
+  check("by default only what the work needs: tagged (path, explicit, inherited) and untracked heavy; not the runner, train.py, tail, mds", JSON.stringify(rel) === JSON.stringify([20, 21, 22, 25, 26, 60]), rel);
+  check("the machine's line counts the rest as other", /6 the work needs · 5 other/.test(String(await ev(`document.querySelector('#procs .pcard[data-host="fixture-a"] .pcount')?.textContent`))), await ev(`document.querySelector('#procs .pcard[data-host="fixture-a"] .pcount')?.textContent`));
+  const why = await ev(`[60, 21].map(p => document.querySelector('#procs .prow[data-host="fixture-a"][data-pid="' + p + '"]')?.dataset.why)`);
+  check("each row says why it is shown (pid 20 ran past runs.process_min_s, so it and its children are a run too)", JSON.stringify(why) === JSON.stringify(["heavy", "tagged run"]), why);
+  const chips25 = await ev(`[...document.querySelectorAll('#procs .prow[data-host="fixture-a"][data-pid="25"] .ptag')].map(a => a.dataset.item + ':' + (a.classList.contains('primary') ? 'primary' : 'also'))`);
+  check("a process serving three items shows three chips, the primary solid and first", JSON.stringify(chips25) === JSON.stringify([`${B}:primary`, `${A}:also`, `${C}:also`]), chips25);
+  check("its worker inherits all three (dashed), the source in the tooltip", (await ev(`[...document.querySelectorAll('#procs .prow[data-host="fixture-a"][data-pid="26"] .ptag.src-inherited')].length`)) === 3
+    && String(await ev(`document.querySelector('#procs .prow[data-host="fixture-a"][data-pid="26"] .ptag')?.title`)).includes('explicit "eval --all"'));
+  const local = String(await ev(`document.querySelector('#procs .pcard:not([data-host^="fixture"])')?.dataset.host`));
+  await until(async () => (await ev(`!!document.querySelector('#procs .prow[data-pid="${process.pid}"]')`)) || undefined, 15_000).catch(() => {});
+  check("a Claude pane is one folded line with a count of what runs under it", (await ev(`document.querySelector('#procs .prow[data-pid="${process.pid}"] .ptoggle')?.getAttribute('aria-expanded')`)) === "false"
+    && /\+\d+ under it/.test(String(await ev(`document.querySelector('#procs .prow[data-pid="${process.pid}"] .pkids')?.textContent`))), [local, await ev(`document.querySelector('#procs .prow[data-pid="${process.pid}"]')?.textContent`)]);
+  await click(`#procs .prow[data-pid="${process.pid}"] .ptoggle`);
   await sleep(150);
-  check("its children show under it, tagged by inheritance", String(await chipOf(21)).includes(`#${demo}`) && (await ev(`!!document.querySelector('#procs .prow[data-pid="21"] .ptag.src-inherited, #procs .prow[data-pid="21"] .ptag.src-path')`)) === true);
-  check("a parent shows its subtree's count", String(await ev(`document.querySelector('#procs .prow[data-pid="20"] .psub')?.textContent ?? ''`)).trim().startsWith("3 ·"));
-  await click('#procs .pcard[data-host="fixture-a"] .prow[data-pid="20"] .ptoggle');
-  await sleep(150);
-  check("folding hides the children", !((await pidsA()) as number[]).includes(21));
+  check("unfolding the pane shows its subtree (the server it started)", (await ev(`[...document.querySelectorAll('#procs .pcard[data-host="${local}"] .prow')].some(r => r.dataset.pid === "${server.pid}")`)) === true);
 
-  await click('#procs .ptools button[data-mode="rows"]');
-  await sleep(150);
-  const rows = (await pidsA()) as number[];
-  check("rows: every process, by CPU", JSON.stringify(rows.slice(0, 3)) === JSON.stringify([30, 20, 21]), rows);
-  await type("#procs .psearch", "lane.js");
-  await sleep(150);
-  check("search narrows to matching commands", JSON.stringify(((await pidsA()) as number[]).sort()) === JSON.stringify([21, 22]), await pidsA());
-  await type("#procs .psearch", "");
-  await type("#procs .ptools select", "unassigned");
-  await sleep(150);
-  const free = (await pidsA()) as number[];
-  check("unassigned: only processes with no item", free.includes(30) && !free.includes(20), free);
+  const other = String(await ev("document.querySelector('#procs .pother')?.textContent"));
+  check("the show-all toggle carries the count of the rest", /\(\d+ other\)/.test(other), other);
+  await click("#procs .pall input");
+  await until(async () => ((await pidsA()) as number[]).includes(30) || undefined, 10_000).catch(() => {});
+  const all = (await pidsA()) as number[];
+  check("show all processes: the runner, train.py and tail appear (system ones stay folded)", [10, 30, 40].every((p) => all.includes(p)) && !all.includes(50), all);
+  await click("#procs .pall input");
+  await until(async () => !((await pidsA()) as number[]).includes(30) || undefined, 10_000).catch(() => {});
 
-  await click('#procs .prow[data-pid="30"] .ptagbtn');
+  const mine = (await ev("[...document.querySelectorAll('#procs .pmatrix tbody tr')].map(r => Number(r.dataset.item))")) as number[];
+  check("items × machines, my items: demo and the two eval items, not the other pane's", JSON.stringify([...mine].sort()) === JSON.stringify([demo, A, B].sort()), mine);
+  check("each cell counts that item's processes on that machine", String(await ev(`document.querySelector('#procs .pmatrix tr[data-item="${demo}"] td[data-machine="fixture-a"]')?.textContent`)) === "3");
+  await type("#procs .pscope", "all");
+  await until(async () => (await ev(`!!document.querySelector('#procs .pmatrix tr[data-item="${C}"]')`)) || undefined, 10_000).catch(() => {});
+  check("all items: the other pane's item joins the table", (await ev(`!!document.querySelector('#procs .pmatrix tr[data-item="${C}"]')`)) === true);
+  await type("#procs .pscope", "mine");
+  await sleep(500);
+
+  await click(`#procs .pmatrix tr[data-item="${A}"] td[data-machine="fixture-a"] a`);
+  await sleep(200);
+  const byItem = await ev(`({ head: document.querySelector('#procs .pitemhead')?.dataset.item, groups: [...document.querySelectorAll('#procs .pigroup')].map(g => g.dataset.host), pids: [...document.querySelectorAll('#procs .pigroup[data-host="fixture-a"] .prow')].map(r => Number(r.dataset.pid)) })`);
+  check("a matrix cell opens By item: that item, its processes grouped by machine", byItem.head === String(A) && JSON.stringify(byItem.groups) === JSON.stringify(["fixture-a"]) && JSON.stringify(byItem.pids) === JSON.stringify([26, 25]), byItem);
+  await click(`#procs .pmatrix th a[data-machine="fixture-a"]`);
+  await sleep(200);
+  check("a machine heading opens By machine", (await ev("document.querySelector('#procs .pviews button.on')?.dataset.view")) === "machine");
+
+  await click('#procs .ptools .pall input');
+  await until(async () => ((await pidsA()) as number[]).includes(30) || undefined, 10_000).catch(() => {});
+  await click('#procs .prow[data-host="fixture-a"][data-pid="30"] .ptagbtn');
   await sleep(100);
   await ev(`(() => { const f = document.querySelector('#procs .prow[data-pid="30"] .ptagform'); f.elements.item.value = '${train}'; f.requestSubmit(); return 1; })()`);
   await until(async () => (JSON.parse(readFileSync(`${dir}/proc-tags.json`, "utf8")).tags ?? []).some((r: any) => r.pid === 30) || undefined, 5000).catch(() => {});
-  await type("#procs .ptools select", "all");
   await until(async () => String(await chipOf(30)).includes("Training job") || undefined, 15_000).catch(() => {});
-  check("tagging from the page: the process now shows its item", String(await chipOf(30)) === `#${train} Training job`, await chipOf(30));
+  check("tagging from the page: the process now shows its item", String(await chipOf(30)).startsWith(`#${train} Training job`), await chipOf(30));
 
-  await open(`/compute?item=${demo}&procs=rows`);
-  const one = (await pidsA()) as number[];
-  check("?item= shows that item's processes only", JSON.stringify(one.sort()) === JSON.stringify([20, 21, 22]), one);
+  await open(`/compute?item=${demo}`);
+  await until(async () => (await ev("document.querySelectorAll('#procs .pigroup .prow').length")) || undefined, 10_000).catch(() => {});
+  const one = (await ev(`[...document.querySelectorAll('#procs .pigroup[data-host="fixture-a"] .prow')].map(r => Number(r.dataset.pid)).sort()`)) as number[];
+  check("?item= opens By item for that item", JSON.stringify(one) === JSON.stringify([20, 21, 22]), one);
 
   await until(async () => (cli(["show", String(demo)]) && (await (await fetch(`http://127.0.0.1:${PORT}/api/state`)).json()).focus.flatMap((t: any) => t.items).find((i: any) => i.id === demo)?.procs >= 3) || undefined, 15_000).catch(() => {});
   await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/board` });
@@ -133,8 +168,10 @@ try {
     && String(await ev(`document.querySelector('[data-id="${demo}"] .spill.procs')?.getAttribute('href') ?? ''`)).includes(`/compute?item=${demo}`));
 
   const md = existsSync(`${dir}/PROCESSES.md`) ? readFileSync(`${dir}/PROCESSES.md`, "utf8") : "";
-  check("PROCESSES.md: a section per machine, the item, unreachable shown", md.includes("## fixture-a") && md.includes(`### #${demo} Demo run`) && /## fixture-b\n\n\*\*Unreachable/.test(md));
-  const api = await (await fetch(`http://127.0.0.1:${PORT}/api/procs`)).text();
+  check("PROCESSES.md: the matrix, by item (the primary bold), untracked heavy, then machines with fixture-b unreachable",
+    md.indexOf("## Items × machines") < md.indexOf("## By item") && md.indexOf("## By item") < md.indexOf("## Untracked heavy") && md.indexOf("## Untracked heavy") < md.indexOf("## Machines")
+    && md.includes(`### #${demo} Demo run`) && md.includes(`**#${B}**`) && md.includes("| fixture-b | **unreachable:**") && !md.includes("tail -f build.log"), md.slice(0, 600));
+  const api = await (await fetch(`http://127.0.0.1:${PORT}/api/procs?show=all&scope=all`)).text();
   await open("/compute");
   const html = String(await ev("document.documentElement.outerHTML"));
   check("the fake token is nowhere: page, /api/procs, markdown, tag file", !html.includes(FAKE) && !api.includes(FAKE) && !md.includes(FAKE) && !readFileSync(`${dir}/proc-tags.json`, "utf8").includes(FAKE) && api.includes("--token [redacted]"));

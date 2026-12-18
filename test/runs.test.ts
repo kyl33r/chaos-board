@@ -23,8 +23,8 @@ beforeEach(async () => {
   item = ((await call(db, "item.add", { table: "Work", title: "Train the model", owner: "worker" }, OWNER)) as any).item.id;
 });
 
-type N = { pid: number; started: number; elapsed_s: number; cpu: number; exe: string; cmd: string; tag: any; children: N[] };
-const node = (pid: number, o: Partial<N> = {}): N => ({ pid, started: T - (o.elapsed_s ?? 7200), elapsed_s: 7200, cpu: 1, exe: "bun", cmd: `bun job-${pid}.ts`, tag: null, children: [], ...o });
+type N = { pid: number; started: number; elapsed_s: number; cpu: number; exe: string; cmd: string; tag: any; tags: any[]; children: N[] };
+const node = (pid: number, o: Partial<N> = {}): N => ({ pid, started: T - (o.elapsed_s ?? 7200), elapsed_s: 7200, cpu: 1, exe: "bun", cmd: `bun job-${pid}.ts`, children: [], ...o, tag: o.tag ?? null, tags: o.tags ?? (o.tag ? [o.tag] : []) });
 
 describe("a run's life", () => {
   test("start (label redacted, item from the pane), beat, end with a note and exit code; ending twice is a no-op", () => {
@@ -56,8 +56,8 @@ describe("adapters into the same record", () => {
   const job = (id: string, host = "mini", pane: string | null = "worker") => ({ id, host, pane, label: "pane=worker", started_s: T - 600 });
 
   test("fleetq: each running job is one run (source fleetq, item from its pane); a gone job ends only where fleetq could see", () => {
-    upsert(db, "fleetq", fromFleetq([job("aaaa1111"), job("bbbb2222", "emu")], () => item), ["mini", "emu"], T);
-    upsert(db, "fleetq", fromFleetq([job("aaaa1111"), job("bbbb2222", "emu")], () => item), ["mini", "emu"], T + 30);
+    upsert(db, "fleetq", fromFleetq([job("aaaa1111"), job("bbbb2222", "emu")], () => [item]), ["mini", "emu"], T);
+    upsert(db, "fleetq", fromFleetq([job("aaaa1111"), job("bbbb2222", "emu")], () => [item]), ["mini", "emu"], T + 30);
     const rows = list(db, {}, T + 30);
     expect(rows.map((r) => [r.source, r.ext, r.machine, r.item, r.last_beat]).sort()).toEqual([["fleetq", "aaaa1111", "mini", item, T + 30], ["fleetq", "bbbb2222", "emu", item, T + 30]]);
     upsert(db, "fleetq", [], ["mini"], T + 60);
@@ -75,7 +75,7 @@ describe("adapters into the same record", () => {
       node(50, { tag: tag("explicit") }),
     ] }];
     const seen = fromProcesses(tree, 300, new Set(["mini:50"]));
-    expect(seen.map((s) => [s.ext, s.pid, s.item])).toEqual([[`mini:10:${T - 7200}`, 10, item], [`mini:20:${T - 7200}`, 20, item]]);
+    expect(seen.map((s) => [s.ext, s.pid, s.items])).toEqual([[`mini:10:${T - 7200}`, 10, [item]], [`mini:20:${T - 7200}`, 20, [item]]]);
     upsert(db, "process", seen, ["mini"], T);
     upsert(db, "process", seen.slice(1), ["mini"], T + 30);
     expect(list(db, { state: "all" }, T + 30).map((r) => [r.pid, r.state])).toEqual([[20, "running"], [10, "done"]]);
@@ -106,7 +106,7 @@ describe("the counters never touch fleetq", () => {
     try {
       start(db, agent, { label: "eval a", machine: "laptop" });
       start(db, agent, { label: "eval b", machine: "laptop" });
-      upsert(db, "fleetq", fromFleetq([{ id: "cccc3333", host: "mini", pane: null, label: null, started_s: Math.floor(Date.now() / 1000) - 60 }], () => null), ["mini"]);
+      upsert(db, "fleetq", fromFleetq([{ id: "cccc3333", host: "mini", pane: null, label: null, started_s: Math.floor(Date.now() / 1000) - 60 }], () => []), ["mini"]);
       const s = (await call(db, "run.list", {}, agent)) as ReturnType<typeof summary>;
       expect(s.machines.map((m) => [m.machine, m.running]).sort()).toEqual([["laptop", 2], ["mini", 1]]);
     } finally { process.env.PATH = path; }

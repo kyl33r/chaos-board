@@ -21,13 +21,15 @@ export type State = "running" | "done" | "failed" | "stale";
 
 export interface Run {
   id: number; source: Source; ext: string | null; machine: string; pid: number | null;
-  label: string; item: number | null; pane: string | null;
+  label: string; pane: string | null;
+  item: number | null; // the primary item
+  items: number[]; // every item it works for, the primary first (stored: item, and the rest in `also`)
   started_at: number; last_beat: number; ended_at: number | null; // epoch seconds
   state: State; exit_code: number | null; note: string;
 }
 
 /** What an adapter saw running in one pass: keyed by `ext` within its source. */
-export interface Seen { ext: string; machine: string; pid: number | null; label: string; item: number | null; pane: string | null; started_at: number }
+export interface Seen { ext: string; machine: string; pid: number | null; label: string; items: number[]; pane: string | null; started_at: number }
 
 export interface MachineRuns {
   machine: string; running: number; stale: number;
@@ -48,13 +50,16 @@ export function ensure(db: Database) {
     state TEXT NOT NULL DEFAULT 'running', exit_code INTEGER, note TEXT NOT NULL DEFAULT '',
     UNIQUE (source, ext));
     CREATE INDEX IF NOT EXISTS runs_open ON runs (state, machine);`);
+  if (!db.query<{ name: string }, []>("PRAGMA table_info(runs)").all().some((c) => c.name === "also")) db.exec("ALTER TABLE runs ADD COLUMN also TEXT NOT NULL DEFAULT '[]'");
 }
+const alsoOf = (items: number[]) => JSON.stringify(items.slice(1));
 
 const staleAfter = (db: Database) => Number(getSetting(db, "runs.stale_min") ?? 10) * 60;
 
 /** A stored row as the board shows it: a running run past the heartbeat limit reads as stale. */
-function shape(r: any, t: number, staleS: number): Run {
-  return { ...r, state: r.state === "running" && t - r.last_beat > staleS ? "stale" : r.state };
+function shape({ also, ...r }: any, t: number, staleS: number): Run {
+  const rest: number[] = (() => { try { return JSON.parse(also ?? "[]"); } catch { return []; } })();
+  return { ...r, items: r.item == null ? [] : [r.item, ...rest.filter((i) => i !== r.item)], state: r.state === "running" && t - r.last_beat > staleS ? "stale" : r.state };
 }
 
 /** A command line as stored: redacted the way the process view redacts one, and capped. */
@@ -62,10 +67,14 @@ export function cleanLabel(s: string): string {
   return redactArgs(s.replace(/[\x00-\x1f\x7f]/g, " ")).slice(0, 200).trim() || "(no label)";
 }
 
-/** The item a pane is working on: the one it claimed, else the open item it owns that changed last. */
-export function paneItem(db: Database, pane: string): number | null {
-  return db.query<{ id: number }, [string, string]>(
-    "SELECT id FROM live_items WHERE status = 'open' AND kind != 'goal' AND (claimed_by = ? OR owner_pane = ?) ORDER BY (run_state = 'running') DESC, (claimed_by IS NOT NULL) DESC, updated_at DESC LIMIT 1").get(pane, pane)?.id ?? null;
+/** The items a pane is working on: every open item it claimed (running first), else the open item it owns that changed last. */
+export function paneItems(db: Database, pane: string): number[] {
+  const claimed = db.query<{ id: number }, [string]>(
+    "SELECT id FROM live_items WHERE status = 'open' AND kind != 'goal' AND claimed_by = ? ORDER BY (run_state = 'running') DESC, updated_at DESC LIMIT 8").all(pane).map((r) => r.id);
+  if (claimed.length) return claimed;
+  const owned = db.query<{ id: number }, [string]>(
+    "SELECT id FROM live_items WHERE status = 'open' AND kind != 'goal' AND owner_pane = ? ORDER BY (run_state = 'running') DESC, updated_at DESC LIMIT 1").get(pane);
+  return owned ? [owned.id] : [];
 }
 
 const paneOf = (ctx: Ctx) => (ctx.role === "agent" ? ctx.actor.replace(/^[a-z]+:/, "") : null);
@@ -77,13 +86,17 @@ export function get(db: Database, id: number, t = now()): Run {
   return shape(r, t, staleAfter(db));
 }
 
-export function start(db: Database, ctx: Ctx, a: { label: string; item?: number | null; machine?: string | null; pid?: number | null; pane?: string | null; note?: string | null }, t = now()): Run {
+/** Item ids from a flag: a number, or several separated by commas or spaces. */
+export const itemIds = (v: unknown): number[] => (v == null || v === "" ? [] : String(v).split(/[\s,]+/).filter(Boolean).map(Number));
+
+export function start(db: Database, ctx: Ctx, a: { label: string; item?: number | null; also?: number[]; machine?: string | null; pid?: number | null; pane?: string | null; note?: string | null }, t = now()): Run {
   ensure(db);
   const pane = a.pane ?? paneOf(ctx);
-  if (a.item != null && !db.query("SELECT 1 FROM live_items WHERE id = ?").get(a.item)) throw new BoardError(`no item #${a.item}`, "not_found", "find the id: board search <words>");
-  const item = a.item ?? (pane ? paneItem(db, pane) : null);
-  const r = db.run("INSERT INTO runs (source, machine, pid, label, item, pane, started_at, last_beat, note) VALUES ('pane', ?, ?, ?, ?, ?, ?, ?, ?)",
-    [a.machine || here(), a.pid ?? null, cleanLabel(a.label), item, pane, t, t, a.note ? cleanLabel(a.note) : ""]);
+  const named = [...new Set([...(a.item != null ? [a.item] : []), ...(a.also ?? [])])];
+  for (const i of named) if (!Number.isInteger(i) || !db.query("SELECT 1 FROM live_items WHERE id = ?").get(i)) throw new BoardError(`no item #${i}`, "not_found", "find the id: board search <words>");
+  const items = named.length ? named : pane ? paneItems(db, pane) : [];
+  const r = db.run("INSERT INTO runs (source, machine, pid, label, item, also, pane, started_at, last_beat, note) VALUES ('pane', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [a.machine || here(), a.pid ?? null, cleanLabel(a.label), items[0] ?? null, alsoOf(items), pane, t, t, a.note ? cleanLabel(a.note) : ""]);
   return get(db, Number(r.lastInsertRowid), t);
 }
 
@@ -110,7 +123,7 @@ export function list(db: Database, f: { state?: string; machine?: string; item?:
   const want = f.state ?? "open";
   const rows = db.query<any, [number]>("SELECT * FROM runs WHERE ended_at IS NULL OR ended_at > ? ORDER BY ended_at IS NOT NULL, started_at DESC").all(t - 86_400 * 7).map((r) => shape(r, t, staleS));
   return rows.filter((r) => (want === "all" || (want === "open" ? r.ended_at == null : r.state === want))
-    && (!f.machine || r.machine.toLowerCase() === f.machine.toLowerCase()) && (f.item == null || r.item === f.item)).slice(0, f.limit ?? 500);
+    && (!f.machine || r.machine.toLowerCase() === f.machine.toLowerCase()) && (f.item == null || r.items.includes(f.item))).slice(0, f.limit ?? 500);
 }
 
 /**
@@ -120,10 +133,10 @@ export function list(db: Database, f: { state?: string; machine?: string; item?:
  */
 export function upsert(db: Database, source: Exclude<Source, "pane">, seen: Seen[], read: string[], t = now()) {
   ensure(db);
-  const ins = db.prepare("INSERT INTO runs (source, ext, machine, pid, label, item, pane, started_at, last_beat) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (source, ext) DO UPDATE SET last_beat = excluded.last_beat, label = excluded.label, item = COALESCE(excluded.item, runs.item), pane = COALESCE(excluded.pane, runs.pane), pid = excluded.pid WHERE runs.ended_at IS NULL");
+  const ins = db.prepare("INSERT INTO runs (source, ext, machine, pid, label, item, also, pane, started_at, last_beat) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (source, ext) DO UPDATE SET last_beat = excluded.last_beat, label = excluded.label, item = COALESCE(excluded.item, runs.item), also = CASE WHEN excluded.item IS NULL THEN runs.also ELSE excluded.also END, pane = COALESCE(excluded.pane, runs.pane), pid = excluded.pid WHERE runs.ended_at IS NULL");
   const keys = new Set(seen.map((s) => s.ext));
   db.transaction(() => {
-    for (const s of seen) ins.run(source, s.ext, s.machine, s.pid, cleanLabel(s.label), s.item, s.pane, s.started_at, t);
+    for (const s of seen) ins.run(source, s.ext, s.machine, s.pid, cleanLabel(s.label), s.items[0] ?? null, alsoOf(s.items), s.pane, s.started_at, t);
     const lower = new Set(read.map((m) => m.toLowerCase()));
     for (const r of db.query<{ id: number; ext: string; machine: string }, [string]>("SELECT id, ext, machine FROM runs WHERE source = ? AND ended_at IS NULL").all(source))
       if (!keys.has(r.ext) && lower.has(r.machine.toLowerCase())) db.run("UPDATE runs SET state = 'done', ended_at = ?, note = ? WHERE id = ?", [t, `no longer in ${source === "fleetq" ? "fleetq's running jobs" : "the process list"}`, r.id]);
@@ -142,18 +155,20 @@ export function beatPids(db: Database, alive: Map<string, Set<number>>, t = now(
 // ---- adapters (pure: the raw source in, Seen rows out) ----
 
 /** fleetq's running jobs (as procs.tagContext reads them) as runs. */
-export function fromFleetq(jobs: { host: string; started_s: number; pane: string | null; label: string | null; id: string }[], itemOf: (pane: string) => number | null): Seen[] {
-  return jobs.map((j) => ({ ext: j.id, machine: j.host, pid: null, label: `fleetq job ${j.id}${j.label ? ` ${j.label}` : ""}`, item: j.pane ? itemOf(j.pane) : null, pane: j.pane, started_at: j.started_s }));
+export function fromFleetq(jobs: { host: string; started_s: number; pane: string | null; label: string | null; id: string }[], itemsOf: (pane: string) => number[]): Seen[] {
+  return jobs.map((j) => ({ ext: j.id, machine: j.host, pid: null, label: `fleetq job ${j.id}${j.label ? ` ${j.label}` : ""}`, items: j.pane ? itemsOf(j.pane) : [], pane: j.pane, started_at: j.started_s }));
 }
 
-interface ProcNode { pid: number; started: number; elapsed_s: number; cpu: number; exe: string; cmd: string; tag: { item: number | null; source: string; pane: string | null } | null; children: ProcNode[] }
+type ProcTag = { item: number | null; source: string; pane: string | null };
+interface ProcNode { pid: number; started: number; elapsed_s: number; cpu: number; exe: string; cmd: string; tag: ProcTag | null; tags: ProcTag[]; children: ProcNode[] }
 
-/** Long-running processes with their own explicit or path tag to an item, as runs (fleetq and pane tags have their own record). */
+/** Long-running processes with their own explicit or path tags to items, as runs with all those items (fleetq and pane tags have their own record). */
 export function fromProcesses(hosts: { host: string; roots: ProcNode[] }[], minAgeS: number, skip: Set<string>): Seen[] {
   const out: Seen[] = [];
   const walk = (host: string, ns: ProcNode[]) => { for (const n of ns) {
-    if (n.tag?.item != null && (n.tag.source === "explicit" || n.tag.source === "path") && n.elapsed_s >= minAgeS && !skip.has(`${host.toLowerCase()}:${n.pid}`))
-      out.push({ ext: `${host}:${n.pid}:${n.started}`, machine: host, pid: n.pid, label: n.cmd || n.exe, item: n.tag.item, pane: n.tag.pane, started_at: n.started });
+    const own = n.tags.filter((t) => t.item != null && (t.source === "explicit" || t.source === "path"));
+    if (own.length && n.elapsed_s >= minAgeS && !skip.has(`${host.toLowerCase()}:${n.pid}`))
+      out.push({ ext: `${host}:${n.pid}:${n.started}`, machine: host, pid: n.pid, label: n.cmd || n.exe, items: own.map((t) => t.item!), pane: n.tag?.pane ?? null, started_at: n.started });
     walk(host, n.children);
   } };
   for (const h of hosts) walk(h.host, h.roots);
@@ -197,7 +212,7 @@ export const heavyNow = () => lastHeavy;
 export function adapt(db: Database, p: { hosts: { host: string; reachable: boolean; roots: ProcNode[] }[]; jobs: Parameters<typeof fromFleetq>[0]; jobsOk: boolean }, t = now()) {
   ensure(db);
   const read = p.hosts.filter((h) => h.reachable);
-  if (p.jobsOk) upsert(db, "fleetq", fromFleetq(p.jobs, (pane) => paneItem(db, pane)), [...new Set([...p.jobs.map((j) => j.host), ...read.map((h) => h.host)])], t);
+  if (p.jobsOk) upsert(db, "fleetq", fromFleetq(p.jobs, (pane) => paneItems(db, pane)), [...new Set([...p.jobs.map((j) => j.host), ...read.map((h) => h.host)])], t);
   const alive = new Map<string, Set<number>>();
   for (const h of read) { const s = new Set<number>(); const walk = (ns: ProcNode[]) => { for (const n of ns) { s.add(n.pid); walk(n.children); } }; walk(h.roots); alive.set(h.host, s); }
   beatPids(db, alive, t);
@@ -210,7 +225,7 @@ export function adapt(db: Database, p: { hosts: { host: string; reachable: boole
 /** Open runs per item (Board rows show the count). */
 export function countsByItem(db: Database): Record<number, number> {
   const out: Record<number, number> = {};
-  for (const r of list(db)) if (r.item != null && r.state === "running") out[r.item] = (out[r.item] ?? 0) + 1;
+  for (const r of list(db)) if (r.state === "running") for (const i of r.items) out[i] = (out[i] ?? 0) + 1;
   return out;
 }
 
@@ -249,10 +264,10 @@ const ID = { id: { type: "integer", description: "the run id" } };
 export const COMMANDS: Command[] = [
   {
     name: "run.start", tool: "run_start", write: true,
-    summary: "Record a run you started (any launcher: a shell, nohup, a script, an eval): returns its id. Heartbeat it with run.beat, end it with run.end. The label is stored redacted. No item: the pane's current one.",
-    props: { label: { type: "string", description: "what it is (a short command summary)" }, item: { type: "integer", description: "the board item it works for" }, machine: { type: "string", description: "default: this machine" }, pid: { type: "integer", description: "its process id (then it heartbeats itself while that pid lives)" }, pane: { type: "string", description: "default: yours" }, note: { type: "string", description: "e.g. a cost or token budget" } },
+    summary: "Record a run you started (any launcher: a shell, nohup, a script, an eval): returns its id. Heartbeat it with run.beat, end it with run.end. The label is stored redacted. A run can serve several items: item is the primary, also the rest. No item: the pane's current ones.",
+    props: { label: { type: "string", description: "what it is (a short command summary)" }, item: { type: "integer", description: "the board item it works for (the primary)" }, also: { type: "string", description: "more items it works for, comma-separated (e.g. 166,172)" }, machine: { type: "string", description: "default: this machine" }, pid: { type: "integer", description: "its process id (then it heartbeats itself while that pid lives)" }, pane: { type: "string", description: "default: yours" }, note: { type: "string", description: "e.g. a cost or token budget" } },
     required: ["label"], positional: ["label"],
-    run: (db, a, ctx) => ({ run: start(db, ctx, { label: String(a.label), item: num(a.item), machine: a.machine ?? null, pid: num(a.pid), pane: a.pane ?? null, note: a.note ?? null }) }),
+    run: (db, a, ctx) => ({ run: start(db, ctx, { label: String(a.label), item: num(a.item), also: itemIds(a.also), machine: a.machine ?? null, pid: num(a.pid), pane: a.pane ?? null, note: a.note ?? null }) }),
   },
   {
     name: "run.beat", tool: "run_beat", write: true, summary: "Heartbeat a run (no beat for runs.stale_min minutes reads as stale).",
@@ -281,7 +296,7 @@ export async function handle(db: Database, url: URL, req: Request): Promise<Resp
   try {
     const b = (await req.json().catch(() => ({}))) as Record<string, any>;
     const ctx: Ctx = { actor: `launcher:${String(b.pane ?? "http").slice(0, 40)}`, role: "agent" };
-    const run = m[1] === "start" ? start(db, ctx, { label: String(b.label ?? ""), item: num(b.item), machine: b.machine ?? null, pid: num(b.pid), pane: b.pane ?? null, note: b.note ?? null })
+    const run = m[1] === "start" ? start(db, ctx, { label: String(b.label ?? ""), item: num(b.item), also: Array.isArray(b.also) ? b.also.map(Number) : itemIds(b.also), machine: b.machine ?? null, pid: num(b.pid), pane: b.pane ?? null, note: b.note ?? null })
       : m[1] === "beat" ? beat(db, Number(b.id)) : end(db, ctx, Number(b.id), { state: String(b.state), note: b.note ?? null, exit: num(b.exit) });
     return Response.json({ ok: true, run });
   } catch (e) {

@@ -13,7 +13,7 @@ fleetq is one source among several, not the thing being counted.
 | `machine` | where it runs (default: this machine) |
 | `pid` | optional. A pane run with a pid heartbeats itself while that pid is alive in the process view. |
 | `label` | a short command summary, stored redacted the way the process view redacts a command line |
-| `item`, `pane` | the board item it works for. Without `--item`, it's the item the pane claimed, or the open item it owns that changed last. |
+| `item`, `items`, `pane` | the board items it works for. `item` is the primary one, and `items` lists them all, primary first (stored as `item` plus an `also` column). `--item N --also M,K` sets them. Without `--item`, they're the items the pane claimed, or the open item it owns that changed last. |
 | `started_at`, `last_beat`, `ended_at` | epoch seconds |
 | `state` | `running`, `done`, `failed`, or `stale`: running with no heartbeat for `runs.stale_min` minutes (default 10). Stale is read, not stored, so a late beat brings a run back. |
 | `exit_code`, `note` | how it ended. The note holds a cost or token count, for example. |
@@ -22,6 +22,7 @@ fleetq is one source among several, not the thing being counted.
 
 ```sh
 board run exec --item 12 -- bun run eval --cases all     # bin/board-run is the same
+board run exec --item 165 --also 166,172 -- bun eval --all   # one run for three items; 165 is the primary
 id=$(board run start --item 12 --machine mini --pid 4242 -- "eval all cases")
 board run beat "$id"
 board run end "$id" --state done --note "cost 1.20 USD"
@@ -75,11 +76,11 @@ The **Runs** section comes first. It shows:
 
 - one figure per machine: runs running, stale, the longest-running one with its item, and heavy and
   untracked-heavy counts;
-- the open runs, each linking to its item;
+- the open runs, each with a chip per item (the primary solid), linking to the item;
 - the untracked heavy processes.
 
-`?item=12` shows that item's runs only. Each fleetq host card shows **Runs** from the record and
-**fleetq slots** separately, labelled as the fleetq adapter's own figure. Board rows show **▶ N runs**,
+`?item=12` shows the runs that carry item 12, primary or not. Each fleetq host card shows **Runs** from the
+record and **fleetq slots** separately, labelled as the fleetq adapter's own figure. Board rows show **▶ N runs**,
 linking to the Compute page for that item.
 
 ## For a pane brief

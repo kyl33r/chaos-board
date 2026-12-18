@@ -67,41 +67,107 @@ still flags the redacted line, the whole command shows as hidden.
 
 ## Tags
 
-Each process gets the first tag that applies, in this order:
+A process can work for several items, and an item has many processes. Each process carries a list of item
+tags, one of them **primary**. A tag comes from one of these sources:
 
-1. **Explicit.** A tag the owner set with `chaos proc tag`, or with **tag** on an unassigned row.
+1. **Explicit.** A tag the owner set with `chaos proc tag`, or with **tag** (or **+**) on a row.
    - A pid tag lasts while that process lives. Its start time is checked, so a reused pid doesn't inherit it.
    - A text tag matches the redacted command.
+   - Tagging a process to another item adds that item. It doesn't replace the first one.
+     `--primary` makes the new item the primary one.
    - Tags are kept in `proc-tags.json` in `data.dir`.
 2. **fleetq job.** A child of a fleetq runner that started within 3 seconds of a running job on that host
-   takes the job's `pane=` label. That pane's item is the item it claimed, or else the item it owns that was
-   updated last.
+   takes the items of the job's `pane=` pane.
 3. **Path.** The working directory is under a prefix in `procs.path_items` (prefix → item id; the longest
    prefix wins). Set it with `chaos settings set procs.path_items '{"/path/to/run": "164"}'`.
-4. **Pane.** A Claude process on this machine whose pid is a known pane's. Its item is found the same way
-   as for a fleetq job.
+4. **Pane.** A Claude process on this machine whose pid is a known pane's takes that pane's items.
 
-A process with no tag of its own inherits its parent's (shown with a dashed chip). Untagged ones show as
-**unassigned**, with a **tag** button.
+A pane's items are every open item it claimed (running first). If it claimed none, they are the open item it
+owns that changed last. Each item is listed once; the first source that names it wins. The primary is an
+explicit tag marked primary, else the first in the order above.
 
-A process with its own explicit or path tag that has run for `runs.process_min_s` (default 300) becomes a
-run on the run record (docs/runs.md). A process at `runs.heavy_cpu`% or more for `runs.heavy_min` minutes
-with no tag and no run is **untracked heavy**: `chaos procs` warns about it, PROCESSES.md lists it first,
-and the Compute page shows it under Runs.
+A process also inherits every item its parent carries. Its own tags come first, so its own primary leads.
+For example, a worker under an eval launched for #165, #166 and #172 serves all three. Inherited chips are
+dashed. Each chip's tooltip names its source and, for an inherited one, the process it came from. A process
+with no item shows as **unassigned**, with a **tag** button.
+
+```
+chaos proc tag "eval --all" 165              # every process whose command contains the text
+chaos proc tag "eval --all" 166              # …now serves 165 and 166 (165 stays primary)
+chaos proc tag "eval --all" 172 --primary    # …and 172, now the primary
+chaos proc untag "eval --all" 166            # drop one item; without an item, drop them all
+```
+
+A process with its own explicit or path tags that has run for `runs.process_min_s` (default 300) becomes a
+run with all those items on the run record (docs/runs.md). A process at `runs.heavy_cpu`% or more for
+`runs.heavy_min` minutes with no tag and no run is **untracked heavy**. `chaos procs` warns about it,
+PROCESSES.md lists it, and the Compute page shows it under Runs.
 
 Board rows show **⚙ N running** when processes are tagged to the item. It links to `/compute?item=<id>`.
 
+## What the page shows
+
+By default the Processes section shows only what the work needs. A process is shown when any of these is
+true:
+
+- it is tagged to an item in scope, by any source, inherited tags included;
+- it is under an open run in scope;
+- it is untracked heavy;
+- it belongs to a Claude pane.
+
+Each row says why it is shown. A hidden process's shown children move up to its nearest shown ancestor.
+Each machine's line counts the rest as **other**. **Show all processes**, with that count beside it, lists
+every one.
+
+The scope control picks **my items** (the default) or **all items**. My items are open needs-you items, open
+items no pane owns, and items carrying a tag in `procs.my_tags` or one of its phases (`<tag>-p<N>`). Set it
+with `chaos settings set procs.my_tags '["demo6"]'`. A link with `?item=` opens with all items.
+
+Two views show the same data:
+
+- **By machine.** One tree per machine. Each row shows all of its item chips: the primary solid, the others
+  outlined. Each Claude pane starts folded to one line with a count of what runs under it.
+- **By item.** Pick an item to see its processes grouped by machine, with each machine's CPU, the item's
+  total CPU and its open runs.
+
+Above both views, the **items × machines** table counts each item's processes on each machine and its open
+runs. Each cell's tooltip shows how many of those processes have the item as primary, and their CPU. An item
+or a count opens By item. A machine heading opens By machine.
+
+`chaos procs` gives the same answer as JSON: `--show all` lists every process, and `--scope mine` limits it
+to my items (the CLI default is all items).
+
+## PROCESSES.md
+
+The file lists items first, then the rest:
+
+1. The items × machines table.
+2. By item: each item's processes on every machine. Each row is a process tagged to the item itself, with its
+   subtree's CPU, memory and process count, and every item it carries. The primary is bold.
+3. Untracked heavy processes.
+4. Claude panes with no item.
+5. A line per machine: when it was read, its processes, how many the file shows, and the rest. An
+   unreachable machine shows its error instead.
+
+It covers relevant processes only, for every item.
+
 ## Folding
 
-init and launchd (pids 0 and 1) always fold, so their children are the roots. Processes of system users
-(root, `_…`, daemon, nobody) and shells under 10 seconds old also fold, unless something under them is
-tagged. **System processes** shows them. In the tree, each parent shows its subtree's count, CPU and memory.
-The tree opens one level deep, and a search or filter opens every branch that matches.
+With every process shown, init and launchd (pids 0 and 1) always fold, so their children are the roots.
+Processes of system users (root, `_…`, daemon, nobody) and shells under 10 seconds old also fold, unless
+something under them is tagged. **System processes** shows them. In the tree, each parent shows its
+subtree's count, CPU and memory. The tree opens one level deep, and a search or filter opens every branch
+that matches.
 
 ## Tests
 
-`test/procs.test.ts` covers parsing, redaction (a fake token), the tree, each tag source and its priority,
-an unreachable host, the markdown and the tag commands. It runs on fixtures only.
+`test/procs.test.ts` covers parsing, redaction (a fake token), the tree, each tag source and the primary, an
+unreachable host, the markdown and the tag commands. `test/procs-items.test.ts` covers the many-to-many
+model: several items per process and per run, a pane with two items, tag and untag with `--primary`,
+relevance, my items and the items × machines totals. `test/procs-cost.test.ts` covers the cadence, idle
+ticks, the end marker, the cwd filter and its cap (the real script, with a fake `ps` and `lsof`), and the
+304. They run on fixtures only.
 
 `scripts/procs-e2e.ts` runs the page in a real browser. A fake `compute.host_probe` stands in for ssh: one
-made-up host answers with a fixture table, the other never answers.
+made-up host answers with a fixture table, the other never answers. The script registers itself as a Claude
+pane, so the server and the browser it starts run under a pane.

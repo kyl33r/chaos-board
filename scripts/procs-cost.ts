@@ -65,9 +65,11 @@ const { adapt } = await import("../runs");
 console.log(`runs.adapt                                   ${time(() => adapt(db, { hosts: views, jobs: c.jobs, jobsOk: !!c.jobsOk })).ms.toFixed(1)} ms`);
 const md = time(() => procs.markdown(views));
 console.log(`markdown                                     ${md.ms.toFixed(1)} ms, ${((md.v as string).length / 1024).toFixed(0)} KB`);
-const api = await procs.handle(db, new URL("http://x/api/procs"), new Request("http://x/api/procs"));
-const body = api ? await api.text() : "";
-console.log(`GET /api/procs body                          ${(body.length / 1024).toFixed(0)} KB`);
+for (const q of ["", "?show=all&scope=all"]) {
+  const api = await procs.handle(db, new URL(`http://x/api/procs${q}`), new Request(`http://x/api/procs${q}`));
+  const body = api ? await api.text() : "";
+  console.log(`GET /api/procs${q.padEnd(31)}${(body.length / 1024).toFixed(0)} KB`);
+}
 const cpu0 = process.cpuUsage();
 procs.view(db, hosts, procs.tagContext(db));
 const u = process.cpuUsage(cpu0);

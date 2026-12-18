@@ -56,6 +56,7 @@ export const SCHEMA: Record<string, Spec> = {
   "compute.probe_ttl_s": { kind: "int", default: 60, min: 15, max: 3600, group: "integrations", help: "seconds a remote probe result is reused" },
   "procs.poll_s": { kind: "int", default: 30, min: 0, max: 3600, group: "integrations", help: "seconds between process reads per machine while a Compute page is open or a run is open (doubles per miss while a host doesn't answer); 0 = no poller" },
   "procs.idle_poll_s": { kind: "int", default: 300, min: 0, max: 86400, group: "integrations", help: "seconds between process reads while no Compute page is open and no run is open (procs.poll_s otherwise); 0 = no reads while idle" },
+  "procs.my_tags": { kind: "string[]", default: [], group: "integrations", help: "tags whose items (and their -p<N> phases) count as mine on the Compute page's \"my items\" scope, with needs-you and unowned items" },
   "procs.md_path": { kind: "string", default: "PROCESSES.md", group: "integrations", help: "the markdown the poller writes each pass (relative to data.dir); empty = none" },
   "runs.stale_min": { kind: "int", default: 10, min: 1, max: 1440, group: "integrations", help: "a running run with no heartbeat for this many minutes reads as stale" },
   "runs.heavy_cpu": { kind: "int", default: 80, min: 1, max: 10000, group: "integrations", help: "a process at or above this %CPU…" },

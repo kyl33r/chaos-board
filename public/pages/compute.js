@@ -84,12 +84,14 @@
   }
 
   const same = (a, b) => a.toLowerCase() === b.toLowerCase();
-  const itemLink = (id) => (id == null ? h("span", { class: "muted" }, "no item") : h("a", { "data-op": "show", class: "runitem", href: `/item/${id}`, title: "the item", onclick: (e) => { e.preventDefault(); openDetails({ kind: "item", id }); } }, `#${id}`));
+  /** A run's items as chips: the primary solid, the others outlined. */
+  const itemLinks = (ids) => (!ids.length ? h("span", { class: "muted" }, "no item") : ids.map((id, i) =>
+    h("a", { "data-op": "show", class: `runitem ichip${i === 0 ? " primary" : ""}`, href: `/item/${id}`, title: i === 0 ? "its primary item" : "also works for this item", onclick: (e) => { e.preventDefault(); openDetails({ kind: "item", id }); } }, `#${id}`)));
   const itemFilter = () => { const v = new URLSearchParams(location.search).get("item"); return v ? Number(v) : null; };
 
   function runsSection(r) {
     const only = itemFilter();
-    const shown = only == null ? r.runs : r.runs.filter((x) => x.item === only);
+    const shown = only == null ? r.runs : r.runs.filter((x) => x.items.includes(only));
     const hot = r.untracked.length;
     return h("section", { class: "ccard runs", id: "runs" },
       h("div", { class: "chead" },
@@ -106,7 +108,7 @@
           h("td", { class: "mono" }, `#${x.id}`, h("span", { class: "ctag" }, x.source)),
           h("td", {}, x.machine, x.pid ? h("span", { class: "muted" }, ` pid ${x.pid}`) : null),
           h("td", { class: "mono", title: x.label }, x.label, x.note ? h("span", { class: "muted" }, ` · ${x.note}`) : null),
-          h("td", {}, itemLink(x.item), x.pane ? h("span", { class: "muted" }, ` ${x.pane}`) : null),
+          h("td", {}, itemLinks(x.items), x.pane ? h("span", { class: "muted" }, ` ${x.pane}`) : null),
           h("td", { class: "n" }, age((x.ended_at ?? r.at) - x.started_at)),
           h("td", { class: "n" }, age(r.at - x.last_beat)),
           h("td", {}, h("span", { class: `chip${x.state === "stale" || x.state === "failed" ? " hot" : ""}` }, x.state)))))) : h("p", { class: "muted cempty" }, "no runs open"),

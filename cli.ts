@@ -180,8 +180,8 @@ async function secretsCommand(argv: string[]) {
 }
 
 /**
- * board run start [--item N] [--machine M] [--pid P] [--note T] -- <label>: prints the new run's id.
- * board run exec [--item N] [--note T] -- <command>: records the run, runs the command (stdio and environment
+ * board run start [--item N] [--also N,M] [--machine M] [--pid P] [--note T] -- <label>: prints the new run's id.
+ * board run exec [--item N] [--also N,M] [--note T] -- <command>: records the run, runs the command (stdio and environment
  * passed through untouched), heartbeats it, and ends it with the command's exit code, which it exits with.
  */
 async function runCommand(argv: string[]) {
@@ -189,9 +189,9 @@ async function runCommand(argv: string[]) {
   const head = argv.slice(2, dash), rest = argv.slice(dash + 1);
   const f: Record<string, string> = {};
   for (let i = 0; i < head.length; i++) {
-    const m = /^--(item|machine|pid|note|pane)(?:=(.*))?$/.exec(head[i]);
+    const m = /^--(item|also|machine|pid|note|pane)(?:=(.*))?$/.exec(head[i]);
     const v = m ? m[2] ?? head[++i] : undefined;
-    if (!m || v === undefined) return failPlain(new BoardError(`board run ${argv[1]} takes --item, --machine, --pid, --note, --pane; not ${head[i] ?? "a bare word"}`, "invalid", `${B} run ${argv[1]} --item 12 -- <${argv[1] === "exec" ? "command" : "label"}>`));
+    if (!m || v === undefined) return failPlain(new BoardError(`board run ${argv[1]} takes --item, --also, --machine, --pid, --note, --pane; not ${head[i] ?? "a bare word"}`, "invalid", `${B} run ${argv[1]} --item 12 -- <${argv[1] === "exec" ? "command" : "label"}>`));
     f[m[1]] = v;
   }
   if (!rest.length) return failPlain(new BoardError(`board run ${argv[1]}: nothing after --`, "invalid", `${B} run ${argv[1]} --item 12 -- <${argv[1] === "exec" ? "command" : "label"}>`));
@@ -199,7 +199,7 @@ async function runCommand(argv: string[]) {
   const db = open();
   try {
     const ctx = await actorFor(db, "cli", { tty: TTY });
-    const opts = { item: f.item ? Number(f.item) : null, machine: f.machine ?? null, pane: f.pane ?? null, note: f.note ?? null };
+    const opts = { item: f.item ? Number(f.item) : null, also: runs.itemIds(f.also), machine: f.machine ?? null, pane: f.pane ?? null, note: f.note ?? null };
     if (argv[1] === "start") {
       const r = runs.start(db, ctx, { ...opts, label: rest.join(" "), pid: f.pid ? Number(f.pid) : null });
       return console.log(argv.includes("--json") && argv.indexOf("--json") < dash ? JSON.stringify({ ok: true, run: r }) : String(r.id));
@@ -208,7 +208,7 @@ async function runCommand(argv: string[]) {
     try { child = Bun.spawn(rest, { stdio: ["inherit", "inherit", "inherit"] }); }
     catch { return failPlain(new BoardError(`can't start ${rest[0]}`, "invalid", "check the command name and PATH")); }
     const r = runs.start(db, ctx, { ...opts, machine: null, label: rest.join(" "), pid: child.pid });
-    console.error(`${B}: run #${r.id} started${r.item != null ? ` for #${r.item}` : ""}`);
+    console.error(`${B}: run #${r.id} started${r.items.length ? ` for ${r.items.map((i) => `#${i}`).join(", ")}` : ""}`);
     const fwd = (sig: NodeJS.Signals) => () => child.kill(sig);
     process.on("SIGINT", fwd("SIGINT")); process.on("SIGTERM", fwd("SIGTERM")); process.on("SIGHUP", fwd("SIGHUP"));
     const t = setInterval(() => { try { runs.beat(db, r.id); } catch {} }, 60_000);
@@ -249,8 +249,8 @@ const CLI_ONLY: Record<string, string[]> = {
     `Who may run these: at a terminal you're the owner. Agents get what ${B} perms allows them (docs/permissions.md).`,
   ],
   run: [
-    `${B} run start [--item N] [--machine M] [--pid P] [--note T] -- <label>\n      Record a run you started; prints its id. The label is stored redacted. docs/runs.md`,
-    `${B} run exec [--item N] [--note T] -- <command>\n      Record, run, heartbeat and end a command (its exit code decides done or failed). bin/board-run is this.`,
+    `${B} run start [--item N] [--also N,M] [--machine M] [--pid P] [--note T] -- <label>\n      Record a run you started; prints its id. --item is its primary item, --also the others. The label is stored redacted. docs/runs.md`,
+    `${B} run exec [--item N] [--also N,M] [--note T] -- <command>\n      Record, run, heartbeat and end a command (its exit code decides done or failed). bin/board-run is this.`,
   ],
   perms: [
     `${B} perms list\n      The rules: allow, ask and deny command patterns, and the file they live in.`,

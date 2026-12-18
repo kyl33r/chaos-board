@@ -16,12 +16,7 @@ import { redact } from "./prompt";
 import { valueReason } from "./secrets";
 import { getSetting } from "./settings";
 import { BoardError } from "./store";
-import { adapt, heavy, heavyNow, list as runList, type Heavy } from "./runs";
-
-/** Heavy processes (runs.heavy_cpu for runs.heavy_min) with no tag and no run over them, from these views. */
-function untrackedHeavy(db: Database, views: HostView[]): Heavy[] {
-  return heavy(views.filter((h) => h.reachable), runList(db), Number(getSetting(db, "runs.heavy_cpu") ?? 80), Number(getSetting(db, "runs.heavy_min") ?? 60) * 60).filter((x) => !x.tracked);
-}
+import { adapt, heavy, heavyNow, list as runList, paneItems, type Heavy, type Run } from "./runs";
 
 // ---- shapes ----
 
@@ -34,9 +29,12 @@ export interface Proc {
   cwd: string | null; // the working directory, when the host shows it
 }
 export type TagSource = "explicit" | "fleetq" | "path" | "pane" | "inherited";
-export interface Tag { item: number | null; title: string | null; pane: string | null; source: TagSource; via: string }
+/** One item a process works for, and how the board knows: its source and what matched. */
+export interface Tag { item: number | null; title: string | null; pane: string | null; source: TagSource; via: string; primary: boolean }
 export interface Node extends Proc {
-  tag: Tag | null;
+  tags: Tag[]; // every item it works for, the primary first; a process can serve several items
+  tag: Tag | null; // tags[0]: the primary
+  why?: Why[]; // set on views served by relevance: why this process is shown
   noise: boolean; // folded by default: system processes and short-lived shells with nothing tagged below
   children: Node[];
   total: { count: number; cpu: number; mem_bytes: number }; // this process and everything below it
@@ -47,6 +45,8 @@ export interface HostProcs {
   procs: Proc[];
 }
 export interface HostView extends Omit<HostProcs, "procs"> { roots: Node[]; count: number; tagged: number }
+/** Why a process counts as relevant to the work: tagged to an item, under an open run, untracked heavy, or a Claude pane's. */
+export type Why = "tagged" | "run" | "heavy" | "pane";
 
 // ---- redaction ----
 
@@ -147,12 +147,12 @@ export function parse(out: string, nowS: number): Proc[] {
 
 // ---- tags ----
 
-export interface TagRule { host: string | null; pid: number | null; started: number | null; match: string | null; item: number; at: number; by: string }
+export interface TagRule { host: string | null; pid: number | null; started: number | null; match: string | null; item: number; primary?: boolean; at: number; by: string }
 export interface TagContext {
   rules: TagRule[];
   paths: Record<string, number>; // path prefix → item id (procs.path_items)
   panePids: Map<number, string>; // claude pid → pane name (local panes only)
-  paneItem: (pane: string) => number | null; // the item a pane is working on
+  paneItems: (pane: string) => number[]; // the items a pane is working on, the main one first
   jobs: { host: string; started_s: number; pane: string | null; label: string | null; id: string }[]; // running fleetq jobs
   jobsOk?: boolean; // fleetq answered (its adapter ends runs only then)
   title: (item: number) => string | null;
@@ -179,25 +179,41 @@ const longestPrefix = (paths: Record<string, number>, dir: string | null) => {
   return best;
 };
 
-/** A process's own tag (not inherited), in priority order: explicit, fleetq job, path map, Claude pane. */
-export function ownTag(p: Proc, parent: Proc | undefined, host: string, local: boolean, c: TagContext): Tag | null {
-  const mk = (item: number | null, source: TagSource, via: string, pane: string | null = null): Tag => ({ item, title: item == null ? null : c.title(item), pane, source, via });
+/**
+ * A process's own tags (not inherited): every explicit rule that matches it, then its fleetq job's pane
+ * items, the path map, the Claude pane's items. One tag per item (the first source wins). The primary is an
+ * explicit rule marked primary, else the first. A pane with no item is kept only when nothing names an item.
+ */
+export function ownTags(p: Proc, parent: Proc | undefined, host: string, local: boolean, c: TagContext): Tag[] {
+  const out: Tag[] = [];
+  const add = (item: number | null, source: TagSource, via: string, pane: string | null = null, primary = false) => {
+    if (item != null && out.some((t) => t.item === item)) return;
+    out.push({ item, title: item == null ? null : c.title(item), pane, source, via, primary });
+  };
+  const paneTags = (pane: string, source: TagSource, via: string) => {
+    const items = c.paneItems(pane);
+    if (!items.length) add(null, source, via, pane);
+    for (const i of items) add(i, source, via, pane);
+  };
   for (const r of c.rules) {
     if (r.host && r.host !== host) continue;
-    if (r.pid != null && r.pid === p.pid && (r.started == null || Math.abs(r.started - p.started) < 120)) return mk(r.item, "explicit", `pid ${p.pid}`);
-    if (r.match && r.pid == null && p.cmd.toLowerCase().includes(r.match.toLowerCase())) return mk(r.item, "explicit", `"${r.match}"`);
+    if (r.pid != null && r.pid === p.pid && (r.started == null || Math.abs(r.started - p.started) < 120)) add(r.item, "explicit", `pid ${p.pid}`, null, !!r.primary);
+    else if (r.match && r.pid == null && p.cmd.toLowerCase().includes(r.match.toLowerCase())) add(r.item, "explicit", `"${r.match}"`, null, !!r.primary);
   }
   if (parent && FLEETQ_RUNNER.test(parent.exe)) {
     const job = c.jobs.find((j) => j.host === host && Math.abs(j.started_s - p.started) <= 3);
-    if (job) return mk(job.pane ? c.paneItem(job.pane) : null, "fleetq", `job ${job.id}`, job.pane);
+    if (job) { if (job.pane) paneTags(job.pane, "fleetq", `job ${job.id}`); else add(null, "fleetq", `job ${job.id}`); }
   }
   const path = longestPrefix(c.paths, p.cwd);
-  if (path) return mk(path[1], "path", path[0]);
+  if (path) add(path[1], "path", path[0]);
   if (local) {
     const pane = c.panePids.get(p.pid);
-    if (pane) return mk(c.paneItem(pane), "pane", `pane ${pane}`, pane);
+    if (pane) paneTags(pane, "pane", `pane ${pane}`);
   }
-  return null;
+  const named = out.filter((t) => t.item != null);
+  const tags = named.length ? named : out.slice(0, 1);
+  const first = Math.max(0, tags.findIndex((t) => t.primary));
+  return tags.length ? [tags[first], ...tags.filter((_, i) => i !== first)].map((t, i) => ({ ...t, primary: i === 0 })) : [];
 }
 
 // ---- the tree ----
@@ -208,17 +224,22 @@ const SHELL = /^(sh|bash|zsh|dash|fish|login)$/;
 /** Processes as a tree (by ppid), each tagged (its own tag, else its nearest tagged ancestor's), with subtree totals. */
 export function buildTree(procs: Proc[], host: string, local: boolean, c: TagContext): Node[] {
   const byPid = new Map(procs.map((p) => [p.pid, p]));
-  const nodes = new Map<number, Node>(procs.map((p) => [p.pid, { ...p, tag: null, noise: false, children: [], total: { count: 1, cpu: p.cpu, mem_bytes: p.mem_bytes } }]));
+  const nodes = new Map<number, Node>(procs.map((p) => [p.pid, { ...p, tags: [], tag: null, noise: false, children: [], total: { count: 1, cpu: p.cpu, mem_bytes: p.mem_bytes } }]));
   const roots: Node[] = [];
   for (const n of nodes.values()) {
     const parent = n.ppid !== n.pid ? nodes.get(n.ppid) : undefined;
     if (parent) parent.children.push(n); else roots.push(n);
   }
   const below = new Map<number, boolean>(); // a tagged process at or under this one
-  const visit = (n: Node, from: { tag: Tag; pid: number } | null) => {
-    const own = ownTag(n, byPid.get(n.ppid), host, local, c);
-    n.tag = own ?? (from ? { ...from.tag, source: "inherited", via: `pid ${from.pid}` } : null);
-    const pass = own ? { tag: own, pid: n.pid } : from;
+  // Its own tags first, then every item its ancestors carry (marked inherited, the original source and pid in
+  // `via`): a worker under an eval launched for three items serves all three.
+  const visit = (n: Node, from: Tag[]) => {
+    const own = ownTags(n, byPid.get(n.ppid), host, local, c);
+    const all = [...own, ...from.filter((t) => !own.some((o) => o.item === t.item))];
+    const named = all.filter((t) => t.item != null);
+    n.tags = (named.length ? named : all.slice(0, 1)).map((t, i) => ({ ...t, primary: i === 0 }));
+    n.tag = n.tags[0] ?? null;
+    const pass = n.tags.map((t) => (t.source === "inherited" ? t : { ...t, source: "inherited" as const, via: `pid ${n.pid}: ${t.source} ${t.via}` }));
     n.children.sort((x, y) => x.pid - y.pid);
     for (const k of n.children) {
       visit(k, pass);
@@ -230,7 +251,7 @@ export function buildTree(procs: Proc[], host: string, local: boolean, c: TagCon
     n.noise = n.pid <= 1 || (!below.get(n.pid) && (SYSTEM_USER(n.user) || (SHELL.test(n.exe) && n.elapsed_s < 10 && !n.children.length)));
   };
   roots.sort((x, y) => x.pid - y.pid);
-  for (const r of roots) visit(r, null);
+  for (const r of roots) visit(r, []);
   return roots;
 }
 
@@ -316,8 +337,7 @@ async function current(db: Database, run: Exec = exec): Promise<HostProcs[]> {
 export function tagContext(db: Database, rules = loadRules()): TagContext {
   const panes = db.query<{ name: string; pid: number | null }, []>("SELECT name, pid FROM panes WHERE state != 'gone' AND pid IS NOT NULL").all();
   const title = db.query<{ title: string }, [number]>("SELECT title FROM live_items WHERE id = ?");
-  const working = db.query<{ id: number }, [string, string]>(
-    "SELECT id FROM live_items WHERE status = 'open' AND kind != 'goal' AND (claimed_by = ? OR owner_pane = ?) ORDER BY (run_state = 'running') DESC, (claimed_by IS NOT NULL) DESC, updated_at DESC LIMIT 1");
+
   let jobs: TagContext["jobs"] = [], jobsOk = false;
   try {
     const r = Bun.spawnSync(["fleetq", "--json", "jobs"], { stdout: "pipe", stderr: "ignore" });
@@ -332,7 +352,7 @@ export function tagContext(db: Database, rules = loadRules()): TagContext {
     rules,
     paths: Object.fromEntries(Object.entries((getSetting(db, "procs.path_items") as Record<string, string>) ?? {}).map(([k, v]) => [k, Number(v)]).filter(([, v]) => Number.isInteger(v))),
     panePids: new Map(panes.map((p) => [p.pid!, p.name])),
-    paneItem: (pane) => working.get(pane, pane)?.id ?? null,
+    paneItems: (pane) => paneItems(db, pane),
     jobs, jobsOk,
     title: (item) => title.get(item)?.title ?? null,
   };
@@ -352,41 +372,119 @@ let counts: Record<number, number> = {};
 let views: HostView[] | null = null, version = 0;
 export const countsByItem = () => counts;
 
+// ---- relevance: what the work needs to see ----
+
+/**
+ * The owner's items: open needs-you items, open items no pane owns, and items carrying a procs.my_tags tag
+ * (or one of its phases, `<tag>-p<N>`). The page's "my items" scope.
+ */
+export function myItems(db: Database): Set<number> {
+  const tags = ((getSetting(db, "procs.my_tags") as string[] | null) ?? []).filter(Boolean);
+  const ids = db.query<{ id: number }, []>("SELECT id FROM live_items WHERE status = 'open' AND kind != 'goal' AND (needs_you = 1 OR COALESCE(owner_pane, '') = '')").all().map((r) => r.id);
+  for (const t of tags)
+    ids.push(...db.query<{ id: number }, [string, string]>("SELECT i.id FROM live_items i JOIN item_tags it ON it.item_id = i.id JOIN tags g ON g.id = it.tag_id WHERE i.status = 'open' AND (g.name = ? OR g.name LIKE ? || '-p%')").all(t, t).map((r) => r.id));
+  return new Set(ids);
+}
+
+const inScope = (mine: Set<number> | null, items: (number | null)[]) => mine == null || items.some((i) => i != null && mine.has(i));
+
+/**
+ * Each machine's tree cut down to the processes the work needs: tagged to an item in scope (any source,
+ * inherited too), under an open run in scope, untracked heavy, or a Claude pane's. A hidden process's
+ * relevant children move up to its nearest shown ancestor. `other` counts the hidden ones.
+ */
+export function relevant(hosts: HostView[], runs: Run[], untracked: Heavy[], mine: Set<number> | null): (HostView & { shown: number; other: number })[] {
+  return hosts.map((h) => {
+    const key = h.host.toLowerCase();
+    const runPids = new Set(runs.filter((r) => r.ended_at == null && r.pid != null && r.machine.toLowerCase() === key && (r.items.length === 0 || inScope(mine, r.items))).map((r) => r.pid!));
+    const heavyPids = new Set(untracked.filter((x) => x.machine.toLowerCase() === key).map((x) => x.pid));
+    let shown = 0;
+    const prune = (n: Node, underRun: boolean): Node[] => {
+      const run = underRun || runPids.has(n.pid);
+      const why: Why[] = [];
+      if (n.tags.some((t) => t.item != null && inScope(mine, [t.item]))) why.push("tagged");
+      if (run) why.push("run");
+      if (heavyPids.has(n.pid)) why.push("heavy");
+      if (n.tags.some((t) => t.pane)) why.push("pane");
+      const kids = n.children.flatMap((k) => prune(k, run));
+      if (!why.length) return kids;
+      shown++;
+      return [{ ...n, why, children: kids }];
+    };
+    const roots = h.reachable ? h.roots.flatMap((r) => prune(r, false)) : [];
+    return { ...h, roots, shown, other: h.reachable ? h.count - shown : 0 };
+  });
+}
+
+/** One item across the machines: processes (and how many name it primary) and CPU per machine, and its open runs. */
+export interface ItemRow {
+  item: number; title: string | null; mine: boolean;
+  machines: Record<string, { procs: number; primary: number; cpu: number }>;
+  procs: number; cpu: number; runs: number;
+}
+
+/** The items × machines summary over the full views (every tag counts; CPU is each process's own, so nothing is counted twice). */
+export function byItem(hosts: HostView[], runs: Run[], mine: Set<number> | null, title: (i: number) => string | null, mineAll = mine): ItemRow[] {
+  const rows = new Map<number, ItemRow>();
+  const row = (i: number) => rows.get(i) ?? rows.set(i, { item: i, title: title(i), mine: !!mineAll?.has(i), machines: {}, procs: 0, cpu: 0, runs: 0 }).get(i)!;
+  for (const h of hosts) for (const n of flatten(h.roots)) for (const t of n.tags) {
+    if (t.item == null || !inScope(mine, [t.item])) continue;
+    const r = row(t.item), m = (r.machines[h.host] ??= { procs: 0, primary: 0, cpu: 0 });
+    m.procs++; m.cpu += n.cpu; r.procs++; r.cpu += n.cpu;
+    if (t.primary) m.primary++;
+  }
+  for (const run of runs) if (run.ended_at == null) for (const i of run.items) if (inScope(mine, [i])) row(i).runs++;
+  return [...rows.values()].sort((a, b) => Number(b.mine) - Number(a.mine) || b.cpu - a.cpu || b.procs - a.procs || a.item - b.item);
+}
+
 // ---- markdown (procs.md_path; the same text as `chaos procs --md`) ----
 
 const ago = (s: number) => (s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : s < 172800 ? `${(s / 3600).toFixed(1)}h` : `${Math.round(s / 86400)}d`);
 const mb = (b: number) => (b >= 2 ** 30 ? `${(b / 2 ** 30).toFixed(1)}G` : `${Math.round(b / 2 ** 20)}M`);
 const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/`/g, "'");
+const chips = (tags: Tag[]) => tags.filter((t) => t.item != null).map((t) => `${t.primary ? "**" : ""}#${t.item}${t.primary ? "**" : ""} (${cell(`${t.source} ${t.via}`)})`).join(", ");
 
-export function markdown(views: HostView[], at = Date.now(), untracked: Heavy[] = []): string {
-  const lines = [`# Processes`, "", `Generated ${new Date(at).toISOString().slice(0, 19).replace("T", " ")} UTC by the board. Commands are redacted; system processes are folded.`, ""];
+/**
+ * Items first: the items × machines matrix, then each item's processes (those tagged to it themselves, with
+ * their subtree's totals), then untracked heavy, panes with no item, and a line per machine. Relevant
+ * processes only, every item.
+ */
+export function markdown(views: HostView[], at = Date.now(), untracked: Heavy[] = [], runs: Run[] = []): string {
+  const lines = [`# Processes`, "", `Generated ${new Date(at).toISOString().slice(0, 19).replace("T", " ")} UTC by the board. Commands are redacted. Only processes the work needs: tagged to an item, under an open run, untracked heavy, or a Claude pane's (\`chaos procs --show all\` lists every one). **#N** is a process's primary item.`, ""];
+  const items = byItem(views, runs, null, (i) => flatten(views.flatMap((h) => h.roots)).flatMap((n) => n.tags).find((t) => t.item === i)?.title ?? null);
+  const hosts = views.map((h) => h.host);
+  if (items.length) {
+    lines.push("## Items × machines", "", `| item | ${hosts.map(cell).join(" | ")} | runs |`, `| --- | ${hosts.map(() => "---").join(" | ")} | --- |`);
+    for (const r of items) lines.push(`| #${r.item} ${cell(r.title ?? "")} | ${hosts.map((m) => r.machines[m]?.procs ?? "·").join(" | ")} | ${r.runs || "·"} |`);
+    lines.push("", "## By item", "");
+    for (const r of items) {
+      const on = Object.keys(r.machines);
+      lines.push(`### #${r.item} ${cell(r.title ?? "")}`.trim(), "", `${r.procs} process${r.procs === 1 ? "" : "es"} on ${on.length} machine${on.length === 1 ? "" : "s"}, ${r.cpu.toFixed(1)}% CPU, ${r.runs} open run${r.runs === 1 ? "" : "s"}.`, "");
+      const own = views.flatMap((h) => flatten(h.roots).filter((n) => n.tags.some((t) => t.item === r.item && t.source !== "inherited")).map((n) => [h.host, n] as const));
+      if (own.length) {
+        lines.push("| machine | pid | elapsed | cpu | mem | procs | command | items |", "| --- | --- | --- | --- | --- | --- | --- | --- |");
+        for (const [m, n] of own) lines.push(`| ${cell(m)} | ${n.pid} | ${ago(n.elapsed_s)} | ${n.total.cpu.toFixed(1)} | ${mb(n.total.mem_bytes)} | ${n.total.count} | \`${cell(n.cmd.slice(0, 160))}\` | ${chips(n.tags)} |`);
+        lines.push("");
+      }
+    }
+  }
   if (untracked.length) {
     lines.push(`## Untracked heavy (${untracked.length})`, "", "Busy for a long time with no run and no tag. Record it (`board run start --item N --machine M --pid P -- <label>`) or tag it (`board proc tag <pid> <item>`).", "", "| machine | pid | elapsed | cpu | command |", "| --- | --- | --- | --- | --- |");
     for (const x of untracked) lines.push(`| ${cell(x.machine)} | ${x.pid} | ${ago(x.elapsed_s)} | ${x.cpu.toFixed(1)} | \`${cell(x.cmd)}\` |`);
     lines.push("");
   }
-  for (const h of views) {
-    lines.push(`## ${h.host}${h.local ? " (this machine)" : ""}`, "");
-    if (!h.reachable) { lines.push(`**Unreachable:** ${h.error ?? "no answer"}. Shown again when it answers.`, ""); continue; }
-    const rows = flatten(h.roots).filter((n) => !n.noise);
-    const tagged = rows.filter((n) => n.tag?.item != null || n.tag?.pane);
-    const free = rows.filter((n) => !(n.tag?.item != null || n.tag?.pane));
-    lines.push(`${h.count} processes, ${h.tagged} tagged to an item; read ${h.at ? ago(Math.round((at - h.at) / 1000)) : "?"} ago.`, "");
-    const byItem = new Map<string, Node[]>();
-    for (const n of tagged) { const k = n.tag!.item != null ? `#${n.tag!.item} ${n.tag!.title ?? ""}`.trim() : `pane ${n.tag!.pane} (no item)`; byItem.set(k, [...(byItem.get(k) ?? []), n]); }
-    for (const [k, ns] of byItem) {
-      lines.push(`### ${cell(k)}`, "", "| pid | elapsed | cpu | mem | command | tag |", "| --- | --- | --- | --- | --- | --- |");
-      for (const n of ns) lines.push(`| ${n.pid} | ${ago(n.elapsed_s)} | ${n.cpu.toFixed(1)} | ${mb(n.mem_bytes)} | \`${cell(n.cmd.slice(0, 160))}\` | ${n.tag!.source} (${cell(n.tag!.via)}) |`);
-      lines.push("");
-    }
-    lines.push(`### Unassigned (${free.length})`, "");
-    if (free.length) {
-      lines.push("| pid | elapsed | cpu | mem | command |", "| --- | --- | --- | --- | --- |");
-      for (const n of free.sort((a, b) => b.cpu - a.cpu).slice(0, 60)) lines.push(`| ${n.pid} | ${ago(n.elapsed_s)} | ${n.cpu.toFixed(1)} | ${mb(n.mem_bytes)} | \`${cell(n.cmd.slice(0, 160))}\` |`);
-      if (free.length > 60) lines.push("", `…and ${free.length - 60} more (chaos procs --json lists all).`);
-    }
+  const panes = views.flatMap((h) => flatten(h.roots).filter((n) => n.tag?.source === "pane" && n.tag.item == null).map((n) => [h.host, n] as const));
+  if (panes.length) {
+    lines.push(`## Claude panes with no item (${panes.length})`, "", "| machine | pane | pid | elapsed | procs | cpu |", "| --- | --- | --- | --- | --- | --- |");
+    for (const [m, n] of panes) lines.push(`| ${cell(m)} | ${cell(n.tag!.pane ?? "")} | ${n.pid} | ${ago(n.elapsed_s)} | ${n.total.count} | ${n.total.cpu.toFixed(1)} |`);
     lines.push("");
   }
+  const rel = relevant(views, runs, untracked, null);
+  lines.push("## Machines", "", "| machine | read | processes | shown here | other |", "| --- | --- | --- | --- | --- |");
+  for (const h of rel) lines.push(h.reachable
+    ? `| ${cell(h.host)}${h.local ? " (this machine)" : ""} | ${h.at ? ago(Math.round((at - h.at) / 1000)) : "?"} ago | ${h.count} | ${h.shown} | ${h.other} |`
+    : `| ${cell(h.host)} | **unreachable:** ${cell(h.error ?? "no answer")} | | | |`);
+  lines.push("");
   return lines.join("\n");
 }
 
@@ -402,11 +500,24 @@ function afterPass(db: Database) {
   const vs = view(db, last, c);
   adapt(db, { hosts: vs, jobs: c.jobs, jobsOk: !!c.jobsOk });
   const next: Record<number, number> = {};
-  for (const h of vs) for (const n of flatten(h.roots)) if (n.tag?.item != null) next[n.tag.item] = (next[n.tag.item] ?? 0) + 1;
+  for (const h of vs) for (const n of flatten(h.roots)) for (const t of n.tags) if (t.item != null) next[t.item] = (next[t.item] ?? 0) + 1;
   counts = next;
   views = vs; version++;
   const path = mdPath(db);
-  if (path) writeAtomic(path, markdown(vs, Date.now(), heavyNow().filter((x) => !x.tracked)));
+  if (path) writeAtomic(path, markdown(vs, Date.now(), heavyNow().filter((x) => !x.tracked), runList(db)));
+}
+
+/** The answer for a page or the CLI: relevant processes (or every one) for my items (or all), and the items × machines summary. */
+export function answer(db: Database, hosts: HostView[], o: { show?: string; scope?: string; item?: number | null }) {
+  const runs = runList(db);
+  const untracked = heavy(hosts.filter((h) => h.reachable), runs, Number(getSetting(db, "runs.heavy_cpu") ?? 80), Number(getSetting(db, "runs.heavy_min") ?? 60) * 60).filter((x) => !x.tracked);
+  const all = myItems(db);
+  const mine = o.scope === "mine" ? all : null;
+  const title = db.query<{ title: string }, [number]>("SELECT title FROM live_items WHERE id = ?");
+  const items = byItem(hosts, runs, mine, (i) => title.get(i)?.title ?? null, all);
+  const rel = relevant(hosts, runs, untracked, mine);
+  const out = o.show === "all" ? hosts.map((h, i) => ({ ...h, shown: h.count, other: 0, relevant: rel[i].shown })) : rel.map((h, i) => ({ ...h, relevant: h.shown, total: hosts[i].count }));
+  return { show: o.show === "all" ? "all" : "relevant", scope: mine ? "mine" : "all", hosts: out, items, machines: hosts.map((h) => h.host), untracked };
 }
 
 // ---- commands and the page's route ----
@@ -416,33 +527,36 @@ const ownerOnly = (ctx: { role: string }) => { if (ctx.role !== "owner") throw n
 export const COMMANDS: Command[] = [
   {
     name: "procs", tool: "procs",
-    summary: "Every process on each machine (this one and compute.host_ssh's), as a tree, each tagged to the board item it works for (explicit tags, fleetq jobs, procs.path_items, the Claude pane, or its parent). Commands are redacted. md: the same markdown the server writes to procs.md_path.",
+    summary: "Processes on each machine (this one and compute.host_ssh's), as a tree, each with the board items it works for (explicit tags, fleetq jobs, procs.path_items, the Claude pane, or its parent; a process can serve several, the primary first). By default only what the work needs: tagged to an item, under an open run, untracked heavy, or a Claude pane's. Commands are redacted. md: the same markdown the server writes to procs.md_path.",
     props: {
       host: { type: "string", description: "only this machine" },
       item: { type: "integer", description: "only the processes tagged to this item" },
+      show: { type: "string", enum: ["relevant", "all"], description: "relevant (default) or every process" },
+      scope: { type: "string", enum: ["all", "mine"], description: "all items (default) or mine: needs-you, unowned, and procs.my_tags" },
       md: { type: "boolean", description: "print markdown instead of JSON" },
-      all: { type: "boolean", description: "include folded system processes" },
+      system: { type: "boolean", description: "with --show all, include folded system processes" },
     },
     run: async (db, a) => {
-      let views = view(db, await current(db));
-      if (a.host) views = views.filter((h) => h.host === a.host);
-      const untracked = untrackedHeavy(db, views);
-      if (a.md) return { markdown: markdown(views, Date.now(), untracked) };
+      let hosts = view(db, await current(db));
+      if (a.host) hosts = hosts.filter((h) => h.host === a.host);
+      const r = answer(db, hosts, { show: a.show, scope: a.scope });
+      if (a.md) return { markdown: markdown(hosts, Date.now(), r.untracked, runList(db)) };
       const keepNode = (n: Node): Node | null => {
         const kids = n.children.map(keepNode).filter((x): x is Node => !!x);
-        const self = (a.all || !n.noise) && (a.item == null || n.tag?.item === a.item);
+        const self = (a.system || !n.noise || r.show === "relevant") && (a.item == null || n.tags.some((t) => t.item === a.item));
         return self || kids.length ? { ...n, children: kids } : null;
       };
-      const warnings = untracked.map((x) => `untracked heavy: ${x.machine} pid ${x.pid} ${x.exe} at ${x.cpu.toFixed(0)}% CPU for ${ago(x.elapsed_s)}, with no run or tag (board run start --item N --machine ${x.machine} --pid ${x.pid} -- <label>)`);
-      return { ...(warnings.length ? { warnings } : {}), hosts: views.map((h) => ({ ...h, roots: h.roots.map(keepNode).filter(Boolean) })) };
+      const warnings = r.untracked.map((x) => `untracked heavy: ${x.machine} pid ${x.pid} ${x.exe} at ${x.cpu.toFixed(0)}% CPU for ${ago(x.elapsed_s)}, with no run or tag (board run start --item N --machine ${x.machine} --pid ${x.pid} -- <label>)`);
+      return { ...(warnings.length ? { warnings } : {}), show: r.show, scope: r.scope, items: r.items, hosts: r.hosts.map((h) => ({ ...h, roots: h.roots.map(keepNode).filter(Boolean) })) };
     },
   },
   {
     name: "proc.tag", tool: "proc_tag",
-    summary: "Tag a process (by pid) or every process whose redacted command contains some text to a board item; children inherit it. A pid tag lasts while that process lives.",
+    summary: "Tag a process (by pid) or every process whose redacted command contains some text to a board item; children inherit it. A process can carry several items: tagging it to another item adds one, and primary makes this one its main item. A pid tag lasts while that process lives.",
     props: {
       target: { type: "string", description: "a pid, or text the command contains (e.g. a run's directory name)" },
       item: { type: "integer", description: "the board item" },
+      primary: { type: "boolean", description: "make this item the process's primary one" },
       host: { type: "string", description: "the machine (default: any for text, this one for a pid)" },
     },
     required: ["target", "item"], positional: ["target", "item"], write: true,
@@ -460,33 +574,38 @@ export const COMMANDS: Command[] = [
         if (!p) throw new BoardError(`no process ${target} on ${host}`, "not_found", "list them with: chaos procs");
         started = p.started;
       }
-      const rules = loadRules().filter((r) => !(r.host === host && (isPid ? r.pid === Number(target) : r.match === target)));
-      rules.push({ host, pid: isPid ? Number(target) : null, started, match: isPid ? null : target, item: a.item, at: Math.floor(Date.now() / 1000), by: ctx.actor });
+      const same = (r: TagRule) => r.host === host && (isPid ? r.pid === Number(target) : r.match === target);
+      const rules = loadRules().filter((r) => !(same(r) && r.item === a.item)).map((r) => (a.primary && same(r) ? { ...r, primary: false } : r));
+      rules.push({ host, pid: isPid ? Number(target) : null, started, match: isPid ? null : target, item: a.item, ...(a.primary ? { primary: true } : {}), at: Math.floor(Date.now() / 1000), by: ctx.actor });
       saveRules(rules);
-      return { tagged: { host, target, item: a.item }, rules: rules.length };
+      if (timer) afterPass(db); // the page and PROCESSES.md show it now, not at the next read
+      return { tagged: { host, target, item: a.item, primary: !!a.primary }, items: rules.filter(same).map((r) => r.item), rules: rules.length };
     },
   },
   {
-    name: "proc.untag", tool: "proc_untag", summary: "Remove a process tag (the pid or text it was tagged by).",
-    props: { target: { type: "string", description: "the pid or text" }, host: { type: "string", description: "the machine" } },
-    required: ["target"], positional: ["target"], write: true,
-    run: (_db, a, ctx) => {
+    name: "proc.untag", tool: "proc_untag", summary: "Remove a process tag: every item the pid or text was tagged to, or only the one given.",
+    props: { target: { type: "string", description: "the pid or text" }, item: { type: "integer", description: "only this item (default: all of them)" }, host: { type: "string", description: "the machine" } },
+    required: ["target"], positional: ["target", "item"], write: true,
+    run: (db, a, ctx) => {
       ownerOnly(ctx);
       const t = String(a.target).trim();
       const before = loadRules();
-      const rules = before.filter((r) => !((a.host == null || r.host === a.host) && (r.pid === Number(t) || r.match === t)));
+      const rules = before.filter((r) => !((a.host == null || r.host === a.host) && (r.pid === Number(t) || r.match === t) && (a.item == null || r.item === a.item)));
       saveRules(rules);
+      if (timer) afterPass(db);
       return { removed: before.length - rules.length };
     },
   },
 ];
 
-/** GET /api/procs: the poller's last views (a fresh read when it isn't running); 304 while they haven't changed. */
+/** GET /api/procs[?show=all][&scope=all]: the poller's last pass (a fresh read when it isn't running), relevant processes for my items by default; 304 while unchanged. */
 export async function handle(db: Database, url: URL, req: Request): Promise<Response | null> {
   if (url.pathname !== "/api/procs") return null;
   noteWatch();
   const tag = `"p${version}-${url.search}"`;
   if (views && req.headers.get("if-none-match") === tag) return new Response(null, { status: 304, headers: { etag: tag, "cache-control": "no-cache" } });
   const hs = views ?? view(db, await current(db));
-  return Response.json({ at: Date.now(), version, cadence: cadence(db), hosts: hs }, { headers: views ? { etag: tag, "cache-control": "no-cache" } : {} });
+  const q = url.searchParams;
+  const r = answer(db, hs, { show: q.get("show") ?? "relevant", scope: q.get("scope") ?? "mine" });
+  return Response.json({ at: Date.now(), version, cadence: cadence(db), ...r }, { headers: views ? { etag: tag, "cache-control": "no-cache" } : {} });
 }
