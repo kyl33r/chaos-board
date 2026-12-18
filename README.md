@@ -72,6 +72,8 @@ bun test                         # unit and CLI tests against a temporary databa
 bun scripts/keys-e2e.ts          # keyboard and layout checks in a headless Chromium-family browser
 bun scripts/focus-e2e.ts         # the Focus page list view (one row per step, phase headers) in the same browser
 bun scripts/procs-e2e.ts         # the Compute page's Processes section, with fixture hosts
+bun scripts/runs-e2e.ts          # the run record on the Compute page, fleetq absent
+bun scripts/secrets-host-e2e.ts <ssh-target>   # secrets run --host, live, with a made-up value
 bun scripts/game-live-e2e.ts     # game mode: an agent's done plays on the open Focus and Board pages
 ```
 

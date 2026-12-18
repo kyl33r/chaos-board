@@ -1,0 +1,105 @@
+# Runs
+
+The run record is one table of the work running on each machine, whatever started it: a pane's shell,
+`nohup`, a launcher script, an eval, a subagent, or fleetq. The Compute page's counters read this table only.
+fleetq is one source among several, not the thing being counted.
+
+## A run
+
+| Field | What |
+| --- | --- |
+| `id` | the run's number |
+| `source` | `pane` (submitted by a pane or a launcher), `fleetq` (the fleetq adapter) or `process` (the process adapter) |
+| `machine` | where it runs (default: this machine) |
+| `pid` | optional. A pane run with a pid heartbeats itself while that pid is alive in the process view. |
+| `label` | a short command summary, stored redacted the way the process view redacts a command line |
+| `item`, `pane` | the board item it works for. Without `--item`, it's the item the pane claimed, or the open item it owns that changed last. |
+| `started_at`, `last_beat`, `ended_at` | epoch seconds |
+| `state` | `running`, `done`, `failed`, or `stale`: running with no heartbeat for `runs.stale_min` minutes (default 10). Stale is read, not stored, so a late beat brings a run back. |
+| `exit_code`, `note` | how it ended. The note holds a cost or token count, for example. |
+
+## Submitting
+
+```sh
+board run exec --item 12 -- bun run eval --cases all     # bin/board-run is the same
+id=$(board run start --item 12 --machine mini --pid 4242 -- "eval all cases")
+board run beat "$id"
+board run end "$id" --state done --note "cost 1.20 USD"
+board run list --json            # open runs, per-machine counters, untracked heavy processes
+board run list --state all       # with the last week's ended runs
+```
+
+`board run exec` records the run, runs the command with its stdin, stdout, stderr and environment passed
+through untouched, heartbeats it every minute, and ends it with the command's exit code (0 is done,
+anything else failed). It exits with that code. It prints only the run's id and outcome, on stderr. It
+never prints the command line, and it doesn't read the environment.
+
+A launcher that can't run the CLI posts to the board's server on the same machine:
+
+```sh
+curl -s -X POST localhost:4798/api/runs/start -H "x-chaos-run-token: $(cat <data.dir>/run-token)" \
+  -d '{"label":"eval all cases","item":12,"pane":"launcher-1","pid":4242}'
+# then /api/runs/beat {"id":N} and /api/runs/end {"id":N,"state":"done","exit":0,"note":"…"}
+```
+
+The server makes `run-token` (mode 0600) in `data.dir` when it starts. A POST without it is refused (401).
+`GET /api/runs` is the same as `board run list`.
+
+## Adapters
+
+Each runs after every pass of the process poller (`procs.poll_s`):
+
+- **fleetq.** Each running fleetq job becomes a run with `source=fleetq`, keyed by the job id, its item
+  taken from its `pane=` label. When a job leaves fleetq's running list, its run ends as done. This only
+  happens on a pass where fleetq answered: when fleetq is down or absent, its runs go stale.
+- **process.** A process with its own explicit or path tag (docs/processes.md) that has run for
+  `runs.process_min_s` seconds becomes a run with `source=process`, keyed by machine, pid and start
+  time. When the process is gone from a machine that answered, its run ends as done.
+- **pane pids.** A pane run that named a `--pid` gets a heartbeat on every pass where that pid is alive.
+
+Anyone can end a `pane` run. An adapter run ends when its source does, or when the owner ends it.
+
+## Untracked heavy
+
+A process at `runs.heavy_cpu`% CPU or more (default 80) for `runs.heavy_min` minutes or longer (default
+60) counts as heavy. It is **untracked** when it has no tag, inherited or its own, and no open run covers
+it or a parent. Untracked heavy processes are:
+
+- warned about by `board procs` (a `warnings` list, not an error);
+- listed at the top of PROCESSES.md;
+- shown on the Compute page under Runs.
+
+## The Compute page
+
+The **Runs** section comes first. It shows:
+
+- one figure per machine: runs running, stale, the longest-running one with its item, and heavy and
+  untracked-heavy counts;
+- the open runs, each linking to its item;
+- the untracked heavy processes.
+
+`?item=12` shows that item's runs only. Each fleetq host card shows **Runs** from the record and
+**fleetq slots** separately, labelled as the fleetq adapter's own figure. Board rows show **▶ N runs**,
+linking to the Compute page for that item.
+
+## For a pane brief
+
+> Anything you start that runs longer than a few minutes goes on the board's run record, however you
+> start it: `board run exec --item <your item> -- <command>`. If something else launches it, record it with
+> `board run start --item <id> --machine <host> --pid <pid> -- "<label>"`, beat it with
+> `board run beat <id>`, and end it with `board run end <id> --state done|failed --note "<cost or tokens>"`.
+> Never put a secret in a label.
+
+## Tests
+
+`test/runs.test.ts` covers:
+
+- the lifecycle, stale detection and label redaction;
+- each adapter, and the scope of its endings;
+- heavy and untracked processes;
+- counters with no fleetq on PATH;
+- the launcher token;
+- the wrapper.
+
+`scripts/runs-e2e.ts` drives the Compute page and the Board in a real browser, against a server that has
+no fleetq.

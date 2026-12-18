@@ -1,0 +1,4 @@
+#!/bin/sh
+# board-run [--item N] [--note T] -- <command>: record the command as a run on the board, run it, heartbeat
+# it, and end it with its exit code (docs/runs.md). Same as `board run exec`.
+exec board run exec "$@"

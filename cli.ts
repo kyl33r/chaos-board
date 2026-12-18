@@ -179,6 +179,48 @@ async function secretsCommand(argv: string[]) {
   } catch (e) { failPlain(e); }
 }
 
+/**
+ * board run start [--item N] [--machine M] [--pid P] [--note T] -- <label>: prints the new run's id.
+ * board run exec [--item N] [--note T] -- <command>: records the run, runs the command (stdio and environment
+ * passed through untouched), heartbeats it, and ends it with the command's exit code, which it exits with.
+ */
+async function runCommand(argv: string[]) {
+  const dash = argv.indexOf("--");
+  const head = argv.slice(2, dash), rest = argv.slice(dash + 1);
+  const f: Record<string, string> = {};
+  for (let i = 0; i < head.length; i++) {
+    const m = /^--(item|machine|pid|note|pane)(?:=(.*))?$/.exec(head[i]);
+    const v = m ? m[2] ?? head[++i] : undefined;
+    if (!m || v === undefined) return failPlain(new BoardError(`board run ${argv[1]} takes --item, --machine, --pid, --note, --pane; not ${head[i] ?? "a bare word"}`, "invalid", `${B} run ${argv[1]} --item 12 -- <${argv[1] === "exec" ? "command" : "label"}>`));
+    f[m[1]] = v;
+  }
+  if (!rest.length) return failPlain(new BoardError(`board run ${argv[1]}: nothing after --`, "invalid", `${B} run ${argv[1]} --item 12 -- <${argv[1] === "exec" ? "command" : "label"}>`));
+  const runs = await import("./runs");
+  const db = open();
+  try {
+    const ctx = await actorFor(db, "cli", { tty: TTY });
+    const opts = { item: f.item ? Number(f.item) : null, machine: f.machine ?? null, pane: f.pane ?? null, note: f.note ?? null };
+    if (argv[1] === "start") {
+      const r = runs.start(db, ctx, { ...opts, label: rest.join(" "), pid: f.pid ? Number(f.pid) : null });
+      return console.log(argv.includes("--json") && argv.indexOf("--json") < dash ? JSON.stringify({ ok: true, run: r }) : String(r.id));
+    }
+    let child: ReturnType<typeof Bun.spawn>;
+    try { child = Bun.spawn(rest, { stdio: ["inherit", "inherit", "inherit"] }); }
+    catch { return failPlain(new BoardError(`can't start ${rest[0]}`, "invalid", "check the command name and PATH")); }
+    const r = runs.start(db, ctx, { ...opts, machine: null, label: rest.join(" "), pid: child.pid });
+    console.error(`${B}: run #${r.id} started${r.item != null ? ` for #${r.item}` : ""}`);
+    const fwd = (sig: NodeJS.Signals) => () => child.kill(sig);
+    process.on("SIGINT", fwd("SIGINT")); process.on("SIGTERM", fwd("SIGTERM")); process.on("SIGHUP", fwd("SIGHUP"));
+    const t = setInterval(() => { try { runs.beat(db, r.id); } catch {} }, 60_000);
+    const code = await child.exited;
+    clearInterval(t);
+    const sig = child.signalCode;
+    runs.end(db, ctx, r.id, { state: code === 0 ? "done" : "failed", exit: code, note: sig ? `signal ${sig}` : null });
+    console.error(`${B}: run #${r.id} ${code === 0 ? "done" : `failed (exit ${code})`}`);
+    process.exit(code ?? 1);
+  } catch (e) { failPlain(e); }
+}
+
 /** chaos perms … (docs/permissions.md): CLI only. Raw words: a pattern or command keeps its --flags. */
 async function permsCommand(argv: string[]) {
   if (argv.includes("--help") || argv.includes("-h")) return console.log(groupHelp(["perms"]));
@@ -205,6 +247,10 @@ const CLI_ONLY: Record<string, string[]> = {
     `${B} secrets run NAME... --host H [--cwd DIR] -- <command>\n      On the primary: run it on host H with the value sent over ssh on stdin, for that command only; nothing written there. The owner, or an agent with an exact perms allow rule. docs/central-secrets.md`,
     `${B} secrets allow|disallow NAME -- <command words>\n      The owner: which commands may use a secret (resolved executable + argument prefix).`,
     `Who may run these: at a terminal you're the owner. Agents get what ${B} perms allows them (docs/permissions.md).`,
+  ],
+  run: [
+    `${B} run start [--item N] [--machine M] [--pid P] [--note T] -- <label>\n      Record a run you started; prints its id. The label is stored redacted. docs/runs.md`,
+    `${B} run exec [--item N] [--note T] -- <command>\n      Record, run, heartbeat and end a command (its exit code decides done or failed). bin/board-run is this.`,
   ],
   perms: [
     `${B} perms list\n      The rules: allow, ask and deny command patterns, and the file they live in.`,
@@ -234,6 +280,7 @@ async function main(argv: string[]) {
     return failPlain(new BoardError("--as is gone: at a terminal you're the owner already; an agent runs what the owner's rules allow", "invalid", `drop --as; the owner grants an agent a command with ${B} perms allow "<command>" (${B} perms --help)`));
   if (argv[0] === "secrets" && ["run", "allow", "disallow"].includes(argv[1] ?? "")) return secretsCommand(argv);
   if (argv[0] === "perms") return permsCommand(argv);
+  if (argv[0] === "run" && (argv[1] === "start" || argv[1] === "exec") && argv.includes("--")) return runCommand(argv);
   const { words, flags } = parse(argv);
   const json = flags.json !== undefined && flags.json !== false;
   const payload = typeof flags.json === "string" ? flags.json : null;

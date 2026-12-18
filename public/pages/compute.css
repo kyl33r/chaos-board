@@ -53,3 +53,8 @@
 #page-compute .ptagform { display: inline-flex; gap: 4px; }
 #page-compute .ptagform input { width: 6em; }
 #page-compute .pitem button { margin-left: 4px; border: 0; background: none; cursor: pointer; }
+
+/* Runs: the record of what runs on each machine (runs.ts) */
+#page-compute .ccard.runs .rmachines { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+#page-compute .ccard.runs tr.run-stale td, #page-compute .ccard.runs tr.run-failed td { color: var(--muted); }
+#page-compute .ccard.runs .untracked h3 { margin-top: 12px; }

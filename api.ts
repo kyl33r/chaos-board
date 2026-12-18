@@ -12,6 +12,7 @@ import "./public/search-core.js";
 import { FILTER_PROPS, fromFlags, keep as keepRows, serialize } from "./filter";
 import * as computePage from "./compute";
 import * as procsPage from "./procs";
+import * as runsPage from "./runs";
 import * as statsPage from "./stats";
 import * as secretsPage from "./secrets";
 import * as panesPage from "./panes";
@@ -104,9 +105,11 @@ export function boardState(db: Database) {
   const paneStates = new Map(db.query<{ name: string; pstates: string }, []>("SELECT name, pstates FROM panes").all().map((p) => [p.name, p.pstates ? p.pstates.split(",") : []]));
   (s as any).paneCounts = Object.fromEntries(["moving", "waiting", "denied", "idle", "paused", "exited", "limited"].map((k) => [k, [...paneStates.values()].filter((v) => v.includes(k)).length]));
   const procs = procsPage.countsByItem();
+  const runs = runsPage.countsByItem(db);
   for (const t of [...s.focus, ...s.parked, s.inbox])
     for (const i of t.items as (Item & { jump?: string | null; open?: string | null })[]) {
       (i as any).procs = procs[i.id] ?? 0;
+      (i as any).runs = runs[i.id] ?? 0;
       const j = resolveItem(db, i);
       i.jump = j?.label ?? null;
       i.open = j?.short ?? null;
@@ -611,7 +614,7 @@ export const COMMANDS: Command[] = [
 ];
 
 /** Page modules add their own commands (and HTTP routes, see server.ts). */
-export const PAGES = [computePage, procsPage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, actionsPage, minePage, approvalsPage, schedulesPage, viewsPage, centralPage, guardPage, gamePage];
+export const PAGES = [computePage, procsPage, runsPage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, actionsPage, minePage, approvalsPage, schedulesPage, viewsPage, centralPage, guardPage, gamePage];
 COMMANDS.push(...PAGES.flatMap((p) => p.COMMANDS));
 
 /**

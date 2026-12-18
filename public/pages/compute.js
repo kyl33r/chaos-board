@@ -1,5 +1,6 @@
-// Compute page: one card per host (the fleetq coordinator, then each fleetq host) from /api/compute.
-// Polls every 5 s while mounted; the server caches remote process probes for 60 s per host.
+// Compute page: the run record first (/api/runs: what runs on each machine, whatever started it, and heavy
+// processes nothing tracks), then one card per fleetq host from /api/compute (its slots are the fleetq
+// adapter's own figure). Polls every 5 s while mounted; the server caches remote process probes for 60 s.
 (() => {
   const POLL_MS = 5000;
   let timer = null;
@@ -51,6 +52,11 @@
     return [h("h3", {}, "Top processes ", h("span", { class: "muted" }, src)), body];
   }
 
+  function runStat(name) {
+    const m = runs?.machines.find((y) => same(y.machine, name));
+    return stat("Runs", m ? String(m.running) : "0", m ? [m.stale ? `${m.stale} stale` : null, m.untracked ? `${m.untracked} untracked heavy` : null].filter(Boolean).join(" · ") || "from the run record" : "from the run record", !!m?.untracked);
+  }
+
   function card(x) {
     const r = x.runners, l = x.load, m = x.memory, d = x.disk;
     const hot = new Set(x.alerts);
@@ -64,7 +70,8 @@
         h("span", { class: `cprobe ${x.probe.ok ? "ok" : "bad"}`, title: x.probe.error ?? "host probe ok" }, x.probe.ok ? "● probe ok" : `● probe err: ${x.probe.error}`),
         h("span", { class: "calerts" }, x.alerts.filter((a) => a !== "probe").map((a) => h("span", { class: "chip hot" }, "⚠ ", ALERT[a] ?? a)))),
       h("div", { class: "cstats" },
-        stat(coord ? "Runners, all hosts" : "Runners", `${r.active}/${r.slots}`, coord ? null : `heavy ${r.heavy_active}/${r.heavy_slots}`),
+        runStat(x.name),
+        stat(coord ? "fleetq slots, all hosts" : "fleetq slots", `${r.active}/${r.slots}`, coord ? "fleetq adapter" : `fleetq adapter · heavy ${r.heavy_active}/${r.heavy_slots}`),
         stat(coord ? "Queued, any host" : "Queued here", String(r.queued_here), null, hot.has("queued-while-free")),
         stat("Load 1/5/15", `${num(l.l1)} / ${num(l.l5)} / ${num(l.l15)}`, `${l.cores ?? "?"} cores`, hot.has("load")),
         stat(coord ? "Memory free" : "Admission free", gb(m.free_bytes), memSub),
@@ -76,20 +83,57 @@
         h("div", {}, ...procTable(x.procs))));
   }
 
-  let data = null;
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const itemLink = (id) => (id == null ? h("span", { class: "muted" }, "no item") : h("a", { "data-op": "show", class: "runitem", href: `/item/${id}`, title: "the item", onclick: (e) => { e.preventDefault(); openDetails({ kind: "item", id }); } }, `#${id}`));
+  const itemFilter = () => { const v = new URLSearchParams(location.search).get("item"); return v ? Number(v) : null; };
+
+  function runsSection(r) {
+    const only = itemFilter();
+    const shown = only == null ? r.runs : r.runs.filter((x) => x.item === only);
+    const hot = r.untracked.length;
+    return h("section", { class: "ccard runs", id: "runs" },
+      h("div", { class: "chead" },
+        h("h2", {}, "Runs ", h("span", { class: "muted" }, only == null ? "every machine, whatever started them" : `for item #${only}`)),
+        hot ? h("span", { class: "chip hot" }, `⚠ ${hot} untracked heavy`) : null),
+      h("div", { class: "cstats rmachines" }, r.machines.map((m) =>
+        h("div", { class: `cstat rmachine${m.untracked ? " hot" : ""}`, "data-machine": m.machine },
+          h("div", { class: "clabel" }, m.machine),
+          h("div", { class: "cval" }, `${m.running} running`),
+          h("div", { class: "csub muted" }, [m.stale ? `${m.stale} stale` : null, m.longest ? `longest ${age(m.longest.age_s)}${m.longest.item != null ? ` #${m.longest.item}` : ""}` : null, m.untracked ? `${m.untracked} untracked heavy` : m.heavy ? `${m.heavy} heavy` : null].filter(Boolean).join(" · ") || "idle")))),
+      shown.length ? h("table", { class: "ctable" },
+        h("thead", {}, h("tr", {}, h("th", {}, "run"), h("th", {}, "machine"), h("th", {}, "what"), h("th", {}, "item"), h("th", { class: "n" }, "age"), h("th", { class: "n" }, "last beat"), h("th", {}, "state"))),
+        h("tbody", {}, shown.map((x) => h("tr", { class: `run-${x.state}`, "data-run": String(x.id) },
+          h("td", { class: "mono" }, `#${x.id}`, h("span", { class: "ctag" }, x.source)),
+          h("td", {}, x.machine, x.pid ? h("span", { class: "muted" }, ` pid ${x.pid}`) : null),
+          h("td", { class: "mono", title: x.label }, x.label, x.note ? h("span", { class: "muted" }, ` · ${x.note}`) : null),
+          h("td", {}, itemLink(x.item), x.pane ? h("span", { class: "muted" }, ` ${x.pane}`) : null),
+          h("td", { class: "n" }, age((x.ended_at ?? r.at) - x.started_at)),
+          h("td", { class: "n" }, age(r.at - x.last_beat)),
+          h("td", {}, h("span", { class: `chip${x.state === "stale" || x.state === "failed" ? " hot" : ""}` }, x.state)))))) : h("p", { class: "muted cempty" }, "no runs open"),
+      hot ? h("div", { class: "untracked" },
+        h("h3", {}, `Untracked heavy (${hot}) `, h("span", { class: "muted" }, "busy a long time with no run and no tag")),
+        h("table", { class: "ctable" },
+          h("thead", {}, h("tr", {}, h("th", {}, "machine"), h("th", { class: "n" }, "pid"), h("th", {}, "command"), h("th", { class: "n" }, "%CPU"), h("th", { class: "n" }, "age"))),
+          h("tbody", {}, r.untracked.map((x) => h("tr", { "data-untracked": `${x.machine}:${x.pid}` },
+            h("td", {}, x.machine), h("td", { class: "n mono" }, String(x.pid)), h("td", { class: "mono", title: x.cmd }, x.cmd || x.exe),
+            h("td", { class: "n" }, x.cpu.toFixed(0)), h("td", { class: "n" }, age(x.elapsed_s))))))) : null);
+  }
+
+  let data = null, runs = null;
   function render(raw) {
     data = raw;
     // The filter module decides which running jobs show (by their pane's tags, name and state, and age).
     const shown = new Set(Filter.view("compute", raw.hosts.flatMap((x) => x.jobs)).visible);
     const s = { ...raw, hosts: raw.hosts.map((x) => ({ ...x, jobs: x.jobs.filter((j) => shown.has(j.id)) })) };
-    const key = JSON.stringify({ ...s, at: 0 });
+    const key = JSON.stringify({ ...s, at: 0, runs: runs && { ...runs, at: 0 } });
     if (key === lastKey) return;
     lastKey = key;
     root.replaceChildren(...[
       h("div", { class: "sect-head" },
         h("h2", {}, "Compute ", h("span", { class: "muted" }, `updated ${new Date(s.at).toLocaleTimeString()}`)),
         s.alerts.length ? h("span", { class: "chip hot" }, `⚠ ${s.alerts.length} alert${s.alerts.length > 1 ? "s" : ""}`) : h("span", { class: "chip" }, "no alerts")),
-      s.ok ? null : h("p", { class: "cbad" }, s.error ?? "fleetq did not answer"),
+      runs ? runsSection(runs) : null,
+      s.ok ? null : h("p", { class: "cbad" }, `fleetq adapter: ${s.error ?? "fleetq did not answer"}`),
       ...s.hosts.map(card)].filter(Boolean));
   }
 
@@ -98,8 +142,9 @@
 
   async function poll() {
     try {
-      const r = await fetch("/api/compute");
+      const [r, q] = await Promise.all([fetch("/api/compute"), fetch("/api/runs")]);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      if (q.ok) runs = await q.json();
       const s = await r.json();
       if (root) render(s);
     } catch (e) {

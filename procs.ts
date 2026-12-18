@@ -16,6 +16,12 @@ import { redact } from "./prompt";
 import { valueReason } from "./secrets";
 import { getSetting } from "./settings";
 import { BoardError } from "./store";
+import { adapt, heavy, heavyNow, list as runList, type Heavy } from "./runs";
+
+/** Heavy processes (runs.heavy_cpu for runs.heavy_min) with no tag and no run over them, from these views. */
+function untrackedHeavy(db: Database, views: HostView[]): Heavy[] {
+  return heavy(views.filter((h) => h.reachable), runList(db), Number(getSetting(db, "runs.heavy_cpu") ?? 80), Number(getSetting(db, "runs.heavy_min") ?? 60) * 60).filter((x) => !x.tracked);
+}
 
 // ---- shapes ----
 
@@ -139,6 +145,7 @@ export interface TagContext {
   panePids: Map<number, string>; // claude pid → pane name (local panes only)
   paneItem: (pane: string) => number | null; // the item a pane is working on
   jobs: { host: string; started_s: number; pane: string | null; label: string | null; id: string }[]; // running fleetq jobs
+  jobsOk?: boolean; // fleetq answered (its adapter ends runs only then)
   title: (item: number) => string | null;
 }
 
@@ -282,9 +289,11 @@ export function tagContext(db: Database, rules = loadRules()): TagContext {
   const title = db.query<{ title: string }, [number]>("SELECT title FROM live_items WHERE id = ?");
   const working = db.query<{ id: number }, [string, string]>(
     "SELECT id FROM live_items WHERE status = 'open' AND kind != 'goal' AND (claimed_by = ? OR owner_pane = ?) ORDER BY (run_state = 'running') DESC, (claimed_by IS NOT NULL) DESC, updated_at DESC LIMIT 1");
-  let jobs: TagContext["jobs"] = [];
+  let jobs: TagContext["jobs"] = [], jobsOk = false;
   try {
-    const q = JSON.parse(Bun.spawnSync(["fleetq", "--json", "jobs"], { stdout: "pipe", stderr: "ignore" }).stdout.toString() || "{}");
+    const r = Bun.spawnSync(["fleetq", "--json", "jobs"], { stdout: "pipe", stderr: "ignore" });
+    const q = JSON.parse(r.stdout.toString() || "{}");
+    jobsOk = r.exitCode === 0 && Array.isArray(q.jobs);
     jobs = (q.jobs ?? []).map((x: any) => x.job ?? x).filter((j: any) => j.state === "running" && j.started_at_ms).map((j: any) => {
       const labels: string[] = j.labels ?? [];
       return { host: j.host, started_s: Math.floor(j.started_at_ms / 1000), id: String(j.id).slice(0, 8), pane: labels.find((l) => l.startsWith("pane="))?.slice(5) ?? null, label: labels.join(",") || null };
@@ -295,7 +304,7 @@ export function tagContext(db: Database, rules = loadRules()): TagContext {
     paths: Object.fromEntries(Object.entries((getSetting(db, "procs.path_items") as Record<string, string>) ?? {}).map(([k, v]) => [k, Number(v)]).filter(([, v]) => Number.isInteger(v))),
     panePids: new Map(panes.map((p) => [p.pid!, p.name])),
     paneItem: (pane) => working.get(pane, pane)?.id ?? null,
-    jobs,
+    jobs, jobsOk,
     title: (item) => title.get(item)?.title ?? null,
   };
 }
@@ -318,8 +327,13 @@ const ago = (s: number) => (s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}
 const mb = (b: number) => (b >= 2 ** 30 ? `${(b / 2 ** 30).toFixed(1)}G` : `${Math.round(b / 2 ** 20)}M`);
 const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/`/g, "'");
 
-export function markdown(views: HostView[], at = Date.now()): string {
+export function markdown(views: HostView[], at = Date.now(), untracked: Heavy[] = []): string {
   const lines = [`# Processes`, "", `Generated ${new Date(at).toISOString().slice(0, 19).replace("T", " ")} UTC by the board. Commands are redacted; system processes are folded.`, ""];
+  if (untracked.length) {
+    lines.push(`## Untracked heavy (${untracked.length})`, "", "Busy for a long time with no run and no tag. Record it (`board run start --item N --machine M --pid P -- <label>`) or tag it (`board proc tag <pid> <item>`).", "", "| machine | pid | elapsed | cpu | command |", "| --- | --- | --- | --- | --- |");
+    for (const x of untracked) lines.push(`| ${cell(x.machine)} | ${x.pid} | ${ago(x.elapsed_s)} | ${x.cpu.toFixed(1)} | \`${cell(x.cmd)}\` |`);
+    lines.push("");
+  }
   for (const h of views) {
     lines.push(`## ${h.host}${h.local ? " (this machine)" : ""}`, "");
     if (!h.reachable) { lines.push(`**Unreachable:** ${h.error ?? "no answer"}. Shown again when it answers.`, ""); continue; }
@@ -353,12 +367,14 @@ export function mdPath(db: Database) {
 function afterPass(db: Database) {
   const last = [...slots.values()].map((s) => s.last).filter((x): x is HostProcs => !!x);
   if (!last.length) return;
-  const views = view(db, last);
+  const c = tagContext(db);
+  const views = view(db, last, c);
+  adapt(db, { hosts: views, jobs: c.jobs, jobsOk: !!c.jobsOk });
   const next: Record<number, number> = {};
   for (const h of views) for (const n of flatten(h.roots)) if (n.tag?.item != null) next[n.tag.item] = (next[n.tag.item] ?? 0) + 1;
   counts = next;
   const path = mdPath(db);
-  if (path) writeAtomic(path, markdown(views));
+  if (path) writeAtomic(path, markdown(views, Date.now(), heavyNow().filter((x) => !x.tracked)));
 }
 
 // ---- commands and the page's route ----
@@ -378,13 +394,15 @@ export const COMMANDS: Command[] = [
     run: async (db, a) => {
       let views = view(db, await current(db));
       if (a.host) views = views.filter((h) => h.host === a.host);
-      if (a.md) return { markdown: markdown(views) };
+      const untracked = untrackedHeavy(db, views);
+      if (a.md) return { markdown: markdown(views, Date.now(), untracked) };
       const keepNode = (n: Node): Node | null => {
         const kids = n.children.map(keepNode).filter((x): x is Node => !!x);
         const self = (a.all || !n.noise) && (a.item == null || n.tag?.item === a.item);
         return self || kids.length ? { ...n, children: kids } : null;
       };
-      return { hosts: views.map((h) => ({ ...h, roots: h.roots.map(keepNode).filter(Boolean) })) };
+      const warnings = untracked.map((x) => `untracked heavy: ${x.machine} pid ${x.pid} ${x.exe} at ${x.cpu.toFixed(0)}% CPU for ${ago(x.elapsed_s)}, with no run or tag (board run start --item N --machine ${x.machine} --pid ${x.pid} -- <label>)`);
+      return { ...(warnings.length ? { warnings } : {}), hosts: views.map((h) => ({ ...h, roots: h.roots.map(keepNode).filter(Boolean) })) };
     },
   },
   {

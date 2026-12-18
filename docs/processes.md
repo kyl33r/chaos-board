@@ -64,6 +64,11 @@ Each process gets the first tag that applies, in this order:
 A process with no tag of its own inherits its parent's (shown with a dashed chip). Untagged ones show as
 **unassigned**, with a **tag** button.
 
+A process with its own explicit or path tag that has run for `runs.process_min_s` (default 300) becomes a
+run on the run record (docs/runs.md). A process at `runs.heavy_cpu`% or more for `runs.heavy_min` minutes
+with no tag and no run is **untracked heavy**: `chaos procs` warns about it, PROCESSES.md lists it first,
+and the Compute page shows it under Runs.
+
 Board rows show **⚙ N running** when processes are tagged to the item. It links to `/compute?item=<id>`.
 
 ## Folding
