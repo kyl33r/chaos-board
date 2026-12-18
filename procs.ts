@@ -11,7 +11,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import type { Command } from "./api";
 import { CONFIG } from "./config";
-import { exec, type Exec } from "./compute";
+import { exec, hostArgv, type Exec } from "./compute";
 import { redact } from "./prompt";
 import { valueReason } from "./secrets";
 import { getSetting } from "./settings";
@@ -94,11 +94,20 @@ export function redactArgs(args: string): string {
 
 // ---- parsing (one batched read per host) ----
 
-/** The one shell script a host runs: the process table, then working directories. Nothing reads an environment. */
+/** Most processes a pass reads the working directory of (lsof, or /proc links): a hard cap on work per pass. */
+export const CWD_CAP = 300;
+/**
+ * The one shell script a host runs: the process table, then working directories, then an end marker (so a
+ * read that finished is told apart from one that didn't, whatever the last command's exit code). Working
+ * directories are read only for this user's processes outside the system and app bundles, at most CWD_CAP,
+ * in one lsof call on macOS or one readlink per pid on Linux. No word splitting, so a zsh login shell runs
+ * it the same. Nothing reads an environment.
+ */
 export const SCRIPT =
-  'echo "#ps"; ps -ww -A -o pid=,ppid=,user=,etime=,pcpu=,rss=,state=,args=; echo "#cwd"; ' +
-  'if [ -d /proc/self ]; then for p in /proc/[0-9]*; do d=$(readlink "$p/cwd" 2>/dev/null) && echo "${p#/proc/} $d"; done; ' +
-  'else lsof -a -d cwd -u "$(id -u)" -Fpn -n -P 2>/dev/null; fi';
+  'me=$(id -un); t=$(ps -ww -A -o pid=,ppid=,user=,etime=,pcpu=,rss=,state=,args=) || exit 1; echo "#ps"; printf \'%s\\n\' "$t"; echo "#cwd"; ' +
+  `p=$(printf '%s\\n' "$t" | awk -v me="$me" '$3 == me && $7 !~ /^Z/ && $8 !~ /^(\\/(System|Applications|Library|usr\\/(libexec|sbin))\\/|\\[)/ { print $1; if (++n >= ${CWD_CAP}) exit }'); ` +
+  'if [ -d /proc/self ]; then printf \'%s\\n\' "$p" | while read -r i; do d=$(readlink "/proc/$i/cwd" 2>/dev/null) && echo "$i $d"; done; ' +
+  'elif [ -n "$p" ]; then lsof -a -d cwd -p "$(printf \'%s\' "$p" | tr \'\\n\' ,)" -Fpn -n -P 2>/dev/null; fi; echo "#end"';
 
 /** ps etime ([[dd-]hh:]mm:ss) in seconds. */
 export function etime(s: string): number {
@@ -110,7 +119,7 @@ export function etime(s: string): number {
 
 /** The script's output: processes (redacted as they are read) with their working directories. */
 export function parse(out: string, nowS: number): Proc[] {
-  const [psPart, cwdPart = ""] = out.split(/^#cwd$/m);
+  const [psPart, cwdPart = ""] = out.replace(/^#end$[\s\S]*/m, "").split(/^#cwd$/m);
   const cwd = new Map<number, string>();
   let pid = 0;
   for (const l of cwdPart.split("\n")) {
@@ -235,36 +244,56 @@ export interface Target { host: string; local: boolean; argv: string[] }
 export function targets(cfg: Pick<typeof CONFIG, "hostProbe" | "hostSsh"> = CONFIG): Target[] {
   const here = hostname().split(".")[0];
   const out: Target[] = [{ host: here, local: true, argv: ["/bin/sh", "-c", SCRIPT] }];
-  for (const [host, target] of Object.entries(cfg.hostSsh ?? {})) if (cfg.hostProbe?.length) out.push({ host, local: false, argv: [...cfg.hostProbe, target, SCRIPT] });
+  for (const [host, target] of Object.entries(cfg.hostSsh ?? {})) if (cfg.hostProbe?.length) out.push({ host, local: false, argv: hostArgv(cfg.hostProbe, target, SCRIPT) });
   return out;
 }
 
 export async function collect(t: Target, run: Exec = exec, now = Date.now()): Promise<HostProcs> {
   const out = await run(t.argv, t.local ? 10_000 : 15_000);
-  if (out == null || !out.includes("#ps")) return { host: t.host, local: t.local, reachable: false, error: t.local ? "ps failed" : "ssh did not answer", at: null, procs: [] };
+  if (out == null || !out.includes("#ps") || !/^#end$/m.test(out)) return { host: t.host, local: t.local, reachable: false, error: t.local ? "ps failed" : "ssh did not answer", at: null, procs: [] };
   return { host: t.host, local: t.local, reachable: true, error: null, at: now, procs: parse(out, Math.floor(now / 1000)) };
 }
 
-/** Seconds until a host is read again: the poll interval, doubled per miss in a row, at most 10 minutes. */
+/** Seconds until a host is read again: the interval, doubled per miss in a row, at most 10 minutes. */
 export const backoff = (pollS: number, misses: number) => Math.min(pollS * 2 ** Math.min(misses, 6), 600);
 
-interface Slot { last: HostProcs | null; misses: number; next: number }
+interface Slot { last: HostProcs | null; misses: number; at: number }
 const slots = new Map<string, Slot>();
 let timer: ReturnType<typeof setInterval> | null = null;
+let watchedAt = 0;
+/** A page that shows processes or runs asked for them (the Compute page polls while it's open). */
+export const noteWatch = (t = Date.now()) => { watchedAt = t; };
+const WATCH_MS = 60_000;
 
-/** One pass: each host whose turn it is is read again; an unreachable one keeps its last error, not stale rows. */
+/**
+ * The read interval now: procs.poll_s while someone is watching (a Compute page asked within a minute) or a
+ * run is open, else procs.idle_poll_s (0 = no reads while idle). null: don't read.
+ */
+export function cadence(db: Database, now = Date.now()): { s: number | null; why: "watched" | "run open" | "idle" } {
+  const fast = Number(getSetting(db, "procs.poll_s") ?? 30);
+  if (now - watchedAt < WATCH_MS) return { s: fast || null, why: "watched" };
+  if (runList(db).some((r) => r.state === "running")) return { s: fast || null, why: "run open" };
+  const idle = Number(getSetting(db, "procs.idle_poll_s") ?? 300);
+  return { s: idle ? Math.max(idle, fast) : null, why: "idle" };
+}
+
+/** One pass: each host whose turn it is is read again; an unreachable one keeps its last error, not stale rows. Nothing else runs when no host was due. */
 export async function pollOnce(db: Database, run: Exec = exec, now = Date.now(), ts = targets()) {
-  const pollS = Number(getSetting(db, "procs.poll_s") ?? 30);
+  const { s: everyS } = cadence(db, now);
+  if (everyS == null) return false;
+  let read = 0;
   await Promise.all(ts.map(async (t) => {
-    const s = slots.get(t.host) ?? { last: null, misses: 0, next: 0 };
-    if (now < s.next) return;
+    const s = slots.get(t.host) ?? { last: null, misses: 0, at: 0 };
+    if (now < s.at + backoff(everyS, s.misses) * 1000) return;
+    read++;
     const r = await collect(t, run, now);
     s.misses = r.reachable ? 0 : s.misses + 1;
     s.last = r;
-    s.next = now + backoff(pollS, s.misses) * 1000;
+    s.at = now;
     slots.set(t.host, s);
   }));
-  afterPass(db);
+  if (read) afterPass(db);
+  return read > 0;
 }
 
 export function startPoller(db: Database) {
@@ -273,12 +302,12 @@ export function startPoller(db: Database) {
   tick();
   timer = setInterval(tick, 5_000); // each host keeps its own schedule; this only checks whose turn it is
 }
-export function stopPoller() { if (timer) clearInterval(timer); timer = null; slots.clear(); counts = {}; }
+export function stopPoller() { if (timer) clearInterval(timer); timer = null; slots.clear(); counts = {}; views = null; version = 0; watchedAt = 0; }
 
 /** The current rows per host: the poller's, or a fresh read when it isn't running (the CLI). */
 async function current(db: Database, run: Exec = exec): Promise<HostProcs[]> {
   const ts = targets();
-  if (timer && ts.every((t) => slots.get(t.host)?.last)) return ts.map((t) => ({ ...slots.get(t.host)!.last!, next_at: slots.get(t.host)!.next }) as HostProcs);
+  if (timer && ts.every((t) => slots.get(t.host)?.last)) return ts.map((t) => slots.get(t.host)!.last!);
   return Promise.all(ts.map((t) => collect(t, run)));
 }
 
@@ -319,6 +348,8 @@ export function view(db: Database, hosts: HostProcs[], c = tagContext(db)): Host
 
 /** Running processes per item, from the poller's last pass (Board rows show the count). */
 let counts: Record<number, number> = {};
+/** The poller's last views and a counter that moves when they change (the page's ETag). */
+let views: HostView[] | null = null, version = 0;
 export const countsByItem = () => counts;
 
 // ---- markdown (procs.md_path; the same text as `chaos procs --md`) ----
@@ -368,13 +399,14 @@ function afterPass(db: Database) {
   const last = [...slots.values()].map((s) => s.last).filter((x): x is HostProcs => !!x);
   if (!last.length) return;
   const c = tagContext(db);
-  const views = view(db, last, c);
-  adapt(db, { hosts: views, jobs: c.jobs, jobsOk: !!c.jobsOk });
+  const vs = view(db, last, c);
+  adapt(db, { hosts: vs, jobs: c.jobs, jobsOk: !!c.jobsOk });
   const next: Record<number, number> = {};
-  for (const h of views) for (const n of flatten(h.roots)) if (n.tag?.item != null) next[n.tag.item] = (next[n.tag.item] ?? 0) + 1;
+  for (const h of vs) for (const n of flatten(h.roots)) if (n.tag?.item != null) next[n.tag.item] = (next[n.tag.item] ?? 0) + 1;
   counts = next;
+  views = vs; version++;
   const path = mdPath(db);
-  if (path) writeAtomic(path, markdown(views, Date.now(), heavyNow().filter((x) => !x.tracked)));
+  if (path) writeAtomic(path, markdown(vs, Date.now(), heavyNow().filter((x) => !x.tracked)));
 }
 
 // ---- commands and the page's route ----
@@ -449,7 +481,12 @@ export const COMMANDS: Command[] = [
   },
 ];
 
-export async function handle(db: Database, url: URL, _req: Request): Promise<Response | null> {
+/** GET /api/procs: the poller's last views (a fresh read when it isn't running); 304 while they haven't changed. */
+export async function handle(db: Database, url: URL, req: Request): Promise<Response | null> {
   if (url.pathname !== "/api/procs") return null;
-  return Response.json({ at: Date.now(), hosts: view(db, await current(db)) });
+  noteWatch();
+  const tag = `"p${version}-${url.search}"`;
+  if (views && req.headers.get("if-none-match") === tag) return new Response(null, { status: 304, headers: { etag: tag, "cache-control": "no-cache" } });
+  const hs = views ?? view(db, await current(db));
+  return Response.json({ at: Date.now(), version, cadence: cadence(db), hosts: hs }, { headers: views ? { etag: tag, "cache-control": "no-cache" } : {} });
 }

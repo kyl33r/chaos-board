@@ -34,6 +34,7 @@ writeFileSync(`${dir}/ps-a.txt`, `#ps
    40     1 runner       03:00:00  95.0 204800 R    python3 train.py --epochs 3
 #cwd
 10 /work/demo
+#end
 `);
 writeFileSync(`${dir}/fake-ssh.sh`, `case "$1" in fixture-a) cat "${dir}/ps-a.txt";; *) exit 255;; esac\n`);
 

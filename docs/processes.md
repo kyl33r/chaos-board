@@ -17,17 +17,37 @@ The page and the CLI only read. Nothing here stops a process.
 
 ## How it reads
 
-The server polls each machine every `procs.poll_s` seconds (default 30). A machine that doesn't answer is
-read again after twice the wait each time, up to 10 minutes. It shows as **unreachable** with the error. It
-never shows as an empty list, and it never shows old rows.
+The server reads each machine every `procs.poll_s` seconds (default 30) while someone is watching: a Compute
+page asked for processes or runs within the last minute, or a run on the run record is running. Otherwise it
+reads every `procs.idle_poll_s` seconds (default 300; 0 stops reads while idle). Opening the Compute page
+switches to the faster interval at once. A machine that doesn't answer is read again after twice the wait
+each time, up to 10 minutes. It shows as **unreachable** with the error. It never shows as an empty list,
+and it never shows old rows.
 
-Each machine gets one call per pass. That call runs one `ps` for the whole process table and one batched read
-of working directories. The working directories come from `lsof -d cwd` on macOS and from the
-`/proc/<pid>/cwd` links on Linux. Remote machines get the same script over ssh. Process environments are never
-read: no `ps e`, no `/proc/*/environ`.
+Each machine gets one call per pass. That call runs one `ps` for the whole process table, then reads working
+directories for this user's processes outside system and app paths (`/System`, `/Applications`, `/Library`,
+`/usr/libexec`, `/usr/sbin`, kernel threads), never zombies, at most 300 a pass. The working directories come
+from one `lsof -d cwd -p <pids>` on macOS and from the `/proc/<pid>/cwd` links on Linux. The output ends
+with an end marker, so a read cut off part-way counts as a miss, whatever the last command's exit code.
+Remote machines get the same script over ssh. When `compute.host_probe` is ssh with no `ControlPath` of its
+own, process reads, probes and schedule reads share one master connection per host (sockets under
+`/tmp/chaos-ssh-<uid>/`, kept 15 minutes after the last use). Process environments are never read: no
+`ps e`, no `/proc/*/environ`.
 
-Each pass writes `procs.md_path` (default `PROCESSES.md` in `data.dir`), the same text as `chaos procs --md`.
-The write is atomic: a temporary file, then a rename. A markdown viewer that watches the file shows it live.
+A pass that read a machine tags the processes, updates the run record and writes `procs.md_path` (default
+`PROCESSES.md` in `data.dir`), the same text as `chaos procs --md`. The write is atomic: a temporary file,
+then a rename. A markdown viewer that watches the file shows it live. The poller checks every 5 seconds whose
+turn it is. A check with no machine due does nothing else.
+
+`GET /api/procs` serves the last pass with an ETag. The page polls every 10 seconds and gets 304 until the
+next read.
+
+### Cost
+
+`bun scripts/procs-cost.ts [--reps N]` measures one pass per machine: wall and CPU time of the read on each
+machine, ssh with and without the shared connection, the bytes read and served, and the board's own work.
+`sh scripts/procs-soak.sh <seconds>` runs a scratch server (a fresh database with only this board's host
+settings, so it can't reach cmux) and prints its CPU per hour, children included.
 
 ## Redaction
 

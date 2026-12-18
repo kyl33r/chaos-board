@@ -9,7 +9,7 @@ import { resolveDoc, resolveHandoff, perform } from "./jump";
 import { denialDetail, itemDetail, paneDetail, searchIndex } from "./detail";
 import { availability, ROW_ACTIONS } from "./actions";
 import { getSetting } from "./settings";
-import { startPoller } from "./procs";
+import { noteWatch, startPoller } from "./procs";
 import { ensureToken } from "./runs";
 
 const PUBLIC = `${import.meta.dir}/public`;
@@ -58,6 +58,7 @@ export function serve(port: number) {
       if (url.pathname === "/api/ui-nonce") return req.headers.get("sec-fetch-site") === "same-origin" ? Response.json({ nonce: uiToken() }, { headers: NO_CACHE }) : Response.json({ error: "not found" }, { status: 404 });
       // chaos up / status: is this the board, and is it well?
       if (url.pathname === "/api/health") return Response.json({ ok: true, product: PRODUCT.name, pid: process.pid, port, db: DB_PATH, started_at: startedAt, build: BUILD, version, cmux: cmuxOk }, { headers: NO_CACHE });
+      if (url.pathname === "/api/compute" || url.pathname === "/api/runs") noteWatch(); // the Compute page is open: read processes at procs.poll_s
       if (url.pathname.startsWith("/api/")) {
         for (const p of PAGES) {
           const r = await p.handle(db, url, req);

@@ -37,12 +37,14 @@ n/work/runs/demo-run/sub
 p301
 fcwd
 n/work/repo-a
+#end
 `;
 const PS_LINUX = `#ps
     1     0 root       10-00:00:00   0.0   9000 Ss   /sbin/init
    42     1 bob              01:00   3.0  20480 S    python3 train.py --lr 0.1
 #cwd
 42 /srv/train
+#end
 `;
 
 const ctx = (over: Partial<TagContext> = {}): TagContext => ({

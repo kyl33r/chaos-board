@@ -176,7 +176,9 @@ describe("remote probe", () => {
     const first = await probeHost("host-a", run, NOW, cfg)!;
     await probeHost("host-a", run, NOW + 59_000, cfg)!;
     expect(calls.length).toBe(1);
-    expect(calls[0].slice(0, 4)).toEqual(["ssh", "-o", "BatchMode=yes", "target-a"]);
+    // one shared ssh master per host (ControlPath under /tmp), then the configured options, then the target
+    expect(calls[0].slice(0, 5)).toEqual(["ssh", "-o", "ControlMaster=auto", "-o", expect.stringMatching(/^ControlPath=\/tmp\/chaos-ssh-\w+\/%C$/)]);
+    expect(calls[0].slice(7, 10)).toEqual(["-o", "BatchMode=yes", "target-a"]);
     expect(first.load).toEqual([1, 2, 3]);
     await probeHost("host-a", run, NOW + 61_000, cfg)!;
     expect(calls.length).toBe(2);

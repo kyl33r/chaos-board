@@ -13,6 +13,7 @@ import type { Command } from "./api";
 import { CONFIG } from "./config";
 import { BoardError, cacheGet, cachePut, logEvent, type Ctx } from "./store";
 import { FILTER_PROPS, fromFlags, keep } from "./filter";
+import { hostArgv } from "./compute";
 
 // ---- the shape (the `chaos schedules --json` contract) ----
 
@@ -313,7 +314,7 @@ async function discoverHost(target: string, now: number): Promise<Found> {
   const local = target === "local";
   const ssh = CONFIG.hostSsh[target];
   if (!local && (!ssh || !CONFIG.hostProbe?.length)) return { ok: false, error: `no ssh target for ${target} (compute.host_ssh)`, at: now, rows: [] };
-  const out = await deps.run(local ? ["sh", "-s"] : [...CONFIG.hostProbe!, ssh, "sh -s"], HOST_SCRIPT, 15_000);
+  const out = await deps.run(local ? ["sh", "-s"] : hostArgv(CONFIG.hostProbe!, ssh, "sh -s"), HOST_SCRIPT, 15_000);
   if (out == null) return { ok: false, error: local ? "the host script failed" : `ssh to ${target} failed`, at: now, rows: [] };
   return { ok: true, error: null, at: now, rows: parseHost(out, local ? "this Mac" : target, now) };
 }

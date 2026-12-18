@@ -1,7 +1,8 @@
 // Compute page, Processes (docs/processes.md): every process on each machine from /api/procs, as rows or as a
 // tree, each with the board item it works for. Search, a tagged/unassigned filter, a CPU floor, folded system
 // processes, and ?item=<id> for one item's processes. Tagging an unassigned process is the owner's
-// (proc.tag); nothing here stops a process. Polls every 10 s while the Compute page is mounted.
+// (proc.tag); nothing here stops a process. Polls every 10 s while the Compute page is mounted; redraws only
+// when the server's pass changed.
 (() => {
   const POLL_MS = 10_000;
   const MAX_ROWS = 400;
@@ -125,7 +126,9 @@
     try {
       const r = await fetch("/api/procs");
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      data = await r.json();
+      const d = await r.json();
+      if (data && d.version && d.version === data.version) return; // same pass (the server answered 304)
+      data = d;
       if (!tagging) draw();
     } catch (e) { if (list) list.replaceChildren(h("p", { class: "cbad" }, `processes: ${e.message}`)); }
   }

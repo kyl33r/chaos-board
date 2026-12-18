@@ -5,7 +5,8 @@
 // ssh target in config, an on-demand ssh probe cached for PROBE_TTL_MS. Nothing runs in the background here;
 // the full process tree per machine, tagged to items, is procs.ts (polled by the server).
 import type { Database } from "bun:sqlite";
-import { existsSync, readFileSync, statfsSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statfsSync } from "node:fs";
+import { basename } from "node:path";
 import { cpus, freemem, homedir, hostname, loadavg, totalmem } from "node:os";
 import type { Command } from "./api";
 import { CONFIG } from "./config";
@@ -249,6 +250,18 @@ export function build(i: Inputs): ComputeOut {
 
 export type Exec = (argv: string[], timeoutMs: number) => Promise<string | null>;
 
+/**
+ * The argv that reaches a host: compute.host_probe, the target, then the remote command. When the probe is
+ * ssh and names no ControlPath of its own, every caller (process reads, probes, schedules) shares one master
+ * connection per host, kept 15 minutes after its last use, so a pass costs a channel, not a handshake.
+ */
+export function hostArgv(probe: string[], target: string, ...cmd: string[]): string[] {
+  if (basename(probe[0] ?? "") !== "ssh" || probe.some((w) => /controlpath/i.test(w))) return [...probe, target, ...cmd];
+  const dir = `/tmp/chaos-ssh-${process.getuid?.() ?? "u"}`;
+  try { mkdirSync(dir, { recursive: true, mode: 0o700 }); } catch {}
+  return [probe[0], "-o", "ControlMaster=auto", "-o", `ControlPath=${dir}/%C`, "-o", "ControlPersist=15m", ...probe.slice(1), target, ...cmd];
+}
+
 export const exec: Exec = async (argv, timeoutMs) => {
   let t: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -282,7 +295,7 @@ export function probeHost(host: string, run: Exec = exec, now = Date.now(), cfg:
     const stored = cacheGet<Remote>(`probe:${host}`, PROBE_TTL_MS / 1000); // finished results survive restarts
     if (stored) return Promise.resolve(stored);
   }
-  const value = run([...cfg.hostProbe, target, PROBE_SCRIPT], 12_000).then((out): Remote => {
+  const value = run(hostArgv(cfg.hostProbe, target, PROBE_SCRIPT), 12_000).then((out): Remote => {
     if (out == null) return { load: null, needsDisk: false, procs: { list: [], at: now, error: "ssh probe failed", source: "ssh" } };
     const p = parseProbe(out);
     const r: Remote = { load: p.load, needsDisk: p.needsDisk, procs: { list: p.procs, at: now, error: null, source: "ssh" } };

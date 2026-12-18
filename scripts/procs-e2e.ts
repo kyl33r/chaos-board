@@ -40,6 +40,7 @@ writeFileSync(`${dir}/ps-a.txt`, `#ps
 21 /work/demo
 22 /work/demo
 30 /srv/train
+#end
 `);
 writeFileSync(`${dir}/fake-ssh.sh`, `case "$1" in fixture-a) cat "${dir}/ps-a.txt";; *) exit 255;; esac\n`);
 
