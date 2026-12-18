@@ -3,7 +3,7 @@
 (() => {
   const POLL_MS = 5000;
   let timer = null;
-  let root = null;
+  let root = null; // the host cards; the Processes section (procs.js) sits below them and renders itself
   let lastKey = "";
 
   const GiB = 2 ** 30;
@@ -109,15 +109,17 @@
 
   const page = ((globalThis.Pages ??= {}).compute = {
     mount(el) {
-      root = el;
+      root = h("div", { class: "ccards" }, h("section", {}, h("h2", {}, "Compute"), h("p", { class: "muted" }, "Loading…")));
       lastKey = "";
-      el.replaceChildren(h("section", {}, h("h2", {}, "Compute"), h("p", { class: "muted" }, "Loading…")));
+      el.replaceChildren(root);
+      Procs.mount(el);
       poll();
       timer = setInterval(poll, POLL_MS);
       unsubscribe = Filter.subscribe("compute", rerender);
     },
     unmount() {
       unsubscribe?.();
+      Procs.unmount();
       clearInterval(timer);
       timer = null;
       root = null;

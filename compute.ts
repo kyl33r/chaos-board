@@ -2,7 +2,8 @@
 // One snapshot per fleetq host plus the coordinator (the machine running the fleetq daemon):
 // runners, load, memory, disk, running jobs and the queue, all from `fleetq --json queues|jobs`,
 // plus the top non-fleetq processes (command name only) from local `ps` and, for hosts with an
-// ssh target in config, an on-demand ssh probe cached for PROBE_TTL_MS. Nothing runs in the background.
+// ssh target in config, an on-demand ssh probe cached for PROBE_TTL_MS. Nothing runs in the background here;
+// the full process tree per machine, tagged to items, is procs.ts (polled by the server).
 import type { Database } from "bun:sqlite";
 import { existsSync, readFileSync, statfsSync } from "node:fs";
 import { cpus, freemem, homedir, hostname, loadavg, totalmem } from "node:os";

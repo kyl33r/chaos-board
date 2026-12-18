@@ -19,6 +19,7 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/focus": ["open"],
   "/api/panes": ["panes"],
   "/api/compute": ["compute"],
+  "/api/procs": ["procs"],
   "/api/stats": ["stats"],
   "/api/secrets": ["secret.list", "secret.show", "secret.add", "secret.update"],
   "/api/secrets/check": ["secret.check"],
@@ -62,7 +63,7 @@ test("every endpoint the UI fetches maps to registered ops", () => {
 });
 
 test("the server has no /api route outside the map", () => {
-  const src = ["server.ts", "compute.ts", "stats.ts", "secrets.ts", "panes.ts", "admin.ts", "denials.ts"].map(read).join("\n");
+  const src = ["server.ts", "compute.ts", "procs.ts", "stats.ts", "secrets.ts", "panes.ts", "admin.ts", "denials.ts"].map(read).join("\n");
   const routes = [...new Set([...src.matchAll(/["'`](\/api\/[a-z/-]+)["'`]/g)].map((m) => m[1].replace(/\/$/, "")))];
   expect(routes.filter((r) => !(r in ENDPOINT_OPS) && r !== "/api/")).toEqual([]);
 });

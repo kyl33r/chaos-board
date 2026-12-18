@@ -71,6 +71,7 @@ because tool schemas would ride in every agent session's prompt.
 bun test                         # unit and CLI tests against a temporary database
 bun scripts/keys-e2e.ts          # keyboard and layout checks in a headless Chromium-family browser
 bun scripts/focus-e2e.ts         # the Focus page list view (one row per step, phase headers) in the same browser
+bun scripts/procs-e2e.ts         # the Compute page's Processes section, with fixture hosts
 ```
 
 Themes credit their sources in [THEMES.md](THEMES.md). Changes are listed in

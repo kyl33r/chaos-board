@@ -30,3 +30,26 @@
 /* Header: one compact compute chip in place of the resource strip. */
 #res .chip.res-sum { cursor: pointer; }
 #res .chip.res-sum:hover { border-color: var(--accent); }
+
+/* Processes (procs.js): per machine, rows or a tree, each with the item it works for. */
+#page-compute .procs { margin-top: 18px; }
+#page-compute .ptools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 10px; }
+#page-compute .ptools .fview { display: inline-flex; gap: 4px; }
+#page-compute .ptools .fview button { padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--muted); cursor: pointer; }
+#page-compute .ptools .fview button.on { color: var(--text); border-color: var(--accent, var(--text)); }
+#page-compute .psearch { min-width: 180px; }
+#page-compute .pcpu { width: 4.5em; }
+#page-compute .pcard { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 6px 14px 10px; margin-bottom: 12px; }
+#page-compute .pcard.unreachable { border-color: var(--bad); }
+#page-compute .pwrap { overflow-x: auto; }
+#page-compute .ptable td.pcmd { max-width: 620px; }
+#page-compute .ptable td { max-width: 260px; }
+#page-compute .ptoggle { display: inline-block; width: 1.2em; border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0; }
+#page-compute .psub { font-family: inherit; }
+#page-compute .ptag { border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; text-decoration: none; color: var(--text); white-space: nowrap; }
+#page-compute .ptag.src-inherited { color: var(--muted); border-style: dashed; }
+#page-compute .punassigned { color: var(--muted); }
+#page-compute .ptagbtn { margin-left: 6px; font-size: 11px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); cursor: pointer; }
+#page-compute .ptagform { display: inline-flex; gap: 4px; }
+#page-compute .ptagform input { width: 6em; }
+#page-compute .pitem button { margin-left: 4px; border: 0; background: none; cursor: pointer; }

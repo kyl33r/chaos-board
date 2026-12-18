@@ -9,6 +9,7 @@ import { resolveDoc, resolveHandoff, perform } from "./jump";
 import { denialDetail, itemDetail, paneDetail, searchIndex } from "./detail";
 import { availability, ROW_ACTIONS } from "./actions";
 import { getSetting } from "./settings";
+import { startPoller } from "./procs";
 
 const PUBLIC = `${import.meta.dir}/public`;
 
@@ -43,6 +44,7 @@ export function serve(port: number) {
   runImport(db).catch((e) => console.error("import", e));
   setInterval(() => runImport(db).catch((e) => console.error("import", e)), 60_000);
   setInterval(() => syncPanes(db).catch(() => {}), 10_000);
+  startPoller(db); // processes per machine, every procs.poll_s (docs/processes.md)
 
   const server = Bun.serve({
     hostname: CONFIG.bind,
