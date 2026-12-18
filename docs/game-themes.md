@@ -33,7 +33,7 @@ The board loads a theme by its file name. It never names a theme in code, except
 | `loot` | Exactly 10 names: the loot slots a finished quest drops. |
 | `zones` | Region names. A tag is shown as one of them, picked from the tag (the same every time), with the tag kept: "Ember Peaks (#backend)". Leave it empty to show tags as they are. |
 | `words` | The UI's nouns: `task`, `campaign`, `boss`, `here`, `cleared`, `zone`, `xp`, `level`, `streak`, `combo`, `badges`, `loot`, `map`, `character`, `questlog`, `untagged`, `hp`. |
-| `copy` | Templates: `score`, `bigScore` (a score of 40 XP or more), `quest`, `loot`, `badge`, `level`, `levelSub`, `boss`, `zone`, `streakRisk`. Placeholders: `{title}`, `{id}`, `{xp}`, `{level}`, `{rank}`, `{quest}`, `{loot}`, `{badge}`, `{zone}`, `{streak}`. |
+| `copy` | Templates: `score`, `bigScore` (a score of 40 XP or more), `quest`, `loot`, `badge`, `level`, `levelSub`, `boss`, `zone`, `streakRisk`, `closedBy` (appended to a score someone else closed), and the milestones `goalDone`, `phaseDone`, `merged`, `firstOfDay`, `streakDay`. Placeholders: `{title}`, `{id}`, `{xp}`, `{level}`, `{rank}`, `{quest}`, `{loot}`, `{badge}`, `{zone}`, `{streak}`, `{pane}`. |
 | `glyphs` | The terminal map's characters: `done`, `open`, `here`, `boss`, `path`, `campaign`, `heart`. |
 | `particles` | `count`, `colors`, `shapes`, for the page's bursts. |
 | `motion` | `shake` (pixels), `rings` (how many on a level-up), `burst` (a scale for particle bursts). |

@@ -84,7 +84,7 @@ export function transition(db: Database, ctx: Ctx, id: number, v: Verb, evidence
   const rule = RULES[v];
   if (!rule.from(i)) throw new BoardError(`#${id}: ${rule.refused}`, "conflict", `chaos show ${id}`);
   allowed(db, ctx, v, i, evidence);
-  if (v === "done" && !auto) beforeDone(db, ctx, id);
+  if (v === "done") beforeDone(db, ctx, id, auto);
   const data: Record<string, unknown> = STATE_VERBS.has(v) ? { from: i.status } : {};
   if (evidence?.trim()) data.evidence = evidence.trim();
   if (ctx.reason) data.reason = ctx.reason;

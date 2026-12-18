@@ -526,6 +526,7 @@ details.deleted .item { opacity: 0.8; }
 .g-announce.big { font-size: 22px; padding: 12px 22px; border-width: 2px; color: var(--g-glow, var(--text)); text-shadow: 0 0 12px color-mix(in srgb, var(--g-glow, transparent) 60%, transparent); }
 .g-announce.zone { border-color: var(--g-done, var(--accent)); color: var(--g-done, var(--text)); }
 .g-announce.boss { border-color: var(--g-boss, var(--accent)); color: var(--g-boss, var(--text)); }
+.g-announce.milestone { border-color: var(--g-glow, var(--accent)); color: var(--g-glow, var(--text)); }
 .g-card { display: flex; align-items: center; gap: 12px; text-align: left; }
 .g-card b { display: block; }
 .g-art { display: inline-block; line-height: 0; }

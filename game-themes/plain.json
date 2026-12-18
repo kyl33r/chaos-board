@@ -27,7 +27,13 @@
     "levelSub": "Level {level} · {rank}",
     "boss": "Boss down: #{id} {title}",
     "zone": "Tag cleared: {zone}",
-    "streakRisk": "{streak}-day streak: score today to keep it"
+    "streakRisk": "{streak}-day streak: score today to keep it",
+    "closedBy": "(closed by {pane})",
+    "goalDone": "Goal done: #{id} {title}",
+    "phaseDone": "Phase done: #{id} {title}",
+    "merged": "Merged: #{id} {title}",
+    "firstOfDay": "First done of the day",
+    "streakDay": "{streak}-day streak"
   },
   "glyphs": { "done": "●", "open": "○", "here": "◉", "boss": "☠", "path": "━", "campaign": "⚑", "heart": "♥" },
   "particles": { "count": 50, "colors": ["#2563eb", "#16a34a", "#f59e0b"], "shapes": ["circle"] },

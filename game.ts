@@ -1,7 +1,9 @@
 // Game mode (docs/game.md): optional XP, streaks, combos, levels, daily quests and a boss item, so closing
 // items feels good. Off by default; off is a no-op (no file, no output). State is one local JSON file next
-// to the database, never in the database, never synced. Only the owner's own dones score, once per item
-// ever: reopening and closing again scores nothing.
+// to the database, never in the database, never synced. Every item's first done scores, whoever closes it
+// (the owner, an agent pane, or the board's own rules), for the owner's character, once per item ever:
+// reopening and closing again scores nothing. Milestones (a goal or phase done, a merge, the day's first,
+// a streak day) are banners, each once.
 import type { Database } from "bun:sqlite";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -36,13 +38,26 @@ export interface GameState {
   /** The last few things that happened, numbered, so the page plays each one once. */
   events: GameEvent[];
   seq: number;
+  /** Milestones already announced, by key (goal:<id>, merged:<id>, first:<day>, streak:<day>). */
+  milestones: Record<string, number>;
+  /** A cmux notification on level-ups and milestones (opt-in). */
+  notify: boolean;
+  /** The last event the terminal digest showed ("since you last looked"). */
+  cli_seen: number;
 }
 export interface Today { day: string; done: number; asks: number; boss: boolean; high: boolean; combo: number; quests: string[]; won: string[] }
 /** What happened, as data: the theme writes the words when it's shown. */
-export interface GameEvent { seq: number; at: number; kind: "score" | "quest" | "loot" | "badge" | "level" | "boss" | "zone"; xp?: number; item?: number; title?: string; quest?: string; badge?: string; loot?: number; level?: number; zone?: string; big?: boolean }
+export interface GameEvent {
+  seq: number; at: number; kind: "score" | "quest" | "loot" | "badge" | "level" | "boss" | "zone" | "milestone";
+  xp?: number; item?: number; title?: string; quest?: string; badge?: string; loot?: number; level?: number; zone?: string; big?: boolean;
+  /** Who closed it when it wasn't the owner: a pane's name, or "the board" for a rule. */
+  by?: string;
+  what?: Milestone; streak?: number;
+}
+export type Milestone = "goal" | "phase" | "merged" | "first" | "streak";
 
 const freshToday = (d = ""): Today => ({ day: d, done: 0, asks: 0, boss: false, high: false, combo: 0, quests: d ? questsFor(d) : [], won: [] });
-const fresh = (): GameState => ({ on: false, sound: false, xp: 0, scored: {}, days: [], last_done_at: 0, combo: 0, best_combo: 0, today: freshToday(), volume: 0.5, bosses: 0, full_runs: 0, badges: {}, titles: [], events: [], seq: 0, theme: DEFAULT_THEME });
+const fresh = (): GameState => ({ on: false, sound: false, xp: 0, scored: {}, days: [], last_done_at: 0, combo: 0, best_combo: 0, today: freshToday(), volume: 0.5, bosses: 0, full_runs: 0, badges: {}, titles: [], events: [], seq: 0, theme: DEFAULT_THEME, milestones: {}, notify: false, cli_seen: 0 });
 
 /** Seams for tests: the clock. */
 export const gameDeps = { now: () => Math.floor(Date.now() / 1000) };
@@ -160,22 +175,48 @@ let pending: string[] = [];
 /** The terminal's sound: a bell pattern per sound (ms before each bell). The page plays the theme's synth. */
 export const BELLS: Record<string, number[]> = { coin: [0], chest: [0, 90], quest: [0, 160, 160], zone: [0, 120, 120, 120], level: [0, 200, 200, 200, 400, 120], boss: [0, 450, 450] };
 /** Which sound each event plays, on the page and in the terminal. */
-export const SOUND_OF: Record<GameEvent["kind"], string> = { score: "coin", loot: "chest", badge: "chest", quest: "quest", zone: "zone", level: "level", boss: "boss" };
+export const SOUND_OF: Record<GameEvent["kind"], string> = { score: "coin", loot: "chest", badge: "chest", quest: "quest", zone: "zone", level: "level", boss: "boss", milestone: "quest" };
 const LOUDEST = ["level", "boss", "zone", "quest", "chest", "coin"];
 /** The bell pattern to ring after this command, or null (sound off, or nothing scored). */
 let bell: string | null = null;
 export function drain() { const out = { lines: pending, bell: bell ? BELLS[bell] : null }; pending = []; bell = null; return out; }
 
-/** Called by the lifecycle on an owner's done, before the item moves (so the boss check sees it open). */
-export function beforeDone(db: Database, ctx: Ctx, id: number) {
-  if (ctx.role !== "owner") return;
+/** Who closed it, for the banner: nobody for the owner, else the pane (or "the board" for a rule). */
+function closer(ctx: Ctx, auto?: string): string | undefined {
+  if (auto) return "the board";
+  if (ctx.role === "owner") return undefined;
+  return ctx.actor.replace(/^(cli|mcp|api|ui):/, "") || ctx.actor;
+}
+
+/** The goals this item completes: every other live step of the goal is done (dismissed ones don't count). */
+function goalsCompleted(db: Database, id: number) {
+  return db.query<{ id: number; title: string; phase: number }, [number, number]>(
+    `SELECT g.id, g.title, EXISTS (SELECT 1 FROM item_tags t JOIN tags n ON n.id = t.tag_id WHERE t.item_id = g.id AND n.name GLOB '*-p[0-9]*') AS phase
+     FROM goal_links l JOIN live_items g ON g.id = l.goal_id WHERE l.item_id = ? AND g.status != 'dismissed'
+     AND NOT EXISTS (SELECT 1 FROM goal_links o JOIN live_items s ON s.id = o.item_id WHERE o.goal_id = g.id AND s.id != ? AND s.status = 'open')`).all(id, id);
+}
+
+/**
+ * Called by the lifecycle on every done (owner, agent or rule), before the item moves, so the boss check sees
+ * it open. `catchup` scores an item whose only done is already logged (chaos game catchup).
+ */
+export function beforeDone(db: Database, ctx: Ctx, id: number, auto?: string, catchup = false) {
   const s = load(db);
   if (!s.on || s.scored[id] !== undefined) return;
   const i = facts(db, id);
-  if (!i || i.kind === "goal") return;
-  // Done before (even with the mode off) and reopened: closing it again scores nothing.
-  if (db.query("SELECT 1 FROM item_events WHERE item_id = ? AND (kind = 'done' OR (kind = 'auto' AND data LIKE '%\"to\":\"done\"%')) LIMIT 1").get(id)) return;
+  if (!i) return;
+  const by = closer(ctx, auto);
+  const owner = !by;
+  const first = s.seq + 1; // this done's events: seq first and on
   const now = gameDeps.now();
+  const ev = (e: Omit<GameEvent, "seq" | "at">) => { s.events = [...s.events, { seq: ++s.seq, at: now, ...e }].slice(-EVENTS_KEPT); };
+  const milestone = (key: string, e: Omit<GameEvent, "seq" | "at" | "kind">) => { if (s.milestones[key]) return; s.milestones[key] = now; ev({ kind: "milestone", ...e }); };
+  if (i.kind === "goal") { // a goal marked done itself: its milestone, no XP
+    milestone(`goal:${id}`, { what: "goal", item: id, title: i.title, by });
+    return finish(db, s, first, owner);
+  }
+  // Done before (even with the mode off) and reopened: closing it again scores nothing.
+  if (!catchup && db.query("SELECT 1 FROM item_events WHERE item_id = ? AND (kind = 'done' OR (kind = 'auto' AND data LIKE '%\"to\":\"done\"%')) LIMIT 1").get(id)) return;
   const today = day(now);
   if (s.today.day !== today) s.today = freshToday(today);
   if (!s.days.includes(today)) s.days = [...s.days, today].slice(-60);
@@ -192,9 +233,12 @@ export function beforeDone(db: Database, ctx: Ctx, id: number) {
   if (boss) s.today.boss = true;
   if (i.priority === 0 || i.priority === 1) s.today.high = true;
   s.today.combo = Math.max(s.today.combo, s.combo);
-  const first = s.seq + 1; // this done's events: seq first and on
-  const ev = (e: Omit<GameEvent, "seq" | "at">) => { s.events = [...s.events, { seq: ++s.seq, at: now, ...e }].slice(-30); };
-  ev({ kind: "score", xp: x.total, item: id, title: i.title, big: x.total >= BIG_SCORE });
+  ev({ kind: "score", xp: x.total, item: id, title: i.title, big: x.total >= BIG_SCORE, by });
+  if (s.today.done === 1) milestone(`first:${today}`, { what: "first" });
+  const streakNow = streakOf(s.days, now);
+  if (s.today.done === 1 && streakNow >= 2) milestone(`streak:${today}`, { what: "streak", streak: streakNow });
+  if (i.kind === "pr") milestone(`merged:${id}`, { what: "merged", item: id, title: i.title, by });
+  for (const g of goalsCompleted(db, id)) milestone(`goal:${g.id}`, { what: g.phase ? "phase" : "goal", item: g.id, title: g.title });
   if (boss) { s.bosses++; ev({ kind: "boss", item: id, title: i.title }); }
   // A zone (tag) cleared: this was its last open item.
   for (const z of db.query<{ name: string }, [number, number]>(
@@ -218,24 +262,44 @@ export function beforeDone(db: Database, ctx: Ctx, id: number) {
   }
   const after = levelOf(s.xp).level;
   if (after > before) ev({ kind: "level", level: after });
+  finish(db, s, first, owner);
+}
+
+/** How many events the state keeps: enough for a page that was closed a while, and the terminal digest. */
+const EVENTS_KEPT = 100;
+
+/** Save; for the owner at a terminal, queue the lines and the bell; notify on level-ups and milestones (opt-in). */
+function finish(db: Database, s: GameState, first: number, owner: boolean) {
   save(db, s);
   const t = themeOf(s);
+  const mine = s.events.filter((e) => e.seq >= first);
+  if (s.notify) for (const e of mine) if (e.kind === "level" || e.kind === "milestone") notify(t.label, eventText(t, e, s));
+  if (!owner) return; // an agent's or a rule's done: the page and the terminal digest show it to the owner
   const lines: string[] = [];
-  for (const e of s.events.filter((e) => e.seq >= first)) {
+  for (const e of mine) {
     if (e.kind === "score") lines.push(...box([eventText(t, e, s)]));
     else if (e.kind === "level") lines.push(...ascension(t, e.level!, s));
     else lines.push(eventText(t, e, s));
   }
   if (s.combo >= 2) lines.push(`${t.words.combo} ×${s.combo}`);
-  const streak = streakOf(s.days, now);
-  if (s.today.done === 1 && streak >= 2) lines.push(`${streak}-day ${t.words.streak}`);
   pending.push(...lines);
+  s.cli_seen = s.seq; // the owner just saw these
+  save(db, s);
   if (s.sound) {
-    const played = s.events.filter((e) => e.seq >= first).map((e) => SOUND_OF[e.kind]);
+    const played = mine.map((e) => SOUND_OF[e.kind]);
     const top = LOUDEST.find((x) => played.includes(x)) ?? null;
     if (top && (!bell || LOUDEST.indexOf(top) < LOUDEST.indexOf(bell))) bell = top;
   }
 }
+
+/** A cmux notification, fire and forget; nothing happens where cmux isn't installed. */
+export const notifyDeps = { spawn: (argv: string[]) => { try { Bun.spawn(argv, { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).unref(); } catch {} } };
+function notify(title: string, body: string) {
+  notifyDeps.spawn(["cmux", "notify", "--title", title, "--body", body]);
+}
+
+/** Each milestone's line in the theme's copy. */
+const MILESTONE_COPY = { goal: "goalDone", phase: "phaseDone", merged: "merged", first: "firstOfDay", streak: "streakDay" } as const;
 
 /** A score this big or more gets the bigger announcement. */
 export const BIG_SCORE = 40;
@@ -244,9 +308,11 @@ export const BIG_SCORE = 40;
 export function eventText(t: GameTheme, e: GameEvent, s: Pick<GameState, "titles"> = { titles: [] }) {
   const v = { id: e.item, title: e.title?.slice(0, 50), xp: e.xp, level: e.level, rank: e.level ? rankName(t, e.level) : undefined,
     quest: e.quest ? t.quests[e.quest] : undefined, badge: e.badge ? t.badges[e.badge].name : undefined, loot: e.loot !== undefined ? t.loot[e.loot] : undefined,
-    zone: e.zone ? zoneName(t, e.zone) : undefined };
+    zone: e.zone ? zoneName(t, e.zone) : undefined, streak: e.streak, pane: e.by };
+  const by = e.by ? ` ${fill(t.copy.closedBy, v)}` : "";
   switch (e.kind) {
-    case "score": return fill(e.big ? t.copy.bigScore : t.copy.score, v);
+    case "score": return `${fill(e.big ? t.copy.bigScore : t.copy.score, v)}${by}`;
+    case "milestone": return fill(t.copy[MILESTONE_COPY[e.what ?? "goal"]], v);
     case "boss": return fill(t.copy.boss, v);
     case "zone": return fill(t.copy.zone, v);
     case "quest": return fill(t.copy.quest, v);
@@ -447,6 +513,48 @@ export function mapLines(db: Database) {
   return out;
 }
 
+/**
+ * "Since you last looked": what scored, and the milestones and level-ups, since the terminal last showed them
+ * (agents and rules close most items). `seen` marks them shown: the owner's own terminal only.
+ */
+export function digestLines(db: Database, seen: boolean) {
+  const s = load(db);
+  if (!s.on) return [];
+  const evs = s.events.filter((e) => e.seq > s.cli_seen);
+  if (!evs.length) return [];
+  const t = themeOf(s);
+  const scores = evs.filter((e) => e.kind === "score");
+  const xp = evs.reduce((n, e) => n + (e.kind === "score" || e.kind === "quest" ? (e.xp ?? 0) : 0), 0);
+  const shown = evs.filter((e) => e.kind === "score" || e.kind === "milestone" || e.kind === "level");
+  const lines = [`Since you last looked: ${scores.length} done, +${xp} ${t.words.xp}`, ...shown.slice(-8).map((e) => `  ${eventText(t, e, s)}`)];
+  if (shown.length > 8) lines.push(`  …and ${shown.length - 8} more (${PRODUCT.cli} game status --json lists the events)`);
+  if (seen) { s.cli_seen = s.seq; save(db, s); }
+  return lines;
+}
+
+/**
+ * Score items whose first done was logged while nothing scored them (the mode was off, or before every
+ * done counted): each once, for the closer on record, now.
+ */
+export function catchUp(db: Database, since: number) {
+  const s = load(db);
+  if (!s.on) throw new BoardError("game mode is off", "invalid", `${PRODUCT.cli} game on`);
+  const rows = db.query<{ item_id: number; actor: string; kind: string; data: string }, [number]>(
+    `SELECT e.item_id, e.actor, e.kind, e.data FROM item_events e JOIN live_items i ON i.id = e.item_id
+     WHERE i.status = 'done' AND (e.kind = 'done' OR (e.kind = 'auto' AND e.data LIKE '%"to":"done"%')) AND e.at >= ?
+     AND NOT EXISTS (SELECT 1 FROM item_events p WHERE p.item_id = e.item_id AND p.id < e.id AND (p.kind = 'done' OR (p.kind = 'auto' AND p.data LIKE '%"to":"done"%')))
+     ORDER BY e.id`).all(since);
+  const before = load(db).xp;
+  let n = 0;
+  for (const r of rows) {
+    if (load(db).scored[r.item_id] !== undefined) continue;
+    const ctx = { actor: r.actor, role: r.actor === "ui" || r.actor === "cli" ? "owner" : "agent" } as Ctx;
+    beforeDone(db, ctx, r.item_id, r.kind === "auto" ? "rule" : undefined, true);
+    n++;
+  }
+  return { scored: n, xp: load(db).xp - before };
+}
+
 /** After `chaos mine` with the mode on: the quick-win nudge and the open quests count. */
 export function mineLines(db: Database) {
   if (!load(db).on) return [];
@@ -455,11 +563,12 @@ export function mineLines(db: Database) {
   return [...(g.next ? [`Quick win: #${g.next.id} ${g.next.title.slice(0, 50)}`] : []), `Quests left today: ${left}`];
 }
 
-export function setGame(db: Database, ctx: Ctx, a: { on?: boolean; sound?: boolean; volume?: number; theme?: string }) {
+export function setGame(db: Database, ctx: Ctx, a: { on?: boolean; sound?: boolean; volume?: number; theme?: string; notify?: boolean }) {
   if (ctx.role !== "owner") throw new BoardError("game mode is the owner's", "forbidden", "the owner runs chaos game on");
   const s = load(db);
   if (a.on !== undefined) s.on = a.on;
   if (a.sound !== undefined) s.sound = a.sound;
+  if (a.notify !== undefined) s.notify = a.notify;
   if (a.volume !== undefined) {
     if (!(a.volume >= 0 && a.volume <= 1)) throw new BoardError("volume is 0 to 1", "invalid", "e.g. chaos game set --volume 0.4");
     s.volume = a.volume;
@@ -469,7 +578,7 @@ export function setGame(db: Database, ctx: Ctx, a: { on?: boolean; sound?: boole
     s.theme = a.theme;
   }
   save(db, s);
-  return { on: s.on, sound: s.sound, volume: s.volume, theme: s.theme };
+  return { on: s.on, sound: s.sound, volume: s.volume, theme: s.theme, notify: s.notify };
 }
 
 const onOff = (v: unknown) => (v === undefined ? undefined : v === true || /^(on|true|1|yes)$/i.test(String(v)));
@@ -483,9 +592,21 @@ export const COMMANDS: Command[] = [
   {
     name: "game.set", tool: "game_set", write: true,
     summary: "Turn game mode on or off, or its bell. The owner only. Off is a no-op: nothing scored, nothing printed.",
-    props: { on: { type: "string", description: "on or off" }, sound: { type: "string", description: "on or off: sounds on the page, bells in the terminal" }, volume: { type: "number", description: "the page's master volume, 0 to 1" } },
+    props: { on: { type: "string", description: "on or off" }, sound: { type: "string", description: "on or off: sounds on the page, bells in the terminal" }, volume: { type: "number", description: "the page's master volume, 0 to 1" }, notify: { type: "string", description: "on or off: a cmux notification on level-ups and milestones" } },
     positional: ["on"],
-    run: (db, a, ctx) => setGame(db, ctx, { on: onOff(a.on), sound: onOff(a.sound), volume: a.volume === undefined ? undefined : Number(a.volume) }),
+    run: (db, a, ctx) => setGame(db, ctx, { on: onOff(a.on), sound: onOff(a.sound), volume: a.volume === undefined ? undefined : Number(a.volume), notify: onOff(a.notify) }),
+  },
+  {
+    name: "game.catchup", tool: "game_catchup", write: true,
+    summary: "Score items whose first done nothing scored yet (closed while the mode was off, or by agents before every done counted), each once, now. The owner only.",
+    props: { since: { type: "string", description: "YYYY-MM-DD: dones on or after this day (default: today)" } },
+    positional: ["since"],
+    run: (db, a, ctx) => {
+      if (ctx.role !== "owner") throw new BoardError("game mode is the owner's", "forbidden", "the owner runs chaos game catchup");
+      const d = String(a.since ?? day(gameDeps.now()));
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(`${d}T00:00:00`))) throw new BoardError(`since must be YYYY-MM-DD, got "${d}"`, "invalid", "e.g. chaos game catchup 2026-12-17");
+      return catchUp(db, Math.floor(new Date(`${d}T00:00:00`).getTime() / 1000));
+    },
   },
   {
     name: "game.theme", tool: "game_theme", write: true,

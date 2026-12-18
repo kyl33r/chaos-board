@@ -19,7 +19,11 @@ On the web page: `G` turns it on or off, `M` opens the map.
 
 ## What scores
 
-Only the owner's own `done` scores (the CLI in your shell, or the web page). Agents' dones don't.
+Every item's first `done` scores for your character, whoever closes it: you (the CLI in your shell, or
+the web page), an agent pane from its own shell, or the board's own rules (a merged MR resolving its item).
+When it wasn't you, the banner says who: "(closed by academy-chrome)". Agents close most items, and the
+point is that you see the progress. (Before 2026-12-18 only the owner's own dones scored. `chaos game
+catchup [YYYY-MM-DD]` scores, once each, items whose first done nothing scored, from that day on.)
 
 | Part | XP |
 | --- | --- |
@@ -61,6 +65,17 @@ waypoints. Items done in the last 30 days stay on the map; at most 20 nodes per 
 The **next quick win** is an open ask first (one answer closes it), then P0–P1, then the oldest. Never an
 item an agent is running.
 
+## Milestones
+
+Banners without XP, each once:
+
+- **A goal done:** its last open step is done, or the goal itself is marked done.
+- **A phase done:** the same, for a goal tagged `<tag>-p<N>` (a demo phase, for example).
+- **A merge:** an item of kind `pr` is done.
+- **The day's first done**, and **a streak day** (the day's first done with a streak of 2 days or more).
+
+`chaos game notify on` also sends a cmux notification on each level-up and milestone. It's off by default.
+
 ## Where it shows
 
 - **Finding it:** `chaos --help` names it near the top. `chaos status` adds one row (`game mode: off, turn
@@ -68,8 +83,14 @@ item an agent is running.
 - **Terminal:** every scored item gets a boxed announcement on stderr (stdout stays the command's result),
   then any boss defeat, zone cleared, quest, loot and badge, one line each. A level-up prints a boxed
   ascension banner with the new rank and what it unlocked. With sound on: one bell for a score, two for
-  a quest, three for a level-up. After `chaos mine`: the quick win and quests left.
-- **Web:** a bar under the header (level, rank, XP, streak, combo, quests, next). The map page (`M`) holds
+  a quest, three for a level-up. These print only in your own terminal: an agent's shell never gets them.
+  `chaos game status` and `chaos mine` start with what scored since your terminal last showed it: "Since
+  you last looked: 6 done, +142 XP", then the latest scores, milestones and level-ups. After `chaos mine`:
+  the quick win and quests left.
+- **Web:** on every page (the Board, the Focus list view, the map, …), each done plays when the page next
+  refreshes. That's right away for a change it hears about, and at least every minute otherwise. Nothing
+  plays twice, even across tabs. A bar sits under the header (level, rank, XP, streak, combo, quests,
+  next). The map page (`M`) holds
   the map, the quest log, the character card and the boss. Every scored item gets an announcement scaled
   to its XP, with confetti, a floating +XP and a short shake. A quest ticks off and opens a chest. A
   level-up fills the screen (particles, rings, the rank crest, a fanfare) until clicked or Escape. The

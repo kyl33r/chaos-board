@@ -5,7 +5,8 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { closeDb, open, UI, type Ctx } from "../store";
 import { call } from "../api";
-import { BADGES, bossHp, drain, gameDeps, gameFile, layout, levelOf, load, lootFor, mapData, mapLines, MAP, questMet, QUESTS, questsFor, rankOf, status, statusLines, statusRow, streakOf, xpFor } from "../game";
+import { transition } from "../lifecycle";
+import { BADGES, bossHp, digestLines, drain, notifyDeps, gameDeps, gameFile, layout, levelOf, load, lootFor, mapData, mapLines, MAP, questMet, QUESTS, questsFor, rankOf, status, statusLines, statusRow, streakOf, xpFor } from "../game";
 import { loadTheme } from "../game-theme";
 import { LOOT_SLOTS } from "../game-ids";
 const plain = loadTheme("plain");
@@ -63,6 +64,7 @@ describe("off is a no-op", () => {
     const a = await add("off one");
     const b = await add("off two");
     const ra = JSON.stringify(await done(a)).replace(/"id":\d+/g, "").replace(/off one|off two/g, "");
+    await done(await add("an agent's, off", { owner: "worker" }), agent); // agents' dones reach the game too: still nothing while off
     expect(existsSync(gameFile(db))).toBe(false);
     expect(drain().lines).toEqual([]);
     await call(db, "game.set", { on: "on" }, UI);
@@ -116,11 +118,28 @@ describe("on", () => {
     expect(load(db).xp).toBe(before);
   });
 
-  test("an agent's done doesn't score", async () => {
+  test("an agent's done scores once for the owner, saying who closed it; nothing prints in the agent's terminal", async () => {
     const id = await add("agent's", { owner: "worker" });
     const before = load(db).xp;
-    await done(id, { actor: "cli:master", role: "master" });
-    expect(load(db).xp).toBe(before);
+    await done(id, agent);
+    const gained = load(db).xp - before;
+    expect(gained).toBeGreaterThanOrEqual(10);
+    expect(drain().lines).toEqual([]);
+    const ev = status(db).events.filter((e) => e.kind === "score").at(-1)!;
+    expect(ev).toMatchObject({ item: id, by: "worker" });
+    expect(ev.text).toContain("(closed by worker)");
+    await reopen(id);
+    await done(id, agent);
+    await reopen(id);
+    await done(id);
+    expect(load(db).xp - before).toBe(gained);
+  });
+
+  test("a rule's done (an adapter's resolve) scores too, closed by the board", async () => {
+    const id = await add("merged elsewhere");
+    db.transaction(() => transition(db, { actor: "import", role: "agent" } as Ctx, id, "done", "MR merged", "mr-merged"))();
+    expect(load(db).scored[id]).toBeGreaterThan(0);
+    expect(status(db).events.filter((e) => e.kind === "score").at(-1)).toMatchObject({ item: id, by: "the board" });
   });
 
   test("fast dones build a combo; a gap resets it; the oldest open item is the boss", async () => {
@@ -223,5 +242,88 @@ describe("the map, quests, badges, loot", () => {
     expect(load({ filename: `${dir}/none/x.db` } as any).sound).toBe(false);
     await expect(call(db, "game.set", { volume: 3 }, UI)).rejects.toThrow(/volume is 0 to 1/);
     expect(await call(db, "game.set", { volume: 0.2 }, UI)).toMatchObject({ volume: 0.2 });
+  });
+});
+
+describe("milestones, the digest, notifications and catch-up", () => {
+  const milestones = () => status(db).events.filter((e) => e.kind === "milestone");
+  const seqNow = () => load(db).seq;
+  const since = (seq: number) => status(db).events.filter((e) => e.seq > seq);
+
+  test("a goal fires its milestone once, when its last step is done; a phase goal says phase", async () => {
+    await call(db, "game.set", { on: "on" }, UI);
+    const goal = ((await call(db, "item.add", { table: "Work", title: "Ship it", kind: "goal" }, UI)) as any).item.id;
+    const phase = ((await call(db, "item.add", { table: "Work", title: "Ship P1", kind: "goal" }, UI)) as any).item.id;
+    await call(db, "item.tag", { id: phase, tags: "+ship-p1" }, UI);
+    const [a, b] = [await add("step a"), await add("step b")];
+    for (const g of [goal, phase]) for (const x of [a, b]) await call(db, "goal.link", { goal: g, item: x, contributes: "a step" }, UI);
+    let mark = seqNow();
+    await done(a, agent);
+    expect(since(mark).filter((e) => e.kind === "milestone" && (e.what === "goal" || e.what === "phase"))).toEqual([]);
+    mark = seqNow();
+    await done(b, agent);
+    const got = since(mark).filter((e) => e.kind === "milestone").map((e) => [e.what, e.item]);
+    expect(got).toEqual(expect.arrayContaining([["goal", goal], ["phase", phase]]));
+    await reopen(b);
+    mark = seqNow();
+    await done(b);
+    expect(since(mark).filter((e) => e.kind === "milestone" && e.item === goal)).toEqual([]);
+  });
+
+  test("a merged PR item, the day's first done and a streak day are milestones, each once", async () => {
+    now = T0 + 86400 * 40;
+    const pr = await add("feat: a thing", { kind: "pr" });
+    let mark = seqNow();
+    await done(pr, agent);
+    const first = since(mark).filter((e) => e.kind === "milestone").map((e) => e.what);
+    expect(first).toEqual(expect.arrayContaining(["merged", "first"]));
+    mark = seqNow();
+    await done(await add("second today"));
+    expect(since(mark).filter((e) => e.kind === "milestone")).toEqual([]);
+    now += 86400;
+    mark = seqNow();
+    await done(await add("next day"));
+    expect(since(mark).find((e) => e.kind === "milestone" && e.what === "streak")).toMatchObject({ streak: 2 });
+    expect(milestones().filter((e) => e.what === "first").length).toBeGreaterThanOrEqual(2);
+  });
+
+  test("the digest: what scored since the terminal last looked, once for the owner", async () => {
+    digestLines(db, true);
+    const before = load(db).xp;
+    for (const t of ["d1", "d2"]) await done(await add(t, { owner: "worker" }), agent);
+    const lines = digestLines(db, false);
+    expect(lines[0]).toBe(`Since you last looked: 2 done, +${load(db).xp - before} XP`);
+    expect(lines.join("\n")).toContain("(closed by worker)");
+    expect(digestLines(db, true)).toEqual(lines); // an agent's look (false) left them for the owner
+    expect(digestLines(db, true)).toEqual([]);
+  });
+
+  test("notifications: off by default; on, a milestone or level-up notifies through cmux", async () => {
+    const calls: string[][] = [];
+    const orig = notifyDeps.spawn;
+    notifyDeps.spawn = (argv) => calls.push(argv);
+    try {
+      now += 86400;
+      await done(await add("quiet"));
+      expect(calls).toEqual([]);
+      await call(db, "game.set", { notify: "on" }, UI);
+      now += 86400;
+      await done(await add("loud"));
+      expect(calls.length).toBeGreaterThan(0);
+      expect(calls[0].slice(0, 3)).toEqual(["cmux", "notify", "--title"]);
+    } finally { notifyDeps.spawn = orig; await call(db, "game.set", { notify: "off" }, UI); }
+  });
+
+  test("catch-up scores items whose first done nothing scored, once", async () => {
+    await call(db, "game.set", { on: "off" }, UI);
+    const id = await add("closed while off", { owner: "worker" });
+    await done(id, agent);
+    await call(db, "game.set", { on: "on" }, UI);
+    const today = new Date().toLocaleDateString("en-CA"); // item_events.at is the real clock
+    const r = (await call(db, "game.catchup", { since: today }, UI)) as any;
+    expect(r.scored).toBeGreaterThanOrEqual(1);
+    expect(load(db).scored[id]).toBeGreaterThan(0);
+    expect(((await call(db, "game.catchup", { since: today }, UI)) as any).scored).toBe(0);
+    await expect(call(db, "game.catchup", {}, agent)).rejects.toThrow(/owner/);
   });
 });

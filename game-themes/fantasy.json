@@ -27,7 +27,13 @@
     "levelSub": "You rise to Level {level}: {rank}",
     "boss": "The dragon falls: {title}",
     "zone": "{zone} is cleansed",
-    "streakRisk": "Your {streak}-day streak fades at midnight: complete one task"
+    "streakRisk": "Your {streak}-day streak fades at midnight: complete one task",
+    "closedBy": "(won by {pane})",
+    "goalDone": "Campaign complete: #{id} {title}",
+    "phaseDone": "Chapter sealed: #{id} {title}",
+    "merged": "The gate opens: #{id} {title} is merged",
+    "firstOfDay": "First deed of the day: the realm stirs",
+    "streakDay": "{streak} days unbroken: the lantern burns on"
   },
   "glyphs": { "done": "●", "open": "○", "here": "◉", "boss": "☠", "path": "━", "campaign": "⚑", "heart": "♥" },
   "particles": { "count": 120, "colors": ["#ffd27a", "#c79bff", "#7cf0c4", "#ff9de2", "#9ad8ff"], "shapes": ["star", "spark", "circle"] },

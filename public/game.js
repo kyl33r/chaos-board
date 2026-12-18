@@ -197,6 +197,11 @@
         sound("boss");
         return later(1400);
       case "level": return levelUp(e);
+      case "milestone":
+        banner(e, `milestone ${e.what ?? ""}`, 4500);
+        if (!calm()) GameFX.particles(theme, { power: e.what === "phase" || e.what === "goal" ? 1.6 : 0.8, radial: true });
+        sound("quest");
+        return later(1200);
     }
     return later(0);
   }

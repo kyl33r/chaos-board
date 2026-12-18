@@ -28,6 +28,7 @@ const ALIASES: Alias[] = [
   { words: "game on", command: "game.set", set: { on: "on" }, positional: [], summary: "Turn game mode on: XP, streaks, quests for closing items." },
   { words: "game off", command: "game.set", set: { on: "off" }, positional: [], summary: "Turn game mode off (nothing scored or printed)." },
   { words: "game sound", command: "game.set", positional: ["sound"], summary: "A bell on each score: game sound on|off." },
+  { words: "game notify", command: "game.set", positional: ["notify"], summary: "A cmux notification on level-ups and milestones: game notify on|off." },
   { words: "game sound test", command: "game.sounds", positional: [], summary: "Audition each sound once: the terminal rings its bell pattern; the map page plays the theme's synth." },
   { words: "game volume", command: "game.set", positional: ["volume"], summary: "The page's master volume: game volume 0.4 (0 to 1)." },
   { words: "table create", command: "table.new", positional: ["name"], summary: "Same as table new." },
@@ -359,21 +360,21 @@ async function main(argv: string[]) {
   }
   const out: any = batch ? { ok: code === 0, results } : results[0];
   const game = await import("./game");
-  if (!json && c.name === "game.status") console.log(game.statusLines(db).join("\n"));
+  if (!json && c.name === "game.status") console.log([...game.digestLines(db, ctx.role === "owner"), ...game.statusLines(db)].join("\n"));
   else if (!json && c.name === "game.map") console.log(game.mapLines(db).join("\n"));
   else if (!json && c.name === "game.sounds" && out.ok) {
     console.log(`Sounds (theme ${out.theme}; on the page: the map's Audition panel${out.sound ? "" : "; sound is off: chaos game sound on"}):`);
     for (const x of out.sounds) { process.stdout.write(`  ${x.name.padEnd(6)} ${x.events.join(", ").padEnd(18)} `); for (const ms of x.bells) { if (ms) await Bun.sleep(ms); process.stdout.write("\x07•"); } process.stdout.write("\n"); await Bun.sleep(600); }
   }
   else if (!json && c.name === "game.theme" && out.ok) console.log(out.themes.map((x: any) => `${x.current ? "▸" : " "} ${x.id.padEnd(10)} ${x.label}`).join("\n"));
-  else if (!json && c.name === "game.set" && out.ok) console.log(`Game mode ${out.on ? "on" : "off"}, sound ${out.sound ? "on" : "off"}, volume ${Math.round(out.volume * 100)}%, theme ${out.theme}.`);
+  else if (!json && c.name === "game.set" && out.ok) console.log(`Game mode ${out.on ? "on" : "off"}, sound ${out.sound ? "on" : "off"}, volume ${Math.round(out.volume * 100)}%, theme ${out.theme}, notifications ${out.notify ? "on" : "off"}.`);
   else if (!json && c.name === "procs" && out.ok && out.markdown) process.stdout.write(out.markdown);
   else if (json) console.log(JSON.stringify(out));
   else if (out.ok === false && out.error) console.error(`${B}: ${out.error.message}\n  fix: ${out.error.fix}`);
   else console.log(JSON.stringify(out, null, 2));
   // Game mode on: the score lines for the person at the terminal, on stderr (stdout stays the result).
   const g = game.drain();
-  const extra = [...g.lines, ...(c.name === "mine" ? game.mineLines(db) : [])];
+  const extra = [...g.lines, ...(c.name === "mine" ? [...game.digestLines(db, ctx.role === "owner"), ...game.mineLines(db)] : [])];
   if (extra.length) process.stderr.write(`${extra.join("\n")}\n`);
   // The loudest sound this command earned, as its bell pattern (spaced so a terminal rings each bell).
   for (const ms of g.bell ?? []) { if (ms) await Bun.sleep(ms); process.stderr.write("\x07"); }
