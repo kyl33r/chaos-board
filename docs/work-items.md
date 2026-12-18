@@ -154,6 +154,13 @@ taken until we get there."
   Needs You hide done; Focus hides nothing). An item handed to a live pane (a ✓ or reply claims it) runs
   like any other, needs-you or not: running, queued or blocked with that pane.
 - Goals are not Board rows. Hidden goals and steps (archived, deleted) leave the page.
+- Two views (2026-12-18). **List**: one row per step (a step in several goals shows once), each with its
+  owner, state, phase and needs-you chips, under one header per phase. A step's phase is its tag
+  `<tag>-p<N>` for the filtered tag (`demo6-p1` under `tag:demo6`). P1 comes first and steps with no phase come last. A goal tagged
+  `<tag>-p<N>` titles that phase's header, and a goal carrying the tag with no phase is the intro above the phases.
+  Every phase starts open; a phase the owner folds stays folded while the page polls. **Cards**: one card per
+  goal, as above. A tag filter opens List, no tag filter opens Cards, and `?view=list|cards` or the List and
+  Cards buttons pick either. `scripts/focus-e2e.ts` checks it in a real browser.
 
 ## Row buttons (the owner, 2026-12-11)
 

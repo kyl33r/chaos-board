@@ -131,6 +131,7 @@ names still work):
 ```sh
 bun test                       # temp DB, CHAOS_CONFIG=/nonexistent, no pane identity
 bun scripts/keys-e2e.ts        # real-browser keyboard check (any Chromium-family browser)
+bun scripts/focus-e2e.ts       # real-browser Focus list view check
 scripts/responsive-check.sh <cmux-browser-surface>   # every page at 360-1440 px, no overflow
 ```
 

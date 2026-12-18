@@ -70,6 +70,7 @@ because tool schemas would ride in every agent session's prompt.
 ```sh
 bun test                         # unit and CLI tests against a temporary database
 bun scripts/keys-e2e.ts          # keyboard and layout checks in a headless Chromium-family browser
+bun scripts/focus-e2e.ts         # the Focus page list view (one row per step, phase headers) in the same browser
 ```
 
 Themes credit their sources in [THEMES.md](THEMES.md). Changes are listed in

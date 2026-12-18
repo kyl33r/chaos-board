@@ -13,3 +13,16 @@
 .goals .gcontrib::before { content: "→ "; color: var(--muted); }
 .goals .spill.st-needs { background: var(--warn-bg, #fff3d6); color: var(--warn, #8a5a00); }
 .goals .gempty code { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Focus list view: one row per step under phase headers (the default when a tag filter is on) */
+.goals .fview { display: inline-flex; gap: 0.25rem; }
+.goals .fview button { padding: 0.15rem 0.6rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--muted); cursor: pointer; }
+.goals .fview button.on { color: var(--text); border-color: var(--accent, var(--text)); }
+.goals .fintro { margin: 0 0 1rem; }
+.goals .fintro h3 { margin: 0 0 0.25rem; font-size: 1.05rem; }
+.goals .fphase-group { margin: 0 0 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); padding: 0.5rem 0.9rem; }
+.goals .fphase-head { cursor: pointer; font-size: 1rem; padding: 0.2rem 0; }
+.goals .fphase-head .gcount { margin-left: 0.5rem; }
+.goals .fchips { display: inline-flex; gap: 0.35rem; align-items: center; margin-right: 0.35rem; }
+.goals .fphase { font-weight: 700; border: 1px solid var(--border); border-radius: 4px; padding: 0 0.35rem; }
+.goals .fneeds { background: var(--warn-bg, #fff3d6); color: var(--warn, #8a5a00); border-radius: 4px; padding: 0 0.35rem; }
