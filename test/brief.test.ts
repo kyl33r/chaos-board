@@ -85,3 +85,15 @@ describe("the default outputs don't change", () => {
     expect((await json(["show", String(a)])).item.id).toBe(a);
   });
 });
+
+describe("a closed needs-you item stops needing you", () => {
+  test("after item done it leaves focus --short and mine, and show says needs_you false", async () => {
+    await json(["item", "done", String(c), "--evidence", "ids picked"]);
+    expect((await cli(["focus", "--tag", "demo9-p2", "--short"])).stdout.trim()).toBe("");
+    expect((await cli(["mine", "--ids"])).stdout.trim()).toBe("");
+    const shown = (await json(["show", String(c)])).item;
+    expect(shown.status).toBe("done");
+    expect(shown.needs_you).toBeFalsy();
+    expect((await cli(["show", String(c), "--short"])).stdout).toBe(`#${c} done - | Pick the model ids\n`);
+  });
+});

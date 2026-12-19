@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { closeDb, open, UI, type Ctx } from "../store";
 import { call } from "../api";
-import { answer, buildTree, byItem, flatten, loadRules, myItems, parse, relevant, view, type HostProcs, type TagContext } from "../procs";
+import { answer, buildTree, byItem, duplicates, flatten, loadRules, myItems, parse, relevant, view, type HostProcs, type TagContext } from "../procs";
 import { countsByItem, ensure, list, paneItems, start, upsert } from "../runs";
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-pitems-`);
@@ -120,5 +120,34 @@ describe("what the work needs to see", () => {
     const a = rows.find((r) => r.item === A)!;
     expect(a).toMatchObject({ procs: 2, cpu: 80, runs: 1, machines: { mini: { procs: 2, primary: 2, cpu: 80 } } });
     expect(rows.find((r) => r.item === D)).toMatchObject({ procs: 2, cpu: 45, runs: 1 });
+  });
+});
+
+describe("duplicate commands", () => {
+  test("the same work command running more than once on a host is flagged once, with its pids; re-execs, untagged processes, an agent's own servers, shells and agent sessions aren't", async () => {
+    await call(db, "proc.tag", { target: "hold-feeds", item: A }, OWNER);
+    const FEED = "bun run examples/research-arena/scripts/hold-feeds.ts --cases events";
+    const ps = `#ps
+    1     0 root     9-00:00:00   0.0  9000 Ss   /sbin/launchd
+  100     1 me         01:00:00  50.0 10240 S    ${FEED}
+  101   100 me         01:00:00  50.0 10240 S    ${FEED}
+  110     1 me         00:40:00  50.0 10240 S    ${FEED}
+  120     1 me         00:20:00  50.0 10240 S    ${FEED}
+  130     1 me         00:20:00  50.0 10240 S    bun run examples/research-arena/scripts/hold-feeds.ts --cases traps
+  200     1 me         05:00:00   1.0 10240 S    claude --name pane-w
+  201     1 me         05:00:00   1.0 10240 S    claude --name pane-w
+  210   200 me         05:00:00   1.0 10240 S    fleetq mcp hold-feeds
+  211   201 me         05:00:00   1.0 10240 S    fleetq mcp hold-feeds
+  400     1 me         05:00:00   1.0 10240 S    /usr/libexec/helper --x
+  401     1 me         05:00:00   1.0 10240 S    /usr/libexec/helper --x
+  300     1 me         05:00:00   0.0  1024 S    -zsh
+  301     1 me         05:00:00   0.0  1024 S    -zsh
+#cwd
+#end
+`;
+    const hosts = view(db, [host(parse(ps, NOW_S))]);
+    expect(duplicates(hosts)).toEqual([{ host: "mini", cmd: FEED, pids: [100, 110, 120] }]);
+    expect(answer(db, hosts, { show: "all" }).duplicates).toEqual([{ host: "mini", cmd: FEED, pids: [100, 110, 120] }]);
+    expect(duplicates(view(db, [host()]))).toEqual([]);
   });
 });

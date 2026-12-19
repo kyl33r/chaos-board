@@ -538,6 +538,32 @@ function afterPass(db: Database) {
 }
 
 /** The answer for a page or the CLI: relevant processes (or every one) for my items (or all), and the items × machines summary. */
+/** Commands that run several at once by nature: shells, agent sessions, waits, pagers, ssh masters. */
+const MANY_OK = /^(-?(\S*\/)?(zsh|bash|sh|fish)( -[il]+)?|(\S*\/)?(claude|login|tmux|sleep|tail|cat|caffeinate)\b.*|ssh: .*\[mux\]|<defunct>)$/;
+const AGENT = /(^|\/)(claude|ccd-cli\/\S+)( |$)/;
+const DUP_MIN_S = 60;
+
+/**
+ * The same command line running more than once on a host (overlapping runs of one job). Only work counts: a
+ * process tied to an item (any tag) that has run DUP_MIN_S or more. A re-exec (its parent's command line)
+ * counts once; an agent session's own servers (its direct children: MCP servers), shells and waits don't count.
+ */
+export function duplicates(hosts: HostView[]): { host: string; cmd: string; pids: number[] }[] {
+  const out: { host: string; cmd: string; pids: number[] }[] = [];
+  for (const h of hosts) {
+    const by = new Map<string, number[]>();
+    const walk = (n: Node, parentCmd: string | null) => {
+      const cmd = n.cmd.trim();
+      const work = !n.noise && n.tags.length > 0 && n.elapsed_s >= DUP_MIN_S && !(parentCmd && AGENT.test(parentCmd));
+      if (work && cmd && cmd !== parentCmd && !MANY_OK.test(cmd)) by.set(cmd, [...(by.get(cmd) ?? []), n.pid]);
+      for (const k of n.children) walk(k, cmd);
+    };
+    for (const r of h.roots) walk(r, null);
+    for (const [cmd, pids] of by) if (pids.length > 1) out.push({ host: h.host, cmd, pids: pids.sort((a, b) => a - b) });
+  }
+  return out;
+}
+
 export function answer(db: Database, hosts: HostView[], o: { show?: string; scope?: string; item?: number | null }) {
   const runs = runList(db);
   const untracked = heavy(hosts.filter((h) => h.reachable), runs, Number(getSetting(db, "runs.heavy_cpu") ?? 80), Number(getSetting(db, "runs.heavy_min") ?? 60) * 60).filter((x) => !x.tracked);
@@ -549,7 +575,7 @@ export function answer(db: Database, hosts: HostView[], o: { show?: string; scop
   const ps = probes.view(db);
   const withProbes = <T extends { host: string }>(h: T) => { const reads = probes.forHost(ps, h.host); return { ...h, ...probes.fields(reads.find((p) => p.kind === "process")), reads }; };
   const out = (o.show === "all" ? hosts.map((h, i) => ({ ...h, shown: h.count, other: 0, relevant: rel[i].shown })) : rel.map((h, i) => ({ ...h, relevant: h.shown, total: hosts[i].count }))).map(withProbes);
-  return { show: o.show === "all" ? "all" : "relevant", scope: mine ? "mine" : "all", hosts: out, items, machines: hosts.map((h) => h.host), untracked };
+  return { show: o.show === "all" ? "all" : "relevant", scope: mine ? "mine" : "all", hosts: out, items, machines: hosts.map((h) => h.host), untracked, duplicates: duplicates(hosts) };
 }
 
 // ---- commands and the page's route ----
@@ -578,8 +604,11 @@ export const COMMANDS: Command[] = [
         const self = (a.system || !n.noise || r.show === "relevant") && (a.item == null || n.tags.some((t) => t.item === a.item));
         return self || kids.length ? { ...n, children: kids } : null;
       };
-      const warnings = r.untracked.map((x) => `untracked heavy: ${x.machine} pid ${x.pid} ${x.exe} at ${x.cpu.toFixed(0)}% CPU for ${ago(x.elapsed_s)}, with no run or tag (board run start --item N --machine ${x.machine} --pid ${x.pid} -- <label>)`);
-      return { ...(warnings.length ? { warnings } : {}), show: r.show, scope: r.scope, items: r.items, hosts: r.hosts.map((h) => ({ ...h, roots: h.roots.map(keepNode).filter(Boolean) })) };
+      const warnings = [
+        ...r.untracked.map((x) => `untracked heavy: ${x.machine} pid ${x.pid} ${x.exe} at ${x.cpu.toFixed(0)}% CPU for ${ago(x.elapsed_s)}, with no run or tag (board run start --item N --machine ${x.machine} --pid ${x.pid} -- <label>)`),
+        ...r.duplicates.map((d) => `duplicate command: ${d.host} runs it ${d.pids.length} times (pids ${d.pids.join(", ")}): ${d.cmd.slice(0, 160)}`),
+      ];
+      return { ...(warnings.length ? { warnings } : {}), duplicates: r.duplicates, show: r.show, scope: r.scope, items: r.items, hosts: r.hosts.map((h) => ({ ...h, roots: h.roots.map(keepNode).filter(Boolean) })) };
     },
   },
   {

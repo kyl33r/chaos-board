@@ -146,7 +146,7 @@ export async function itemDetail(db: Database, id: number) {
   const tr = trackerMatch(i, where);
   const nl = needsLine(i);
   return {
-    item: { ...i, where, note: note.join(" · "), goals: goalLinksOf(db, i.id) },
+    item: { ...i, needs_you: i.status === "open" ? i.needs_you : 0, where, note: note.join(" · "), goals: goalLinksOf(db, i.id) },
     table: table.name, place,
     jump: jump ? { label: jump.label, short: jump.short } : null,
     history: db.query<{ at: number; what: string }, [number]>("SELECT at, what FROM events WHERE item_id = ? ORDER BY at, id").all(id),

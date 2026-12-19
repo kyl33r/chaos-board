@@ -53,7 +53,7 @@ export function goalsView(db: Database, a: Record<string, unknown> = {}) {
       const d = state === "done" ? doneAt.get(s.id) ?? legacyDone(s.id) : null;
       const data = d ? (JSON.parse(d.data) as { evidence?: string; rule?: string }) : null;
       return {
-        id: s.id, title: s.title, kind: s.kind, state, run_state: state, needs_you: !!s.needs_you, claimed_by: s.claimed_by, owner_pane: s.owner_pane, updated_at: s.updated_at,
+        id: s.id, title: s.title, kind: s.kind, state, run_state: state, needs_you: !!s.needs_you && s.status === "open", claimed_by: s.claimed_by, owner_pane: s.owner_pane, updated_at: s.updated_at,
         goal_id: g.id, goal_title: g.title, contributes: s.contributes, link: s.link || null, note: s.meta,
         pane: s.claimed_by || s.owner_pane || null, tags: tagsOf(db, s.id), revision: (s as Row & { rev?: number }).rev ?? 1, last_report: reports.get(s.id) ?? null,
         actions: state === "done" ? {} : availability(db, { kind: "item", id: s.id }, ROW_ACTIONS.item),

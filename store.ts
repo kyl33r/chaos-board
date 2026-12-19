@@ -814,7 +814,7 @@ export function state(db: Database): State {
     inbox: view(tables.find((t) => t.name === INBOX)!),
     untagged: panes.filter((p) => p.table_id === null && p.state !== "gone" && !p.tags.length),
     tagPanes: panes.filter((p) => p.tags.length),
-    done: db.query<Item, []>("SELECT * FROM live_items WHERE status = 'done' ORDER BY updated_at DESC LIMIT 20").all(),
+    done: db.query<Item, []>("SELECT * FROM live_items WHERE status = 'done' ORDER BY updated_at DESC LIMIT 20").all().map((i) => ({ ...i, needs_you: 0 })), // done is no longer waiting on you
   };
 }
 

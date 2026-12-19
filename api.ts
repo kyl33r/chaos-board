@@ -78,7 +78,7 @@ function positionOf(db: Database, i: Item): number | null {
 export function itemOut(db: Database, i: Item, names = tableNames(db), position?: number | null): ItemOut {
   return {
     id: i.id, title: i.title, table: names.get(i.table_id) ?? "?", position: position === undefined ? positionOf(db, i) : position,
-    kind: i.kind, status: i.status, needs_you: !!i.needs_you, pinned: !!i.pinned, owner: i.owner_pane, link: i.link,
+    kind: i.kind, status: i.status, needs_you: !!i.needs_you && i.status === "open", pinned: !!i.pinned, owner: i.owner_pane, link: i.link,
     priority: i.priority == null ? null : `P${i.priority}`, run_state: i.run_state ?? "unowned", closed_owner: (i as any).closed_owner || null,
     ask: askFor(i), revision: i.rev ?? 1, owner_runs: !!i.owner_runs, approval: approvalOf(db, i), claimed_by: i.claimed_by ?? null, goals: goalLinksOf(db, i.id), note: i.meta, tags: (i as Item & { tags?: string[] }).tags ?? tagsOf(db, i.id), key: i.key, updated_at: i.updated_at,
   };

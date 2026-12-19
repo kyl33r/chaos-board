@@ -131,6 +131,12 @@ run with all those items on the run record (docs/runs.md). A process at `runs.he
 `runs.heavy_min` minutes with no tag and no run is **untracked heavy**. `chaos procs` warns about it,
 PROCESSES.md lists it, and the Compute page shows it under Runs.
 
+The same command line running more than once on a host is a **duplicate command**, for example overlapping
+runs of one job. `chaos procs --json` lists them under `duplicates` (host, command, pids) and warns about
+each. Only work counts: a process tied to an item (any tag) that has run a minute or more. A re-exec (a
+child with its parent's command line) counts once. An agent session's own servers (its MCP servers),
+shells, waits and agent sessions don't count.
+
 Board rows show **⚙ N running** when processes are tagged to the item. It links to `/compute?item=<id>`.
 
 ## What the page shows
