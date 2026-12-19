@@ -32,7 +32,7 @@ import * as centralPage from "./central";
 import * as guardPage from "./secret-guard";
 import * as gamePage from "./game";
 import { goalLinksOf } from "./views";
-import { canonical, gate } from "./perms";
+import { admit, canonical, exitOf } from "./perms";
 import { CONFIG, PRODUCT } from "./config";
 
 const BoardSearch = (globalThis as any).BoardSearch as { run: (s: unknown, index: unknown, q: string) => any[]; itemFilter: (q: string) => (i: any, t: any) => boolean; sortItems: (items: any[], key: string, desc: boolean, tokens?: Record<number, number>) => any[] };
@@ -691,21 +691,23 @@ export async function call(db: Database, name: string, input: Record<string, unk
   const c = BY_NAME.get(name);
   if (!c) throw new BoardError(`unknown command "${name}"`, "invalid", "chaos help");
   const a = validate(c, input);
-  if (ctx.role !== "owner") ctx = gate(db, ctx, canonical(name, a), name.startsWith("secrets.") && typeof a.name === "string" ? [a.name] : []);
-  const reason = typeof a.reason === "string" && a.reason.trim() ? a.reason : undefined;
-  if (c.write && ctx.role === "agent" && !reason && c.ownerCall?.(db, a, ctx))
-    throw new BoardError(
-      `${c.name} here is the owner's call: an agent pane needs a reason quoting the owner's or the master's ask`,
-      "invalid",
-      `only do this when asked, and pass --reason 'owner: "…"' (MCP: reason)`,
-    );
-  const cx: Ctx = reason ? { ...ctx, reason } : ctx;
-  if (c.write && !c.noTx) {
+  const g = admit(db, ctx, canonical(name, a), name.startsWith("secrets.") && typeof a.name === "string" ? [a.name] : []);
+  ctx = g.ctx;
+  try {
+    const reason = typeof a.reason === "string" && a.reason.trim() ? a.reason : undefined;
+    if (c.write && ctx.role === "agent" && !reason && c.ownerCall?.(db, a, ctx))
+      throw new BoardError(
+        `${c.name} here is the owner's call: an agent pane needs a reason quoting the owner's or the master's ask`,
+        "invalid",
+        `only do this when asked, and pass --reason 'owner: "…"' (MCP: reason)`,
+      );
+    const cx: Ctx = reason ? { ...ctx, reason } : ctx;
     let out: unknown;
-    db.transaction(() => { out = c.run(db, a, cx); })();
+    if (c.write && !c.noTx) db.transaction(() => { out = c.run(db, a, cx); })();
+    else out = await c.run(db, a, cx);
+    g.done(0);
     return out;
-  }
-  return await c.run(db, a, cx);
+  } catch (e) { g.done(exitOf(e)); throw e; }
 }
 
 /** Error → the JSON every surface prints: {ok:false, error:{code, message, fix}}. */

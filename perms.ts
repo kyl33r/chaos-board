@@ -4,10 +4,13 @@
 //   deny   refused, even what agents may do anyway
 //   ask    refused, and put on the owner's Needs You list with the exact command to run
 //   allow  runs as the owner (an owner-only command too), recorded as granted
-//   none   unchanged: the command's own checks apply (owner-only commands refuse agents)
+//   none   explicit mode (the default): the command's own checks apply (owner-only commands refuse agents);
+//          audit mode: its class decides (perm-classes.ts): a go class runs as the owner, a gate class and
+//          anything unclassified is refused, and secrets, perms, settings and backups need an exact allow rule
 // Only the owner at a real terminal edits the file (chaos perms …, CLI only). The board keeps the hash of
 // the file it wrote; a file changed any other way isn't trusted: its allow and ask rules are ignored and
-// deny still holds, until the owner runs chaos perms accept. Every rule decision goes to secret_uses.
+// deny still holds, until the owner runs chaos perms accept. Every decision about an agent's command, in
+// either mode, goes to the review journal (perm-journal.ts); the owner reviews it with chaos perms review.
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -16,8 +19,12 @@ import { env, PRODUCT } from "./config";
 import { BoardError, INBOX, type Ctx } from "./store";
 import { logUse, parseRun } from "./secret-guard";
 import { deps } from "./central";
+import { classify } from "./perm-classes";
+import * as journal from "./perm-journal";
 
 export interface Rules { allow: string[]; ask: string[]; deny: string[] }
+export type Mode = "explicit" | "audit";
+interface File extends Rules { mode: Mode }
 const LISTS = ["deny", "ask", "allow"] as const; // precedence order
 type Decision = (typeof LISTS)[number];
 
@@ -53,45 +60,59 @@ export function canonical(name: string, a: Record<string, unknown>): string {
 
 function ensure(db: Database) { db.exec("CREATE TABLE IF NOT EXISTS perm_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"); }
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
-const empty = (): Rules => ({ allow: [], ask: [], deny: [] });
+const empty = (): File => ({ mode: "explicit", allow: [], ask: [], deny: [] });
 
-function parse(text: string): Rules {
+function parse(text: string): File {
   const j = JSON.parse(text);
   const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x.trim()) : []);
-  return { allow: list(j.allow), ask: list(j.ask), deny: list(j.deny) };
+  return { mode: j.mode === "audit" ? "audit" : "explicit", allow: list(j.allow), ask: list(j.ask), deny: list(j.deny) };
 }
 
-/** The rules in force: all of them when the board wrote the file, only deny when it changed outside. */
-export function loadRules(db: Database): { rules: Rules; file: Rules; trusted: boolean; exists: boolean; path: string } {
+/**
+ * The rules in force: all of them when the board wrote the file, only deny when it changed outside. The
+ * mode is the file's when trusted; an untrusted file is explicit mode.
+ */
+export function loadRules(db: Database): { rules: Rules; file: File; mode: Mode; trusted: boolean; exists: boolean; path: string } {
   const path = permsFile(db);
-  if (!existsSync(path)) return { rules: empty(), file: empty(), trusted: true, exists: false, path };
+  if (!existsSync(path)) return { rules: empty(), file: empty(), mode: "explicit", trusted: true, exists: false, path };
   ensure(db);
   const text = readFileSync(path, "utf8");
-  let file: Rules;
-  try { file = parse(text); } catch { return { rules: empty(), file: empty(), trusted: false, exists: true, path }; }
+  let file: File;
+  try { file = parse(text); } catch { return { rules: empty(), file: empty(), mode: "explicit", trusted: false, exists: true, path }; }
   const trusted = db.query<{ value: string }, []>("SELECT value FROM perm_meta WHERE key = 'hash'").get()?.value === sha(text);
-  return { rules: trusted ? file : { ...empty(), deny: file.deny }, file, trusted, exists: true, path };
+  return { rules: trusted ? file : { ...empty(), deny: file.deny }, file, mode: trusted ? file.mode : "explicit", trusted, exists: true, path };
 }
 
-function save(db: Database, r: Rules) {
+function save(db: Database, r: File) {
   const path = permsFile(db);
-  const text = `${JSON.stringify(r, null, 2)}\n`;
+  const text = `${JSON.stringify({ mode: r.mode, allow: r.allow, ask: r.ask, deny: r.deny }, null, 2)}\n`;
   writeFileSync(`${path}.tmp`, text, { mode: 0o600 });
   renameSync(`${path}.tmp`, path);
   ensure(db);
   db.run("INSERT INTO perm_meta (key, value) VALUES ('hash', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [sha(text)]);
 }
 
-/** chaos perms allow|ask|deny|rm <pattern>, chaos perms accept: the owner, at a real terminal, only. */
-export async function editRules(db: Database, ctx: Ctx, o: { tty: boolean }, verb: "allow" | "ask" | "deny" | "rm" | "accept", pattern = "") {
+type Verb = "allow" | "ask" | "deny" | "rm" | "accept" | "mode";
+const ownerAtTty = (ctx: Ctx, o: { tty: boolean }, what: string) => {
   if (ctx.role !== "owner" || ctx.granted || !o.tty)
-    throw new BoardError("only the owner, at a terminal, changes the rules", "forbidden", `the owner runs ${PRODUCT.cli} perms ${verb} … in their own terminal`);
+    throw new BoardError("only the owner, at a terminal, changes the rules", "forbidden", `the owner runs ${PRODUCT.cli} perms ${what} … in their own terminal`);
+};
+
+/** chaos perms allow|ask|deny|rm <pattern>, perms accept, perms mode explicit|audit: the owner, at a real terminal, only. */
+export async function editRules(db: Database, ctx: Ctx, o: { tty: boolean }, verb: Verb, pattern = "") {
+  ownerAtTty(ctx, o, verb);
   const cur = loadRules(db);
   if (verb === "accept") { save(db, cur.file); return cur.file; }
   if (!cur.trusted) throw new BoardError(`${cur.path} changed outside the board`, "conflict", `check it: ${PRODUCT.cli} perms list; then trust it: ${PRODUCT.cli} perms accept`);
+  const r = cur.file;
+  if (verb === "mode") {
+    if (pattern !== "explicit" && pattern !== "audit") throw new BoardError("the mode is explicit or audit", "invalid", `${PRODUCT.cli} perms mode audit`);
+    r.mode = pattern;
+    save(db, r);
+    return r;
+  }
   const p = runLine(pattern);
   if (!p || p.length > 200) throw new BoardError("a pattern is 1 to 200 characters", "invalid", `e.g. ${PRODUCT.cli} perms allow "item done *"`);
-  const r = cur.file;
   for (const d of LISTS) r[d] = r[d].filter((x) => x !== p);
   if (verb !== "rm") r[verb].push(p);
   save(db, r);
@@ -109,42 +130,125 @@ function runLine(s: string) {
 
 const paneOf = (ctx: Ctx) => ctx.actor.replace(/^(cli|mcp):/, "");
 
-/** Hold an agent's command to the rules: the ctx to run it with, or a refusal. The owner passes. */
-export function gate(db: Database, ctx: Ctx, cmd: string, names: string[] = []): Ctx {
-  if (ctx.role === "owner" || ctx.role === "import") return ctx;
-  const { decision, rule } = decide(loadRules(db).rules, cmd);
-  if (!decision) return ctx;
-  const log = (d: "allowed" | "refused", why: string) => logUse(db, { actor: ctx.actor, session: ctx.session, pane: paneOf(ctx), host: deps.here()[0] ?? "", names, command: cmd, decision: d, why });
-  if (decision === "deny") {
-    log("refused", `deny: ${rule}`);
-    throw new BoardError(`${cmd}: denied by the owner's rule "${rule}"`, "forbidden", `${PRODUCT.cli} perms check ${cmd}`);
+/**
+ * What the rules and the mode say about an agent's command. Rules first (deny, ask, allow); then, with no
+ * rule, explicit mode passes it to the command's own checks and audit mode goes by its class (perm-classes.ts).
+ * In audit mode a secret-class command needs an exact allow rule (no *), never a class or a wildcard.
+ */
+export function verdict(rules: Rules, mode: Mode, cmd: string) {
+  const k = classify(cmd);
+  const klass = k?.id ?? "unclassified";
+  const { decision, rule } = decide(rules, cmd);
+  if (decision === "deny") return { decision: "refused" as const, klass, by: `rule deny: ${rule}`, ask: false };
+  if (decision === "ask") return { decision: "refused" as const, klass, by: `rule ask: ${rule}`, ask: true };
+  if (decision === "allow") {
+    if (mode === "audit" && k?.kind === "secret" && rule!.includes("*"))
+      return { decision: "refused" as const, klass, by: `audit: ${klass} needs an exact rule, not "${rule}"`, ask: false };
+    return { decision: "allowed" as const, klass, by: `rule allow: ${rule}`, ask: false };
   }
-  if (decision === "ask") {
-    log("refused", `ask: ${rule}`);
-    const { call } = require("./api") as typeof import("./api");
-    call(db, "item.add", { table: INBOX, key: `perm-ask:${sha(cmd).slice(0, 12)}`, title: `${paneOf(ctx)} asks to run: ${cmd}`.slice(0, 200), needs_you: true, ask: `${PRODUCT.cli} ${cmd}` }, { actor: "perms", role: "owner" });
-    throw new BoardError(`${cmd}: needs the owner's OK (rule "${rule}"); it's on their Needs You list`, "forbidden", "wait for the owner to run it, or ask them to allow it");
-  }
-  log("allowed", `allow: ${rule}`);
-  return { ...ctx, role: "owner", granted: `allow: ${rule}` };
+  if (mode === "explicit") return { decision: "passed" as const, klass, by: "no rule: the command's own checks", ask: false };
+  if (k?.kind === "go") return { decision: "allowed" as const, klass, by: `class ${k.id}: ${k.label}`, ask: false };
+  if (k?.kind === "secret") return { decision: "refused" as const, klass, by: "audit: secrets, permissions, settings and backups need an exact allow rule", ask: false };
+  return { decision: "refused" as const, klass, by: k ? `class ${k.id} (A-gate): ${k.label}` : "audit: a command no class names", ask: false };
 }
 
-/** chaos perms check <command…>: which rule decides, for whom, and why. One fact per row. */
+/** The exit code a command's error means, as the CLI exits with it. */
+export const exitOf = (e: unknown) => (e instanceof BoardError && e.code === "invalid" ? 2 : 1);
+
+/**
+ * Hold an agent's command to the rules and the mode: the ctx to run it with (as the owner when a rule or
+ * an audit class allows it), and `done(exit)` to journal it once it has run. A refusal is journaled and
+ * thrown. The owner passes, unjournaled.
+ */
+export function admit(db: Database, ctx: Ctx, cmd: string, names: string[] = []): { ctx: Ctx; done: (exit: number) => void } {
+  if (ctx.role === "owner" || ctx.role === "import") return { ctx, done: () => {} };
+  const l = loadRules(db);
+  const v = verdict(l.rules, l.mode, cmd);
+  const entry = { actor: ctx.actor, session: ctx.session ?? null, pane: paneOf(ctx), mode: l.mode, command: cmd, class: v.klass, decision: v.decision, by: v.by };
+  const ruled = v.by.startsWith("rule ");
+  const log = (d: "allowed" | "refused") => ruled && logUse(db, { actor: ctx.actor, session: ctx.session, pane: paneOf(ctx), host: deps.here()[0] ?? "", names, command: cmd, decision: d, why: v.by.replace(/^rule /, "") });
+  if (v.decision === "refused") {
+    journal.append(db, { ...entry, exit: 1 });
+    log("refused");
+    if (v.ask) {
+      const { call } = require("./api") as typeof import("./api");
+      call(db, "item.add", { table: INBOX, key: `perm-ask:${sha(cmd).slice(0, 12)}`, title: `${paneOf(ctx)} asks to run: ${cmd}`.slice(0, 200), needs_you: true, ask: `${PRODUCT.cli} ${cmd}` }, { actor: "perms", role: "owner" });
+      throw new BoardError(`${cmd}: needs the owner's OK (${v.by}); it's on their Needs You list`, "forbidden", "wait for the owner to run it, or ask them to allow it");
+    }
+    const deny = /^rule deny: (.*)$/.exec(v.by);
+    throw new BoardError(deny ? `${cmd}: denied by the owner's rule "${deny[1]}"` : `${cmd}: refused (${v.by})`, "forbidden", `${PRODUCT.cli} perms check ${cmd}`);
+  }
+  const done = (exit: number) => { journal.append(db, { ...entry, exit }); };
+  if (v.decision === "passed") return { ctx, done };
+  log("allowed");
+  return { ctx: { ...ctx, role: "owner", granted: v.by.replace(/^rule /, "") }, done };
+}
+
+/** chaos perms check <command…>: which rule or class decides, for whom, and why. One fact per row. */
 export function checkLines(db: Database, ctx: Ctx, cmd: string) {
   cmd = runLine(cmd);
   const l = loadRules(db);
-  const { decision, rule } = decide(l.rules, cmd);
+  const v = verdict(l.rules, l.mode, cmd);
   const you = ctx.role === "owner" ? "You: the owner (never held by the rules)" : `You: ${ctx.actor}, an agent`;
-  const what = decision === "deny" ? `deny, by "${rule}" (deny beats ask and allow)`
-    : decision === "ask" ? `ask, by "${rule}": refused, and put on the owner's Needs You list`
-    : decision === "allow" ? `allow, by "${rule}": an agent runs it as the owner`
-    : /^secrets run \S.* --host \S+/.test(cmd) ? "no rule: refused (a secret on a host needs an exact allow rule)"
-    : "no rule: the command's own checks apply (owner-only commands refuse agents)";
-  return [you, `Command: ${cmd}`, `For agents: ${what}`, ...(l.trusted ? [] : [`${l.path} changed outside the board: only its deny rules count (${PRODUCT.cli} perms accept)`])];
+  const { rule } = decide(l.rules, cmd);
+  const what = v.decision === "passed"
+    ? (/^secrets run \S.* --host \S+/.test(cmd) ? "no rule: refused (a secret on a host needs an exact allow rule)" : "no rule: the command's own checks apply (owner-only commands refuse agents)")
+    : v.by.startsWith("rule deny") ? `deny, by "${rule}" (deny beats ask and allow)`
+    : v.ask ? `ask, by "${rule}": refused, and put on the owner's Needs You list`
+    : v.by.startsWith("rule allow") ? `allow, by "${rule}": an agent runs it as the owner`
+    : v.decision === "allowed" ? `${v.by}: an agent runs it as the owner`
+    : `refused, ${v.by}`;
+  return [you, `Command: ${cmd}`, `For agents: ${what}`, `Mode: ${l.mode} · class ${v.klass}`, ...(l.trusted ? [] : [`${l.path} changed outside the board: only its deny rules count, in explicit mode (${PRODUCT.cli} perms accept)`])];
 }
 
 export function listLines(db: Database) {
   const l = loadRules(db);
   const rows = LISTS.flatMap((d) => l.file[d].map((p) => `${d.padEnd(5)}  ${p}`));
-  return [`File: ${l.path}${l.exists ? "" : " (none yet)"}`, ...(l.trusted ? [] : [`Changed outside the board: only deny counts until ${PRODUCT.cli} perms accept`]), ...(rows.length ? rows : ["No rules: agents get what each command allows them"])];
+  return [`File: ${l.path}${l.exists ? "" : " (none yet)"}`, `Mode: ${l.mode}${l.mode === "audit" ? " (agents' commands with no rule go by class; chaos perms review)" : ""}`, ...(l.trusted ? [] : [`Changed outside the board: only deny counts until ${PRODUCT.cli} perms accept`]), ...(rows.length ? rows : ["No rules: agents get what each command allows them"])];
+}
+
+// --- the review journal ---------------------------------------------------------------------------
+
+const hm = (ms: number) => { const d = new Date(ms); return `${d.toISOString().slice(5, 10)} ${d.toTimeString().slice(0, 5)}`; };
+
+/** chaos perms review [--since T] [--by P] [--denied] [--needs] [--short]: the journal, oldest first, and the chain's state. */
+export function reviewLines(db: Database, f: journal.Filter & { short?: boolean }) {
+  const rows = journal.list(db, f);
+  const chain = journal.verify(db);
+  const n = journal.needsReview(db);
+  const head = `${n} to review (allowed by class, not yet accepted, revoked or seen) · chain ${chain.ok ? `ok, ${chain.rows} rows` : `BROKEN: ${chain.why}`}`;
+  const line = (r: (typeof rows)[number]) => {
+    const who = r.pane || r.actor;
+    if (r.decision === "review") return `#${r.id} ${hm(r.at)} ${who} review ${r.review} #${r.ref}${r.by ? `: ${r.by}` : ""}`;
+    const mark = r.reviewed ? ` [${r.reviewed}]` : r.decision === "allowed" && r.by.startsWith("class ") ? " [to review]" : "";
+    return f.short
+      ? `#${r.id} ${hm(r.at)} ${who} ${r.decision} ${r.class} exit ${r.exit ?? "-"} | ${r.command.slice(0, 80)}${mark}`
+      : `#${r.id} ${hm(r.at)} ${who}${r.session ? ` (session ${r.session})` : ""} · ${r.mode} · ${r.decision} · ${r.class} · exit ${r.exit ?? "-"}${mark}\n    ${r.command}\n    by ${r.by}`;
+  };
+  return { head, rows, text: [head, ...(rows.length ? rows.map(line) : ["No entries match."])].join("\n") };
+}
+
+/**
+ * chaos perms review accept|revoke|seen <id>: the owner, at a terminal. accept makes the entry's command an
+ * exact allow rule; revoke removes that rule (when it's there) and marks the entry; seen only marks it.
+ */
+export async function review(db: Database, ctx: Ctx, o: { tty: boolean }, act: journal.Review, id: number) {
+  ownerAtTty(ctx, o, `review ${act}`);
+  const r = journal.get(db, id);
+  if (!r || r.decision === "review") throw new BoardError(`no journal entry #${id} to review`, "not_found", `${PRODUCT.cli} perms review`);
+  let note = "";
+  if (act === "accept") {
+    if (r.decision !== "allowed") throw new BoardError(`#${id} was ${r.decision}; only an allowed command becomes a rule`, "invalid", `add one by hand: ${PRODUCT.cli} perms allow "<command>"`);
+    if (r.redacted) throw new BoardError(`#${id}'s command had a value taken out, so it can't be an exact rule`, "invalid", `add one by hand: ${PRODUCT.cli} perms allow "<command>"`);
+    if (r.command.includes("*")) throw new BoardError(`#${id}'s command has a *, which a rule reads as a wildcard`, "invalid", `add one by hand: ${PRODUCT.cli} perms allow "<command>"`);
+    await editRules(db, ctx, o, "allow", r.command);
+    note = `allow ${r.command}`;
+  }
+  if (act === "revoke") {
+    const had = loadRules(db).file.allow.includes(runLine(r.command));
+    if (had) await editRules(db, ctx, o, "rm", r.command);
+    note = had ? `removed allow ${r.command}` : "no exact rule to remove";
+  }
+  const at = journal.append(db, { actor: ctx.actor, session: ctx.session ?? null, pane: "owner", mode: loadRules(db).mode, command: `perms review ${act} ${id}`, class: "secret", decision: "review", by: note, exit: 0, ref: id, review: act });
+  return { id: at, note };
 }

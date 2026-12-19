@@ -65,7 +65,7 @@ chaos perms accept                    # trust the file after editing it by hand
   deny rules still count, and its allow and ask rules are ignored until the owner runs `chaos perms accept`.
 - The PreToolUse hook (docs/secret-guardrails.md) blocks an Edit or Write of the file, a shell write to it,
   and any command naming the hash table (`perm_meta`).
-- Every rule decision goes to the guard log (`secret_uses`, append-only, `chaos secrets uses`): allowed or
+- Every decision also goes to the review journal (see Audit mode). Every rule decision goes to the guard log (`secret_uses`, append-only, `chaos secrets uses`): allowed or
   refused, which rule, the caller, its session. A refusal raises a notification.
 
 **The limit.** Agents run as the same OS user as the owner. An agent that fakes a terminal (`script`) or
@@ -76,6 +76,60 @@ separate OS user for agents would be.
 
 There is no flag that makes a caller the owner. A leftover `--as` is refused with a pointer to
 `chaos perms`. At a terminal you're the owner already; for an agent, the owner adds an allow rule.
+
+## Audit mode
+
+Two modes, set by the owner at a terminal and kept in `permissions.json` (an untrusted file is explicit):
+
+```
+chaos perms mode                  # print it
+chaos perms mode explicit|audit   # the owner, at a terminal
+```
+
+The rules come first in both modes: deny, ask, allow as above. The mode decides an agent's command that
+no rule matches:
+
+| Mode | An agent's command with no rule |
+| --- | --- |
+| `explicit` (default) | Unchanged from before: the command's own checks apply. |
+| `audit` | Its class decides (`perm-classes.ts`). A `go` class runs as the owner, a `gate` class is refused, and so is a command no class names. |
+
+The classes follow the autonomy policy's P-go and A-gate lists. The table lives in `perm-classes.ts`, and
+the longest matching prefix of the command line wins:
+
+| Class | Kind | Commands |
+| --- | --- | --- |
+| P2 | go | reads, item and goal updates, filing items, tags, runs, processes, game |
+| A4 | gate | schedule and schedule-source edits, onboarding |
+| A5 | gate | `act` |
+| A7 | gate | `item purge`, `table delete`, `tag delete`, `import json` |
+| secret | secret | `secrets *`, `secret *`, `perms *`, `settings *`, `backup *` |
+
+Secrets are never granted by audit mode. A `secret` command needs an exact allow rule there: a class never
+grants it, and neither does a rule with `*`. The rules file stays owner-only in both modes.
+`test/perm-audit.test.ts` fails when a registered command has no class.
+
+### The review journal
+
+Every decision about an agent's command, in either mode, is one row of `perm_journal`: who (actor, pane,
+session), when, the mode, the command after the value guard (`redact`, the same as the denials log), its
+class, what allowed or refused it (`rule allow: …`, `class P2: …`, `no rule: the command's own checks`),
+and the exit code. It never holds a value. The owner is not journaled.
+
+The journal is append-only (triggers refuse UPDATE and DELETE) and hash-chained: each row's hash covers
+the row and the one before it, and the head is kept in `perm_meta`. An edited, removed or inserted row,
+or a cut-off end, breaks the chain, and `chaos perms review` says where.
+
+```
+chaos perms review [--since 2h|1d|DATE] [--by PANE] [--denied] [--needs] [--short] [--json]
+chaos perms review accept <id…>   # the entry's command becomes an exact allow rule
+chaos perms review revoke <id…>   # that exact rule goes; the entry is marked revoked
+chaos perms review seen <id…>     # reviewed, no rule
+```
+
+"To review" counts the commands audit mode allowed by class that the owner hasn't accepted, revoked or
+marked seen. It shows on the focus page and in `chaos brief`. `accept` refuses an entry whose command had
+a value taken out or holds a `*`. Review actions are the owner's, at a terminal, and are journaled too.
 
 ## Denied actions page (design)
 

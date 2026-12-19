@@ -8,6 +8,7 @@ import { askFor } from "./ask";
 import { BoardError, deriveRunStates, item, tagsOf, type Item } from "./store";
 import { list as runList } from "./runs";
 import * as probes from "./probes";
+import { needsReview } from "./perm-journal";
 
 const TITLE_MAX = 60;
 const clip = (s: string, n: number) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
@@ -98,6 +99,7 @@ export function brief(db: Database, id: number, now = Math.floor(Date.now() / 10
     `runs: ${out.runs.open} open${out.runs.stale ? ` (${out.runs.stale} stale)` : ""}`,
     goals.length ? `goals: ${goals.map((g) => `#${g.id} ${clip(g.title, 40)}`).join(", ")}` : null,
     ...machineLines(db),
+    reviewLine(db),
   ].filter((l): l is string => l != null);
   return { brief: out, compact: lines.join("\n") };
 }
@@ -106,6 +108,12 @@ export function brief(db: Database, id: number, now = Math.floor(Date.now() / 10
 function machineLines(db: Database, now = Date.now()): string[] {
   const ps = probes.view(db, now).filter((p) => p.kind === "process");
   return ps.length ? ["machines:", ...ps.map((p) => `  ${p.host}: ${probes.line(p, now).replace(/^process /, "read ")}`)] : [];
+}
+
+/** The agent commands audit mode let through that the owner hasn't reviewed (docs/permissions.md). */
+function reviewLine(db: Database): string | null {
+  const n = needsReview(db);
+  return n ? `perms: ${n} agent command${n === 1 ? "" : "s"} to review (board perms review --needs)` : null;
 }
 
 // ---- board goal <id> ----

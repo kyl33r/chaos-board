@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
 // CLI over the one command registry (api.ts). `board <noun> <verb> [positional…] [--flag value] [--json [payload|-]]`.
 // Exit codes: 0 ok, 1 board error (not found, conflict, forbidden), 2 invalid input or usage.
-import { open, BoardError } from "./store";
+import { open, BoardError, type Ctx } from "./store";
+import type { Database } from "bun:sqlite";
 import { BY_NAME, COMMANDS, actorFor, call, errorOut, propsOf, toolName, usage, type Command } from "./api";
 import { CONFIG, PRODUCT } from "./config";
-import { gate } from "./perms";
+import { admit, exitOf } from "./perms";
 
 const B = PRODUCT.cli;
 /** A person at a terminal: any of the three is a tty. Agents' shells have none. */
@@ -168,15 +169,19 @@ async function secretsCommand(argv: string[]) {
     if (argv[1] === "run") {
       const g = await import("./secret-guard");
       const a = g.parseRun(argv.slice(2));
-      const ctx = gate(db, await actorFor(db, "cli", { tty: TTY }), a.line, a.names);
+      const { ctx, done } = admit(db, await actorFor(db, "cli", { tty: TTY }), a.line, a.names);
       const o = { out: (s: string) => { process.stdout.write(s); }, err: (s: string) => { process.stderr.write(s); } };
       process.exitCode = a.host ? await g.runOnHost(db, ctx, a, o) : await g.runWithSecrets(db, ctx, a.names, a.cmd, o);
+      done(Number(process.exitCode));
       return;
     }
     if (head.some((w) => w.startsWith("--"))) throw new BoardError(`secrets ${argv[1]} takes no flags`, "invalid", `a secret on a host is granted with ${B} perms allow "secrets run NAME --host H --cwd DIR -- <command>" (docs/central-secrets.md)`);
-    const ctx = gate(db, await actorFor(db, "cli", { tty: TTY }), `secrets ${argv[1]} ${names.join(" ")}${cmd.length ? ` -- ${cmd.join(" ")}` : ""}`.replace(/\s+/g, " ").trim(), names);
-    if (names.length !== 1 || !cmd.length) throw new BoardError(`board secrets ${argv[1]} NAME -- <command words>`, "invalid", `e.g. ${B} secrets ${argv[1]} DEMO_KEY -- glab api`);
-    console.log(JSON.stringify({ ok: true, ...((await call(db, `secrets.${argv[1]}`, { name: names[0], command: JSON.stringify(cmd) }, ctx)) as object) }, null, 2));
+    const { ctx, done } = admit(db, await actorFor(db, "cli", { tty: TTY }), `secrets ${argv[1]} ${names.join(" ")}${cmd.length ? ` -- ${cmd.join(" ")}` : ""}`.replace(/\s+/g, " ").trim(), names);
+    try {
+      if (names.length !== 1 || !cmd.length) throw new BoardError(`board secrets ${argv[1]} NAME -- <command words>`, "invalid", `e.g. ${B} secrets ${argv[1]} DEMO_KEY -- glab api`);
+      console.log(JSON.stringify({ ok: true, ...((await call(db, `secrets.${argv[1]}`, { name: names[0], command: JSON.stringify(cmd) }, ctx)) as object) }, null, 2));
+      done(0);
+    } catch (e) { done(exitOf(e)); throw e; }
   } catch (e) { failPlain(e); }
 }
 
@@ -233,10 +238,34 @@ async function permsCommand(argv: string[]) {
     const verb = words[1] ?? "list", rest = words.slice(2).join(" ").trim();
     if (verb === "list") return console.log(p.listLines(db).join("\n"));
     if (verb === "check") { if (!rest) throw new BoardError("check which command?", "invalid", `${B} perms check secrets push DEMO_KEY --host alpha`); return console.log(p.checkLines(db, ctx, rest).join("\n")); }
-    if (!["allow", "ask", "deny", "rm", "accept"].includes(verb)) throw new BoardError(`no command "perms ${verb}"`, "invalid", `${B} perms list|check|allow|ask|deny|rm|accept`);
+    if (verb === "mode" && !rest) return console.log(p.loadRules(db).mode);
+    if (verb === "review") return await permsReview(db, ctx, words.slice(2));
+    if (!["allow", "ask", "deny", "rm", "accept", "mode"].includes(verb)) throw new BoardError(`no command "perms ${verb}"`, "invalid", `${B} perms list|check|allow|ask|deny|rm|accept|mode|review`);
     await p.editRules(db, ctx, { tty: TTY }, verb as "allow", rest);
-    console.log(verb === "accept" ? "Trusted the file as it is." : verb === "rm" ? `Removed: ${rest}` : `${verb}: ${rest}`);
+    console.log(verb === "accept" ? "Trusted the file as it is." : verb === "rm" ? `Removed: ${rest}` : verb === "mode" ? `Mode: ${rest}` : `${verb}: ${rest}`);
   } catch (e) { failPlain(e); }
+}
+
+/** chaos perms review [--since T] [--by P] [--denied] [--needs] [--short] [--json] · review accept|revoke|seen <id…> */
+async function permsReview(db: Database, ctx: Ctx, args: string[]) {
+  const p = await import("./perms");
+  const j = await import("./perm-journal");
+  if (["accept", "revoke", "seen"].includes(args[0])) {
+    const ids = args.slice(1).map(Number);
+    if (!ids.length || ids.some((n) => !Number.isInteger(n) || n < 1)) throw new BoardError(`which entries? ${B} perms review ${args[0]} <id…>`, "invalid", `${B} perms review --needs`);
+    for (const id of ids) { const r = await p.review(db, ctx, { tty: TTY }, args[0] as "accept", id); console.log(`#${id} ${args[0]}${r.note ? `: ${r.note}` : ""}`); }
+    return;
+  }
+  const f: Record<string, string | boolean> = {};
+  for (let i = 0; i < args.length; i++) {
+    const m = /^--(since|by|limit|denied|needs|short|json)(?:=(.*))?$/.exec(args[i]);
+    if (!m) throw new BoardError(`perms review takes --since, --by, --limit, --denied, --needs, --short, --json; not ${args[i]}`, "invalid", `${B} perms review --since 1d --short`);
+    f[m[1]] = ["since", "by", "limit"].includes(m[1]) ? (m[2] ?? args[++i] ?? "") : true;
+  }
+  let since: number | undefined;
+  try { since = f.since ? j.parseSince(String(f.since)) : undefined; } catch (e) { throw new BoardError((e as Error).message, "invalid", `${B} perms review --since 2h`); }
+  const r = p.reviewLines(db, { since, by: f.by ? String(f.by) : undefined, denied: !!f.denied, needs: !!f.needs, short: !!f.short, limit: f.limit ? Number(f.limit) : undefined });
+  console.log(f.json ? JSON.stringify({ ok: true, head: r.head, needs_review: j.needsReview(db), chain: j.verify(db), entries: r.rows }, null, 2) : r.text);
 }
 
 // Commands that are CLI-only (they take a value, move one, or run a child with one): never registry ops.
@@ -259,6 +288,9 @@ const CLI_ONLY: Record<string, string[]> = {
     `${B} perms allow|ask|deny <pattern>\n      The owner, at a terminal: add a rule. * matches anything; deny beats ask beats allow.`,
     `${B} perms rm <pattern>\n      The owner, at a terminal: remove a rule.`,
     `${B} perms accept\n      The owner, at a terminal: trust the file after editing it by hand.`,
+    `${B} perms mode [explicit|audit]\n      Show or set the mode (the owner, at a terminal). explicit: an agent's command with no rule gets its own checks. audit: it goes by class (perm-classes.ts): board work runs, A-gate classes are refused, secrets, perms, settings and backups need an exact rule.`,
+    `${B} perms review [--since 2h|1d|DATE] [--by PANE] [--denied] [--needs] [--short] [--json]\n      The review journal: every decision about an agent's command, either mode, hash-chained. Never a value.`,
+    `${B} perms review accept|revoke|seen <id…>\n      The owner, at a terminal. accept: the entry's command becomes an exact allow rule. revoke: that rule goes. seen: reviewed, no rule.`,
   ],
 };
 
@@ -320,21 +352,23 @@ async function main(argv: string[]) {
       const central = await import("./central");
       const db = open();
       const who = await actorFor(db, "cli", { tty: TTY });
-      const ctx = gate(db, who, `secrets ${words.slice(1).join(" ")}${flags.host !== undefined ? ` --host ${flags.host}` : ""}`, words[2] ? [words[2]] : []);
+      const { ctx, done } = admit(db, who, `secrets ${words.slice(1).join(" ")}${flags.host !== undefined ? ` --host ${flags.host}` : ""}`, words[2] ? [words[2]] : []);
       const tty = !!process.stdin.isTTY && !!process.stdout.isTTY;
       try {
         if (words[1] === "set") {
           if (!words[2]) throw new BoardError("which secret?", "invalid", `${B} secrets set <NAME>`);
           if (tty && ctx.role === "owner") console.log(`${B}: the Keychain asks for ${words[2]} (twice); paste it there, it doesn't echo.`);
           const r = await central.setSecret(db, ctx, words[2], { tty });
+          done(0);
           return console.log(`${B}: ${words[2]} is set (${r.length} characters; check that's the key's length). Next: ${B} secrets push ${words[2]}`);
         }
         const r = await central.pushSecrets(db, ctx, { tty, name: words[2], host: flags.host === undefined ? undefined : String(flags.host) });
         for (const x of r) console.log(`${x.name} → ${x.host}: ${x.state}${x.length ? `, ${x.length} characters` : ""}${x.detail ? ` (${x.detail})` : ""}`);
         if (r.some((x) => x.state === "pushed")) console.log(`A matching fingerprint (${B} secrets verify) proves the push, not that the key works. Test it live with a cheap call: ${B} secrets run <NAME> -- <command>.`);
         if (r.some((x) => x.state !== "pushed")) process.exitCode = 1;
+        done(Number(process.exitCode ?? 0));
         return;
-      } catch (e) { return e instanceof BoardError ? fail(e) : fail(new BoardError(String((e as Error).message), "conflict", "")); }
+      } catch (e) { done(exitOf(e)); return e instanceof BoardError ? fail(e) : fail(new BoardError(String((e as Error).message), "conflict", "")); }
     }
     case "seed": {
       const { seedIfEmpty } = await import("./seed");

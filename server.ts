@@ -11,6 +11,7 @@ import { availability, ROW_ACTIONS } from "./actions";
 import { getSetting } from "./settings";
 import { noteWatch, startPoller } from "./procs";
 import { ensureToken } from "./runs";
+import { needsReview } from "./perm-journal";
 
 const PUBLIC = `${import.meta.dir}/public`;
 
@@ -67,7 +68,7 @@ export function serve(port: number) {
       }
       if (url.pathname === "/api/state") {
         const s = boardState(db);
-        return Response.json({ ...s, resources: res, build: BUILD }, { headers: NO_CACHE });
+        return Response.json({ ...s, resources: res, build: BUILD, perms_review: needsReview(db) }, { headers: NO_CACHE });
       }
       if (url.pathname === "/api/focus" && req.method === "POST") {
         // Docs and handoff notes; items and panes open through the action registry (POST /api/act).

@@ -451,7 +451,14 @@ function tableCard(t, rank, isInbox) {
 // One compact compute chip: the host that most needs a look (an alert, else the busiest), details in
 // the tooltip, click opens the Compute page.
 
+/** Audit mode's count of agent commands the owner hasn't reviewed (docs/permissions.md). */
+function renderPermsReview(n) {
+  const el = document.getElementById("perms-review");
+  el.hidden = !n;
+  if (n) el.replaceChildren(`${n} agent command${n === 1 ? "" : "s"} to review: `, h("code", {}, "board perms review --needs"));
+}
 function render(s) {
+  renderPermsReview(s.perms_review ?? 0);
   Actions.deleted(document.getElementById("deleted-board"), { after: () => refresh(true) });
   if (!S && s.prefs) {
     const q = new URLSearchParams(location.search);

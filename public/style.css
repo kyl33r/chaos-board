@@ -564,3 +564,5 @@ details.deleted .item { opacity: 0.8; }
   #game-hud .bar i, .g-pip i, .g-combo .g-meter i { transition: none; }
   .g-note, .g-float, .g-pip.tick, .g-chest .chest, .g-streak.lit .g-flame, #game-levelup, .g-lv-box .crest, .g-lv-box h2 { animation: none !important; }
 }
+
+.perms-review { margin: 0 0 8px; padding: 4px 8px; border-left: 3px solid var(--warn); font-size: 13px; }

@@ -10,7 +10,7 @@ import { call } from "../api";
 import { setSetting } from "../settings";
 import { deps } from "../central";
 import { gdeps, parseRun, runOnHost, runWithSecrets } from "../secret-guard";
-import { checkLines, editRules, gate } from "../perms";
+import { admit, checkLines, editRules } from "../perms";
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-hostrun-`);
 const db = open(`${dir}/t.db`);
@@ -62,7 +62,7 @@ async function run(line: string, ctx: Ctx = agent) {
   const a = parseRun(words(line).slice(2));
   let out = "", err = "";
   let c: Ctx;
-  try { c = gate(db, ctx, a.line, a.names); } catch (e) { return { code: -1, out, err: String((e as Error).message) }; }
+  try { c = admit(db, ctx, a.line, a.names).ctx; } catch (e) { return { code: -1, out, err: String((e as Error).message) }; }
   const o = { out: (s: string) => { out += s; }, err: (s: string) => { err += s; } };
   const code = a.host ? await runOnHost(db, c, a, o) : await runWithSecrets(db, c, a.names, a.cmd, o);
   return { code, out, err };

@@ -51,7 +51,7 @@ const rules = permsFile(db);
 if (!hit) {
   if (tool === "Bash") {
     const c = norm(String(ti.command ?? ""));
-    if ((c.includes(rules) && /(>|\btee\b|\bsed\s+-i|\bmv\b|\bcp\b|\brm\b|\bperl\s+-i|\bpython|\bnode\b|\bbun\b|\btruncate\b)/.test(c)) || /\bperm_meta\b/.test(c))
+    if ((c.includes(rules) && /(>|\btee\b|\bsed\s+-i|\bmv\b|\bcp\b|\brm\b|\bperl\s+-i|\bpython|\bnode\b|\bbun\b|\btruncate\b)/.test(c)) || /\b(perm_meta|perm_journal)\b/.test(c))
       hit = { names: [], why: "changes the board's command allowlist from outside the board" };
   } else if (tool !== "Read" && tool !== "Grep") {
     const p = String(ti.file_path ?? ti.notebook_path ?? "");
