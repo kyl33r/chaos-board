@@ -9,7 +9,7 @@ import { closeDb, open, UI, type Ctx } from "../store";
 import { call } from "../api";
 import { setSetting } from "../settings";
 import { deps } from "../central";
-import { gdeps, Redactor, runWithSecrets } from "../secret-guard";
+import { gdeps, QUIET_MS, Redactor, runWithSecrets, scrubbed } from "../secret-guard";
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-guard-`);
 const db = open(`${dir}/t.db`);
@@ -118,6 +118,59 @@ describe("the redactor", () => {
       const out = r.push(`a ${VALUE.slice(0, i)}`) + r.push(`${VALUE.slice(i)} b`) + r.end();
       expect(out).toBe("a [redacted DEMO_KEY] b");
     }
+  });
+});
+
+describe("the redactor keeps output whole and in order", () => {
+  test("text that can't start a value passes at once; only a possible start of one waits", () => {
+    const r = new Redactor([["DEMO_KEY", VALUE]]);
+    expect(r.push("$ cd ../.. && bun run examples/research-arena/scripts/hold-feeds.ts --cases events")).toBe("$ cd ../.. && bun run examples/research-arena/scripts/hold-feeds.ts --cases events");
+    expect(r.push("\nkey dummy-Sec")).toBe("\nkey ");
+    expect(r.push("ret/Value+with=chars&more done") + r.end()).toBe("[redacted DEMO_KEY] done");
+  });
+
+  test("a quiet stream shows its held tail after a moment; a value that completes later is still replaced", async () => {
+    let out = "";
+    const w = scrubbed([["DEMO_KEY", VALUE]], (s) => { out += s; });
+    const enc = (s: string) => new TextEncoder().encode(s);
+    await w.write(enc("waiting on d"));
+    expect(out).toBe("waiting on ");
+    await Bun.sleep(QUIET_MS + 100);
+    expect(out).toBe("waiting on d");
+    await w.write(enc(`${VALUE.slice(1, 9)}`));
+    await w.write(enc(`${VALUE.slice(9)} ok\n`));
+    w.end();
+    expect(out).toBe("waiting on d[redacted DEMO_KEY] ok\n");
+    expect(out).not.toContain(VALUE.slice(1));
+  });
+
+  test("a command's lines with no trailing newline come out complete, in order, on time, every encoding scrubbed", async () => {
+    const printer = `${dir}/feedcounts.ts`;
+    const b64 = Buffer.from(VALUE).toString("base64");
+    writeFileSync(printer, `
+const v = process.env.DEMO_KEY ?? "";
+const b = Buffer.from(v).toString("base64");
+process.stdout.write("$ cd ../.. && bun run examples/research-arena/scripts/hold-feeds.ts --cases events");
+await Bun.sleep(400);
+process.stdout.write("\\nfeed holds at 2026-12-19T07:00:00Z:\\n");
+process.stdout.write("raw " + v.slice(0, 5)); await Bun.sleep(20); process.stdout.write(v.slice(5) + "\\n");
+process.stdout.write("b64 " + b.slice(0, 9)); await Bun.sleep(20); process.stdout.write(b.slice(9) + "\\n");
+process.stdout.write("url " + encodeURIComponent(v) + " json " + JSON.stringify(v) + "\\n");
+process.stdout.write("events: 12");
+`);
+    await allow("DEMO_KEY", [BUN, printer]);
+    const t0 = Date.now();
+    const seen: [number, string][] = [];
+    const code = await runWithSecrets(db, OWNER, ["DEMO_KEY"], [BUN, printer], { out: (s) => { seen.push([Date.now() - t0, s]); }, err: () => {} });
+    expect(code).toBe(0);
+    const out = seen.map(([, s]) => s).join("");
+    expect(out).toBe("$ cd ../.. && bun run examples/research-arena/scripts/hold-feeds.ts --cases events\nfeed holds at 2026-12-19T07:00:00Z:\n"
+      + "raw [redacted DEMO_KEY]\nb64 [redacted DEMO_KEY]\nurl [redacted DEMO_KEY] json \"[redacted DEMO_KEY]\"\nevents: 12");
+    for (const f of [VALUE, b64, encodeURIComponent(VALUE)]) expect(out).not.toContain(f);
+    const first = seen.findIndex(([, s]) => s.includes("--cases events"));
+    const next = seen.findIndex(([, s]) => s.includes("feed holds"));
+    expect(seen.slice(0, first + 1).map(([, s]) => s).join("")).toBe("$ cd ../.. && bun run examples/research-arena/scripts/hold-feeds.ts --cases events");
+    expect(seen[next][0] - seen[first][0]).toBeGreaterThan(250); // shown while the command was still quiet, not with what came after
   });
 });
 

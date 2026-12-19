@@ -23,7 +23,9 @@ board secrets run KEY_A KEY_B -- ./deploy.sh staging
 - `--host H [--cwd DIR]` runs the command on a host instead. The value goes from the primary's Keychain over
   ssh on stdin, for that command only. It needs the owner or an exact `perms allow` rule (docs/central-secrets.md).
 - The command's stdout and stderr are redacted for the value: raw, split across writes, base64, base64url,
-  url-encoded and JSON-escaped forms become `[redacted NAME]`.
+  url-encoded and JSON-escaped forms become `[redacted NAME]`. Output passes through at once and in order.
+  Only a tail that could be the start of a value waits for the next write. When the command goes quiet for
+  150 ms, a held tail under 4 characters is shown, and a value that completes after it is still replaced.
 - The command's exit code comes back unchanged; a refusal exits 126.
 
 ## The allowlist (owner only)

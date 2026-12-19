@@ -56,11 +56,17 @@ function allowedFor(db: Database, name: string, argv: string[]): boolean {
   });
 }
 
-/** Stream redaction: replaces every form of each value, even split across chunks. */
+/**
+ * Stream redaction: replaces every form of each value, even split across chunks. It holds back only a
+ * tail that could still grow into a form (a prefix of one), so other text passes at once and in order.
+ * `flush()` lets a short held tail (under FLUSH_MAX characters) go when the stream is quiet; it is then
+ * remembered, so a value that completes later is still replaced (at most that tail of it was shown).
+ */
 export class Redactor {
+  static readonly FLUSH_MAX = 4;
   private forms: [string, string][] = [];
-  private max = 1;
   private buf = "";
+  private shown = "";
   constructor(values: [string, string][]) {
     for (const [name, v] of values) {
       if (!v) continue;
@@ -69,18 +75,39 @@ export class Redactor {
         if (f.length >= 4) this.forms.push([f, `[redacted ${name}]`]);
     }
     this.forms.sort((a, b) => b[0].length - a[0].length); // the longest form first: base64 contains no raw value, but be safe
-    this.max = Math.max(1, ...this.forms.map(([f]) => f.length));
   }
   private scrub(s: string) { for (const [f, r] of this.forms) s = s.split(f).join(r); return s; }
+  /** The longest tail of s that is a proper prefix of some form: the part that must wait. */
+  private pending(s: string) {
+    let n = 0;
+    for (const [f] of this.forms) for (let k = Math.min(f.length - 1, s.length); k > n; k--) if (s.endsWith(f.slice(0, k))) { n = k; break; }
+    return n;
+  }
+  /** Scrub the shown tail with what follows it; return only the text after what is already on screen. */
+  private after(rest: string) {
+    const all = this.scrub(this.shown + rest);
+    let c = 0;
+    while (c < this.shown.length && all[c] === this.shown[c]) c++; // a form that began in the shown tail: its marker follows the shown part
+    return { all, c, body: all.slice(c) };
+  }
   push(chunk: string): string {
-    this.buf = this.scrub(this.buf + chunk);
-    const keep = this.max - 1; // a form that could still complete starts in the last max-1 characters
-    if (this.buf.length <= keep) return "";
-    const out = this.buf.slice(0, this.buf.length - keep);
-    this.buf = this.buf.slice(this.buf.length - keep);
+    const { all, c, body } = this.after(this.buf + chunk);
+    const keep = this.pending(all);
+    if (keep > body.length && c === this.shown.length) { this.buf = body; return ""; } // still a prefix that began in the shown tail
+    this.shown = "";
+    const k = Math.min(keep, body.length);
+    this.buf = body.slice(body.length - k);
+    return body.slice(0, body.length - k);
+  }
+  /** The held tail, when it is short enough to show while the stream is quiet ("" otherwise). */
+  flush(): string {
+    if (!this.buf || this.shown.length + this.buf.length >= Redactor.FLUSH_MAX) return "";
+    const out = this.buf;
+    this.shown += out; this.buf = "";
     return out;
   }
-  end(): string { const out = this.scrub(this.buf); this.buf = ""; return out; }
+  get held() { return this.buf.length; }
+  end(): string { const out = this.after(this.buf).body; this.buf = ""; this.shown = ""; return out; }
 }
 
 const paneOf = (ctx: Ctx) => ctx.actor.replace(/^[a-z]+:/, "");
@@ -137,12 +164,20 @@ export async function runWithSecrets(db: Database, ctx: Ctx, names: string[], ar
   return await p.exited;
 }
 
-/** A byte sink that redacts every form of the values before passing text on. */
-function scrubbed(values: [string, string][], w: (s: string) => void) {
+/** A byte sink that redacts every form of the values before passing text on; a quiet stream's short held tail shows after QUIET_MS. */
+export const QUIET_MS = 150;
+export function scrubbed(values: [string, string][], w: (s: string) => void) {
   const r = new Redactor(values), dec = new TextDecoder();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const stop = () => { if (timer) clearTimeout(timer); timer = null; };
   return {
-    write: async (c: Uint8Array) => { const x = r.push(dec.decode(c, { stream: true })); if (x) w(x); },
-    end: () => { const t = r.push(dec.decode()) + r.end(); if (t) w(t); },
+    write: async (c: Uint8Array) => {
+      stop();
+      const x = r.push(dec.decode(c, { stream: true }));
+      if (x) w(x);
+      if (r.held) { timer = setTimeout(() => { timer = null; const t = r.flush(); if (t) w(t); }, QUIET_MS); (timer as any).unref?.(); }
+    },
+    end: () => { stop(); const t = r.push(dec.decode()) + r.end(); if (t) w(t); },
   };
 }
 
