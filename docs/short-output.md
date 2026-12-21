@@ -51,6 +51,7 @@ needs you: …
 MRs: !512 !530
 runs: 1 open
 goals: #194 Demo 6 P2: free prep in parallel
+waiting on you: 21 items in 7 panes (board brief lists them by pane)
 ```
 
 - The phase is the item's `<tag>-p<N>` tag.
@@ -64,14 +65,44 @@ goals: #194 Demo 6 P2: free prep in parallel
 
 `--json` gives the same facts as fields.
 
+## Who is waiting on whom: board brief
+
+`board brief` with no id lists every open needs-you item, grouped by the pane it waits in (the pane that
+claimed it, else its owner pane), each with the exact line to type. The owner can clear a whole pane in one
+visit. The busiest pane comes first, and items with no pane come last. The machines and the perms review
+line follow.
+
+```
+waiting on you: 5 items, by pane
+  arena-events (2):
+    #217 merge 546   then   merge 545
+    #172 go demo 6 real set only, cap $200, subscription logins, 6 workers
+  release (2):
+    #216 unlock the publish keychain on the build machine
+    #218 merge 2991 and 2992, then publish 5.88.0
+  no pane (1):
+    #173 give the exact top-model ids
+```
+
+The Focus page shows the same list at the top, and `board goals --json` carries it as `waiting`. An item
+leaves the list once it is done or dismissed.
+
 ## One goal: board goal
 
 `board goal <id> --short` counts a goal's steps per phase and lists the open ones:
 
 ```
 #194 Demo 6 P2: free prep in parallel · 2/20 done
+now: 15 open of 22 · needs you 2 (release 2) · 0 runs in flight
 demo6-p2: 2/20 done · open #165 #166 #175 …
 ```
+
+The `now:` line is worked out on every read, so it never goes stale the way a note does. It counts the open
+steps, the needs-you ones by pane, and the runs in flight (docs/runs.md). For an umbrella goal, it also
+counts the items of the goal's phases. An umbrella goal is one with a tag but no phase tag of its own; its
+phases' items are those tagged `<its tag>-p<N>`, whether or not they are linked. So #164 (tagged `demo6`)
+counts every `demo6-p1` to `demo6-p6` item. The Focus page shows the same line on each open goal, and the
+JSON has it as `goal.summary`.
 
 Steps with no phase tag are counted under `no phase`. `--ids` prints the open step ids. Without either
 flag, `board goal <id>` answers in JSON.

@@ -4,7 +4,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { closeDb, open, UI, type Ctx } from "../store";
 import { call } from "../api";
-import { backoff, buildTree, collect, etime, flatten, markdown, parse, pollOnce, redactArgs, stopPoller, stripJson, view, type Proc, type TagContext, type Target } from "../procs";
+import { backoff, buildTree, collect, etime, flatten, markdown, parse, pollOnce, redactArgs, stopPoller, stripJson, targets, view, type Proc, type TagContext, type Target } from "../procs";
+import * as probes from "../probes";
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-procs-`);
 process.env.CHAOS_DATA_DIR = dir;
@@ -170,6 +171,36 @@ describe("collection", () => {
     expect(md).not.toContain(FAKE_GH);
     expect(existsSync(`${dir}/PROCESSES.md.${process.pid}.tmp`)).toBe(false);
   });
+  test("a stale shared ssh connection: the read drops the master, reconnects, retries once, and its reason says reconnected", async () => {
+    const [, t] = targets({ hostProbe: ["ssh", "-o", "BatchMode=yes"], hostSsh: { "host-c": "target-c" } });
+    const calls: string[][] = [];
+    let stale = true;
+    const run = async (argv: string[]) => {
+      calls.push(argv);
+      if (argv.includes("-O")) { stale = false; return ""; }
+      return stale ? null : PS_MAC;
+    };
+    await pollOnce(db, run, NOW_S * 1000, [t]);
+    expect(calls.map((c) => (c.includes("-O") ? "drop" : "read"))).toEqual(["read", "drop", "read"]);
+    expect(calls[1]).toEqual(["ssh", "-O", "exit", ...t.argv.slice(1, -1)]);
+    expect(calls[1].at(-1)).toBe("target-c");
+    const p = probes.all(db).find((x) => x.kind === "process" && x.host === "host-c")!;
+    expect(p).toMatchObject({ ok: true, error: null });
+    expect(p.why).toMatch(/; reconnected \(dropped a stale ssh connection\)$/);
+  });
+
+  test("no master to drop: one read, reported offline as before, no retry", async () => {
+    const [, t] = targets({ hostProbe: ["ssh"], hostSsh: { "host-d": "target-d" } });
+    const calls: string[][] = [];
+    const r = await collect(t, async (argv) => (calls.push(argv), null), NOW_S * 1000);
+    expect(r).toMatchObject({ reachable: false, error: "ssh did not answer" });
+    expect(r.reconnected).toBeUndefined();
+    expect(calls.map((c) => (c.includes("-O") ? "drop" : "read"))).toEqual(["read", "drop"]);
+    const plain: string[][] = []; // a probe command with its own ControlPath, or no ssh: never dropped
+    await collect({ host: "host-e", local: false, argv: ["ssh", "-o", "ControlPath=~/.ssh/cm-%C", "target-e", "x"] }, async (argv) => (plain.push(argv), null));
+    expect(plain.length).toBe(1);
+  });
+
 });
 
 describe("tagging commands", () => {

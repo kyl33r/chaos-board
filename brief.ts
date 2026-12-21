@@ -69,6 +69,13 @@ export function blockedBy(db: Database, text: string, self: number): number[] {
 
 const ago = (s: number) => (s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : s < 172800 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`);
 
+/** `board brief` with no id: who is waiting on whom (every needs-you item by pane), the machines, the perms review. */
+export function boardBrief(db: Database) {
+  const waiting = waitingOn(db);
+  const lines = [...waitingLines(waiting), ...machineLines(db), reviewLine(db)].filter((l): l is string => l != null);
+  return { waiting, compact: lines.join("\n") || "nothing waiting on you" };
+}
+
 export function brief(db: Database, id: number, now = Math.floor(Date.now() / 1000)) {
   deriveRunStates(db);
   const i = item(db, id);
@@ -98,10 +105,42 @@ export function brief(db: Database, id: number, now = Math.floor(Date.now() / 10
     mrs.length ? `MRs: ${mrs.join(" ")}` : null,
     `runs: ${out.runs.open} open${out.runs.stale ? ` (${out.runs.stale} stale)` : ""}`,
     goals.length ? `goals: ${goals.map((g) => `#${g.id} ${clip(g.title, 40)}`).join(", ")}` : null,
+    waitingSummary(waitingOn(db)),
     ...machineLines(db),
     reviewLine(db),
   ].filter((l): l is string => l != null);
   return { brief: out, compact: lines.join("\n") };
+}
+
+// ---- who is waiting on whom ----
+
+export interface Waiting { pane: string | null; items: { id: number; title: string; line: string }[] }
+
+/**
+ * Every open needs-you item, grouped by the pane it waits in (its claimer, else its owner pane), each with
+ * the exact line to type, so the owner clears a whole pane in one visit. Busiest pane first; no pane last.
+ */
+export function waitingOn(db: Database): Waiting[] {
+  const rows = db.query<Item, []>("SELECT * FROM live_items WHERE needs_you = 1 AND status = 'open' AND kind != 'goal' ORDER BY pinned DESC, pos, id").all();
+  const by = new Map<string | null, Waiting>();
+  for (const i of rows) {
+    const pane = i.claimed_by || i.owner_pane || null;
+    (by.get(pane) ?? by.set(pane, { pane, items: [] }).get(pane)!).items.push({ id: i.id, title: i.title, line: askFor(i) || i.title });
+  }
+  return [...by.values()].sort((a, b) => (a.pane == null ? 1 : 0) - (b.pane == null ? 1 : 0) || b.items.length - a.items.length || (a.pane ?? "").localeCompare(b.pane ?? ""));
+}
+
+function waitingLines(w: Waiting[]): string[] {
+  if (!w.length) return [];
+  const n = w.reduce((k, p) => k + p.items.length, 0);
+  return [`waiting on you: ${n} item${n === 1 ? "" : "s"}, by pane`,
+    ...w.flatMap((p) => [`  ${p.pane ?? "no pane"} (${p.items.length}):`, ...p.items.map((i) => `    #${i.id} ${clip(i.line, 160)}`)])];
+}
+
+/** One line for an item's brief: the counts, and where the whole list is. */
+function waitingSummary(w: Waiting[]): string | null {
+  const n = w.reduce((k, p) => k + p.items.length, 0);
+  return n ? `waiting on you: ${n} item${n === 1 ? "" : "s"} in ${w.length} pane${w.length === 1 ? "" : "s"} (board brief lists them by pane)` : null;
 }
 
 /** Each machine's process read (probes.ts), one line each; a machine whose read fails says why and when it retries. */
@@ -135,23 +174,48 @@ export function goalShort(db: Database, id: number) {
   const rows = order.map((p) => ({ phase: p, ...phases.get(p)! }));
   const done = steps.filter((s) => s.status === "done").length;
   const open = rows.flatMap((r) => r.open);
+  const summary = goalSummary(db, id);
   const text = [
     `#${id} ${g.title} · ${done}/${steps.length} done`,
+    summary.text,
     ...rows.map((r) => `${r.phase}: ${r.done}/${r.total} done${r.open.length ? ` · open ${r.open.map((o) => `#${o}`).join(" ")}` : ""}`),
   ].join("\n");
-  return { goal: { id, title: g.title, status: g.status, done, total: steps.length, phases: rows }, open, compact: text };
+  return { goal: { id, title: g.title, status: g.status, done, total: steps.length, phases: rows, summary }, open, compact: text };
+}
+
+/**
+ * A goal's live counts, worked out on every read: its open steps, the needs-you ones by pane, and the runs in
+ * flight. The steps are the items linked to it plus, for an umbrella goal, its phases' items (a tag
+ * "<the goal's tag>-p<N>": demo6-p1 under a goal tagged demo6).
+ */
+export function goalSummary(db: Database, id: number) {
+  deriveRunStates(db);
+  const tags = tagsOf(db, id);
+  const phased = phaseOf(tags) ? [] : tags;
+  const rows = db.query<Item, []>(`SELECT DISTINCT i.* FROM live_items i WHERE i.kind != 'goal' AND (i.id IN (SELECT item_id FROM goal_links WHERE goal_id = ${Number(id)})
+    ${phased.length ? `OR i.id IN (SELECT it.item_id FROM item_tags it JOIN tags t ON t.id = it.tag_id WHERE ${phased.map(() => "t.name GLOB ?").join(" OR ")})` : ""})`)
+    .all(...(phased.map((t) => `${t.replace(/[*?[]/g, "")}-p[0-9]*`) as []));
+  const open = rows.filter((i) => i.status === "open");
+  const panes = new Map<string, number>();
+  for (const i of open) if (i.needs_you) { const p = i.claimed_by || i.owner_pane || "no pane"; panes.set(p, (panes.get(p) ?? 0) + 1); }
+  const needs = [...panes].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([pane, n]) => ({ pane, n }));
+  const ids = new Set(rows.map((i) => i.id));
+  const running = runList(db, { state: "running" }).filter((r) => r.items.some((i) => ids.has(i))).length;
+  const nNeeds = needs.reduce((k, p) => k + p.n, 0);
+  const text = `now: ${open.length} open of ${rows.length} · needs you ${nNeeds}${nNeeds ? ` (${needs.map((p) => `${p.pane} ${p.n}`).join(", ")})` : ""} · ${running} run${running === 1 ? "" : "s"} in flight`;
+  return { open: open.length, total: rows.length, needs_you: needs, runs_in_flight: running, text };
 }
 
 export const COMMANDS: Command[] = [
   {
     name: "brief", tool: "brief",
-    summary: "One screen on one item: title, state, owner, phase, blocked-by ids (from its note or latest report), the last report line, the needs-you line, linked MRs (!n), its runs and goals. Read-only; prints text (--json for the fields).",
-    props: { id: { type: "integer", description: "the item id" } }, required: ["id"], positional: ["id"],
-    run: (db, a) => brief(db, Number(a.id)),
+    summary: "One screen on one item (with no id: who is waiting on whom, by pane): title, state, owner, phase, blocked-by ids (from its note or latest report), the last report line, the needs-you line, linked MRs (!n), its runs and goals. Read-only; prints text (--json for the fields).",
+    props: { id: { type: "integer", description: "the item id; with none, the board: who is waiting on whom (needs-you items by pane, each with its line), machines, perms review" } }, positional: ["id"],
+    run: (db, a) => (a.id == null ? boardBrief(db) : brief(db, Number(a.id))),
   },
   {
     name: "goal", tool: "goal",
-    summary: "One goal: its steps counted per phase (a <tag>-p<N> tag; done of total) and the open step ids. --short prints that as text, --ids only the open ids. Read-only.",
+    summary: "One goal: live counts (open, needs-you by pane, runs in flight; an umbrella goal counts its phases' items too), its steps counted per phase (a <tag>-p<N> tag; done of total) and the open step ids. --short prints that as text, --ids only the open ids. Read-only.",
     props: { id: { type: "integer", description: "the goal's id (board goals)" }, ...SHORT_PROPS }, required: ["id"], positional: ["id"],
     run: (db, a) => {
       const r = goalShort(db, Number(a.id));

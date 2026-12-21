@@ -9,6 +9,7 @@ import type { Command } from "./api";
 import { FILTER_PROPS, fromFlags, keep, serialize } from "./filter";
 import { BoardError, deriveRunStates, item, lastReports, logEvent, ownsItem, tagsOf, type Ctx } from "./store";
 import { availability, ROW_ACTIONS } from "./actions";
+import { goalSummary, waitingOn } from "./brief";
 
 export interface ViewPolicy {
   name: string;
@@ -65,13 +66,15 @@ export function goalsView(db: Database, a: Record<string, unknown> = {}) {
     return {
       id: g.id, title: g.title, status: g.status, note: g.meta, link: g.link || null, tags: tagsOf(db, g.id),
       progress: { done: kept.filter((s) => s.state === "done").length, total: kept.length },
+      summary: g.status === "open" ? goalSummary(db, g.id) : null,
       dropped: mine.length - kept.length, steps: kept,
     };
   });
   // The shared filter applies to the steps, as on the Board; a goal shows while any of its steps does.
   const st = fromFlags(a);
-  if (!serialize(st)) return { goals: out };
-  return { goals: out.map((g) => ({ ...g, steps: keep("steps", g.steps, st) })).filter((g) => g.steps.length) };
+  const waiting = waitingOn(db); // who is waiting on whom: every needs-you item by pane, each with its line
+  if (!serialize(st)) return { goals: out, waiting };
+  return { goals: out.map((g) => ({ ...g, steps: keep("steps", g.steps, st) })).filter((g) => g.steps.length), waiting };
 }
 
 /** The goals an item moves forward, each with its line on what it adds. */

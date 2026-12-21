@@ -26,3 +26,11 @@
 .goals .fchips { display: inline-flex; gap: 0.35rem; align-items: center; margin-right: 0.35rem; }
 .goals .fphase { font-weight: 700; border: 1px solid var(--border); border-radius: 4px; padding: 0 0.35rem; }
 .goals .fneeds { background: var(--warn-bg, #fff3d6); color: var(--warn, #8a5a00); border-radius: 4px; padding: 0 0.35rem; }
+
+/* A goal's live counts, and who is waiting on whom (needs-you items by pane, each with its line) */
+.goals .gsum { margin: 0.2rem 0 0.4rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.goals .gwaiting { margin: 0 0 1rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); padding: 0.5rem 0.9rem; }
+.goals .gwaiting > summary { cursor: pointer; }
+.goals .gwpane { margin: 0.45rem 0 0; }
+.goals .gwitem { padding: 0.1rem 0 0.1rem 0.9rem; cursor: pointer; overflow-wrap: anywhere; }
+.goals .gwitem code { white-space: pre-wrap; overflow-wrap: anywhere; }

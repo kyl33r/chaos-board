@@ -256,12 +256,32 @@ export type Exec = (argv: string[], timeoutMs: number) => Promise<string | null>
  * ssh and names no ControlPath of its own, every caller (process reads, probes, schedules) shares one master
  * connection per host, kept 15 minutes after its last use, so a pass costs a channel, not a handshake.
  */
+const SSH_DIR = `/tmp/chaos-ssh-${process.getuid?.() ?? "u"}`;
 export function hostArgv(probe: string[], target: string, ...cmd: string[]): string[] {
   if (basename(probe[0] ?? "") !== "ssh" || probe.some((w) => /controlpath/i.test(w))) return [...probe, target, ...cmd];
-  const dir = `/tmp/chaos-ssh-${process.getuid?.() ?? "u"}`;
-  try { mkdirSync(dir, { recursive: true, mode: 0o700 }); } catch {}
-  return [probe[0], "-o", "ControlMaster=auto", "-o", `ControlPath=${dir}/%C`, "-o", "ControlPersist=15m", ...probe.slice(1), target, ...cmd];
+  try { mkdirSync(SSH_DIR, { recursive: true, mode: 0o700 }); } catch {}
+  return [probe[0], "-o", "ControlMaster=auto", "-o", `ControlPath=${SSH_DIR}/%C`, "-o", "ControlPersist=15m", ...probe.slice(1), target, ...cmd];
 }
+
+/** `ssh -O exit` for the shared master a hostArgv (one remote command) goes through; null when it uses none. */
+export function dropMasterArgv(argv: string[]): string[] | null {
+  if (!argv.includes(`ControlPath=${SSH_DIR}/%C`)) return null;
+  return [argv[0], "-O", "exit", ...argv.slice(1, -1)];
+}
+
+/**
+ * Reach a host once; when that fails over a shared master that is still there (a stale connection after a
+ * sleep or a network change: the master answers, its channels never do), drop the master and try once more
+ * on a fresh connection. With no master to drop, a failure is the host's, reported as is.
+ */
+export async function reach(argv: string[], timeoutMs: number, call: (argv: string[], timeoutMs: number) => Promise<string | null>): Promise<{ out: string | null; reconnected: boolean }> {
+  const out = await call(argv, timeoutMs);
+  const drop = out == null ? dropMasterArgv(argv) : null;
+  if (!drop || (await call(drop, 5_000)) == null) return { out, reconnected: false };
+  const again = await call(argv, timeoutMs);
+  return { out: again, reconnected: again != null };
+}
+export const RECONNECTED = "reconnected (dropped a stale ssh connection)";
 
 export const exec: Exec = async (argv, timeoutMs) => {
   let t: ReturnType<typeof setTimeout> | undefined;
@@ -296,8 +316,8 @@ export function probeHost(host: string, run: Exec = exec, now = Date.now(), cfg:
     const stored = cacheGet<Remote>(`probe:${host}`, PROBE_TTL_MS / 1000); // finished results survive restarts
     if (stored) return Promise.resolve(stored);
   }
-  const value = run(hostArgv(cfg.hostProbe, target, PROBE_SCRIPT), 12_000).then((out): Remote => {
-    probes.record({ kind: "health", host, at: now, ok: out != null, error: out == null ? "ssh probe failed" : null, cadence_s: PROBE_TTL_MS / 1000, why: "on demand, cached 60 s", next_at: null });
+  const value = reach(hostArgv(cfg.hostProbe, target, PROBE_SCRIPT), 12_000, run).then(({ out, reconnected }): Remote => {
+    probes.record({ kind: "health", host, at: now, ok: out != null, error: out == null ? "ssh probe failed" : null, cadence_s: PROBE_TTL_MS / 1000, why: `on demand, cached 60 s${reconnected ? `; ${RECONNECTED}` : ""}`, next_at: null });
     if (out == null) return { load: null, needsDisk: false, procs: { list: [], at: now, error: "ssh probe failed", source: "ssh" } };
     const p = parseProbe(out);
     const r: Remote = { load: p.load, needsDisk: p.needsDisk, procs: { list: p.procs, at: now, error: null, source: "ssh" } };

@@ -11,7 +11,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import type { Command } from "./api";
 import { CONFIG } from "./config";
-import { exec, hostArgv, type Exec } from "./compute";
+import { exec, hostArgv, reach, RECONNECTED, type Exec } from "./compute";
 import { redact } from "./prompt";
 import { valueReason } from "./secrets";
 import { getSetting } from "./settings";
@@ -44,6 +44,7 @@ export interface HostProcs {
   host: string; local: boolean; reachable: boolean; error: string | null;
   at: number | null; // when the rows were read (ms)
   procs: Proc[];
+  reconnected?: boolean; // the read dropped a stale shared ssh connection and worked on a fresh one
 }
 export interface HostView extends Omit<HostProcs, "procs"> { roots: Node[]; count: number; tagged: number }
 /** Why a process counts as relevant to the work: tagged to an item, under an open run, untracked heavy, or a Claude pane's. */
@@ -271,9 +272,9 @@ export function targets(cfg: Pick<typeof CONFIG, "hostProbe" | "hostSsh"> = CONF
 }
 
 export async function collect(t: Target, run: Exec = exec, now = Date.now()): Promise<HostProcs> {
-  const out = await run(t.argv, t.local ? 10_000 : 15_000);
+  const { out, reconnected } = await reach(t.argv, t.local ? 10_000 : 15_000, run);
   if (out == null || !out.includes("#ps") || !/^#end$/m.test(out)) return { host: t.host, local: t.local, reachable: false, error: t.local ? "ps failed" : "ssh did not answer", at: null, procs: [] };
-  return { host: t.host, local: t.local, reachable: true, error: null, at: now, procs: parse(out, Math.floor(now / 1000)) };
+  return { host: t.host, local: t.local, reachable: true, error: null, at: now, procs: parse(out, Math.floor(now / 1000)), ...(reconnected ? { reconnected } : {}) };
 }
 
 /** Seconds until a host is read again: the interval, doubled per miss in a row, at most 10 minutes. */
@@ -334,7 +335,7 @@ export async function pollOnce(db: Database, run: Exec = exec, now = Date.now(),
     s.last = r;
     s.at = now;
     slots.set(t.host, s);
-    probes.record({ kind: "process", host: t.host, at: now, ok: r.reachable, error: r.error, cadence_s: everyS, why: s.misses ? `backing off (${s.misses} missed)` : CADENCE_WHY[c.why], next_at: now + backoff(everyS, s.misses) * 1000 }, db);
+    probes.record({ kind: "process", host: t.host, at: now, ok: r.reachable, error: r.error, cadence_s: everyS, why: (s.misses ? `backing off (${s.misses} missed)` : CADENCE_WHY[c.why]) + (r.reconnected ? `; ${RECONNECTED}` : ""), next_at: now + backoff(everyS, s.misses) * 1000 }, db);
   }));
   if (read) afterPass(db);
   return read > 0;

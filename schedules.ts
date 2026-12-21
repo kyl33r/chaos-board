@@ -13,7 +13,7 @@ import type { Command } from "./api";
 import { CONFIG } from "./config";
 import { BoardError, cacheGet, cachePut, logEvent, type Ctx } from "./store";
 import { FILTER_PROPS, fromFlags, keep } from "./filter";
-import { hostArgv } from "./compute";
+import { hostArgv, reach, RECONNECTED } from "./compute";
 import * as probes from "./probes";
 
 // ---- the shape (the `chaos schedules --json` contract) ----
@@ -309,15 +309,16 @@ export const deps: { run: Run } = {
   },
 };
 
-interface Found { ok: boolean; error: string | null; at: number; rows: Schedule[] }
+interface Found { ok: boolean; error: string | null; at: number; rows: Schedule[]; reconnected?: boolean }
 
 async function discoverHost(target: string, now: number): Promise<Found> {
   const local = target === "local";
   const ssh = CONFIG.hostSsh[target];
   if (!local && (!ssh || !CONFIG.hostProbe?.length)) return { ok: false, error: `no ssh target for ${target} (compute.host_ssh)`, at: now, rows: [] };
-  const out = await deps.run(local ? ["sh", "-s"] : hostArgv(CONFIG.hostProbe!, ssh, "sh -s"), HOST_SCRIPT, 15_000);
+  const argv = local ? ["sh", "-s"] : hostArgv(CONFIG.hostProbe!, ssh, "sh -s");
+  const { out, reconnected } = await reach(argv, 15_000, (a, ms) => deps.run(a, a === argv ? HOST_SCRIPT : null, ms));
   if (out == null) return { ok: false, error: local ? "the host script failed" : `ssh to ${target} failed`, at: now, rows: [] };
-  return { ok: true, error: null, at: now, rows: parseHost(out, local ? "this Mac" : target, now) };
+  return { ok: true, error: null, at: now, rows: parseHost(out, local ? "this Mac" : target, now), ...(reconnected ? { reconnected } : {}) };
 }
 
 async function discoverGitlab(target: string, now: number): Promise<Found> {
@@ -374,7 +375,7 @@ export async function listSchedules(db: Database, o: { fresh?: boolean; now?: nu
     if (hit) return hit;
     const f = await SOURCE_KINDS[s.kind].discover(s.target, now);
     cachePut(key, f);
-    if (s.kind === "host") probes.record({ kind: "schedule", host: s.target === "local" ? probes.here() : s.target, at: now * 1000, ok: f.ok, error: f.error, cadence_s: ttl, why: `on demand, cached ${ttl} s`, next_at: null });
+    if (s.kind === "host") probes.record({ kind: "schedule", host: s.target === "local" ? probes.here() : s.target, at: now * 1000, ok: f.ok, error: f.error, cadence_s: ttl, why: `on demand, cached ${ttl} s${f.reconnected ? `; ${RECONNECTED}` : ""}`, next_at: null });
     return f;
   }));
   const schedules = [...found.flatMap((f) => f?.rows ?? []), ...manualRows(db, now)];

@@ -31,8 +31,12 @@ from one `lsof -d cwd -p <pids>` on macOS and from the `/proc/<pid>/cwd` links o
 with an end marker, so a read cut off part-way counts as a miss, whatever the last command's exit code.
 Remote machines get the same script over ssh. When `compute.host_probe` is ssh with no `ControlPath` of its
 own, process reads, probes and schedule reads share one master connection per host (sockets under
-`/tmp/chaos-ssh-<uid>/`, kept 15 minutes after the last use). Process environments are never read: no
-`ps e`, no `/proc/*/environ`.
+`/tmp/chaos-ssh-<uid>/`, kept 15 minutes after the last use). After a sleep or a network change that
+master can go stale: it still answers, but its channels never do. So a read that fails over the shared
+master runs `ssh -O exit` for it and, when a master was there to drop, tries once more on a fresh
+connection. Only a second failure reports the machine offline. A read that worked this way says so in its
+probe reason: "reconnected (dropped a stale ssh connection)". With no master to drop, a failure is reported
+at once, as before. Process environments are never read: no `ps e`, no `/proc/*/environ`.
 
 A pass that read a machine tags the processes, updates the run record and writes `procs.md_path` (default
 `PROCESSES.md` in `data.dir`), the same text as `chaos procs --md`. The write is atomic: a temporary file,

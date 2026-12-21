@@ -41,8 +41,26 @@
           `${g.progress.done} of ${g.progress.total} done${g.dropped ? ` · ${g.dropped} dropped` : ""}`),
         g.status === "done" ? h("span", { class: "spill st-done" }, "goal done") : null),
       h("div", { class: "gbar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct), "aria-label": `${g.title}: ${pct}% done` }, h("span", { style: `width:${pct}%` })),
+      summary(g),
       g.note ? h("p", { class: "gnote" }, g.note) : null,
       shown.length ? h("div", { class: "items" }, shown.map(step)) : g.steps.length ? h("p", { class: "muted small" }, "No step matches the filters.") : h("p", { class: "muted small" }, `No steps yet: chaos item update <id> --parent ${g.id} --contributes "…"`));
+  }
+
+  // A goal's live counts (brief.ts goalSummary): worked out on every load, so they never go stale like a note.
+  const summary = (g) => g.summary ? h("p", { class: "gsum", title: "open steps (with its phases' items), needs-you by pane, runs in flight" }, g.summary.text) : null;
+
+  // Who is waiting on whom: every needs-you item grouped by pane, each with its exact line, so the owner
+  // clears a whole pane in one visit.
+  function waitingBlock() {
+    const w = data.waiting ?? [];
+    if (!w.length) return null;
+    const n = w.reduce((k, p) => k + p.items.length, 0);
+    return h("details", { class: "gwaiting", open: true },
+      h("summary", {}, h("b", {}, `Waiting on you: ${n}`), h("span", { class: "muted" }, ` in ${w.length} pane${w.length === 1 ? "" : "s"}`)),
+      ...w.map((p) => h("div", { class: "gwpane" },
+        h("div", { class: "gwhead" }, h("b", {}, p.pane ?? "no pane"), h("span", { class: "muted" }, ` ${p.items.length}`)),
+        ...p.items.map((i) => h("div", { class: "gwitem opens", "data-ref": `item:${i.id}`, title: i.title, onclick: (e) => { if (!e.target.closest("button, a, input")) openDetails({ kind: "item", id: i.id }); } },
+          h("span", { class: "gid" }, `#${i.id} `), h("code", {}, i.line))))));
   }
 
   // The view: "list" (one row per step, under phase headers) or "cards" (one card per goal). ?view= wins;
@@ -90,7 +108,7 @@
     const headGoal = (p) => data.goals.find((g) => phaseOf(g.tags, bases) === p);
     return [
       ...intro.map((g) => h("div", { class: "fintro opens", "data-ref": `item:${g.id}`, onclick: (e) => { if (!e.target.closest("button, a, input")) openDetails({ kind: "item", id: g.id }); } },
-        h("h3", {}, h("span", { class: "gid" }, `#${g.id} `), g.title), g.note ? h("p", { class: "gnote" }, g.note) : null)),
+        h("h3", {}, h("span", { class: "gid" }, `#${g.id} `), g.title), summary(g), g.note ? h("p", { class: "gnote" }, g.note) : null)),
       ...order.map((p) => {
         const rows = groups.get(p).slice().sort((a, b) => (a.state === "done") - (b.state === "done"));
         const g = headGoal(p);
@@ -120,7 +138,7 @@
     const empty = h("div", { class: "muted pad gempty" }, !loaded ? "Loading…" : data.goals.length ? "Nothing matches the filters." :
       h("p", {}, "No goals yet. Make one: ", h("code", {}, 'chaos item add Work "Ship the beta" --kind goal'), ", then attach its steps: ", h("code", {}, 'chaos item update <id> --parent <goal> --contributes "what it adds"')));
     const body = !shown.length ? empty : view === "list" ? listBody(ids) : shown.map(([g, st]) => goal(g, st));
-    root.replaceChildren(h("section", { class: `goals view-${view}` }, head, ...[].concat(body)));
+    root.replaceChildren(h("section", { class: `goals view-${view}` }, head, waitingBlock(), ...[].concat(body)));
   }
 
   (globalThis.Pages ??= {}).goals = {

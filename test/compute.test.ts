@@ -184,6 +184,18 @@ describe("remote probe", () => {
     expect(calls.length).toBe(2);
   });
 
+  test("a stale shared connection: drop the master, reconnect, retry once before reporting the host offline", async () => {
+    const calls: string[][] = [];
+    const run: Exec = async (argv) => (calls.push(argv), calls.length === 1 ? null : argv.includes("-O") ? "" : "load 4 5 6\nprocs\n");
+    const r = await probeHost("host-a", run, NOW, cfg)!;
+    expect(r.load).toEqual([4, 5, 6]);
+    expect(r.procs.error).toBeNull();
+    expect(calls.length).toBe(3);
+    expect(calls[1].slice(0, 3)).toEqual(["ssh", "-O", "exit"]);
+    expect(calls[1].slice(-3)).toEqual(["-o", "BatchMode=yes", "target-a"]);
+    expect(calls[2]).toEqual(calls[0]);
+  });
+
   test("a failed ssh is reported on the host, not thrown", async () => {
     const r = await probeHost("host-a", async () => null, NOW, cfg)!;
     expect(r.procs).toMatchObject({ error: "ssh probe failed", source: "ssh", list: [] });

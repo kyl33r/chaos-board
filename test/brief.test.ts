@@ -69,10 +69,47 @@ describe("board brief <id>", () => {
 describe("board goal <id>", () => {
   test("--short: done of total per phase with the open ids; --ids: the open ids; JSON by default", async () => {
     expect((await cli(["goal", String(goal), "--short"])).stdout).toBe(
-      `#${goal} Demo 9 · 1/4 done\ndemo9-p1: 1/2 done · open #${a}\ndemo9-p2: 0/1 done · open #${c}\nno phase: 0/1 done · open #${dep}\n`);
+      `#${goal} Demo 9 · 1/4 done\nnow: 3 open of 4 · needs you 1 (no pane 1) · 1 run in flight\ndemo9-p1: 1/2 done · open #${a}\ndemo9-p2: 0/1 done · open #${c}\nno phase: 0/1 done · open #${dep}\n`);
     expect((await cli(["goal", String(goal), "--ids"])).stdout).toBe(`${a},${c},${dep}\n`);
     expect((await json(["goal", String(goal)])).goal).toMatchObject({ id: goal, done: 1, total: 4 });
     expect((await cli(["goal", String(a)])).code).toBe(2);
+  });
+});
+
+describe("a goal's live counts", () => {
+  test("an umbrella goal counts its phases' items too, unlinked ones included; the counts follow the board", async () => {
+    const extra = (await json(["item", "add", "Work", "Merge the preflight fix", "--owner", "arena-events", "--needs-you", "--ask", "merge 546"])).item.id as number;
+    await json(["item", "tag", String(extra), "+demo9-p3"]);
+    expect((await cli(["goal", String(goal), "--short"])).stdout.split("\n")[1]).toBe("now: 3 open of 4 · needs you 1 (no pane 1) · 1 run in flight");
+    await json(["item", "tag", String(goal), "+demo9"]);
+    expect((await cli(["goal", String(goal), "--short"])).stdout.split("\n")[1]).toBe("now: 4 open of 5 · needs you 2 (arena-events 1, no pane 1) · 1 run in flight");
+    expect((await json(["goal", String(goal)])).goal.summary).toMatchObject({ open: 4, total: 5, needs_you: [{ pane: "arena-events", n: 1 }, { pane: "no pane", n: 1 }], runs_in_flight: 1 });
+    await json(["item", "done", String(extra), "--evidence", "merged"]);
+    expect((await cli(["goal", String(goal), "--short"])).stdout.split("\n")[1]).toBe("now: 3 open of 5 · needs you 1 (no pane 1) · 1 run in flight");
+    const page = await json(["goals"]);
+    expect(page.goals.find((g: any) => g.id === goal).summary.text).toBe("now: 3 open of 5 · needs you 1 (no pane 1) · 1 run in flight");
+  });
+});
+
+describe("who is waiting on whom", () => {
+  test("board brief with no id: every open needs-you item by pane, busiest first, no pane last, each with its exact line", async () => {
+    const add = async (title: string, owner: string, ask: string) => (await json(["item", "add", "Work", title, "--owner", owner, "--needs-you", "--ask", ask])).item.id as number;
+    const m1 = await add("Merge two", "om-pane", "merge 2991 and 2992");
+    const m2 = await add("Publish", "om-pane", "npm publish contracts 5.88.0");
+    const g1 = await add("Relaunch", "events-pane", "go demo 9 cap $200");
+    const r = await cli(["brief"]);
+    expect(r.code).toBe(0);
+    const out = r.stdout;
+    expect(out).toContain(`  om-pane (2):\n    #${m1} merge 2991 and 2992\n    #${m2} npm publish contracts 5.88.0\n  events-pane (1):\n    #${g1} go demo 9 cap $200\n`);
+    expect(out).toMatch(new RegExp(`  no pane \\(1\\):\\n    #${c} say "use the max tier"\\n`));
+    expect(out.indexOf("no pane")).toBeGreaterThan(out.indexOf("events-pane"));
+    expect(out.split("\n")[0]).toBe("waiting on you: 4 items, by pane");
+    expect((await json(["brief"])).waiting.map((w: any) => [w.pane, w.items.length])).toEqual([["om-pane", 2], ["events-pane", 1], [null, 1]]);
+    expect((await cli(["brief", String(a)])).stdout).toContain("\nwaiting on you: 4 items in 3 panes (board brief lists them by pane)\n");
+    for (const id of [m1, m2, g1]) await json(["item", "done", String(id), "--evidence", "done"]);
+    expect((await cli(["brief"])).stdout).not.toContain("om-pane");
+    const page = await json(["goals"]);
+    expect(page.waiting).toEqual([{ pane: null, items: [{ id: c, title: "Pick the model ids", line: 'say "use the max tier"' }] }]);
   });
 });
 
