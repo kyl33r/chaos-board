@@ -35,6 +35,9 @@ describe("generic leaks", () => {
 
   test("no absolute home paths", () => expect(hits(new RegExp(`(?:${HOME})[A-Za-z][\\w.-]*`))).toEqual([]));
 
+  // A merge-request number names private work; the docs and tests use the !123 placeholder.
+  test("no merge-request numbers but the !123 placeholder", () => expect(hits(new RegExp("!" + "\\d{3,}\\b"), /^!123$/)).toEqual([]));
+
   test("no email addresses", () =>
     expect(hits(/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/, /@example\.(?:com|org|net)$/i)).toEqual([]));
 });

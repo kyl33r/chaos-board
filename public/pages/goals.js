@@ -68,8 +68,8 @@
 
   // ---- Close focus (focus-close.ts): the preview with every row's action already chosen; the owner changes
   // only the rows they disagree with, then one click applies. Nothing changes until Apply.
-  // A goal's focus tag: the filter's tag when it carries it; else the tag that has phases (demo6 over arena,
-  // when other goals carry demo6-p1…); else its first tag without a phase.
+  // A goal's focus tag: the filter's tag when it carries it; else the tag that has phases (launch over web,
+  // when other goals carry launch-p1…); else its first tag without a phase.
   function focusTag(g) {
     const tags = g.tags ?? [];
     const f = filterTags().find((t) => tags.includes(t));
@@ -137,7 +137,7 @@
     render();
   }
 
-  // A step's phase: its tag "<filter tag>-p<N>" (demo6-p1 under tag:demo6), or any "<tag>-p<N>" when no tag is set.
+  // A step's phase: its tag "<filter tag>-p<N>" (launch-p1 under tag:launch), or any "<tag>-p<N>" when no tag is set.
   function phaseOf(tags, bases) {
     for (const t of tags ?? []) {
       const m = /^(.+)-p(\d+)$/.exec(t);

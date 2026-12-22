@@ -11,15 +11,15 @@ let goal = 0, a = 0, b = 0, c = 0, dep = 0;
 beforeAll(async () => {
   const add = async (...words: string[]) => (await json(["item", "add", "Work", ...words])).item.id as number;
   dep = await add("Registry login on the mini");
-  a = await add("Real-feed arena migration: move every lane to the vendor posts held once per run and replayed");
+  a = await add("Ship the importer: move every source to the new schema, held once per run and replayed");
   b = await add("Equal lanes");
   c = await add("Pick the model ids");
-  goal = (await json(["item", "add", "Work", "Demo 9", "--kind", "goal"])).item.id;
-  for (const [id, tag] of [[a, "demo9-p1"], [b, "demo9-p1"], [c, "demo9-p2"]] as const) await json(["item", "tag", String(id), `+${tag}`]);
+  goal = (await json(["item", "add", "Work", "Launch", "--kind", "goal"])).item.id;
+  for (const [id, tag] of [[a, "launch-p1"], [b, "launch-p1"], [c, "launch-p2"]] as const) await json(["item", "tag", String(id), `+${tag}`]);
   for (const id of [a, b, c, dep]) await json(["goal", "link", String(goal), String(id)]);
   await json(["item", "done", String(b), "--evidence", "merged"]);
-  await json(["item", "owner", String(a), "arena-events"]);
-  await json(["item", "link", String(a), "https://gitlab.example/x/y/-/merge_requests/512"]);
+  await json(["item", "owner", String(a), "alpha"]);
+  await json(["item", "link", String(a), "https://gitlab.example/x/y/-/merge_requests/7"]);
   await json(["item", "update", String(c), "--needs_you", "true", "--note", 'say "use the max tier"']);
   await json(["item", "report", String(a), `blocked by #${dep}: waiting on the registry login`]);
   await run(board.env, ["run", "start", "--item", String(a), "--", "eval", "lanes"]);
@@ -30,14 +30,14 @@ describe("one line per item", () => {
   test("item show --short: #id state owner | title clipped to 60 | !MR", async () => {
     const r = await cli(["item", "show", String(a), "--short"]);
     expect(r.code).toBe(0);
-    expect(r.stdout).toBe(`#${a} unowned arena-events | Real-feed arena migration: move every lane to the vendor po… | !512\n`);
+    expect(r.stdout).toBe(`#${a} unowned alpha | Ship the importer: move every source to the new schema, hel… | !7\n`);
     expect((await cli(["show", String(c), "--short"])).stdout).toBe(`#${c} needs - | Pick the model ids | needs: say "use the max tier"\n`);
   });
 
   test("focus --tag T --short lists that tag's open items; --ids is the comma list", async () => {
-    const s = await cli(["focus", "--tag", "demo9-p1,demo9-p2", "--any", "--short"]);
+    const s = await cli(["focus", "--tag", "launch-p1,launch-p2", "--any", "--short"]);
     expect(s.stdout.trim().split("\n").map((l) => l.split(" ")[0]).sort()).toEqual([`#${a}`, `#${c}`].sort());
-    const ids = await cli(["focus", "--tag", "demo9-p1,demo9-p2", "--any", "--ids"]);
+    const ids = await cli(["focus", "--tag", "launch-p1,launch-p2", "--any", "--ids"]);
     expect(ids.stdout.trim().split(",").map(Number).sort()).toEqual([a, c].sort());
   });
 
@@ -53,23 +53,23 @@ describe("board brief <id>", () => {
   test("one screen: state, owner, phase, blocked-by, the last report, MRs, runs, goals", async () => {
     const r = await cli(["brief", String(a)]);
     const lines = r.stdout.trim().split("\n");
-    expect(lines[0]).toBe(`#${a} Real-feed arena migration: move every lane to the vendor posts held once per run and replayed`);
-    expect(lines[1]).toBe("state unowned · owner arena-events · table Work · phase demo9-p1");
+    expect(lines[0]).toBe(`#${a} Ship the importer: move every source to the new schema, held once per run and replayed`);
+    expect(lines[1]).toBe("state unowned · owner alpha · table Work · phase launch-p1");
     expect(lines).toContain(`blocked by: #${dep}`);
     expect(lines.find((l) => l.startsWith("last report: "))).toMatch(new RegExp(`ago .+: blocked by #${dep}: waiting on the registry login$`));
-    expect(lines).toContain("MRs: !512");
+    expect(lines).toContain("MRs: !7");
     expect(lines).toContain("runs: 1 open");
-    expect(lines).toContain(`goals: #${goal} Demo 9`);
+    expect(lines).toContain(`goals: #${goal} Launch`);
     expect(lines.some((l) => l.startsWith("needs you"))).toBe(false);
     const j = (await json(["brief", String(c)])).brief;
-    expect(j).toMatchObject({ id: c, state: "needs", phase: "demo9-p2", needs: 'say "use the max tier"', blocked_by: [], mrs: [], runs: { open: 0 } });
+    expect(j).toMatchObject({ id: c, state: "needs", phase: "launch-p2", needs: 'say "use the max tier"', blocked_by: [], mrs: [], runs: { open: 0 } });
   });
 });
 
 describe("board goal <id>", () => {
   test("--short: done of total per phase with the open ids; --ids: the open ids; JSON by default", async () => {
     expect((await cli(["goal", String(goal), "--short"])).stdout).toBe(
-      `#${goal} Demo 9 · 1/4 done\nnow: 3 open of 4 · needs you 1 (no pane 1) · 1 run in flight\ndemo9-p1: 1/2 done · open #${a}\ndemo9-p2: 0/1 done · open #${c}\nno phase: 0/1 done · open #${dep}\n`);
+      `#${goal} Launch · 1/4 done\nnow: 3 open of 4 · needs you 1 (no pane 1) · 1 run in flight\nlaunch-p1: 1/2 done · open #${a}\nlaunch-p2: 0/1 done · open #${c}\nno phase: 0/1 done · open #${dep}\n`);
     expect((await cli(["goal", String(goal), "--ids"])).stdout).toBe(`${a},${c},${dep}\n`);
     expect((await json(["goal", String(goal)])).goal).toMatchObject({ id: goal, done: 1, total: 4 });
     expect((await cli(["goal", String(a)])).code).toBe(2);
@@ -78,12 +78,12 @@ describe("board goal <id>", () => {
 
 describe("a goal's live counts", () => {
   test("an umbrella goal counts its phases' items too, unlinked ones included; the counts follow the board", async () => {
-    const extra = (await json(["item", "add", "Work", "Merge the preflight fix", "--owner", "arena-events", "--needs-you", "--ask", "merge 546"])).item.id as number;
-    await json(["item", "tag", String(extra), "+demo9-p3"]);
+    const extra = (await json(["item", "add", "Work", "Merge the schema fix", "--owner", "alpha", "--needs-you", "--ask", "merge 41"])).item.id as number;
+    await json(["item", "tag", String(extra), "+launch-p3"]);
     expect((await cli(["goal", String(goal), "--short"])).stdout.split("\n")[1]).toBe("now: 3 open of 4 · needs you 1 (no pane 1) · 1 run in flight");
-    await json(["item", "tag", String(goal), "+demo9"]);
-    expect((await cli(["goal", String(goal), "--short"])).stdout.split("\n")[1]).toBe("now: 4 open of 5 · needs you 2 (arena-events 1, no pane 1) · 1 run in flight");
-    expect((await json(["goal", String(goal)])).goal.summary).toMatchObject({ open: 4, total: 5, needs_you: [{ pane: "arena-events", n: 1 }, { pane: "no pane", n: 1 }], runs_in_flight: 1 });
+    await json(["item", "tag", String(goal), "+launch"]);
+    expect((await cli(["goal", String(goal), "--short"])).stdout.split("\n")[1]).toBe("now: 4 open of 5 · needs you 2 (alpha 1, no pane 1) · 1 run in flight");
+    expect((await json(["goal", String(goal)])).goal.summary).toMatchObject({ open: 4, total: 5, needs_you: [{ pane: "alpha", n: 1 }, { pane: "no pane", n: 1 }], runs_in_flight: 1 });
     await json(["item", "done", String(extra), "--evidence", "merged"]);
     expect((await cli(["goal", String(goal), "--short"])).stdout.split("\n")[1]).toBe("now: 3 open of 5 · needs you 1 (no pane 1) · 1 run in flight");
     const page = await json(["goals"]);
@@ -126,7 +126,7 @@ describe("the default outputs don't change", () => {
 describe("a closed needs-you item stops needing you", () => {
   test("after item done it leaves focus --short and mine, and show says needs_you false", async () => {
     await json(["item", "done", String(c), "--evidence", "ids picked"]);
-    expect((await cli(["focus", "--tag", "demo9-p2", "--short"])).stdout.trim()).toBe("");
+    expect((await cli(["focus", "--tag", "launch-p2", "--short"])).stdout.trim()).toBe("");
     expect((await cli(["mine", "--ids"])).stdout.trim()).toBe("");
     const shown = (await json(["show", String(c)])).item;
     expect(shown.status).toBe("done");

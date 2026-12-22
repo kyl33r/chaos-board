@@ -4,7 +4,10 @@
 #   2. every pushed commit's author and committer email is allowed (git config chaos.allowedEmail,
 #      a regex; required);
 #   3. the secret scan finds nothing;
-#   4. no word from the private denylist appears (git config chaos.denylist = path; required).
+#   4. no word from the private denylist appears (git config chaos.denylist = path; required), in the
+#      pushed tree or in the pushed commits' messages;
+#   5. no merge-request number but the !123 placeholder, in the tree or the messages (a real one names
+#      private work).
 # Enable once per clone: git config core.hooksPath scripts/hooks
 set -eu
 root=$(git rev-parse --show-toplevel)
@@ -13,6 +16,9 @@ allowed=$(git config chaos.allowedEmail || true)
 denylist=$(git config chaos.denylist || true)
 [ -n "$allowed" ] || { echo "pre-push: set git config chaos.allowedEmail (regex of emails allowed in pushed commits)" >&2; exit 1; }
 [ -n "$denylist" ] && [ -f "$denylist" ] || { echo "pre-push: set git config chaos.denylist to the private word list (one word per line)" >&2; exit 1; }
+words=$(mktemp) # the denylist without blank lines (a blank pattern would match everything)
+trap 'rm -f "$words"' EXIT
+grep -v '^[[:space:]]*$' "$denylist" > "$words" || true
 zero=$(printf "%040d" 0) # the all-zero sha, built at runtime so the secret scan sees no 40-char run
 fail=0
 while read -r lref lsha rref rsha; do
@@ -25,8 +31,16 @@ while read -r lref lsha rref rsha; do
   tmp=$(mktemp -d)
   git archive "$lsha" | tar -x -C "$tmp"
   bun "$root/scripts/secret-scan.ts" "$tmp" >/dev/null || { echo "pre-push: secret scan found something:" >&2; bun "$root/scripts/secret-scan.ts" "$tmp" >&2 || true; fail=1; }
-  hits=$(grep -v '^\s*$' "$denylist" | grep -rniwF -f - "$tmp" --exclude='*.png' | sed "s|^$tmp/||" | cut -c1-120 || true)
+  hits=$(grep -rniwF -f "$words" "$tmp" --exclude='*.png' | sed "s|^$tmp/||" | cut -c1-120 || true)
   [ -z "$hits" ] || { echo "pre-push: private denylist words in the pushed tree:" >&2; echo "$hits" | head -20 >&2; fail=1; }
+  mr='![0-9]{3,}'
+  hits=$(grep -rnoIE "$mr" "$tmp" | grep -v ':!123$' | sed "s|^$tmp/||" | head -20 || true)
+  [ -z "$hits" ] || { echo "pre-push: merge-request numbers in the pushed tree (use the !123 placeholder):" >&2; echo "$hits" >&2; fail=1; }
+  msgs=$(git log --format='%h %B' "$range")
+  hits=$(printf '%s\n' "$msgs" | grep -niwF -f "$words" | cut -c1-120 || true)
+  more=$(printf '%s\n' "$msgs" | grep -noE "$mr" | grep -v ':!123$' || true)
+  [ -z "$more" ] || hits=$(printf '%s\n%s' "$hits" "$more" | sed '/^$/d')
+  [ -z "$hits" ] || { echo "pre-push: private words or merge-request numbers in pushed commit messages:" >&2; echo "$hits" | head -20 >&2; fail=1; }
   rm -rf "$tmp"
 done
 [ "$fail" = 0 ] || { echo "pre-push: push refused" >&2; exit 1; }

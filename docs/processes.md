@@ -198,7 +198,7 @@ every one.
 
 The scope control picks **my items** (the default) or **all items**. My items are open needs-you items, open
 items no pane owns, and items carrying a tag in `procs.my_tags` or one of its phases (`<tag>-p<N>`). Set it
-with `chaos settings set procs.my_tags '["demo6"]'`. A link with `?item=` opens with all items.
+with `chaos settings set procs.my_tags '["launch"]'`. A link with `?item=` opens with all items.
 
 Two views show the same data:
 

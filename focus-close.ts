@@ -270,7 +270,7 @@ export const COMMANDS: Command[] = [
     name: "focus.close", tool: "focus_close", write: true,
     summary: "Close a focus (a goal tag): a preview where every open item has its action chosen (carry to the next focus, park, close, keep in another focus), needs-you first, nothing changed. --apply (the owner only) does it in one step; per-row flags change a row. Reversible: focus reopen.",
     props: {
-      tag: { type: "string", description: "the focus's tag (an umbrella tag like demo6, or one phase like demo6-p5)" },
+      tag: { type: "string", description: "the focus's tag (an umbrella tag like launch, or one phase like launch-p5)" },
       apply: { type: "boolean", description: "do it (the owner only); without it, a preview" },
       carry: LIST("carry to the target focus"), park: LIST("park"), close: LIST("close as done"), keep: LIST("keep in their other focus"),
       to: { type: "string", description: "the focus (tag) to carry to; default: the top focus" },

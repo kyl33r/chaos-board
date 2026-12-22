@@ -8,15 +8,15 @@ Items are written `#n`. Merge requests and pull requests are written `!n`.
 ## One line per item
 
 ```
-board item show 165 --short          # also: board show 165 --short
+board item show 12 --short           # also: board show 12 --short
 board mine --short
-board focus --tag demo6 --short
+board focus --tag launch --short
 ```
 
 Each line has this shape:
 
 ```
-#165 queued arena-events | Real-feed arena migration (demo 6) | needs: … | !512
+#12 queued alpha | Ship the importer | needs: … | !7
 ```
 
 The parts are, in order:
@@ -35,7 +35,7 @@ In `board mine --short`, a pane waiting on the owner is a line of its own: `pane
 `--ids` prints the item ids as a comma list, for scripts. It works on `focus`, `mine`, `show` and `goal`:
 
 ```
-for id in $(board focus --tag demo6 --ids | tr , ' '); do board brief "$id"; done
+for id in $(board focus --tag launch --ids | tr , ' '); do board brief "$id"; done
 ```
 
 ## One item: board brief
@@ -43,15 +43,15 @@ for id in $(board focus --tag demo6 --ids | tr , ' '); do board brief "$id"; don
 `board brief <id>` prints one screen about one item:
 
 ```
-#165 Real-feed arena migration (demo 6)
-state queued · owner arena-events · table Work · phase demo6-p2
-blocked by: #207
-last report: 2h ago arena-events: …
+#12 Ship the importer
+state queued · owner alpha · table Work · phase launch-p2
+blocked by: #9
+last report: 2h ago alpha: …
 needs you: …
-MRs: !512 !530
+MRs: !7 !8
 runs: 1 open
-goals: #194 Demo 6 P2: free prep in parallel
-waiting on you: 21 items in 7 panes (board brief lists them by pane)
+goals: #4 Launch P2: the importer
+waiting on you: 5 items in 3 panes (board brief lists them by pane)
 ```
 
 - The phase is the item's `<tag>-p<N>` tag.
@@ -74,14 +74,14 @@ line follow.
 
 ```
 waiting on you: 5 items, by pane
-  arena-events (2):
-    #217 merge 546   then   merge 545
-    #172 go demo 6 real set only, cap $200, subscription logins, 6 workers
-  release (2):
-    #216 unlock the publish keychain on the build machine
-    #218 merge 2991 and 2992, then publish 5.88.0
+  alpha (2):
+    #21 merge 41   then   merge 42
+    #22 go: run the import on the full set, cap $50
+  beta (2):
+    #23 unlock the publish keychain on the build machine
+    #24 merge 43 and 44, then publish 2.1.0
   no pane (1):
-    #173 give the exact top-model ids
+    #25 pick the model for the summaries
 ```
 
 The Focus page shows the same list at the top, and `board goals --json` carries it as `waiting`. An item
@@ -92,16 +92,16 @@ leaves the list once it is done or dismissed.
 `board goal <id> --short` counts a goal's steps per phase and lists the open ones:
 
 ```
-#194 Demo 6 P2: free prep in parallel · 2/20 done
-now: 15 open of 22 · needs you 2 (release 2) · 0 runs in flight
-demo6-p2: 2/20 done · open #165 #166 #175 …
+#4 Launch P2: the importer · 2/20 done
+now: 15 open of 22 · needs you 2 (beta 2) · 0 runs in flight
+launch-p2: 2/20 done · open #12 #13 #15 …
 ```
 
 The `now:` line is worked out on every read, so it never goes stale the way a note does. It counts the open
 steps, the needs-you ones by pane, and the runs in flight (docs/runs.md). For an umbrella goal, it also
 counts the items of the goal's phases. An umbrella goal is one with a tag but no phase tag of its own; its
-phases' items are those tagged `<its tag>-p<N>`, whether or not they are linked. So #164 (tagged `demo6`)
-counts every `demo6-p1` to `demo6-p6` item. The Focus page shows the same line on each open goal, and the
+phases' items are those tagged `<its tag>-p<N>`, whether or not they are linked. So a goal tagged `launch`
+counts every `launch-p1` to `launch-p6` item. The Focus page shows the same line on each open goal, and the
 JSON has it as `goal.summary`.
 
 Steps with no phase tag are counted under `no phase`. `--ids` prints the open step ids. Without either

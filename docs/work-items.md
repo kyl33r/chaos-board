@@ -156,7 +156,7 @@ taken until we get there."
 - Goals are not Board rows. Hidden goals and steps (archived, deleted) leave the page.
 - Two views (2026-12-18). **List**: one row per step (a step in several goals shows once), each with its
   owner, state, phase and needs-you chips, under one header per phase. A step's phase is its tag
-  `<tag>-p<N>` for the filtered tag (`demo6-p1` under `tag:demo6`). P1 comes first and steps with no phase come last. A goal tagged
+  `<tag>-p<N>` for the filtered tag (`launch-p1` under `tag:launch`). P1 comes first and steps with no phase come last. A goal tagged
   `<tag>-p<N>` titles that phase's header, and a goal carrying the tag with no phase is the intro above the phases.
   Every phase starts open; a phase the owner folds stays folded while the page polls. **Cards**: one card per
   goal, as above. A tag filter opens List, no tag filter opens Cards, and `?view=list|cards` or the List and
@@ -164,8 +164,8 @@ taken until we get there."
 
 ## Closing a focus (the owner, 2026-12-22)
 
-A focus is a tag on a goal. An umbrella tag such as `demo6` takes in its phases (`demo6-p1` to `demo6-p6`). A
-phase tag such as `demo6-p5` takes in that phase alone. The focus is made of:
+A focus is a tag on a goal. An umbrella tag such as `launch` takes in its phases (`launch-p1` to `launch-p6`). A
+phase tag such as `launch-p5` takes in that phase alone. The focus is made of:
 
 - its goals: the goals tagged with it;
 - its items: items so tagged, and items linked to those goals.
@@ -214,8 +214,8 @@ one click. The button becomes "Apply (N yours)" once you change a row. An agent,
 command that audit mode lets through are all refused. Audit mode classes `focus close` and `focus reopen` as
 A7.
 
-**After the close.** The focus's goals leave the Focus page. One line takes their place, such as "Demo 6
-closed 2026-12-22: 37 done · 4 carried to Demo 7 · …", with a Reopen button. When an item that was parked or
+**After the close.** The focus's goals leave the Focus page. One line takes their place, such as "Launch
+closed 2026-12-22: 37 done · 4 carried to Beta launch · …", with a Reopen button. When an item that was parked or
 closed needs you again, the needs-you list marks it "from closed <focus>".
 
 **Reopen.** `board focus reopen <tag>` (the owner only) puts each item back to its state before the close

@@ -20,7 +20,7 @@ export const DEFAULTS = {
   /** Backups folder name, next to the database (setting data.backup_dir overrides). */
   backupDir: "backups",
   /** Legacy JSON config files, migrated into settings once. */
-  legacyConfig: [`${home}/.config/chaos-board/config.json`, `${home}/.config/focus-board/config.json`],
+  legacyConfig: [`${home}/.config/chaos-board/config.json`],
   /** The table a fresh board starts with. */
   firstTable: "Work",
 } as const;

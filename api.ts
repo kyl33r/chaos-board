@@ -213,7 +213,7 @@ const ITEM_FIELDS = {
   kind: str("item kind", [...STORED_KINDS]),
   needs_you: bool("true if the owner must act (needs-you items can only be marked done by the owner or the master)"),
   owner_runs: bool("only the owner can run it (a keychain password, an interactive login, sudo): the row offers Copy command and Open terminal instead of LGTM"),
-  ask: str('the exact action you will take once the owner approves, e.g. "merge eval !512 at sha 232e7a10" (editing it voids an approval)'),
+  ask: str('the exact action you will take once the owner approves, e.g. "merge eval !123 at sha 1a2b3c4d" (editing it voids an approval)'),
 };
 
 function fieldsIn(a: any) {

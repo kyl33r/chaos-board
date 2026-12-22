@@ -304,7 +304,7 @@ test("denial kinds match the real wordings", async () => {
 
 test("shape: specifics become typed placeholders; a later success of the same shape resolves the denial", () => {
   expect(shapeOf("Bash", "git push origin fix-123 && curl https://x.test/a?b=1")).toBe("Bash\0git push origin fix-<n> && curl <url>");
-  expect(shapeOf("Bash", 'glab mr merge !512 --sha 232e7a10ab -m "ship it"')).toBe("Bash\0glab mr merge <mr> --sha <sha> -m <str>");
+  expect(shapeOf("Bash", 'glab mr merge !123 --sha 1a2b3c4d5e -m "ship it"')).toBe("Bash\0glab mr merge <mr> --sha <sha> -m <str>");
   expect(shapeOf("Bash", "cat ~/projects/app/src/x.ts")).toBe("Bash\0cat <path>");
   transcript("s-shape", denied(NOW - 120, "Bash", { command: "git push origin fix-123" }) + ok(NOW - 60, "Bash", { command: "git push origin fix-456" }));
   refresh(db, o);

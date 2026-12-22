@@ -20,7 +20,7 @@ export function mrRef(link: string | null | undefined): string | null {
   return m ? `!${m[1]}` : null;
 }
 
-/** Its phase: a tag ending in -p<N> (demo6-p1), the lowest when there are several. */
+/** Its phase: a tag ending in -p<N> (launch-p1), the lowest when there are several. */
 export function phaseOf(tags: string[]): string | null {
   return tags.filter((t) => /-p\d+$/i.test(t)).sort((a, b) => Number(/\d+$/.exec(a)![0]) - Number(/\d+$/.exec(b)![0]))[0] ?? null;
 }
@@ -189,7 +189,7 @@ export function goalShort(db: Database, id: number) {
 /**
  * A goal's live counts, worked out on every read: its open steps, the needs-you ones by pane, and the runs in
  * flight. The steps are the items linked to it plus, for an umbrella goal, its phases' items (a tag
- * "<the goal's tag>-p<N>": demo6-p1 under a goal tagged demo6).
+ * "<the goal's tag>-p<N>": launch-p1 under a goal tagged launch).
  */
 export function goalSummary(db: Database, id: number) {
   deriveRunStates(db);

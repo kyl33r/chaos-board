@@ -1,5 +1,5 @@
-// An item's ask: the exact action the master will take once the owner approves ("merge eval !512 at sha
-// 232e7a10"). The item's own ask field wins; else the note's leading run: / say, else the first one in
+// An item's ask: the exact action the master will take once the owner approves ("merge eval !123 at sha
+// 1a2b3c4d"). The item's own ask field wins; else the note's leading run: / say, else the first one in
 // the note or title (askOf). Used by chaos mine, the approvals and the rows.
 import type { Item } from "./store";
 

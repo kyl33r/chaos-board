@@ -21,7 +21,7 @@ On the web page: `G` turns it on or off, `M` opens the map.
 
 Every item's first `done` scores for your character, whoever closes it: you (the CLI in your shell, or
 the web page), an agent pane from its own shell, or the board's own rules (a merged MR resolving its item).
-When it wasn't you, the banner says who: "(closed by academy-chrome)". Agents close most items, and the
+When it wasn't you, the banner says who: "(closed by alpha)". Agents close most items, and the
 point is that you see the progress. (Before 2026-12-18 only the owner's own dones scored. `chaos game
 catchup [YYYY-MM-DD]` scores, once each, items whose first done nothing scored, from that day on.)
 

@@ -109,7 +109,7 @@ Give every needs-you item you create an exact ask in its note (`say "…"` or a 
 ## Asks and approvals
 
 Every needs-you item you create carries an exact ask: the action you'll take once the owner approves,
-`chaos item add … --needs-you --ask "merge eval !512 at sha 232e7a10"` (or `item update <id> --ask …`).
+`chaos item add … --needs-you --ask "merge eval !123 at sha 1a2b3c4d"` (or `item update <id> --ask …`).
 The owner approves or declines it on the board; the decision binds to that exact ask and its revision,
 so editing the ask voids it. Your inbox is `chaos approvals --pending --json`: act on exactly
 `ask_text`, then `chaos item report <id> "<what I did>"` and `chaos item done <id> "<evidence>"`, which

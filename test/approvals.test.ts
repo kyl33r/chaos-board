@@ -21,21 +21,21 @@ const pending = async () => ((await call(db, "approvals", { pending: true }, age
 
 test("the ask: the ask field, else the note's say / command", async () => {
   expect(askFor({ title: "t", meta: 'say "merge 507"' })).toBe('say "merge 507"');
-  expect(askFor({ title: "t", meta: "x", ask: "merge eval !512 at sha 232e7a10" })).toBe("merge eval !512 at sha 232e7a10");
+  expect(askFor({ title: "t", meta: "x", ask: "merge eval !123 at sha 1a2b3c4d" })).toBe("merge eval !123 at sha 1a2b3c4d");
 });
 
 test("approve binds to the exact ask and revision; agents read it as pending; only the owner decides", async () => {
-  const id = ((await call(db, "item.add", { table: "Work", title: "merge 512", needs_you: true, ask: "merge eval !512 at sha 232e7a10" }, agent)) as any).item.id;
+  const id = ((await call(db, "item.add", { table: "Work", title: "merge 123", needs_you: true, ask: "merge eval !123 at sha 1a2b3c4d" }, agent)) as any).item.id;
   expect((await act({ action: "approve", item: id }, {}))!.status).toBe(403); // not the page: refused
   expect((await act({ action: "approve", item: id }))!.status).toBe(200);
-  expect(await pending()).toEqual([expect.objectContaining({ item: id, ask_text: "merge eval !512 at sha 232e7a10", item_revision: 1, actor: "ui", state: "pending" })]);
+  expect(await pending()).toEqual([expect.objectContaining({ item: id, ask_text: "merge eval !123 at sha 1a2b3c4d", item_revision: 1, actor: "ui", state: "pending" })]);
   const show = ((await call(db, "focus", {}, agent)) as any).tables.flatMap((t: any) => t.items).find((i: any) => i.id === id);
   expect(show.approval).toMatchObject({ decision: "approved", actor: "ui" });
 });
 
 test("an agent editing the ask voids the approval: the item needs the owner again", async () => {
   const id = (await pending())[0].item;
-  await call(db, "item.update", { id, ask: "merge eval !512 at sha ffff0000" }, agent);
+  await call(db, "item.update", { id, ask: "merge eval !123 at sha ffff0000" }, agent);
   expect(await pending()).toEqual([]);
   const all = ((await call(db, "approvals", {}, agent)) as any).approvals;
   expect(all[0]).toMatchObject({ item: id, state: "void" });
@@ -90,23 +90,23 @@ test("the pane an open approval was sent to closes the item (evidence required);
     const sameNameNewSession: Ctx = { actor: "cli:worker", role: "agent", session: "sess-w2" };
     const add = async (title: string, ask: string) => ((await call(db, "item.add", { table: "Work", title, needs_you: true, owner: "worker", ask }, agent)) as any).item.id as number;
 
-    const id = await add("merge 600", "merge !600");
+    const id = await add("merge 60", "merge !60");
     await expect(call(db, "item.done", { id, evidence: "merged" }, sent)).rejects.toThrow(/its open approval was sent to/); // not approved yet
     expect((await act({ action: "approve", item: id }))!.status).toBe(200);
     expect((await pending()).find((r: any) => r.item === id)).toMatchObject({ sent_to: "worker", sent_session: "sess-w", delivery: "sent" });
     await expect(call(db, "item.done", { id, evidence: "merged" }, other)).rejects.toThrow(/forbidden|marks it done/);
     await expect(call(db, "item.done", { id, evidence: "merged" }, sameNameNewSession)).rejects.toThrow(/marks it done/); // matched by session
     await expect(call(db, "item.done", { id }, sent)).rejects.toThrow(/needs evidence/);
-    await call(db, "item.report", { id, text: "merged !600" }, other); // reporting is open either way
-    await call(db, "item.done", { id, evidence: "!600 merged at abc123" }, sent);
+    await call(db, "item.report", { id, text: "merged !60" }, other); // reporting is open either way
+    await call(db, "item.done", { id, evidence: "!60 merged at abc123" }, sent);
     expect(((await call(db, "approvals", {}, agent)) as any).approvals.find((r: any) => r.item === id).state).toBe("closed");
 
-    const edited = await add("merge 601", "merge !601");
+    const edited = await add("merge 61", "merge !61");
     await act({ action: "approve", item: edited });
-    await call(db, "item.update", { id: edited, ask: "merge !601 and !602" }, agent); // voids the approval
+    await call(db, "item.update", { id: edited, ask: "merge !61 and !62" }, agent); // voids the approval
     await expect(call(db, "item.done", { id: edited, evidence: "merged" }, sent)).rejects.toThrow(/marks it done/);
 
-    const declined = await add("merge 603", "merge !603");
+    const declined = await add("merge 63", "merge !63");
     await act({ action: "decline", item: declined, text: "no" });
     await expect(call(db, "item.done", { id: declined, evidence: "merged" }, sent)).rejects.toThrow(/marks it done/);
   } finally { cmux.run = orig.run; deps.status = orig.status; }
