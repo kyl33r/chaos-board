@@ -222,6 +222,71 @@ closed needs you again, the needs-you list marks it "from closed <focus>".
 and reopens the goals. An item that changed since the close, by any event logged after it, is left as it is
 and named in the output.
 
+### Agents and a close
+
+An agent never applies a close. It previews one, and it asks the owner. Each command below runs the same way
+from the CLI, from MCP, and from the page.
+
+| Command | MCP tool | Who | What it does |
+|---|---|---|---|
+| `board focus close preview <tag> [--overrides 12=park,14=keep] [--to <tag>]` | `focus_close_preview` | anyone | Returns the same preview table and text as `board focus close <tag>`. Changes nothing. |
+| `board focus close request <tag> --reason "…" [--overrides …] [--to <tag>]` | `focus_close_request` | anyone | Records a request with its preview frozen. |
+| `board focus close <tag> --request <N> --apply` | `focus_close` | the owner only | Applies the request as it was asked. |
+| `board focus close notices [<tag>]` | `focus_close_notices` | anyone | Reads the notices a close sent: a focus's notices, or, without a tag, the ones addressed to you. |
+| `board focus close notify <tag>` | `focus_close_notify` | anyone | Sends any notices a close still owes. |
+
+`--overrides` takes `id=action` pairs, or an object such as `{"12": "park"}` over MCP. The actions are carry,
+park, close and keep. An override row shows as the caller's choice.
+
+A request records:
+
+- each row's action;
+- the panes the close affects;
+- the caller's name and reason.
+
+The request shows as one row on Needs You, on the Focus page and in `board mine`. The row reads "Close
+<focus>: N items, defaults pre-selected", followed by the caller's name and reason. **Apply defaults** applies
+the request as asked, and **Review** opens its preview with the caller's rows marked. A new request for the same
+focus replaces the old one, and any close of the focus answers the request.
+
+The owner's apply refuses an out-of-date request. A request is out of date when:
+
+- it is older than 24 hours;
+- an item in it changed since it was made (any event other than a report);
+- a row would act differently now;
+- the target focus changed.
+
+The refusal changes nothing. It names the reason and carries the fresh preview: `data.compact` in JSON, and
+printed after the error at a terminal. On the page, the fresh preview opens for review.
+
+### What a close tells the panes
+
+After the owner applies a close, the board appends one report to each owning pane's lowest-numbered item in
+the close. The report holds a table of that pane's items, one item per row:
+
+```
+To pane-a: focus "Launch" closed 2026-12-22 by cli:owner (asked by mcp:pane-c). Your 2 items:
+item  title           action                   choice                          reopen line
+#12   Live work       carry to Beta launch     default                         board focus reopen launch
+#14   Idle follow-up  park                     caller's choice, owner applied  board focus reopen launch
+```
+
+The choice column reads "default", "owner's choice", or "caller's choice, owner applied".
+
+The caller and the master get one summary instead. It carries the counts, the reopen line, and a table with
+the pane, item, title, action and choice of every row. The summary goes in one report on the focus's goal.
+
+A pane reads its notices in three places:
+
+- `board mine`, under `notices`, for 14 days;
+- the result of its next `board item report`, once;
+- `board focus close notices`.
+
+Each notice is kept as plain text and as markdown in `focus_close_notices`, one per pane per close. A rerun
+(`board focus close notify <tag>`) sends only the missing notices, so a close made before notices existed can
+be backfilled. A reopen sends the mirror notice: each row reads "restored to <table>" or "left as it is:
+changed since the close", and its last column is the line that closes the focus again.
+
 ## Row buttons (the owner, 2026-12-11)
 
 Every work-item row has ✓, ✗ and the reply box:

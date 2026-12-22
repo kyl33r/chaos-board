@@ -57,7 +57,8 @@ export type ErrorCode = "not_found" | "invalid" | "conflict" | "forbidden";
 
 /** A typed, user-facing error: `code` for programs, `fix` is one line telling the caller what to do. */
 export class BoardError extends Error {
-  constructor(message: string, public code: ErrorCode = "invalid", public fix = "") {
+  /** data: what the caller needs to act next (a refused close request carries the fresh preview). */
+  constructor(message: string, public code: ErrorCode = "invalid", public fix = "", public data?: unknown) {
     super(message);
   }
 }

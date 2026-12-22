@@ -9,13 +9,19 @@
   const POLL_MS = 30_000;
   const OPEN = ["approve", "trash", "submit", "open"];
   let root = null, timer = null, unsubscribe = null, data = { goals: [] }, loaded = false;
-  let closing = null; // the "Close focus" panel open now: { goal, tag, preview, chosen: Map id → action }
+  let closing = null; // the "Close focus" panel open now: { goal, tag, preview, chosen: Map id → action, request? }
+  let fromUrl = new URLSearchParams(location.search).get("close"); // ?close=<tag>[&request=N]: open that close once loaded
   const collapsed = new Set(); // phases the owner folded in the list view; kept across polls
 
   const day = (t) => new Date(t * 1000).toLocaleDateString([], { month: "short", day: "numeric" });
 
   async function load() {
     try { data = await (await fetch("/api/goals")).json(); loaded = true; } catch { toast("couldn't load the focus goals", "err"); }
+    if (fromUrl) {
+      const tag = fromUrl, req = (data.requests ?? []).find((r) => r.tag === tag && String(r.id) === new URLSearchParams(location.search).get("request"));
+      fromUrl = null;
+      if (req) review(req); else return openTag(tag);
+    }
     render();
   }
 
@@ -85,6 +91,14 @@
     closing = { goal: g.id, tag, preview: r.result.preview, chosen: new Map() };
     render();
   }
+  // A fresh preview with no goal card under it (a request was out of date): shown with the requests.
+  async function openTag(tag) {
+    const r = await op("focus.close", { tag }, { refresh: false });
+    if (r.ok) closing = { goal: null, tag, preview: r.result.preview, chosen: new Map() };
+    render();
+  }
+  // An agent's request, its frozen preview opened for review: the caller's rows show as theirs.
+  function review(req) { closing = { goal: null, tag: req.tag, preview: req.preview, chosen: new Map(), request: req.id }; render(); }
   function closePanel() {
     const p = closing.preview;
     const yours = [...closing.chosen].filter(([id, a]) => p.rows.find((r) => r.id === id)?.action !== a);
@@ -93,19 +107,22 @@
       const mine = actOf(r) !== r.action;
       const sel = h("select", { "data-op": "focus.close", "aria-label": `#${r.id} action`, onchange: (e) => { closing.chosen.set(r.id, e.target.value); render(); } },
         ACTS.filter((a) => a !== "carry" || p.target).map((a) => h("option", { value: a }, a === "carry" ? `carry → ${p.target.title}` : a === "keep" && r.also.length ? `keep (also #${r.also.join(" #")})` : a)));
-      sel.value = actOf(r); // the chosen action shows as the selection: the default, or yours
+      sel.value = actOf(r); // the chosen action shows as the selection: the default, the caller's, or yours
       return h("div", { class: `fcrow${mine ? " yours" : ""}` }, h("span", { class: "gid" }, `#${r.id}`), sel,
-        h("span", { class: "fcchoice muted small" }, mine ? "yours" : "default"), h("span", { class: "muted small" }, `${r.age_d}d`),
+        h("span", { class: "fcchoice muted small" }, mine ? "yours" : r.choice === "yours" && closing.request ? "caller's" : "default"), h("span", { class: "muted small" }, `${r.age_d}d`),
         h("span", { class: "fctitle" }, r.title, r.blocks.length ? h("span", { class: "muted small" }, ` · blocks #${r.blocks.join(" #")}`) : r.for ? h("span", { class: "muted small" }, ` · for: ${r.for}`) : null));
     };
     const groups = [["Needs you", p.rows.filter((r) => r.needs_you)], ["By pane", p.rows.filter((r) => !r.needs_you && r.owner)], ["No owner", p.rows.filter((r) => !r.needs_you && !r.owner)]];
     const blocked = p.runs.running.length > 0;
     const list = (ids) => ids.join(",");
     const apply = async () => {
-      const args = { tag: closing.tag, apply: true };
-      for (const a of ACTS) { const ids = yours.filter(([, x]) => x === a).map(([id]) => id); if (ids.length) args[a] = list(ids); }
+      // A request reviewed without a change applies as asked; else every row that isn't its default is sent.
+      const asAsked = closing.request && !yours.length;
+      const args = asAsked ? { tag: closing.tag, request: closing.request, apply: true } : { tag: closing.tag, apply: true };
+      const explicit = p.rows.filter((r) => actOf(r) !== r.action || r.choice !== "default");
+      if (!asAsked) for (const a of ACTS) { const ids = explicit.filter((r) => actOf(r) === a).map((r) => r.id); if (ids.length) args[a] = list(ids); }
       const r = await op("focus.close", args);
-      if (!r.ok) return;
+      if (!r.ok) { if (asAsked && r.code === "conflict") openTag(closing.tag); return; }
       toast(r.result.applied.summary);
       closing = null;
       load();
@@ -117,9 +134,24 @@
       ...groups.filter(([, rs]) => rs.length).map(([name, rs]) => h("div", { class: "fcgroup" }, h("div", { class: "fcghead" }, `${name} (${rs.length})`), rs.map(row))),
       h("p", { class: "muted small" }, `Goals closed with it: ${p.goals.map((g) => `#${g}`).join(" ")}`),
       h("div", { class: "fcbar" },
-        h("button", { class: "primary", "data-op": "focus.close", disabled: blocked ? "" : null, onclick: apply }, yours.length ? `Apply (${yours.length} yours)` : "Apply defaults"),
+        h("button", { class: "primary", "data-op": "focus.close", disabled: blocked ? "" : null, onclick: apply }, yours.length ? `Apply (${yours.length} yours)` : closing.request ? "Apply as asked" : "Apply defaults"),
         h("button", { "data-op": "focus.close", onclick: () => { closing = null; render(); } }, "Cancel")));
   }
+  // Agents' close requests (focus close request): one row each, applied by the owner here or on Needs You.
+  const requestLines = () => {
+    const reqs = data.requests ?? [];
+    if (!reqs.length && !(closing && closing.goal === null)) return null;
+    return h("div", { class: "freqs" }, reqs.map((q) => h("div", { class: "freq" },
+      h("p", {}, h("b", {}, `Close ${q.title}: ${q.items} items, defaults pre-selected`),
+        h("span", { class: "muted" }, ` · ${q.by} asks: ${q.reason}${q.expired ? " · expired: Apply shows a fresh preview" : ""}`), " ",
+        h("button", { class: "primary", "data-op": "focus.close", onclick: async () => {
+          const r = await op("focus.close", { tag: q.tag, request: q.id, apply: true });
+          if (r.ok) { toast(r.result.applied.summary); closing = null; load(); } else if (r.code === "conflict") openTag(q.tag);
+        } }, "Apply defaults"), " ",
+        h("button", { "data-op": "focus.close", onclick: () => review(q) }, "Review")),
+      closing?.request === q.id ? closePanel() : null)),
+      closing && closing.goal === null && !closing.request ? closePanel() : null);
+  };
   // Closed focuses: one line each, reopenable.
   const closedLines = () => (data.closed ?? []).length ? h("div", { class: "fclosed" }, data.closed.map((c) =>
     h("p", { class: "muted" }, c.summary, " ", h("button", { class: "link", "data-op": "focus.reopen", onclick: async () => { const r = await op("focus.reopen", { tag: c.tag }); if (r.ok) { toast(r.result.compact.split("\n")[0]); load(); } } }, "Reopen")))) : null;
@@ -201,7 +233,7 @@
     const empty = h("div", { class: "muted pad gempty" }, !loaded ? "Loading…" : data.goals.length ? "Nothing matches the filters." :
       h("p", {}, "No goals yet. Make one: ", h("code", {}, 'chaos item add Work "Ship the beta" --kind goal'), ", then attach its steps: ", h("code", {}, 'chaos item update <id> --parent <goal> --contributes "what it adds"')));
     const body = !shown.length ? empty : view === "list" ? listBody(ids) : shown.map(([g, st]) => goal(g, st));
-    root.replaceChildren(h("section", { class: `goals view-${view}` }, head, waitingBlock(), ...[].concat(body), closedLines()));
+    root.replaceChildren(h("section", { class: `goals view-${view}` }, head, waitingBlock(), requestLines(), ...[].concat(body), closedLines()));
   }
 
   (globalThis.Pages ??= {}).goals = {

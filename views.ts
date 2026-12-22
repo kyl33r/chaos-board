@@ -10,7 +10,7 @@ import { FILTER_PROPS, fromFlags, keep, serialize } from "./filter";
 import { BoardError, deriveRunStates, item, lastReports, logEvent, ownsItem, tagsOf, type Ctx } from "./store";
 import { availability, ROW_ACTIONS } from "./actions";
 import { goalSummary, waitingOn } from "./brief";
-import { activeCloses } from "./focus-close";
+import { activeCloses, pendingRequests } from "./focus-close";
 
 export interface ViewPolicy {
   name: string;
@@ -78,9 +78,10 @@ export function goalsView(db: Database, a: Record<string, unknown> = {}) {
   const closes = activeCloses(db);
   const hidden = new Set(closes.flatMap((c) => c.plan.hide));
   const closed = closes.map((c) => ({ tag: c.tag, title: c.title, at: c.at, summary: c.summary }));
+  const requests = pendingRequests(db).map((r) => ({ id: r.id, tag: r.tag, title: r.title, goal: r.goal, by: r.by, reason: r.reason, at: r.at, expired: r.expired, items: r.items, overrides: r.overrides, preview: r.preview }));
   const shown = out.filter((g) => !hidden.has(g.id));
-  if (!serialize(st)) return { goals: shown, waiting, closed };
-  return { goals: shown.map((g) => ({ ...g, steps: keep("steps", g.steps, st) })).filter((g) => g.steps.length), waiting, closed };
+  if (!serialize(st)) return { goals: shown, waiting, closed, requests };
+  return { goals: shown.map((g) => ({ ...g, steps: keep("steps", g.steps, st) })).filter((g) => g.steps.length), waiting, closed, requests };
 }
 
 /** The goals an item moves forward, each with its line on what it adds. */

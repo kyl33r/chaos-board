@@ -46,3 +46,6 @@
 .goals .fcwarn { color: var(--warn, #8a5a00); }
 .goals .fcbar { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
 .goals .fclosed { margin-top: 1rem; }
+.goals .freqs { margin: 0.5rem 0 1rem; }
+.goals .freq { border: 1px solid var(--warn, #c90); border-radius: 6px; padding: 0.4rem 0.6rem; margin-bottom: 0.5rem; }
+.goals .freq p { margin: 0; }

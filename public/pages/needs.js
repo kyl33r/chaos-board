@@ -13,7 +13,7 @@
   const st = { sort: q.get("nsort") ?? "", desc: q.get("ndesc") !== "0" };
   let shown = []; // the rows the filter module says are visible
   const picked = new Set(); // ticked row keys (the selection bar)
-  const keyOf = (r) => r.id ?? `pane:${r.pane}`;
+  const keyOf = (r) => r.key ?? r.id ?? `pane:${r.pane}`;
 
   function syncUrl() {
     const u = new URL(location.href);
@@ -31,7 +31,25 @@
   }
 
   const ago = (t) => { const s = Math.floor(Date.now() / 1000) - t; return s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : s < 129600 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
-  const SRC = { item: "item", prompt: "prompt", pane: "pane waiting" };
+  const SRC = { item: "item", prompt: "prompt", pane: "pane waiting", close: "close request" };
+  // An agent's request to close a focus (focus-close.ts): one row; Apply defaults applies it as asked. A request
+  // that expired or whose items changed is refused, and the Focus page opens the fresh preview.
+  const closeRow = (r) => Row({
+    ref: r.request.goal != null ? { kind: "item", id: r.request.goal } : null, // the focus's goal: its details
+    cls: "nrow needs ncloserow", attrs: { "data-key": r.key, "data-n": shown.indexOf(r) },
+    title: [h("span", { class: "nsrc src-close" }, SRC.close), " ", r.title],
+    brief: r.brief,
+    pills: [h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)), r.pane ? h("span", { class: "muted small" }, `from ${r.pane}`) : null, h("span", { class: "tag" }, `#${r.request.tag}`)],
+    cta: [
+      h("button", { class: "primary", "data-op": "focus.close", onclick: async () => {
+        const x = await op("focus.close", { tag: r.request.tag, request: r.request.id, apply: true });
+        if (x.ok) toast(x.result.applied.summary);
+        else if (x.code === "conflict") location.href = `/focus?close=${encodeURIComponent(r.request.tag)}`;
+        load();
+      } }, "Apply defaults"),
+      h("a", { "data-op": "open", href: `/focus?close=${encodeURIComponent(r.request.tag)}&request=${r.request.id}` }, "Review"),
+    ],
+  });
 
   function title() {
     return h("div", { class: "sect-head nhead" },
@@ -41,7 +59,7 @@
   function renderChoice() {
     if (!choice) return;
     const ids = new Set(Filter.view("needs", rows).visible);
-    shown = rows.filter((r) => ids.has(r.id ?? `pane:${r.pane}`));
+    shown = rows.filter((r) => ids.has(keyOf(r)));
     selChoice = Math.min(selChoice, Math.max(0, shown.length - 1));
     const head = h("div", { class: "thead" },
       h("span", { class: "tname" }, "Your choice"), h("span", { class: "count" }, shown.length === rows.length ? String(rows.length) : `${shown.length} of ${rows.length}`),
@@ -51,6 +69,7 @@
         ...[["created:desc", "newest first"], ["created:asc", "oldest first"], ["updated:desc", "recently updated"], ["updated:asc", "least recently updated"]].map(([v, t]) => h("option", { value: v, ...(v === `${st.sort}:${st.desc ? "desc" : "asc"}` ? { selected: true } : {}) }, t))));
     // Each choice is the one Row; its buttons are its declared pane actions (rows.js / actions.ts).
     const body = shown.length ? shown.map((r, n) => {
+      if (r.source === "close") return closeRow(r);
       const ref = r.id !== null ? { kind: "item", id: r.id, rev: r.revision } : { kind: "pane", pane: r.pane };
       // ✓ approves (its pane is told, or the master when it has none), ✗ deletes (nothing sent; Undo), and the
       // reply box answers in words. Only the owner can run it (a password, a login, sudo): Copy command and

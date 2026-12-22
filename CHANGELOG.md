@@ -7,6 +7,10 @@ All notable changes to this project are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Agents can preview and request a focus close, and the panes hear back.** `focus close preview` and
+  `focus close request` are open to agents. A request waits as one needs-you row that only the owner applies.
+  An out-of-date request is refused with a fresh preview. Each owning pane gets one report with a table of its
+  items, and the caller and the master get a summary. A reopen sends the same notices.
 - Board: tables for kinds of work, items in priority order, Inbox for imported items, Parked tables.
 - Items: title, brief, owner pane, link, needs-you flag, pin, agent priority P0–P3, stable keys for
   idempotent upserts, history of every change with actor and reason.

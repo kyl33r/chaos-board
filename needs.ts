@@ -9,9 +9,12 @@ import { availability, queuedOf, ROW_ACTIONS } from "./actions";
 import { askFor } from "./ask";
 import { approvalOf } from "./approvals";
 import { handoffFor } from "./jump";
+import { pendingRequests } from "./focus-close";
 
 export interface NeedRow {
-  source: "item" | "prompt" | "pane";
+  source: "item" | "prompt" | "pane" | "close"; // close: an agent's request to close a focus (focus-close.ts)
+  key?: string; // the row's key when it has no item id: close:<request>
+  request?: { id: number; tag: string; goal: number | null; items: number; by: string; expired: boolean };
   id: number | null; // item id (items and prompts)
   title: string;
   brief: string;
@@ -50,6 +53,17 @@ export function needsList(db: Database, o: { sort?: string; desc?: boolean } = {
     const at = p.status_at ? Math.floor(p.status_at / 1000) : p.seen_at;
     rows.push({ source: "pane", id: null, title: `${p.name} is waiting for your input`, brief: "a question, dialog or prompt is open in the pane", pane: p.name, closed_owner: null, handoff: null, table: null, tags: [], link: "", created_at: at, updated_at: at, status: "needs", ...pf(p.name) });
   }
+  // An agent's close request: one row, applied by the owner (Needs You or the Focus page).
+  for (const r of pendingRequests(db)) {
+    const changed = Object.keys(r.overrides).length;
+    rows.push({
+      source: "close", key: `close:${r.id}`, id: null, title: `Close ${r.title}: ${r.items} items, defaults pre-selected`,
+      brief: `${r.by} asks: ${r.reason}${changed ? ` · ${changed} row${changed === 1 ? "" : "s"} changed by the caller` : ""}${r.expired ? " · expired: Apply shows a fresh preview" : ""}`,
+      pane: /^(?:cli|mcp):(.+)$/.exec(r.by)?.[1] ?? null, closed_owner: null, handoff: null, table: null, tags: [r.tag], link: "/focus",
+      created_at: r.at, updated_at: r.at, status: "needs", pane_tags: [], pane_states: [],
+      request: { id: r.id, tag: r.tag, goal: r.goal, items: r.items, by: r.by, expired: r.expired },
+    });
+  }
   const key = o.sort === "updated" ? "updated_at" : "created_at";
   return rows.sort((a, b) => (o.desc === false ? a[key] - b[key] : b[key] - a[key]) || (b.id ?? 0) - (a.id ?? 0));
 }
@@ -78,8 +92,9 @@ export async function handle(db: Database, url: URL): Promise<Response | null> {
   const reports = lastReports(db);
   const rows = needsList(db, { sort: q.get("sort") ?? undefined, desc: q.get("desc") !== "0" }).map((r) => ({
     ...r, ...(r.id !== null ? (() => { const it = db.query<any, [number]>("SELECT id, title, meta, ask, rev, owner_runs FROM items WHERE id = ?").get(r.id!); return { ask: askFor(it), last_report: reports.get(r.id!) ?? null, approval: approvalOf(db, it), revision: it.rev ?? 1, owner_runs: !!it.owner_runs }; })() : {}),
+    ...(r.source === "close" ? {} : {
     queued: queuedOf(db, r.id !== null ? { kind: "item", id: r.id } : { kind: "pane", pane: r.pane! }),
-    actions: r.id !== null ? availability(db, { kind: "item", id: r.id }, ROW_ACTIONS.choice) : availability(db, { kind: "pane", pane: r.pane! }, ROW_ACTIONS.pane),
+    actions: r.id !== null ? availability(db, { kind: "item", id: r.id }, ROW_ACTIONS.choice) : availability(db, { kind: "pane", pane: r.pane! }, ROW_ACTIONS.pane) }),
   }));
   return Response.json({ needs: rows, total: rows.length });
 }

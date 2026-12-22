@@ -133,7 +133,7 @@ export function boardState(db: Database) {
 
 // ---- schemas ----
 
-type Prop = { type: "string" | "integer" | "boolean" | "array"; description: string; enum?: string[]; items?: { type: "string" } };
+type Prop = { type: "string" | "integer" | "boolean" | "array" | "object"; description: string; enum?: string[]; items?: { type: "string" }; additionalProperties?: { type: "string"; enum?: string[] } };
 const str = (description: string, e?: string[]): Prop => ({ type: "string", description, ...(e ? { enum: e } : {}) });
 const int = (description: string): Prop => ({ type: "integer", description });
 const bool = (description: string): Prop => ({ type: "boolean", description });
@@ -354,7 +354,9 @@ export const COMMANDS: Command[] = [
     required: ["id", "text"], positional: ["id", "text"], write: true,
     run: (db, a, ctx) => {
       const id = ops.itemReport(db, ctx, a.id, redact(String(a.text ?? "")), a.link ? String(a.link) : "");
-      return { report: id, item: a.id };
+      // A focus close's notices this pane hasn't read yet ride back on its next report (then they're read).
+      const notices = focusClosePage.noticesFor(db, ctx, { unseen: true }).map((x) => x.plain);
+      return { report: id, item: a.id, ...(notices.length ? { notices } : {}) };
     },
   },
   {
@@ -667,6 +669,11 @@ export function validate(c: Command, input: Record<string, unknown>) {
       else if (/^(true|on|yes|1)$/i.test(String(v))) out[k] = true;
       else if (/^(false|off|no|0)$/i.test(String(v))) out[k] = false;
       else throw new BoardError(`${k} must be true or false, got ${JSON.stringify(v)}`, "invalid", `e.g. --${k} true`);
+    } else if (p.type === "object") {
+      // An object, or its text: JSON, or the CLI's "k=v,k=v".
+      if (typeof v === "object" && !Array.isArray(v)) out[k] = v;
+      else if (typeof v === "string") out[k] = v;
+      else throw new BoardError(`${k} must be an object`, "invalid", `e.g. --${k} 12=park,14=keep`);
     } else if (p.type === "array") out[k] = Array.isArray(v) ? v.map(String) : String(v).split(",").map((s) => s.trim()).filter(Boolean);
     else {
       const s = typeof v === "number" ? String(v) : v;
@@ -713,7 +720,7 @@ export async function call(db: Database, name: string, input: Record<string, unk
 
 /** Error → the JSON every surface prints: {ok:false, error:{code, message, fix}}. */
 export function errorOut(e: unknown) {
-  if (e instanceof BoardError) return { ok: false as const, error: { code: e.code, message: e.message, fix: e.fix } };
+  if (e instanceof BoardError) return { ok: false as const, error: { code: e.code, message: e.message, fix: e.fix, ...(e.data === undefined ? {} : { data: e.data }) } };
   const msg = String((e as Error)?.message ?? e);
   if (msg.includes("UNIQUE")) return { ok: false as const, error: { code: "conflict", message: "that name or key is already taken", fix: "pick another name, or use --key to update the existing item" } };
   return { ok: false as const, error: { code: "internal", message: msg, fix: "report this to the board owner" } };

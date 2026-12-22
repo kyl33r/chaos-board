@@ -458,7 +458,7 @@ async function main(argv: string[]) {
   else if (!json && c.name === "procs" && out.ok && out.markdown) process.stdout.write(out.markdown);
   else if (!json && out.ok && typeof out.compact === "string") { if (out.compact) console.log(out.compact); } // --short, --ids, brief (brief.ts)
   else if (json) console.log(JSON.stringify(out));
-  else if (out.ok === false && out.error) console.error(`${B}: ${out.error.message}\n  fix: ${out.error.fix}`);
+  else if (out.ok === false && out.error) console.error(`${B}: ${out.error.message}\n  fix: ${out.error.fix}${typeof out.error.data?.compact === "string" ? `\n\n${out.error.data.compact}` : ""}`);
   else console.log(JSON.stringify(out, null, 2));
   // Game mode on: the score lines for the person at the terminal, on stderr (stdout stays the result).
   const g = game.drain();

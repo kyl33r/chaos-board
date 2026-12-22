@@ -134,7 +134,7 @@
     panes: { page: "board", source: "board panes", fields: ["search", "tags", "pane", "pstate"],
       facts: (p) => ({ id: p.name, text: `${p.name} ${lc(p.table)} ${(p.tags ?? []).join(" ")}`, tags: p.pane_tags ?? p.tags ?? [], pane: p.name, paneState: p.states ?? [] }) },
     needs: { page: "needs", source: "your choices", fields: ["search", "is", "tags", "pane", "pstate", "since", "risk"],
-      facts: (r) => ({ id: r.id ?? `pane:${r.pane}`, text: `${r.title} ${lc(r.brief)} ${lc(r.pane)} ${lc(r.table)} ${(r.tags ?? []).join(" ")}`, status: r.status ?? "needs", needs: true,
+      facts: (r) => ({ id: r.key ?? r.id ?? `pane:${r.pane}`, text: `${r.title} ${lc(r.brief)} ${lc(r.pane)} ${lc(r.table)} ${(r.tags ?? []).join(" ")}`, status: r.status ?? "needs", needs: true,
         tags: r.source === "pane" ? r.pane_tags ?? [] : r.tags ?? [], pane: r.pane ?? r.closed_owner ?? "", paneState: r.pane_states ?? [], time: r.updated_at, risk: [] }) },
     denials: { page: "needs", source: "denied calls", fields: ["search", "tags", "pane", "pstate", "since", "risk"],
       facts: (d) => ({ id: d.id, text: `${d.tool} ${lc(d.input?.command ?? d.input?.path ?? d.input?.args)} ${lc(d.reason)} ${lc(d.pane)}`,

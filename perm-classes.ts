@@ -16,7 +16,7 @@ export const CLASSES: Klass[] = [
       "item", "claim", "goal", "goals", "tag", "pane tag", "pane tags", "panes",
       "table new", "table rename", "table rank", "table park", "table unpark",
       "run", "compute", "procs", "proc tag", "proc untag", "schedules", "schedule sources",
-      "game",
+      "game", "focus close preview", "focus close request", "focus close notices", "focus close notify",
     ],
   },
   { id: "A4", kind: "gate", label: "config of shared systems: schedules (crontab, launchd), onboarding", commands: ["schedule add", "schedule rm", "schedule source add", "schedule source rm", "onboarding"] },
