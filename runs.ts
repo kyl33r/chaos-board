@@ -12,6 +12,7 @@ import { hostname } from "node:os";
 import type { Command } from "./api";
 import { CONFIG } from "./config";
 import { redactArgs } from "./procs";
+import { killable, killLine } from "./memory";
 import { getSetting } from "./settings";
 import { BoardError, type Ctx } from "./store";
 
@@ -37,7 +38,7 @@ export interface MachineRuns {
   heavy: number; untracked: number; // processes over the CPU and age thresholds; those with no tag and no run
 }
 
-export interface Heavy { machine: string; pid: number; exe: string; cmd: string; cpu: number; elapsed_s: number }
+export interface Heavy { machine: string; pid: number; exe: string; cmd: string; cpu: number; elapsed_s: number; user?: string }
 
 export const here = () => hostname().split(".")[0];
 const now = () => Math.floor(Date.now() / 1000);
@@ -160,7 +161,7 @@ export function fromFleetq(jobs: { host: string; started_s: number; pane: string
 }
 
 type ProcTag = { item: number | null; source: string; pane: string | null };
-interface ProcNode { pid: number; started: number; elapsed_s: number; cpu: number; exe: string; cmd: string; tag: ProcTag | null; tags: ProcTag[]; children: ProcNode[] }
+interface ProcNode { pid: number; started: number; elapsed_s: number; cpu: number; exe: string; cmd: string; user?: string; tag: ProcTag | null; tags: ProcTag[]; children: ProcNode[] }
 
 /** Long-running processes with their own explicit or path tags to items, as runs with all those items (fleetq and pane tags have their own record). */
 export function fromProcesses(hosts: { host: string; roots: ProcNode[] }[], minAgeS: number, skip: Set<string>): Seen[] {
@@ -182,7 +183,7 @@ export function heavy(hosts: { host: string; roots: ProcNode[] }[], runs: Run[],
     const runPids = new Set(runs.filter((r) => r.ended_at == null && r.pid != null && r.machine.toLowerCase() === h.host.toLowerCase()).map((r) => r.pid!));
     const walk = (ns: ProcNode[], underRun: boolean) => { for (const n of ns) {
       const covered = underRun || runPids.has(n.pid);
-      if (n.cpu >= cpu && n.elapsed_s >= ageS) out.push({ machine: h.host, pid: n.pid, exe: n.exe, cmd: n.cmd.slice(0, 160), cpu: n.cpu, elapsed_s: n.elapsed_s, tracked: covered || n.tag?.item != null });
+      if (n.cpu >= cpu && n.elapsed_s >= ageS) out.push({ machine: h.host, pid: n.pid, exe: n.exe, cmd: n.cmd.slice(0, 160), cpu: n.cpu, elapsed_s: n.elapsed_s, user: n.user, tracked: covered || n.tag?.item != null });
       walk(n.children, covered);
     } };
     walk(h.roots, false);
@@ -233,7 +234,13 @@ export function summary(db: Database, f: Parameters<typeof list>[1] = {}) {
   const t = now();
   const runs = list(db, f, t);
   const open = f.state && f.state !== "open" ? list(db, {}, t) : runs;
-  return { at: t, stale_after_s: staleAfter(db), runs, machines: machines(open, lastHeavy, lastNames, t), untracked: lastHeavy.filter((x) => !x.tracked) };
+  // Each untracked heavy process carries the line the owner can run to stop it (text only: the board never runs it).
+  const sshOf = (m: string) => Object.entries(CONFIG.hostSsh).find(([k]) => k.toLowerCase() === m.toLowerCase())?.[1] ?? null;
+  const untracked = lastHeavy.filter((x) => !x.tracked).map((x) => {
+    const local = x.machine.toLowerCase() === here().toLowerCase();
+    return killable(x.user, x.cmd) && (local || sshOf(x.machine)) ? { ...x, kill: killLine(x.pid, local, sshOf(x.machine)) } : x;
+  });
+  return { at: t, stale_after_s: staleAfter(db), runs, machines: machines(open, lastHeavy, lastNames, t), untracked };
 }
 
 // ---- the launcher token (POST /api/runs/*) ----

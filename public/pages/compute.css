@@ -75,3 +75,9 @@
 #page-compute .probe .pok { color: var(--ok, #2a9d4b); }
 #page-compute .probe .pbad { color: var(--bad); }
 #page-compute .probe.bad .pnext { color: var(--bad); }
+
+/* Memory: the category line (available defined), the top-memory table, kill lines the owner runs */
+.cmemline { margin: 0.2rem 0 0.4rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.cmemline.hot .cpressure { color: var(--warn, #8a5a00); font-weight: 700; }
+.ctable tr.hot td { color: var(--warn, #8a5a00); }
+.ckill { font-size: 0.85em; overflow-wrap: anywhere; }

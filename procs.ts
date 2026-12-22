@@ -18,6 +18,8 @@ import { getSetting } from "./settings";
 import { BoardError } from "./store";
 import * as probes from "./probes";
 import { adapt, heavy, heavyNow, list as runList, paneItems, type Heavy, type Run } from "./runs";
+import { FOOT_MS, memView, parseFoot, parsePss, parseStats, type MemRaw, type MemView } from "./memory";
+import { cacheGet, cachePut } from "./store";
 
 // ---- shapes ----
 
@@ -45,8 +47,9 @@ export interface HostProcs {
   at: number | null; // when the rows were read (ms)
   procs: Proc[];
   reconnected?: boolean; // the read dropped a stale shared ssh connection and worked on a fresh one
+  mem?: MemRaw; // memory categories, PSS and (at most every FOOT_MS on macOS) footprint, from the same read
 }
-export interface HostView extends Omit<HostProcs, "procs"> { roots: Node[]; count: number; tagged: number }
+export interface HostView extends Omit<HostProcs, "procs" | "mem"> { roots: Node[]; count: number; tagged: number; memory: MemView | null }
 /** Why a process counts as relevant to the work: tagged to an item, under an open run, untracked heavy, or a Claude pane's. */
 export type Why = "tagged" | "run" | "heavy" | "pane";
 
@@ -103,13 +106,23 @@ export const CWD_CAP = 300;
  * read that finished is told apart from one that didn't, whatever the last command's exit code). Working
  * directories are read only for this user's processes outside the system and app bundles, at most CWD_CAP,
  * in one lsof call on macOS or one readlink per pid on Linux. No word splitting, so a zsh login shell runs
- * it the same. Nothing reads an environment.
+ * it the same. Nothing reads an environment. Then memory (#mem: vm_stat and the
+ * kernel's pressure level on macOS; /proc/meminfo, PSI and PSS of the 16 biggest processes by RSS on Linux).
+ * With `foot`, macOS adds a footprint sample (#foot: one `top` sample, about 4 s), at most every FOOT_MS.
  */
-export const SCRIPT =
-  'me=$(id -un); t=$(ps -ww -A -o pid=,ppid=,user=,etime=,pcpu=,rss=,state=,args=) || exit 1; echo "#ps"; printf \'%s\\n\' "$t"; echo "#cwd"; ' +
-  `p=$(printf '%s\\n' "$t" | awk -v me="$me" '$3 == me && $7 !~ /^Z/ && $8 !~ /^(\\/(System|Applications|Library|usr\\/(libexec|sbin))\\/|\\[)/ { print $1; if (++n >= ${CWD_CAP}) exit }'); ` +
-  'if [ -d /proc/self ]; then printf \'%s\\n\' "$p" | while read -r i; do d=$(readlink "/proc/$i/cwd" 2>/dev/null) && echo "$i $d"; done; ' +
-  'elif [ -n "$p" ]; then lsof -a -d cwd -p "$(printf \'%s\' "$p" | tr \'\\n\' ,)" -Fpn -n -P 2>/dev/null; fi; echo "#end"';
+export function script(foot: boolean): string {
+  return 'me=$(id -un); t=$(ps -ww -A -o pid=,ppid=,user=,etime=,pcpu=,rss=,state=,args=) || exit 1; echo "#ps"; printf \'%s\\n\' "$t"; echo "#cwd"; ' +
+    `p=$(printf '%s\\n' "$t" | awk -v me="$me" '$3 == me && $7 !~ /^Z/ && $8 !~ /^(\\/(System|Applications|Library|usr\\/(libexec|sbin))\\/|\\[)/ { print $1; if (++n >= ${CWD_CAP}) exit }'); ` +
+    'if [ -d /proc/self ]; then printf \'%s\\n\' "$p" | while read -r i; do d=$(readlink "/proc/$i/cwd" 2>/dev/null) && echo "$i $d"; done; ' +
+    'elif [ -n "$p" ]; then lsof -a -d cwd -p "$(printf \'%s\' "$p" | tr \'\\n\' ,)" -Fpn -n -P 2>/dev/null; fi; ' +
+    'echo "#mem"; if [ "$(uname)" = Darwin ]; then vm_stat 2>/dev/null; echo "pressure_level $(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null)"; ' +
+    'echo "free_pct $(sysctl -n kern.memorystatus_level 2>/dev/null)"; echo "memsize $(sysctl -n hw.memsize 2>/dev/null)"; ' +
+    (foot ? 'echo "#foot"; top -l 1 -o mem -n 16 -stats pid,mem 2>/dev/null; ' : "") +
+    'else cat /proc/meminfo 2>/dev/null; [ -r /proc/pressure/memory ] && sed "s/^/psi /" /proc/pressure/memory; ' +
+    'printf \'%s\\n\' "$t" | sort -k6 -nr | head -16 | while read -r i _; do v=$(awk \'/^Pss:/ {print $2}\' "/proc/$i/smaps_rollup" 2>/dev/null) && [ -n "$v" ] && echo "pss $i $v"; done; fi; ' +
+    'echo "#end"';
+}
+export const SCRIPT = script(false);
 
 /** ps etime ([[dd-]hh:]mm:ss) in seconds. */
 export function etime(s: string): number {
@@ -121,7 +134,7 @@ export function etime(s: string): number {
 
 /** The script's output: processes (redacted as they are read) with their working directories. */
 export function parse(out: string, nowS: number): Proc[] {
-  const [psPart, cwdPart = ""] = out.replace(/^#end$[\s\S]*/m, "").split(/^#cwd$/m);
+  const [psPart, cwdPart = ""] = out.replace(/^#end$[\s\S]*/m, "").replace(/^#mem$[\s\S]*/m, "").split(/^#cwd$/m);
   const cwd = new Map<number, string>();
   let pid = 0;
   for (const l of cwdPart.split("\n")) {
@@ -262,25 +275,36 @@ export const flatten = (ns: Node[]) => { const out: Node[] = []; walk(ns, (n) =>
 
 // ---- collection and the poller ----
 
-export interface Target { host: string; local: boolean; argv: string[] }
+export interface Target { host: string; local: boolean; argv: string[]; footArgv?: string[] }
 /** This machine, then each host in compute.host_ssh (reached with compute.host_probe). */
 export function targets(cfg: Pick<typeof CONFIG, "hostProbe" | "hostSsh"> = CONFIG): Target[] {
   const here = hostname().split(".")[0];
-  const out: Target[] = [{ host: here, local: true, argv: ["/bin/sh", "-c", SCRIPT] }];
-  for (const [host, target] of Object.entries(cfg.hostSsh ?? {})) if (cfg.hostProbe?.length) out.push({ host, local: false, argv: hostArgv(cfg.hostProbe, target, SCRIPT) });
+  const FOOT = script(true);
+  const out: Target[] = [{ host: here, local: true, argv: ["/bin/sh", "-c", SCRIPT], footArgv: ["/bin/sh", "-c", FOOT] }];
+  for (const [host, target] of Object.entries(cfg.hostSsh ?? {})) if (cfg.hostProbe?.length) out.push({ host, local: false, argv: hostArgv(cfg.hostProbe, target, SCRIPT), footArgv: hostArgv(cfg.hostProbe, target, FOOT) });
   return out;
 }
 
-export async function collect(t: Target, run: Exec = exec, now = Date.now()): Promise<HostProcs> {
-  const { out, reconnected } = await reach(t.argv, t.local ? 10_000 : 15_000, run);
+export async function collect(t: Target, run: Exec = exec, now = Date.now(), foot = false): Promise<HostProcs> {
+  const { out, reconnected } = await reach(foot && t.footArgv ? t.footArgv : t.argv, t.local ? 10_000 : 15_000, run);
   if (out == null || !out.includes("#ps") || !/^#end$/m.test(out)) return { host: t.host, local: t.local, reachable: false, error: t.local ? "ps failed" : "ssh did not answer", at: null, procs: [] };
-  return { host: t.host, local: t.local, reachable: true, error: null, at: now, procs: parse(out, Math.floor(now / 1000)), ...(reconnected ? { reconnected } : {}) };
+  return { host: t.host, local: t.local, reachable: true, error: null, at: now, procs: parse(out, Math.floor(now / 1000)), mem: memRaw(out, now), ...(reconnected ? { reconnected } : {}) };
+}
+
+/** The #mem and #foot sections of a read (memory.ts parses them). */
+export function memRaw(out: string, now: number): MemRaw {
+  const body = out.replace(/^#end$[\s\S]*/m, "");
+  const [, mem = ""] = body.split(/^#mem$/m);
+  const [stats, foot] = mem.split(/^#foot$/m);
+  const f = foot == null ? null : parseFoot(foot);
+  const pss = parsePss(stats);
+  return { stats: parseStats(stats), foot: f && f.size ? Object.fromEntries(f) : null, foot_at: f && f.size ? now : null, pss: pss.size ? Object.fromEntries(pss) : null };
 }
 
 /** Seconds until a host is read again: the interval, doubled per miss in a row, at most 10 minutes. */
 export const backoff = (pollS: number, misses: number) => Math.min(pollS * 2 ** Math.min(misses, 6), 600);
 
-interface Slot { last: HostProcs | null; misses: number; at: number }
+interface Slot { last: HostProcs | null; misses: number; at: number; footAt?: number }
 const slots = new Map<string, Slot>();
 let timer: ReturnType<typeof setInterval> | null = null;
 let watchedAt = 0;
@@ -330,7 +354,13 @@ export async function pollOnce(db: Database, run: Exec = exec, now = Date.now(),
     const s = slots.get(t.host) ?? { last: null, misses: 0, at: 0 };
     if (now < s.at + backoff(everyS, s.misses) * 1000) return;
     read++;
-    const r = await collect(t, run, now);
+    // Footprint (macOS) costs a `top` sample: at most every procs.footprint_s (0: never); between, the last one is kept.
+    const footS = Number(getSetting(db, "procs.footprint_s") ?? 0);
+    const foot = footS > 0 && now - (s.footAt ?? -Infinity) >= footS * 1000;
+    const prev = s.last?.mem;
+    const r = await collect(t, run, now, foot);
+    if (foot && r.reachable) s.footAt = now;
+    if (r.mem && !r.mem.foot && prev?.foot) r.mem = { ...r.mem, foot: prev.foot, foot_at: prev.foot_at };
     s.misses = r.reachable ? 0 : s.misses + 1;
     s.last = r;
     s.at = now;
@@ -385,11 +415,23 @@ export function tagContext(db: Database, rules = loadRules()): TagContext {
 }
 
 export function view(db: Database, hosts: HostProcs[], c = tagContext(db)): HostView[] {
-  return hosts.map(({ procs, ...h }) => {
+  const runs = runList(db);
+  const footS = Number(getSetting(db, "procs.footprint_s") ?? 0);
+  const o = { k: TOP_K, heavyBytes: Number(getSetting(db, "runs.heavy_mem_mb") ?? 2048) * 1024 ** 2, footMaxAgeMs: 2 * (footS || FOOT_MS / 1000) * 1000 };
+  return hosts.map(({ procs, mem, ...h }) => {
     const roots = buildTree(procs, h.host, h.local, c);
     const all = flatten(roots);
-    return { ...h, roots, count: all.length, tagged: all.filter((n) => n.tag?.item != null).length };
+    const memory = mem && h.reachable ? memView({ host: h.host, roots, ...mem }, runs, o) : null;
+    return { ...h, roots, count: all.length, tagged: all.filter((n) => n.tag?.item != null).length, memory };
   });
+}
+
+/** Rows in each host's top-k tables, CPU (compute.ts) and memory alike. */
+export const TOP_K = 8;
+/** Each machine's memory from the poller's last pass, kept across processes (the CLI reads it from the cache). */
+export function memoryByHost(): Record<string, MemView> {
+  if (views) return Object.fromEntries(views.filter((v) => v.memory).map((v) => [v.host.toLowerCase(), v.memory!]));
+  return cacheGet<Record<string, MemView>>("procs:memory", 3600) ?? {};
 }
 
 /** Running processes per item, from the poller's last pass (Board rows show the count). */
@@ -534,6 +576,7 @@ function afterPass(db: Database) {
   for (const h of vs) for (const n of flatten(h.roots)) for (const t of n.tags) if (t.item != null) next[t.item] = (next[t.item] ?? 0) + 1;
   counts = next;
   views = vs; version++;
+  cachePut("procs:memory", memoryByHost());
   const path = mdPath(db);
   if (path) writeAtomic(path, markdown(vs, Date.now(), heavyNow().filter((x) => !x.tracked), runList(db), probes.view(db)));
 }

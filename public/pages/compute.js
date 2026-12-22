@@ -52,6 +52,32 @@
     return [h("h3", {}, "Top processes ", h("span", { class: "muted" }, src)), body];
   }
 
+  // Memory (memory.ts): the top processes by memory beside the CPU ones (same k, same row shape), the method
+  // named in the header, each row's owner (run, item or pane), and a kill line for untracked heavy ones.
+  function memTable(m) {
+    if (!m) return [h("h3", {}, "Top memory ", h("span", { class: "muted" }, "no process read yet")), h("p", { class: "muted cempty" }, "the process poller hasn't read this machine")];
+    const body = !m.top.length ? h("p", { class: "muted cempty" }, "none") : h("table", { class: "ctable" },
+      h("thead", {}, h("tr", {}, h("th", {}, "command"), h("th", { class: "n" }, "memory"), h("th", {}, "owner"))),
+      h("tbody", {}, m.top.map((r) => h("tr", { class: r.untracked_heavy ? "hot" : "" },
+        h("td", { class: "mono", title: `pid ${r.pid} · ${r.method}` }, r.exe),
+        h("td", { class: "n" }, gb(r.bytes)),
+        h("td", {}, r.owner ?? (r.untracked_heavy ? h("span", { class: "chip hot", title: r.kill ? `to stop it (you run it): ${r.kill}` : "no run, no tag" }, "untracked heavy") : h("span", { class: "muted" }, "—")),
+          r.kill ? h("code", { class: "ckill" }, ` ${r.kill}`) : null)))));
+    return [h("h3", {}, "Top memory ", h("span", { class: "muted", title: m.method_note }, m.method)), body];
+  }
+  /** One line per machine: free, active, inactive (file cache), wired, compressed, pressure; available with its definition. */
+  function memLine(m) {
+    const s = m?.stats;
+    if (!s) return null;
+    const p = s.pressure;
+    const lin = s.platform === "linux";
+    return h("p", { class: `cmemline${p.level && p.level !== "normal" ? " hot" : ""}` },
+      h("b", { title: s.available_def }, `available ${gb(s.available)}`), h("span", { class: "muted" }, ` (${s.available_def})`), " · ",
+      `free ${gb(s.free)} · active ${gb(s.active)} · inactive ${gb(s.inactive)}${s.inactive_file != null ? ` (file cache ${gb(s.inactive_file)})` : ""} · ${lin ? "unevictable" : "wired"} ${gb(s.wired)} · ${lin ? "zswap" : "compressed"} ${gb(s.compressed)}`,
+      s.total != null ? ` of ${gb(s.total)}` : "", " · ",
+      h("span", { class: "cpressure" }, `pressure ${p.level ?? "?"}${p.detail ? ` (${p.detail})` : ""}`));
+  }
+
   function runStat(name) {
     const m = runs?.machines.find((y) => same(y.machine, name));
     return stat("Runs", m ? String(m.running) : "0", m ? [m.stale ? `${m.stale} stale` : null, m.untracked ? `${m.untracked} untracked heavy` : null].filter(Boolean).join(" · ") || "from the run record" : "from the run record", !!m?.untracked);
@@ -70,6 +96,7 @@
         h("span", { class: `cprobe ${x.probe.ok ? "ok" : "bad"}`, title: x.probe.error ?? "host probe ok" }, x.probe.ok ? "● probe ok" : `● probe err: ${x.probe.error}`),
         h("span", { class: "calerts" }, x.alerts.filter((a) => a !== "probe").map((a) => h("span", { class: "chip hot" }, "⚠ ", ALERT[a] ?? a)))),
       ProbeTimes.block(x.reads, data?.at),
+      memLine(x.mem),
       h("div", { class: "cstats" },
         runStat(x.name),
         stat(coord ? "fleetq slots, all hosts" : "fleetq slots", `${r.active}/${r.slots}`, coord ? "fleetq adapter" : `fleetq adapter · heavy ${r.heavy_active}/${r.heavy_slots}`),
@@ -81,7 +108,8 @@
       h("div", { class: "cgrid" },
         coord ? null : h("div", {}, h("h3", {}, `Running now (${x.jobs.length})`), jobTable(x.jobs, false)),
         h("div", {}, h("h3", {}, `${coord ? "Queue, not pinned to a host" : "Queue"} (${x.queue.length})`), jobTable(x.queue, true)),
-        h("div", {}, ...procTable(x.procs))));
+        h("div", {}, ...procTable(x.procs)),
+        h("div", {}, ...memTable(x.mem))));
   }
 
   const same = (a, b) => a.toLowerCase() === b.toLowerCase();
@@ -116,10 +144,11 @@
       hot ? h("div", { class: "untracked" },
         h("h3", {}, `Untracked heavy (${hot}) `, h("span", { class: "muted" }, "busy a long time with no run and no tag")),
         h("table", { class: "ctable" },
-          h("thead", {}, h("tr", {}, h("th", {}, "machine"), h("th", { class: "n" }, "pid"), h("th", {}, "command"), h("th", { class: "n" }, "%CPU"), h("th", { class: "n" }, "age"))),
+          h("thead", {}, h("tr", {}, h("th", {}, "machine"), h("th", { class: "n" }, "pid"), h("th", {}, "command"), h("th", { class: "n" }, "%CPU"), h("th", { class: "n" }, "age"), h("th", {}, "to stop it (you run it)"))),
           h("tbody", {}, r.untracked.map((x) => h("tr", { "data-untracked": `${x.machine}:${x.pid}` },
             h("td", {}, x.machine), h("td", { class: "n mono" }, String(x.pid)), h("td", { class: "mono", title: x.cmd }, x.cmd || x.exe),
-            h("td", { class: "n" }, x.cpu.toFixed(0)), h("td", { class: "n" }, age(x.elapsed_s))))))) : null);
+            h("td", { class: "n" }, x.cpu.toFixed(0)), h("td", { class: "n" }, age(x.elapsed_s)),
+            h("td", {}, x.kill ? h("code", { class: "ckill", title: "the board never runs this; copy it to your terminal if the process should stop" }, x.kill) : null)))))) : null);
   }
 
   let data = null, runs = null;

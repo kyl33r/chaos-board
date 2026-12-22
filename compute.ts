@@ -9,6 +9,8 @@ import { existsSync, mkdirSync, readFileSync, statfsSync } from "node:fs";
 import { basename } from "node:path";
 import { cpus, freemem, homedir, hostname, loadavg, totalmem } from "node:os";
 import type { Command } from "./api";
+import { memoryByHost, TOP_K } from "./procs";
+import { withKill, type MemView } from "./memory";
 import { CONFIG } from "./config";
 import { cacheGet, cachePut } from "./store";
 import * as probes from "./probes";
@@ -43,6 +45,7 @@ export interface HostOut {
   jobs: JobOut[];
   queue: JobOut[];
   procs: { list: ProcOut[]; at: number | null; error: string | null; source: "ps" | "ssh" | "off" };
+  mem: MemView | null; // the process poller's memory read (memory.ts): categories, pressure, top processes by memory
   alerts: Alert[];
 }
 
@@ -156,6 +159,7 @@ export interface Inputs {
   coordinator: { name: string; load: Triple; cores: number; freeMem: number; totalMem: number; diskFree: number | null; needsDisk: boolean; procs: HostOut["procs"] };
   remote: Record<string, Remote | undefined>; // ssh probe results by fleetq host name
   cachedLoad: Record<string, Triple | undefined>; // load triples from the status file, by host name
+  mem?: Record<string, MemView>; // the process poller's memory per machine, by lower-case name
 }
 
 export function alerts(h: HostOut): Alert[] {
@@ -212,6 +216,7 @@ export function build(i: Inputs): ComputeOut {
       jobs: mine.map(job),
       queue: queued.filter((j) => pinnedTo(j, h.name)).map(job),
       procs: r?.procs ?? { list: [], at: null, error: null, source: "off" },
+      mem: i.mem?.[String(h.name).toLowerCase()] ?? null,
       alerts: [],
     };
     out.alerts = alerts(out);
@@ -233,6 +238,7 @@ export function build(i: Inputs): ComputeOut {
     jobs: [],
     queue: unpinned.map(job),
     procs: co.procs,
+    mem: i.mem?.[co.name.toLowerCase()] ?? null,
     alerts: [],
   };
   coord.alerts = alerts(coord);
@@ -396,12 +402,15 @@ async function gather(run: Exec, now: number, probe: boolean): Promise<ComputeOu
   } catch {}
   const avail = process.platform === "darwin" ? macAvailable(await run(["vm_stat"], 5_000)) : null;
   const [l1, l5, l15] = loadavg();
+  const here = hostname().split(".")[0].toLowerCase();
+  const mem = Object.fromEntries(Object.entries(memoryByHost()).map(([h, v]) =>
+    [h, withKill(v, h === here, Object.entries(CONFIG.hostSsh).find(([k]) => k.toLowerCase() === h)?.[1])]));
   return build({
-    queues, jobs, now, remote, cachedLoad: cachedLoads(),
+    queues, jobs, now, remote, cachedLoad: cachedLoads(), mem,
     coordinator: {
       name: hostname().split(".")[0], load: [l1, l5, l15], cores: cpus().length, freeMem: avail ?? freemem(), totalMem: totalmem(), diskFree,
       needsDisk: existsSync(`${homedir()}/fleetq/NEEDS-DISK`),
-      procs: ps == null ? { list: [], at: now, error: "ps failed", source: "ps" } : { list: parsePs(ps), at: now, error: null, source: "ps" },
+      procs: ps == null ? { list: [], at: now, error: "ps failed", source: "ps" } : { list: parsePs(ps, TOP_K), at: now, error: null, source: "ps" },
     },
   });
 }

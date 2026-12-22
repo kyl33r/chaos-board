@@ -53,6 +53,45 @@ machine, ssh with and without the shared connection, the bytes read and served, 
 `sh scripts/procs-soak.sh <seconds>` runs a scratch server (a fresh database with only this board's host
 settings, so it can't reach cmux) and prints its CPU per hour, children included.
 
+## Memory
+
+Each machine's memory comes from the same read as its processes (`memory.ts` parses it), so it costs no
+extra ssh call. The Compute page shows two things per machine.
+
+**The category line** splits memory into free, active, inactive (with its file-cache part), wired and
+compressed, then gives the pressure level. On Linux, wired is the unevictable memory and compressed is
+zswap. The line also shows an **available** figure, with its definition beside it:
+
+- **macOS:** free + speculative + purgeable + inactive file cache. The inactive file cache is the smaller
+  of the inactive and file-backed page counts, from `vm_stat`. The pressure level is the kernel's
+  `kern.memorystatus_vm_pressure_level` (normal, warn or critical), with `kern.memorystatus_level` as the
+  percent free.
+- **Linux:** `MemAvailable` from `/proc/meminfo`, the kernel's own estimate. The pressure level comes from
+  PSI: `/proc/pressure/memory` "some" over 10 s. Under 10% is normal, under 40% is warn, and anything
+  higher is critical.
+
+Inactive memory is not all free. On macOS it also holds anonymous pages that would have to be compressed
+or swapped out first. So a "free" figure that counts all of inactive overstates what a new job can get.
+
+**Top memory** is a table beside the top-CPU one. It shows the same number of rows (`TOP_K`) and one line
+per process: the command, its memory, and its owner. The table header names how memory was measured:
+
+- **footprint** on macOS, when `procs.footprint_s` is set. That is the phys_footprint from one
+  `top -l 1 -o mem` sample, read at most every `procs.footprint_s` seconds, because each sample costs about
+  4 s of system time. Between samples the last one is used, until it is twice the interval old. The
+  default is 0, which means RSS only. `top` is setuid, so a job monitor that watches its process group,
+  such as fleetq's, can't follow it.
+- **PSS** on Linux, from `smaps_rollup`, for the 16 biggest processes by RSS whose files are readable.
+  PSS splits shared pages between the processes that share them.
+- **RSS** for everything else. RSS counts shared pages in every process that maps them, so the rows can
+  add up to more than the machine has.
+
+A row's owner is the open run whose process it runs under, else its item tag, else its pane. A process
+with no owner that uses at least `runs.heavy_mem_mb` (2 GiB by default) is marked **untracked heavy**. It
+also gets the line the owner can run to stop it: `kill <pid>` on this machine, or
+`ssh <target> kill <pid>` on a remote one. The run record's untracked-heavy list (busy CPU for a long time,
+docs/runs.md) shows the same line. **The board never runs it.** It is text for the owner to copy.
+
 ## Probe times
 
 Each machine shows one line per kind of read the board makes of it, on the Compute page (host cards and
