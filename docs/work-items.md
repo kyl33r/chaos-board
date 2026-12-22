@@ -162,6 +162,66 @@ taken until we get there."
   goal, as above. A tag filter opens List, no tag filter opens Cards, and `?view=list|cards` or the List and
   Cards buttons pick either. `scripts/focus-e2e.ts` checks it in a real browser.
 
+## Closing a focus (the owner, 2026-12-22)
+
+A focus is a tag on a goal. An umbrella tag such as `demo6` takes in its phases (`demo6-p1` to `demo6-p6`). A
+phase tag such as `demo6-p5` takes in that phase alone. The focus is made of:
+
+- its goals: the goals tagged with it;
+- its items: items so tagged, and items linked to those goals.
+
+Closing it never cascades silently. `focus-close.ts` owns the close.
+
+**Preview.** `board focus close <tag>` prints a preview and changes nothing. Agents can run it too. The
+preview lists each open item with its action already chosen. Each row also shows:
+
+- whether the action is the **default** or **yours**;
+- its age;
+- what it blocks: the open items whose note or last report says they wait on it. When no item names it, the
+  row shows its goal line instead.
+
+Rows come in three groups: needs-you rows first, then rows grouped by owner pane, then rows with no owner.
+The preview also names any runs on the focus's items. Done items stay done, as history. The default actions
+are:
+
+| Action | When it is the default | What apply does |
+|---|---|---|
+| carry | The item changed in the last 3 days, or has a run on it. | Moves it to the target focus: tags it with that focus's tag, links it to that focus's goal, and moves it to that goal's table. Its old tags stay, so a tag search still finds it. |
+| park | The item is idle, or its title or ask starts with "Optional". | Moves it to the parked table. A needs-you flag is cleared, and the clear is recorded. |
+| keep | The item also belongs to another open goal, by link or by that goal's tag. | Unlinks it from this focus only. |
+| close | Never the default: only your choice. | Marks it done, with "closed with focus …" as the evidence. |
+
+The target focus is the one `--to <tag>` names. Without `--to`, it is the top focus: the first open goal
+with a focus tag, ordered by table rank, then pinned, then position. When there is no other focus, nothing
+is carried. A needs-you item is never closed by default.
+
+**Changing rows.** `--carry`, `--park`, `--close` and `--keep` take comma-separated ids and change those
+rows. A changed row shows as yours. Every other row stays default, and no row is ever undecided.
+
+**Apply.** `--apply` does everything in one transaction:
+
+- it applies each row's action;
+- it closes the focus's open goals;
+- it appends a report to each moved item, so its owner pane sees what happened;
+- it writes one row to `focus_closes`, recording each item's state before the close (status, table,
+  needs-you flag, kind, tags and goal links).
+
+A running run on an item blocks the apply, and the refusal names the run. A stale run is only a warning.
+
+Only the owner applies a close: at a terminal, or from the Focus page with its **Close focus** button. There
+the preview opens under the goal with each row's action preselected, and **Apply defaults** applies them in
+one click. The button becomes "Apply (N yours)" once you change a row. An agent, the master pane and a
+command that audit mode lets through are all refused. Audit mode classes `focus close` and `focus reopen` as
+A7.
+
+**After the close.** The focus's goals leave the Focus page. One line takes their place, such as "Demo 6
+closed 2026-12-22: 37 done · 4 carried to Demo 7 · …", with a Reopen button. When an item that was parked or
+closed needs you again, the needs-you list marks it "from closed <focus>".
+
+**Reopen.** `board focus reopen <tag>` (the owner only) puts each item back to its state before the close
+and reopens the goals. An item that changed since the close, by any event logged after it, is left as it is
+and named in the output.
+
 ## Row buttons (the owner, 2026-12-11)
 
 Every work-item row has ✓, ✗ and the reply box:

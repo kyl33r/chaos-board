@@ -9,6 +9,7 @@
   const POLL_MS = 30_000;
   const OPEN = ["approve", "trash", "submit", "open"];
   let root = null, timer = null, unsubscribe = null, data = { goals: [] }, loaded = false;
+  let closing = null; // the "Close focus" panel open now: { goal, tag, preview, chosen: Map id → action }
   const collapsed = new Set(); // phases the owner folded in the list view; kept across polls
 
   const day = (t) => new Date(t * 1000).toLocaleDateString([], { month: "short", day: "numeric" });
@@ -39,9 +40,11 @@
         h("h3", {}, h("span", { class: "gid" }, `#${g.id} `), g.title),
         h("span", { class: "gcount", title: `${g.progress.done} of ${g.progress.total} steps done${g.dropped ? `; ${g.dropped} dropped` : ""}` },
           `${g.progress.done} of ${g.progress.total} done${g.dropped ? ` · ${g.dropped} dropped` : ""}`),
-        g.status === "done" ? h("span", { class: "spill st-done" }, "goal done") : null),
+        g.status === "done" ? h("span", { class: "spill st-done" }, "goal done") : null,
+        g.status === "open" && focusTag(g) ? h("button", { class: "fclose-btn", "data-op": "focus.close", onclick: () => openClose(g) }, "Close focus") : null),
       h("div", { class: "gbar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct), "aria-label": `${g.title}: ${pct}% done` }, h("span", { style: `width:${pct}%` })),
       summary(g),
+      closing?.goal === g.id ? closePanel() : null,
       g.note ? h("p", { class: "gnote" }, g.note) : null,
       shown.length ? h("div", { class: "items" }, shown.map(step)) : g.steps.length ? h("p", { class: "muted small" }, "No step matches the filters.") : h("p", { class: "muted small" }, `No steps yet: chaos item update <id> --parent ${g.id} --contributes "…"`));
   }
@@ -62,6 +65,64 @@
         ...p.items.map((i) => h("div", { class: "gwitem opens", "data-ref": `item:${i.id}`, title: i.title, onclick: (e) => { if (!e.target.closest("button, a, input")) openDetails({ kind: "item", id: i.id }); } },
           h("span", { class: "gid" }, `#${i.id} `), h("code", {}, i.line))))));
   }
+
+  // ---- Close focus (focus-close.ts): the preview with every row's action already chosen; the owner changes
+  // only the rows they disagree with, then one click applies. Nothing changes until Apply.
+  // A goal's focus tag: the filter's tag when it carries it; else the tag that has phases (demo6 over arena,
+  // when other goals carry demo6-p1…); else its first tag without a phase.
+  function focusTag(g) {
+    const tags = g.tags ?? [];
+    const f = filterTags().find((t) => tags.includes(t));
+    if (f) return f;
+    const phased = (t) => data.goals.some((o) => (o.tags ?? []).some((x) => x.toLowerCase().startsWith(`${t.toLowerCase()}-p`) && /-p\d+$/i.test(x)));
+    return tags.find((t) => !/-p\d+$/i.test(t) && phased(t)) ?? tags.find((t) => !/-p\d+$/i.test(t)) ?? tags[0] ?? null;
+  }
+  const ACTS = ["carry", "park", "close", "keep"];
+  async function openClose(g) {
+    const tag = focusTag(g);
+    const r = await op("focus.close", { tag }, { refresh: false });
+    if (!r.ok) return;
+    closing = { goal: g.id, tag, preview: r.result.preview, chosen: new Map() };
+    render();
+  }
+  function closePanel() {
+    const p = closing.preview;
+    const yours = [...closing.chosen].filter(([id, a]) => p.rows.find((r) => r.id === id)?.action !== a);
+    const actOf = (r) => closing.chosen.get(r.id) ?? r.action;
+    const row = (r) => {
+      const mine = actOf(r) !== r.action;
+      const sel = h("select", { "data-op": "focus.close", "aria-label": `#${r.id} action`, onchange: (e) => { closing.chosen.set(r.id, e.target.value); render(); } },
+        ACTS.filter((a) => a !== "carry" || p.target).map((a) => h("option", { value: a }, a === "carry" ? `carry → ${p.target.title}` : a === "keep" && r.also.length ? `keep (also #${r.also.join(" #")})` : a)));
+      sel.value = actOf(r); // the chosen action shows as the selection: the default, or yours
+      return h("div", { class: `fcrow${mine ? " yours" : ""}` }, h("span", { class: "gid" }, `#${r.id}`), sel,
+        h("span", { class: "fcchoice muted small" }, mine ? "yours" : "default"), h("span", { class: "muted small" }, `${r.age_d}d`),
+        h("span", { class: "fctitle" }, r.title, r.blocks.length ? h("span", { class: "muted small" }, ` · blocks #${r.blocks.join(" #")}`) : r.for ? h("span", { class: "muted small" }, ` · for: ${r.for}`) : null));
+    };
+    const groups = [["Needs you", p.rows.filter((r) => r.needs_you)], ["By pane", p.rows.filter((r) => !r.needs_you && r.owner)], ["No owner", p.rows.filter((r) => !r.needs_you && !r.owner)]];
+    const blocked = p.runs.running.length > 0;
+    const list = (ids) => ids.join(",");
+    const apply = async () => {
+      const args = { tag: closing.tag, apply: true };
+      for (const a of ACTS) { const ids = yours.filter(([, x]) => x === a).map(([id]) => id); if (ids.length) args[a] = list(ids); }
+      const r = await op("focus.close", args);
+      if (!r.ok) return;
+      toast(r.result.applied.summary);
+      closing = null;
+      load();
+    };
+    return h("div", { class: "fclose" },
+      h("p", {}, h("b", {}, `Close focus "${p.title}"`), h("span", { class: "muted" }, ` · every row has its action chosen; change only what you disagree with. ${p.done} done items stay done.`)),
+      p.runs.running.map((x) => h("p", { class: "fcwarn" }, `Run ${x.id} on #${x.item} is running (${x.label}): it blocks the close.`)),
+      p.runs.stale.map((x) => h("p", { class: "muted small" }, `Stale run ${x.id} on #${x.item} (${x.label}): a warning only.`)),
+      ...groups.filter(([, rs]) => rs.length).map(([name, rs]) => h("div", { class: "fcgroup" }, h("div", { class: "fcghead" }, `${name} (${rs.length})`), rs.map(row))),
+      h("p", { class: "muted small" }, `Goals closed with it: ${p.goals.map((g) => `#${g}`).join(" ")}`),
+      h("div", { class: "fcbar" },
+        h("button", { class: "primary", "data-op": "focus.close", disabled: blocked ? "" : null, onclick: apply }, yours.length ? `Apply (${yours.length} yours)` : "Apply defaults"),
+        h("button", { "data-op": "focus.close", onclick: () => { closing = null; render(); } }, "Cancel")));
+  }
+  // Closed focuses: one line each, reopenable.
+  const closedLines = () => (data.closed ?? []).length ? h("div", { class: "fclosed" }, data.closed.map((c) =>
+    h("p", { class: "muted" }, c.summary, " ", h("button", { class: "link", "data-op": "focus.reopen", onclick: async () => { const r = await op("focus.reopen", { tag: c.tag }); if (r.ok) { toast(r.result.compact.split("\n")[0]); load(); } } }, "Reopen")))) : null;
 
   // The view: "list" (one row per step, under phase headers) or "cards" (one card per goal). ?view= wins;
   // with no ?view=, a tag filter opens the list and no tag filter opens the cards.
@@ -107,8 +168,10 @@
     const intro = data.goals.filter((g) => g.status !== "done" && bases.length && bases.every((t) => g.tags?.includes(t)) && phaseOf(g.tags, bases) == null);
     const headGoal = (p) => data.goals.find((g) => phaseOf(g.tags, bases) === p);
     return [
-      ...intro.map((g) => h("div", { class: "fintro opens", "data-ref": `item:${g.id}`, onclick: (e) => { if (!e.target.closest("button, a, input")) openDetails({ kind: "item", id: g.id }); } },
-        h("h3", {}, h("span", { class: "gid" }, `#${g.id} `), g.title), summary(g), g.note ? h("p", { class: "gnote" }, g.note) : null)),
+      ...intro.map((g) => h("div", { class: "fintro opens", "data-ref": `item:${g.id}`, onclick: (e) => { if (!e.target.closest("button, a, input, select, .fclose")) openDetails({ kind: "item", id: g.id }); } },
+        h("h3", {}, h("span", { class: "gid" }, `#${g.id} `), g.title,
+          focusTag(g) ? h("button", { class: "fclose-btn", "data-op": "focus.close", onclick: () => openClose(g) }, "Close focus") : null),
+        summary(g), closing?.goal === g.id ? closePanel() : null, g.note ? h("p", { class: "gnote" }, g.note) : null)),
       ...order.map((p) => {
         const rows = groups.get(p).slice().sort((a, b) => (a.state === "done") - (b.state === "done"));
         const g = headGoal(p);
@@ -138,7 +201,7 @@
     const empty = h("div", { class: "muted pad gempty" }, !loaded ? "Loading…" : data.goals.length ? "Nothing matches the filters." :
       h("p", {}, "No goals yet. Make one: ", h("code", {}, 'chaos item add Work "Ship the beta" --kind goal'), ", then attach its steps: ", h("code", {}, 'chaos item update <id> --parent <goal> --contributes "what it adds"')));
     const body = !shown.length ? empty : view === "list" ? listBody(ids) : shown.map(([g, st]) => goal(g, st));
-    root.replaceChildren(h("section", { class: `goals view-${view}` }, head, waitingBlock(), ...[].concat(body)));
+    root.replaceChildren(h("section", { class: `goals view-${view}` }, head, waitingBlock(), ...[].concat(body), closedLines()));
   }
 
   (globalThis.Pages ??= {}).goals = {

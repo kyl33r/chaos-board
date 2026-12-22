@@ -10,6 +10,7 @@ import { FILTER_PROPS, fromFlags, keep, serialize } from "./filter";
 import { BoardError, deriveRunStates, item, lastReports, logEvent, ownsItem, tagsOf, type Ctx } from "./store";
 import { availability, ROW_ACTIONS } from "./actions";
 import { goalSummary, waitingOn } from "./brief";
+import { activeCloses } from "./focus-close";
 
 export interface ViewPolicy {
   name: string;
@@ -73,8 +74,13 @@ export function goalsView(db: Database, a: Record<string, unknown> = {}) {
   // The shared filter applies to the steps, as on the Board; a goal shows while any of its steps does.
   const st = fromFlags(a);
   const waiting = waitingOn(db); // who is waiting on whom: every needs-you item by pane, each with its line
-  if (!serialize(st)) return { goals: out, waiting };
-  return { goals: out.map((g) => ({ ...g, steps: keep("steps", g.steps, st) })).filter((g) => g.steps.length), waiting };
+  // A closed focus (focus-close.ts) is one line, not its goals.
+  const closes = activeCloses(db);
+  const hidden = new Set(closes.flatMap((c) => c.plan.hide));
+  const closed = closes.map((c) => ({ tag: c.tag, title: c.title, at: c.at, summary: c.summary }));
+  const shown = out.filter((g) => !hidden.has(g.id));
+  if (!serialize(st)) return { goals: shown, waiting, closed };
+  return { goals: shown.map((g) => ({ ...g, steps: keep("steps", g.steps, st) })).filter((g) => g.steps.length), waiting, closed };
 }
 
 /** The goals an item moves forward, each with its line on what it adds. */

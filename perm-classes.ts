@@ -21,7 +21,7 @@ export const CLASSES: Klass[] = [
   },
   { id: "A4", kind: "gate", label: "config of shared systems: schedules (crontab, launchd), onboarding", commands: ["schedule add", "schedule rm", "schedule source add", "schedule source rm", "onboarding"] },
   { id: "A5", kind: "gate", label: "acting on sessions and panes that aren't the caller's", commands: ["act"] },
-  { id: "A7", kind: "gate", label: "deleting data or replacing it in bulk", commands: ["item purge", "table delete", "tag delete", "import json"] },
+  { id: "A7", kind: "gate", label: "deleting data or replacing it in bulk", commands: ["item purge", "table delete", "tag delete", "import json", "focus close", "focus reopen"] },
   {
     id: "secret", kind: "secret", label: "secrets, permissions, settings, backups: always an exact allow rule",
     commands: ["secrets", "secret", "perms", "settings", "backup"],

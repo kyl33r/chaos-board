@@ -34,3 +34,15 @@
 .goals .gwpane { margin: 0.45rem 0 0; }
 .goals .gwitem { padding: 0.1rem 0 0.1rem 0.9rem; cursor: pointer; overflow-wrap: anywhere; }
 .goals .gwitem code { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Close focus: the preview panel (every row's action pre-chosen) and the closed focuses' one-line summaries */
+.goals .fclose-btn { margin-left: auto; padding: 0.1rem 0.6rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--muted); cursor: pointer; }
+.goals .fclose { margin: 0.5rem 0; padding: 0.6rem 0.8rem; border: 1px solid var(--accent, var(--border)); border-radius: 8px; }
+.goals .fcgroup { margin: 0.4rem 0; }
+.goals .fcghead { font-weight: 700; margin-bottom: 0.2rem; }
+.goals .fcrow { display: flex; gap: 0.5rem; align-items: baseline; flex-wrap: wrap; padding: 0.1rem 0; }
+.goals .fcrow.yours .fcchoice { color: var(--accent, var(--text)); font-weight: 700; }
+.goals .fctitle { flex: 1 1 14rem; overflow-wrap: anywhere; }
+.goals .fcwarn { color: var(--warn, #8a5a00); }
+.goals .fcbar { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+.goals .fclosed { margin-top: 1rem; }

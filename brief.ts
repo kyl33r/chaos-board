@@ -9,6 +9,7 @@ import { BoardError, deriveRunStates, item, tagsOf, type Item } from "./store";
 import { list as runList } from "./runs";
 import * as probes from "./probes";
 import { needsReview } from "./perm-journal";
+import { closedFrom } from "./focus-close";
 
 const TITLE_MAX = 60;
 const clip = (s: string, n: number) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
@@ -114,7 +115,7 @@ export function brief(db: Database, id: number, now = Math.floor(Date.now() / 10
 
 // ---- who is waiting on whom ----
 
-export interface Waiting { pane: string | null; items: { id: number; title: string; line: string }[] }
+export interface Waiting { pane: string | null; items: { id: number; title: string; line: string; from?: string }[] }
 
 /**
  * Every open needs-you item, grouped by the pane it waits in (its claimer, else its owner pane), each with
@@ -123,9 +124,11 @@ export interface Waiting { pane: string | null; items: { id: number; title: stri
 export function waitingOn(db: Database): Waiting[] {
   const rows = db.query<Item, []>("SELECT * FROM live_items WHERE needs_you = 1 AND status = 'open' AND kind != 'goal' ORDER BY pinned DESC, pos, id").all();
   const by = new Map<string | null, Waiting>();
+  const closed = closedFrom(db); // parked or closed with a focus, needing the owner again: say where it came from
   for (const i of rows) {
     const pane = i.claimed_by || i.owner_pane || null;
-    (by.get(pane) ?? by.set(pane, { pane, items: [] }).get(pane)!).items.push({ id: i.id, title: i.title, line: askFor(i) || i.title });
+    const from = closed.get(i.id);
+    (by.get(pane) ?? by.set(pane, { pane, items: [] }).get(pane)!).items.push({ id: i.id, title: i.title, line: askFor(i) || i.title, ...(from ? { from } : {}) });
   }
   return [...by.values()].sort((a, b) => (a.pane == null ? 1 : 0) - (b.pane == null ? 1 : 0) || b.items.length - a.items.length || (a.pane ?? "").localeCompare(b.pane ?? ""));
 }
@@ -134,7 +137,7 @@ function waitingLines(w: Waiting[]): string[] {
   if (!w.length) return [];
   const n = w.reduce((k, p) => k + p.items.length, 0);
   return [`waiting on you: ${n} item${n === 1 ? "" : "s"}, by pane`,
-    ...w.flatMap((p) => [`  ${p.pane ?? "no pane"} (${p.items.length}):`, ...p.items.map((i) => `    #${i.id} ${clip(i.line, 160)}`)])];
+    ...w.flatMap((p) => [`  ${p.pane ?? "no pane"} (${p.items.length}):`, ...p.items.map((i) => `    #${i.id} ${clip(i.line, 160)}${i.from ? ` (from ${i.from})` : ""}`)])];
 }
 
 /** One line for an item's brief: the counts, and where the whole list is. */
