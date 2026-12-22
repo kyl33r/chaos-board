@@ -743,3 +743,12 @@ function loadItemPage() {
   fetch(`/api/detail?item=${ITEM_PAGE}`).then((r) => r.json()).then(renderDrawer).catch(() => setTimeout(loadItemPage, 1000));
 }
 
+
+// The footer on every page: the release, the store schema and the code hash (docs/releasing.md), from /api/health.
+(async () => {
+  try {
+    const j = await (await fetch("/api/health")).json();
+    const el = document.getElementById("appfoot");
+    if (el && j.release) el.textContent = `Chaos Board v${j.release} · schema ${j.schema} · code ${j.version}`;
+  } catch { /* the footer stays empty offline */ }
+})();

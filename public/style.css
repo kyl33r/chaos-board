@@ -566,3 +566,4 @@ details.deleted .item { opacity: 0.8; }
 }
 
 .perms-review { margin: 0 0 8px; padding: 4px 8px; border-left: 3px solid var(--warn); font-size: 13px; }
+#appfoot { padding: 1.5rem 1rem 1rem; text-align: center; }

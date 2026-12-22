@@ -8,6 +8,8 @@
 #      pushed tree or in the pushed commits' messages;
 #   5. no merge-request number but the !123 placeholder, in the tree or the messages (a real one names
 #      private work).
+#   6. a release tag vX.Y.Z points at a commit whose package.json version is X.Y.Z (docs/releasing.md),
+#      and its annotation passes check 4.
 # Enable once per clone: git config core.hooksPath scripts/hooks
 set -eu
 root=$(git rev-parse --show-toplevel)
@@ -24,8 +26,9 @@ fail=0
 while read -r lref lsha rref rsha; do
   [ "$lsha" = "$zero" ] && continue # deleting a remote branch
   case "$lref" in refs/heads/"$private") echo "pre-push: refusing to push $private" >&2; exit 1;; esac
-  if [ "$rsha" = "$zero" ]; then range=$lsha; else range="$rsha..$lsha"; fi
-  bad=$(git log --format='%h %ae %ce' "$range" | while read -r h a c; do
+  # A new ref (a tag, a first push): only the commits no remote has yet; the rest were checked when pushed.
+  if [ "$rsha" = "$zero" ]; then range="$lsha --not --remotes"; else range="$rsha..$lsha"; fi
+  bad=$(git log --format='%h %ae %ce' $range | while read -r h a c; do
     echo "$a" | grep -Eq "^($allowed)$" && echo "$c" | grep -Eq "^($allowed)$" || echo "$h $a $c"; done)
   [ -z "$bad" ] || { echo "pre-push: commits with emails outside chaos.allowedEmail:" >&2; echo "$bad" >&2; fail=1; }
   tmp=$(mktemp -d)
@@ -36,11 +39,19 @@ while read -r lref lsha rref rsha; do
   mr='![0-9]{3,}'
   hits=$(grep -rnoIE "$mr" "$tmp" | grep -v ':!123$' | sed "s|^$tmp/||" | head -20 || true)
   [ -z "$hits" ] || { echo "pre-push: merge-request numbers in the pushed tree (use the !123 placeholder):" >&2; echo "$hits" >&2; fail=1; }
-  msgs=$(git log --format='%h %B' "$range")
+  msgs=$(git log --format='%h %B' $range)
   hits=$(printf '%s\n' "$msgs" | grep -niwF -f "$words" | cut -c1-120 || true)
   more=$(printf '%s\n' "$msgs" | grep -noE "$mr" | grep -v ':!123$' || true)
   [ -z "$more" ] || hits=$(printf '%s\n%s' "$hits" "$more" | sed '/^$/d')
   [ -z "$hits" ] || { echo "pre-push: private words or merge-request numbers in pushed commit messages:" >&2; echo "$hits" | head -20 >&2; fail=1; }
+  case "$lref" in refs/tags/v*)
+    v=${lref#refs/tags/v}
+    pv=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$tmp/package.json" | head -1)
+    [ "$pv" = "$v" ] || { echo "pre-push: tag v$v points at a commit whose package.json version is ${pv:-missing}" >&2; fail=1; }
+    hits=$(git cat-file -p "$lsha" | grep -niwF -f "$words" | cut -c1-120 || true)
+    [ -z "$hits" ] || { echo "pre-push: private words in the tag annotation:" >&2; echo "$hits" >&2; fail=1; }
+    ;;
+  esac
   rm -rf "$tmp"
 done
 [ "$fail" = 0 ] || { echo "pre-push: push refused" >&2; exit 1; }

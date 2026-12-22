@@ -1,3 +1,4 @@
+import { SCHEMA } from "./version";
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -85,6 +86,8 @@ export function open(path = DB_PATH): Database {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true }); // a fresh install's data folder
   const db = new Database(path, { create: true });
   db.exec("PRAGMA busy_timeout = 3000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;"); // the timeout first: switching to WAL takes a lock too
+  // The schema this file was last opened with (docs/releasing.md): only ever raised, never lowered.
+  if ((db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0) < SCHEMA) db.exec(`PRAGMA user_version = ${SCHEMA}`);
   db.exec(`
     CREATE TABLE IF NOT EXISTS tables (
       id INTEGER PRIMARY KEY,

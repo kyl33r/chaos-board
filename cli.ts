@@ -132,7 +132,7 @@ function overview() {
     "",
     ...[...groups.values()].map((l) => l.join("\n")),
     "",
-    `  ${B} up [--open] [--watch] | down | status | serve [--port N] | import | seed | docs | help agents | help <command>`,
+    `  ${B} up [--open] [--watch] | down | status | serve [--port N] | import | seed | docs | --version | help agents | help <command>`,
   ].join("\n");
 }
 
@@ -311,6 +311,14 @@ async function main(argv: string[]) {
   const own = argv.indexOf("--") < 0 ? argv : argv.slice(0, argv.indexOf("--"));
   if (own.some((w) => w === "--as" || w.startsWith("--as=")))
     return failPlain(new BoardError("--as is gone: at a terminal you're the owner already; an agent runs what the owner's rules allow", "invalid", `drop --as; the owner grants an agent a command with ${B} perms allow "<command>" (${B} perms --help)`));
+  if (["--version", "-V", "version"].includes(argv[0] ?? "")) {
+    // The release (package.json), the store schema, and the code hash (docs/releasing.md).
+    const v = await import("./version");
+    const db = open();
+    const file = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
+    if (argv.includes("--json")) return console.log(JSON.stringify({ ok: true, release: v.RELEASE, schema: v.SCHEMA, db_schema: file, code: v.codeVersion() }));
+    return console.log(`${B} ${v.versionLine()}${file !== v.SCHEMA ? ` · the database is at schema ${file}` : ""}`);
+  }
   if (argv[0] === "secrets" && ["run", "allow", "disallow"].includes(argv[1] ?? "")) return secretsCommand(argv);
   if (argv[0] === "perms") return permsCommand(argv);
   if (argv[0] === "run" && (argv[1] === "start" || argv[1] === "exec") && argv.includes("--")) return runCommand(argv);
@@ -335,7 +343,7 @@ async function main(argv: string[]) {
       const port = Number(flags.port ?? CONFIG.port);
       try {
         if (words[0] === "down") { const p = await u.down(port); return console.log(p.length ? `stopped ${p.join(", ")} on port ${port}` : `no board server on port ${port}`); }
-        if (words[0] === "status") { const s = await u.status(port); if (flags.json) return console.log(JSON.stringify({ ok: true, ...s })); console.log((await import("./game")).statusRow(db)); return console.log(s.up ? `up · ${s.url} · pid ${s.pid} · ${Math.round((s.uptime_s ?? 0) / 60)} min · ${s.current ? "current code" : `OLD code (${s.version ?? "?"} vs ${s.disk_version} on disk): run chaos up`} · db ${s.db} · log ${s.log}${s.cmux === false ? " · can't drive cmux (start it from a cmux pane)" : ""}` : `down · ${s.url}${s.stale_servers.length ? ` · stale servers: ${s.stale_servers.join(", ")}` : ""} · log ${s.log}`); }
+        if (words[0] === "status") { const s = await u.status(port); if (flags.json) return console.log(JSON.stringify({ ok: true, ...s })); console.log((await import("./game")).statusRow(db)); return console.log(s.up ? `up · v${s.running_release ?? "?"}${s.running_release && s.running_release !== s.release ? ` (v${s.release} on disk)` : ""} · schema ${s.schema} · ${s.url} · pid ${s.pid} · ${Math.round((s.uptime_s ?? 0) / 60)} min · ${s.current ? "current code" : `OLD code (${s.version ?? "?"} vs ${s.disk_version} on disk): run chaos up`} · db ${s.db} · log ${s.log}${s.cmux === false ? " · can't drive cmux (start it from a cmux pane)" : ""}` : `down · ${s.url}${s.stale_servers.length ? ` · stale servers: ${s.stale_servers.join(", ")}` : ""} · log ${s.log}`); }
         if (flags.watch) return await u.watch(port);
         return await u.up(port, { open: !!flags.open });
       } catch (e) { console.error(`${B}: ${(e as Error).message}`); process.exitCode = 1; return; }

@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import { DEFAULTS } from "./defaults";
-import { codeVersion } from "./version";
+import { codeVersion, RELEASE, SCHEMA } from "./version";
 import { CONFIG, DB_PATH } from "./config";
 
 const SH_TIMEOUT_MS = 5_000;
@@ -20,7 +20,7 @@ export const urlOf = (port: number) => `http://${host()}:${port}/`;
 // The log sits next to the database (CHAOS_DB), whatever the data folder is.
 export const logPath = () => `${dirname(DB_PATH)}/logs/serve.log`;
 
-export interface Health { ok: boolean; product?: string; pid?: number; port?: number; db?: string; started_at?: number; version?: string; cmux?: boolean | null }
+export interface Health { ok: boolean; product?: string; pid?: number; port?: number; db?: string; started_at?: number; version?: string; release?: string; schema?: number; cmux?: boolean | null }
 
 export async function health(port: number, timeoutMs = 1500): Promise<Health | null> {
   try {
@@ -93,6 +93,7 @@ export async function status(port: number) {
     up: !!h, url: urlOf(port), port, pid: h?.pid ?? null, db: h?.db ?? DB_PATH, log: logPath(), log_exists: existsSync(logPath()),
     uptime_s: h ? up_ : null, cmux: h?.cmux ?? null, stale_servers: h ? [] : boardServersOn(port),
     version: h?.version ?? null, disk_version: codeVersion(), current: !!h && h.version === codeVersion(),
+    release: RELEASE, schema: SCHEMA, running_release: h?.release ?? null,
   };
 }
 

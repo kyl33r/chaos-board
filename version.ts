@@ -4,6 +4,19 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 
+/** The release version (docs/releasing.md): package.json is its one source; a release tag vX.Y.Z matches it. */
+export const RELEASE: string = JSON.parse(readFileSync(`${import.meta.dir}/package.json`, "utf8")).version;
+
+/**
+ * The store's schema version, separate from the release: raised by one whenever a release changes a table
+ * (a new table, column or index), whether store.ts or a module's own ensure() makes it. open() records it in
+ * the database file (PRAGMA user_version). Migrations are additive and run on open; there is no downgrade.
+ */
+export const SCHEMA = 1;
+
+/** "0.2.0 (schema 1, code 1a2b3c4d5e6f)": what `chaos --version`, status and the page footer show. */
+export const versionLine = (code = codeVersion()) => `${RELEASE} (schema ${SCHEMA}, code ${code})`;
+
 export function codeVersion(root = import.meta.dir): string {
   const h = createHash("sha256");
   const files: string[] = [];
