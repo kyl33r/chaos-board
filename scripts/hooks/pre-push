@@ -44,6 +44,14 @@ while read -r lref lsha rref rsha; do
   more=$(printf '%s\n' "$msgs" | grep -noE "$mr" | grep -v ':!123$' || true)
   [ -z "$more" ] || hits=$(printf '%s\n%s' "$hits" "$more" | sed '/^$/d')
   [ -z "$hits" ] || { echo "pre-push: private words or merge-request numbers in pushed commit messages:" >&2; echo "$hits" | head -20 >&2; fail=1; }
+  # Advisory only: a user-visible change (code or pages, not tests or docs) usually adds a changelog.d fragment.
+  case "$lref" in refs/heads/*)
+    changed=$(git log --format= --name-only $range 2>/dev/null | grep -E '\.(ts|js|css|html)$' | grep -vE '^(test|scripts)/' | head -1 || true)
+    frag=$(git log --format= --name-only --diff-filter=A $range -- changelog.d 2>/dev/null | grep -E '\.md$' | head -1 || true)
+    released=$(git log --format=%s $range | grep -E '^release: v' | head -1 || true)
+    [ -z "$changed" ] || [ -n "$frag" ] || [ -n "$released" ] || echo "pre-push: advisory: user-visible changes (e.g. $changed) with no changelog.d/<slug>.<kind>.md fragment; add one so the next release notes it" >&2
+    ;;
+  esac
   case "$lref" in refs/tags/v*)
     v=${lref#refs/tags/v}
     pv=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$tmp/package.json" | head -1)

@@ -44,60 +44,133 @@ know. Back up before upgrading across a schema change: `chaos backup create`.
 |---|---|---|
 | 1 | 0.2.0 | First numbered schema: everything up to 0.2.0, including focus closes, close requests and close notices, and storage (`storage_samples`, `storage_scans`, `storage_clean_requests`). |
 
-## Cutting a release
+## Changes go in fragments
 
-You always name the version. There is no default bump.
+Several panes land changes at the same time, so no one edits a shared changelog section. Each change adds
+one file, `changelog.d/<slug>.<kind>.md`:
 
-```sh
-GIT_AUTHOR_NAME=<public name> GIT_COMMITTER_NAME=<public name> scripts/release.sh 0.2.0 --host <ssh host> --fleetq <label>
+| Kind | Use it for |
+|---|---|
+| `added` | A new command, flag, page, setting or table. |
+| `changed` | Different behaviour of something that exists. |
+| `fixed` | A bug fix. |
+| `removed` | Something taken away. |
+| `security` | A fix or a change for safety. |
+| `breaking` | A change that makes a caller, a file or a habit change. |
+
+The file holds one entry: one bold lead sentence that says what changed for the person using the board,
+then the facts. For example, `changelog.d/nav-tab-order.added.md`:
+
+```
+**The page tabs can be dragged into any order, and the number keys follow.** The order is saved, …
 ```
 
-The release commit and the tag carry the name of the person who runs the script, and the guard checks
-the tag's header too. Run it under the name the repo publishes. A tag that names a private word is refused,
-and the script then undoes its own commit and tag.
+Entries still written under `## [Unreleased]` in CHANGELOG.md keep working, and the release adds them to its
+notes too. The pre-push hook prints an advisory, without refusing, when a push changes code or pages and adds
+no fragment.
+
+## The next version
+
+The release works the version out from the kinds of the changes waiting:
+
+| Changes | Before 1.0 | From 1.0 |
+|---|---|---|
+| breaking or removed | minor | major |
+| added or changed | minor | minor |
+| fixed or security only | patch | patch |
+
+`chaos version next` and `scripts/release.sh --next` print the next version and why, for example "0.3.0:
+added: a minor". `chaos status` shows it too: "v0.2.0 (4 unreleased fragments, next: 0.3.0)".
+
+## Cutting a release
+
+```sh
+GIT_AUTHOR_NAME=<public name> GIT_COMMITTER_NAME=<public name> scripts/release.sh auto --host <ssh host> --fleetq <label>
+```
+
+The release commit and the tag carry the name of the person who runs the script, and the guard checks the
+tag's header too, so run it under the name the repo publishes.
+
+The version argument is one of:
+
+- `auto`: the version the fragments call for;
+- `patch`, `minor` or `major`: that step;
+- an explicit `X.Y.Z`. It must be the next patch, minor or major of the newest version. To skip ahead, add
+  `--force-version`.
+
+Whatever the argument, the version must be above the highest tag on origin. The script reads origin's tags
+with `git ls-remote`, after a fetch. When another pane has released meanwhile, `auto` and the named steps
+count from that pane's version.
 
 The script checks, and stops at the first check that fails:
 
-1. The version is `X.Y.Z` and higher than `package.json`'s. Tag `vX.Y.Z` is free here and on origin.
-2. You are on `main` with a clean tree. Origin's `main` is contained in `HEAD`.
-3. `package.json` equals the newest tag.
-4. The changelog's Unreleased section has entries.
-5. The pre-push guard passes: private names, merge-request numbers, secrets and commit emails, over the
-   tree and every commit not yet on origin.
-6. The test suite passes on `--host`. The script copies `HEAD` to that host over ssh (`git archive`) and
-   runs `bun test` there, never on the machine running the script. With `--fleetq <label>`, `bun test` runs
-   as a fleetq job with that label, queued and load-limited like any other job; the label must place it on
-   `--host`.
+1. You are on `main` (or on `release/X.Y` for a hotfix), with a clean tree, and origin's branch is contained
+   in `HEAD`.
+2. `package.json` equals the newest tag on this branch.
+3. There is something to release, and every fragment is well formed.
+4. The pre-push guard passes over the tree and every commit not yet on origin: private names, merge-request
+   numbers, secrets and commit emails.
+5. The test suite passes on `--host`, from a copy of `HEAD` sent over ssh (`git archive`), never on the
+   machine running the script. With `--fleetq <label>`, `bun test` runs as a fleetq job with that label.
+   `--test-command <cmd>` runs a command here instead, for a repository with no test host.
 
 Then it:
 
 1. sets `package.json` to the version;
-2. moves the Unreleased entries under `## [X.Y.Z] - <today>`, and updates the compare links at the end of
-   the changelog;
-3. commits `release: vX.Y.Z`, with no trailer lines;
-4. tags `vX.Y.Z` (annotated, with the changelog section as its message), and runs the guard on the tag;
-5. prints the two lines a person runs.
-
-The script never pushes, and it never reads or holds a credential:
+2. writes the dated section from the fragments and the Unreleased entries, grouped by kind. When the store
+   schema changed since the last tag, the section names the change. It also updates the compare links;
+3. deletes the fragments it used;
+4. commits `release: vX.Y.Z`, with no trailer lines, and tags `vX.Y.Z` (annotated, with the notes);
+5. runs the guard on the tag;
+6. prints the lines a person runs:
 
 ```sh
-git push --atomic origin main v0.2.0
-sh scripts/release-notes.sh 0.2.0 | gh release create v0.2.0 --repo <owner>/chaos-board --verify-tag --title v0.2.0 --notes-file -
+git push --atomic origin main v0.3.0
+git for-each-ref --format='%(contents:body)' refs/tags/v0.3.0 | gh release create v0.3.0 --repo <owner>/chaos-board --verify-tag --title v0.3.0 --notes-file -
 ```
 
-`scripts/release-notes.sh X.Y.Z` prints that version's changelog section without its heading. That text is
-the GitHub release body. The person who creates the release runs `gh` with their own login.
+The script never pushes, and it never reads or holds a credential.
+
+### Two panes at once
+
+- **The lock.** `.git/chaos-release.lock` holds the pid, host and start time of the release running now, so
+  a second release refuses to start. A lock older than 30 minutes (`--lock-stale-min`), or one whose process
+  on this host has died, is taken over.
+- **When origin moves.** After tagging, the script fetches again. If origin's branch moved, or someone took
+  the tag, it deletes its own tag, undoes its release commit and rebases the branch onto origin. It then works
+  out the version again (the next free one), checks and tests again, and cuts again. It does this once; if
+  origin moves a second time, it stops and says so. A tag is never overwritten. A rebase with conflicts stops
+  for you to resolve.
+
+### Candidates, dry runs, hotfixes
+
+- `--dry-run` changes nothing (it reads origin with `ls-remote`, not a fetch). It prints the version, the
+  notes and the lines it would run.
+- `--pre rc` cuts a release candidate, `0.3.0-rc.1`, then `-rc.2`, and so on. It sets `package.json` and
+  tags the candidate with the notes, but keeps the fragments and leaves CHANGELOG.md as it is. `--promote` cuts
+  the candidate's own release, `0.3.0`, from those fragments. The `gh` line then adds `--prerelease`.
+- A hotfix for an older release, while `main` has moved on, goes on a maintenance branch:
+
+```sh
+git switch -c release/0.2 v0.2.0
+git cherry-pick <the fix and its changelog.d fragment>
+scripts/release.sh --from v0.2.0 patch --host <ssh host>
+```
+
+  The script tags `v0.2.1` on `release/0.2`. It also commits that version's section into `main`'s CHANGELOG.md,
+  among the older versions, and drops any of the hotfix's fragments that `main` also has. The push line then
+  pushes both branches: `git push --atomic origin release/0.2 main v0.2.1`.
 
 ## Keeping the version and the tags in step
 
-Two checks hold `package.json` equal to the newest tag, with no CI:
+Two checks hold `package.json` equal to the newest tag on its branch, with no CI:
 
-- `test/version.test.ts` fails when `package.json` differs from the newest `v*` tag in the clone.
+- `test/version.test.ts` fails when `package.json` differs from the newest `v*` tag reachable from `HEAD`.
 - The pre-push hook refuses a tag `vX.Y.Z` whose commit's `package.json` says anything other than `X.Y.Z`.
 
 ## The changelog
 
-`CHANGELOG.md` follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). New work goes under
-`## [Unreleased]`, in Added, Changed, Removed, Fixed or Security. Each entry starts with one bold sentence
-that says what changed for the person using the board. One or two plain sentences can follow. Entries use
-generic examples only, and the pre-push guard checks them like any other file.
+`CHANGELOG.md` follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), with a `### Breaking`
+heading first when a release has one, and `### Store schema` when the schema changed. The entries come from
+the fragments. Each starts with one bold sentence that says what changed for the person using the board.
+They use generic examples only, and the pre-push guard checks them like any other file.

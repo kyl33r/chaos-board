@@ -20,9 +20,10 @@ test("the release is package.json's version, and the line names the schema and t
   expect(versionLine("abc123")).toBe(`${RELEASE} (schema ${SCHEMA}, code abc123)`);
 });
 
-test("package.json equals the newest v* tag (when the clone has tags)", () => {
-  const tags = sh(["git", "tag", "--list", "v[0-9]*", "--sort=-v:refname"]).out.split("\n").filter(Boolean);
-  if (tags.length) expect(`v${RELEASE}`).toBe(tags[0]);
+test("package.json equals the newest v* tag on this branch (when the clone has tags)", async () => {
+  const { newest, str } = await import("../release-plan");
+  const n = newest(sh(["git", "tag", "--merged", "HEAD", "--list", "v*"]).out.split("\n").filter(Boolean));
+  if (n) expect(RELEASE).toBe(str(n));
 });
 
 test("opening a database records the schema, and never lowers a newer one", () => {
@@ -34,10 +35,8 @@ test("opening a database records the schema, and never lowers a newer one", () =
   expect(ver(`${dir}/b.db`)).toBe(SCHEMA + 5);
 });
 
-test("release.sh refuses without an explicit X.Y.Z, or without a test host, before touching anything", () => {
-  expect(sh(["sh", "scripts/release.sh"])).toMatchObject({ code: 1, err: expect.stringContaining("the version is never a default") });
-  expect(sh(["sh", "scripts/release.sh", "0.2"]).err).toContain("0.2 isn't X.Y.Z");
-  expect(sh(["sh", "scripts/release.sh", "9.9.9"]).err).toContain("--host <ssh host> runs the tests there");
+test("release.sh refuses an unknown flag before touching anything (test/release.test.ts covers the rest)", () => {
+  expect(sh(["sh", "scripts/release.sh", "auto", "--bogus"])).toMatchObject({ code: 1, err: expect.stringContaining("unknown flag --bogus") });
 });
 
 test("the release notes are the version's changelog section without its heading", () => {
