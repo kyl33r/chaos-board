@@ -107,6 +107,7 @@ describe("heavy work that skipped fleetq", () => {
       node(3, "bun", "bun test test/slow.test.ts", { tag: { item: null, pane: "pane-b" } }),
       node(4, "ssh", "ssh host-b long-job"),
       node(5, "claude", "claude"),
+      node(7, "Visual", "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Renderer).app/Contents/MacOS/Code Helper (Renderer) --type=renderer"),
       node(6, "mds_stores", "/System/Library/Frameworks/x/mds_stores", { user: "root" }),
     ];
     const h = heavy([{ host: "host-a", roots }], [], 80, 3600);

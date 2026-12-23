@@ -214,7 +214,8 @@ const NOT_A_JOB = /^(claude|codex|opencode|cmux|Cursor|Code|Electron|Google Chro
  * carries the line that resubmits it through fleetq (text only; the board never runs it).
  */
 export function notViaFleetq(list: Heavy[]): (Heavy & { resubmit: string })[] {
-  return list.filter((x) => !x.fleetq && killable(x.user, x.cmd) && !NOT_A_JOB.test(x.exe))
+  // An app bundle (a path through /Applications or an .app) is an app, whatever its process is called.
+  return list.filter((x) => !x.fleetq && killable(x.user, x.cmd) && !NOT_A_JOB.test(x.exe) && !/(^|\s)\/(System\/)?Applications\/|\.app\/Contents\//.test(x.cmd))
     .map((x) => ({ ...x, resubmit: `${x.cwd ? `cd ${x.cwd} && ` : ""}fleetq submit --label pane=${x.pane ?? "<pane>"} -- ${x.cmd}` }));
 }
 
