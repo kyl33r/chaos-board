@@ -7,6 +7,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-23
+
 ### Added
 - **The Compute page shows storage, and warns before a disk fills.** Each machine shows its real volumes,
   the APFS container behind them, swap, a 24 h trend with the time until full, and its biggest folders from a
@@ -120,3 +122,5 @@ All notable changes to this project are listed here. The format follows
 - **A responsive layout.** From 360 px to wide screens, and at browser zoom.
 
 [0.1.0]: https://github.com/kyl33r/chaos-board/commit/598468f
+[Unreleased]: https://github.com/kyl33r/chaos-board/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/kyl33r/chaos-board/releases/tag/v0.2.0
