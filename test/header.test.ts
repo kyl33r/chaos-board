@@ -35,3 +35,22 @@ test("the tab strip: the current tab is brought fully into view, moving as littl
   expect(K.stripScrollTo(700, 80, 0, 600)).toBe(204); // past the right edge: its right side plus room
   expect(K.stripScrollTo(50, 80, 300, 600)).toBe(26); // past the left edge
 });
+
+// The top bar's scrolling (measured 2026-12-23): a badge refresh rebuilt the strip and jumped it back to the
+// current tab mid-swipe, and scroll-snap pulled each small trackpad step back to the same tab edge. These
+// guard the fix where a test without a browser can see it.
+const nav = readFileSync(`${root}/public/nav.js`, "utf8");
+const css = readFileSync(`${root}/public/style.css`, "utf8");
+test("the tab strip has no scroll-snap (it swallowed small trackpad steps)", () => {
+  expect(css).not.toMatch(/scroll-snap/);
+});
+test("a badge or a page change updates the tabs in place; only a change of tabs rebuilds the strip", () => {
+  expect(nav).toContain("if (sig === topSig && host.querySelector(\".tstrip\")) return updateTabs(host);");
+  expect(nav).toMatch(/function updateTabs\(host\) \{[\s\S]*?\n {2}\}/);
+  expect(/function updateTabs\(host\) \{([\s\S]*?)\n {2}\}/.exec(nav)![1]).not.toMatch(/reveal|scrollLeft|scrollTo|scrollIntoView|replaceChildren/);
+});
+test("the strip's scroll listener is passive and updates the edges at most once a frame; nothing scrolls on hover", () => {
+  expect(nav).toContain('strip.addEventListener("scroll", edges, { passive: true });');
+  expect(nav).toContain("edgeFrame ||= requestAnimationFrame(");
+  expect(nav).not.toMatch(/addEventListener\("(mouseover|mouseenter|pointermove|pointerover)"/);
+});

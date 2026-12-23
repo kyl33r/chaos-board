@@ -67,14 +67,21 @@ const NavBar = (() => {
 
   const top = () => (SETTINGS["ui.nav_layout"] ?? "top") !== "sidebar";
   /** The top bar (ui.nav_layout top, the default): the same pages, order, keys and badges as tabs in the header. */
+  let topSig = "";
   function renderTop(l) {
     const host = document.getElementById("topnav");
+    // The strip is rebuilt only when its tabs change (order, keys, which are shown). A badge or a page change
+    // updates the tabs in place: rebuilding mid-swipe dropped the scroll position and jumped back to the
+    // current tab.
+    const sig = JSON.stringify(l.map((x) => x.pages.filter((p) => shown(p) && p !== "settings").map((p) => `${p}:${Keymap.keyFor(`page.${p}`)}`)));
+    if (sig === topSig && host.querySelector(".tstrip")) return updateTabs(host);
+    topSig = sig;
     const tab = (p) => {
       const m = PAGE_META[p], k = Keymap.keyFor(`page.${p}`), b = badges[p];
       return h("a", { "data-op": m.op, href: m.path, "data-page": p, id: p === "needs" ? "needs-link" : p === "map" ? "map-link" : undefined, class: `tab${p === page ? " on" : ""}`, draggable: "true",
         title: b?.title ? `${m.label}: ${b.title}` : m.label, "aria-label": `${m.label}${k ? `, key ${Keymap.display(k)}` : ""}${b?.n ? `, ${b.n}` : ""}`, ...(p === page ? { "aria-current": "page" } : {}) },
         k ? h("kbd", {}, Keymap.display(k)) : null, h("span", { class: "tlabel" }, m.label),
-        b?.n ? h("span", { class: `nbadge${b.risky ? " risky" : ""}`, id: p === "needs" ? "needs-badge" : undefined }, b.n > 99 ? "99+" : String(b.n)) : b?.dot ? h("span", { class: "sbdot" }) : null);
+        b?.n ? h("span", { class: `nbadge${b.risky ? " risky" : ""}`, id: p === "needs" ? "needs-badge" : undefined, "data-v": `${b.n > 99 ? "99+" : b.n}|${b.risky ? 1 : 0}` }, b.n > 99 ? "99+" : String(b.n)) : b?.dot ? h("span", { class: "sbdot", "data-v": "dot" }) : null);
     };
     const strip = h("div", { class: "tstrip" }, h("nav", { id: "nav", "aria-label": "Pages" },
       ...l.flatMap((sec, n) => { const ps = sec.pages.filter((p) => shown(p) && p !== "settings"); return ps.length ? [n ? h("span", { class: "tsep", "aria-hidden": "true", title: sec.label }) : null, ...ps.map(tab)] : []; })));
@@ -83,7 +90,8 @@ const NavBar = (() => {
     const wrap = h("div", { class: "twrap" }, arrow("left"), strip, arrow("right"));
     host.replaceChildren(wrap);
     // Edges: a fade and an arrow only where more tabs are hidden; a mouse wheel scrolls the row sideways.
-    const edges = () => { const e = Keymap.stripEdges(strip.scrollLeft, strip.scrollWidth, strip.clientWidth); wrap.classList.toggle("more-left", e.left); wrap.classList.toggle("more-right", e.right); };
+    let edgeFrame = 0; // at most one edge update per frame, however many scroll events arrive
+    const edges = () => { edgeFrame ||= requestAnimationFrame(() => { edgeFrame = 0; const e = Keymap.stripEdges(strip.scrollLeft, strip.scrollWidth, strip.clientWidth); wrap.classList.toggle("more-left", e.left); wrap.classList.toggle("more-right", e.right); }); };
     strip.addEventListener("scroll", edges, { passive: true });
     strip.addEventListener("wheel", (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && strip.scrollWidth > strip.clientWidth) { e.preventDefault(); strip.scrollLeft += e.deltaY; } }, { passive: false });
     stripResize?.disconnect();
@@ -91,6 +99,20 @@ const NavBar = (() => {
     stripResize.observe(strip);
     requestAnimationFrame(() => { reveal(page); edges(); });
     bar.replaceChildren();
+  }
+  /** Badges and the current tab, in place (no rebuild, no scroll). */
+  function updateTabs(host) {
+    for (const a of host.querySelectorAll("a[data-page]")) {
+      const p = a.dataset.page, b = badges[p], m = PAGE_META[p], k = Keymap.keyFor(`page.${p}`);
+      a.classList.toggle("on", p === page);
+      a.title = b?.title ? `${m.label}: ${b.title}` : m.label;
+      a.setAttribute("aria-label", `${m.label}${k ? `, key ${Keymap.display(k)}` : ""}${b?.n ? `, ${b.n}` : ""}`);
+      const want = b?.n ? `${b.n > 99 ? "99+" : b.n}|${b.risky ? 1 : 0}` : b?.dot ? "dot" : "";
+      const cur = a.querySelector(".nbadge, .sbdot");
+      if ((cur?.dataset.v ?? "") === want) continue;
+      cur?.remove();
+      if (want) a.append(b?.n ? h("span", { class: `nbadge${b.risky ? " risky" : ""}`, id: p === "needs" ? "needs-badge" : undefined, "data-v": want }, b.n > 99 ? "99+" : String(b.n)) : h("span", { class: "sbdot", "data-v": want }));
+    }
   }
   let stripResize = null;
   /** Bring a page's tab into view in the top bar's strip (on load, a number-key jump, or focus). */

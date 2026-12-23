@@ -602,13 +602,13 @@ body.nav-top #sidebar { display: none; }
 body.nav-top #nav-menu { display: none; }
 #topnav { flex: 1 1 auto; min-width: 0; }
 #topnav .twrap { position: relative; display: flex; align-items: center; min-width: 0; }
-#topnav .tstrip { flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-snap-type: x proximity; overscroll-behavior-x: contain;
+#topnav .tstrip { flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; overscroll-behavior-x: contain;
   mask-image: linear-gradient(to right, var(--fade-l, #000) 0, #000 28px, #000 calc(100% - 28px), var(--fade-r, #000) 100%); }
 #topnav .tstrip::-webkit-scrollbar { display: none; }
 #topnav .twrap.more-left .tstrip { --fade-l: transparent; }
 #topnav .twrap.more-right .tstrip { --fade-r: transparent; }
 #topnav #nav { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; width: max-content; padding: 0 2px; }
-#topnav a.tab { scroll-snap-align: start; flex: none; min-width: 0; max-width: 220px; }
+#topnav a.tab { flex: none; min-width: 0; max-width: 220px; }
 #topnav a.tab .tlabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #topnav .tarrow { display: none; flex: none; width: 24px; height: 36px; border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; padding: 0; }
 #topnav .tarrow:hover { color: var(--text); }
