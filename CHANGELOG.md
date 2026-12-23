@@ -13,6 +13,11 @@ All notable changes to this project are listed here. The format follows
   bounded, on-demand scan. Regenerable caches come with the command to clear them, which the board never runs.
   Below 10% free, a Needs You item opens, and it closes itself once the disk recovers. Runs show how much disk
   they used.
+- **Agents can audit worktrees and ask for a cleanup; only the owner removes.** `storage candidates` lists
+  each worktree's changes, untracked files, commits on no remote, last commit and any process in it. `storage
+  clean request` freezes a plan as one needs-you row. The owner's apply checks each worktree again, removes the
+  unchanged ones with `git worktree remove` in batches of 5, measures each batch with df, and tells each pane
+  how to recreate its worktree.
 - **Each machine card shows CPU, memory, GPU and storage gauges.** Pills pick the detail tables for every
   machine at once, and the choice is kept in the URL. GPU use is read where the OS allows it, and shown as not
   readable otherwise.

@@ -143,7 +143,7 @@
     const rate = t.rate_per_h == null ? "rate: needs an hour of samples" : `${t.rate_per_h < 0 ? "−" : "+"}${gb(Math.abs(t.rate_per_h))}/h free`;
     const scanBtn = h("button", { "data-op": "storage.scan", disabled: scanning.has(x.name) ? "" : null, onclick: async () => {
       scanning.add(x.name); rerender();
-      const r = await op("storage.scan", { host: x.name }, { refresh: false });
+      const r = await op("storage.scan", { machine: x.name }, { refresh: false });
       scanning.delete(x.name);
       if (r.ok) toast(`scanned ${x.name} in ${Math.round(r.result.scan.took_ms / 1000)} s`);
       poll();
@@ -167,6 +167,11 @@
         h("table", { class: "ctable" }, h("tbody", {}, s.suggestions.map((g) => h("tr", {}, h("td", { class: "n" }, gb(g.bytes)), h("td", {}, g.what), h("td", {}, h("code", { class: "ckill" }, g.cmd))))))) : null,
     ];
   }
+  /** A pending request to remove worktrees on this machine (storage-clean.ts): one row, applied by the owner. */
+  const cleanRows = (x) => (x.cleans ?? []).map((c) => h("div", { class: "cclean" },
+    h("b", {}, c.title), h("span", { class: "muted" }, ` · ${c.by} asks: ${c.reason}${c.expired ? " · expired" : ""}`), " ",
+    h("button", { "data-op": "storage.clean", class: "primary", onclick: async () => { const r = await op("storage.clean", { request: c.id, apply: true }, { refresh: false }); if (r.ok) toast(r.result.compact.split("\n")[0]); poll(); } }, "Apply"),
+    h("span", { class: "muted small" }, ` or: board storage clean --request ${c.id} --apply`)));
   /** The detail under each card for the chosen pill: All is the full view; each other pill one resource. */
   function detail(x, coord) {
     const v = viewNow();
@@ -199,6 +204,7 @@
         h("span", { class: `cprobe ${x.probe.ok ? "ok" : "bad"}`, title: x.probe.error ?? "host probe ok" }, x.probe.ok ? "● probe ok" : `● probe err: ${x.probe.error}`),
         h("span", { class: "calerts" }, x.alerts.filter((a) => a !== "probe").map((a) => h("span", { class: "chip hot" }, "⚠ ", ALERT[a] ?? a)))),
       gauges(x),
+      ...cleanRows(x),
       ProbeTimes.block(x.reads, data?.at),
       viewNow() === "all" ? memLine(x.mem) : null,
       h("div", { class: "cstats" },

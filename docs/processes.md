@@ -128,7 +128,7 @@ full. The rate needs at least three samples across an hour.
 
 **The folder scan** is slow, so it never runs on the probe. It runs only:
 
-- on demand: `chaos storage scan <machine>`, or **Scan folders now** on the page;
+- on demand: `chaos storage scan [<machine>] [--path <folder>] [--depth N]`, or **Scan folders now** on the page;
 - every `storage.scan_s` seconds (default 0: on demand only);
 - once, when the main disk goes low and the last scan is over an hour old, so the alert can name the
   biggest folders.
@@ -162,7 +162,62 @@ The gap between 10% and 12% stops the item from flapping. If the disk fills agai
 from the samples within 15 minutes of each moment. The page shows the difference, such as "disk −3.2G", next
 to the run.
 
-`chaos storage [--host <machine>]` prints all of this. `chaos storage scan [<machine>]` runs a scan.
+`chaos storage status [--machine <machine>]` prints all of this (MCP: `storage_status`). `chaos storage scan`
+(`storage_scan`) runs a scan: the home folder 2 levels deep by default, or `--path ~/folder --depth N` (1 to
+4). Each scan is kept with its age.
+
+## Cleaning up
+
+`storage-clean.ts` owns cleanup. Agents audit and ask; only the owner removes anything. Each step has the same
+action path from the CLI, MCP and the page.
+
+| Command | MCP tool | Who | What it does |
+|---|---|---|---|
+| `chaos storage candidates [<machine>] [--roots ~/a,~/b] [--min-age D]` | `storage_candidates` | anyone | A read-only audit of the git worktrees and clones under the roots. |
+| `chaos storage clean request [<machine>] --candidates <folders> --reason "…"` | `storage_clean_request` | anyone | Records a pending cleanup with its plan frozen. Removes nothing. |
+| `chaos storage clean --request N [--apply]` | `storage_clean` | the owner only, to apply | Shows the plan, or applies it. |
+
+**The audit.** For each repository under the roots (`storage.candidate_roots`, default `~`, searched
+`storage.candidate_depth` levels deep, skipping `node_modules`), the audit reads:
+
+- tracked changes (`git status --porcelain -uno`);
+- untracked files;
+- commits on no remote (`git rev-list --count HEAD --not --remotes`);
+- the last commit's age;
+- each process whose working folder is in it (`lsof -d cwd`), and the pane that owns that process;
+- its size (`du -sk`), an upper bound.
+
+A linked worktree can be removed only when it has none of the first four facts above against it, no
+process works in it, its branch is named, and its last commit is at least `--min-age` days old (default
+`storage.candidate_min_age_d`, 7). Everything else is kept, and each kept row says why, for example "1 commit
+on no remote" or "in use: pid 4242 (pane-a)". A clone is never removed: the board removes linked worktrees
+only. The audit also lists the regenerable caches from the last scan, each with its command.
+
+**Sizes are upper bounds.** `du` counts an APFS clone (a copy-on-write file, such as a `node_modules` that a
+package manager cloned) in full. The sum of `du` sizes can exceed what the disk holds, and removing them can
+free much less. Space freed is measured by `df` on the APFS container (or the `/` volume), before and after
+each batch.
+
+**The request** names the worktrees and a reason. The board audits them again and freezes the plan: what
+goes, what stays and why, and the pane working in each. The plan shows as one row on Needs You, in `chaos
+mine`, and on the machine's Compute card: "Clean <machine>: N worktrees, up to X GB (du upper bound; df
+measures each batch)", with **Apply**. A new request for the same machine replaces the old one, and a request
+expires after 24 hours.
+
+**Apply** is the owner's alone: an agent, the master and a command that audit mode lets through are all
+refused ("only the owner applies a cleanup"). Audit mode classes `storage clean` as A7, and `storage clean
+request` as P2. Apply:
+
+1. audits each worktree in the plan again, and skips one that changed since the plan (new changes, untracked
+   files, local commits, a process in it, a different branch), naming why;
+2. removes the rest in batches of 5 with `git worktree remove`, never `--force`, so the branch stays;
+3. measures the main disk with `df` before and after each batch, and writes each batch to a run record ("batch
+   1: 5/5 removed, df 20.1 GB → 21.3 GB free (+1.2 GB)");
+4. stops when a batch frees less than `storage.clean_min_batch_mb` (default 256 MB), and marks the rest "not
+   attempted";
+5. notifies each pane that owned a worktree, once: a table of worktree, action, space freed by its batch, and
+   the line that recreates it, such as `git -C ~/code/app worktree add ~/wt/feature-x feature-x`. The caller
+   and the master get the whole table.
 
 ## The Compute page at a glance
 

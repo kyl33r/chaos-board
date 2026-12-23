@@ -20,7 +20,7 @@ export { askOf } from "./ask";
 export interface MineEntry {
   rank: number;
   id: number | null;
-  kind: "pane" | "item" | "prompt" | "close";
+  kind: "pane" | "item" | "prompt" | "close" | "clean";
   title: string;
   ask: string;
   link: string | null;
@@ -38,16 +38,18 @@ export function mineList(db: Database, a: Record<string, unknown> = {}, ctx?: Ct
      FROM live_items i JOIN tables t ON t.id = i.table_id WHERE i.status = 'open'`).all().map((r) => [r.id, r]));
   const scored = rows.map((r) => {
     const p = r.id !== null ? place.get(r.id) : undefined;
-    const group = r.source === "pane" ? 0 : r.source === "close" ? 1 : !p ? 3 : p.inbox ? 2 : p.parked ? 2 : 1;
-    const key = [group, r.source === "close" ? -1 : p && !p.inbox ? p.trank : 9999, p?.pinned ? 0 : 1, p?.priority ?? 9, p?.pos ?? 0, r.created_at];
+    const group = r.source === "pane" ? 0 : r.source === "close" || r.source === "clean" ? 1 : !p ? 3 : p.inbox ? 2 : p.parked ? 2 : 1;
+    const key = [group, r.source === "close" || r.source === "clean" ? -1 : p && !p.inbox ? p.trank : 9999, p?.pinned ? 0 : 1, p?.priority ?? 9, p?.pos ?? 0, r.created_at];
     const why = r.source === "pane" ? `${r.pane} is waiting on you now (a question, dialog or prompt is open)`
       : r.source === "close" ? "an agent asks you to close a focus; nothing changes until you apply"
+      : r.source === "clean" ? "an agent asks you to remove worktrees; nothing is removed until you apply"
       : !p ? "needs you"
       : `needs you · ${p.inbox ? "Inbox" : `${r.table} (table rank ${p.trank})`}${p.pinned ? " · pinned" : ""}${p.priority != null ? ` · P${p.priority}` : ""} · position ${p.pos}`;
     // A waiting pane: what it waits on (the board never reads a pane's screen, so: answer it there).
     const ask = r.source === "pane" ? `answer ${r.pane}'s question in its pane (Open ${r.pane})`
-      : r.request ? `Apply defaults on Needs You or the Focus page, or: board focus close ${r.request.tag} --request ${r.request.id} --apply` : (p?.ask ?? null) || askOf(r.brief) || askOf(r.title) || r.title;
-    return { key, e: { id: r.id, kind: r.source === "pane" ? "pane" : r.source === "prompt" ? "prompt" : r.source === "close" ? "close" : "item", title: r.title, ask, link: r.link || null, pane: r.pane, age_s: now - r.created_at, why } as Omit<MineEntry, "rank"> };
+      : r.request ? `Apply defaults on Needs You or the Focus page, or: board focus close ${r.request.tag} --request ${r.request.id} --apply`
+      : r.clean ? `Apply on Needs You or the Compute page, or: board storage clean --request ${r.clean.id} --apply` : (p?.ask ?? null) || askOf(r.brief) || askOf(r.title) || r.title;
+    return { key, e: { id: r.id, kind: r.source === "pane" ? "pane" : r.source === "prompt" ? "prompt" : r.source === "close" ? "close" : r.source === "clean" ? "clean" : "item", title: r.title, ask, link: r.link || null, pane: r.pane, age_s: now - r.created_at, why } as Omit<MineEntry, "rank"> };
   });
   scored.sort((x, y) => { for (let i = 0; i < x.key.length; i++) if (x.key[i] !== y.key[i]) return (x.key[i] as number) - (y.key[i] as number); return 0; });
   const k = Math.min(10, Math.max(1, Number(a.k ?? 5) || 5));

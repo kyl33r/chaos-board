@@ -10,11 +10,13 @@ import { askFor } from "./ask";
 import { approvalOf } from "./approvals";
 import { handoffFor } from "./jump";
 import { pendingRequests } from "./focus-close";
+import { cleanTitle, pendingCleans } from "./storage-clean";
 
 export interface NeedRow {
-  source: "item" | "prompt" | "pane" | "close"; // close: an agent's request to close a focus (focus-close.ts)
+  source: "item" | "prompt" | "pane" | "close" | "clean"; // close: a request to close a focus (focus-close.ts); clean: a request to remove worktrees (storage-clean.ts)
   key?: string; // the row's key when it has no item id: close:<request>
   request?: { id: number; tag: string; goal: number | null; items: number; by: string; expired: boolean };
+  clean?: { id: number; host: string; remove: number; upper: number; by: string; expired: boolean };
   id: number | null; // item id (items and prompts)
   title: string;
   brief: string;
@@ -64,6 +66,14 @@ export function needsList(db: Database, o: { sort?: string; desc?: boolean } = {
       request: { id: r.id, tag: r.tag, goal: r.goal, items: r.items, by: r.by, expired: r.expired },
     });
   }
+  // A request to remove worktrees: one row, applied by the owner (Needs You or the Compute page).
+  for (const r of pendingCleans(db)) rows.push({
+    source: "clean", key: `clean:${r.id}`, id: null, title: cleanTitle(r),
+    brief: `${r.by} asks: ${r.reason} · ${r.plan.length - r.remove} kept${r.expired ? " · expired: audit again" : ""}`,
+    pane: /^(?:cli|mcp):(.+)$/.exec(r.by)?.[1] ?? null, closed_owner: null, handoff: null, table: null, tags: [], link: `/compute?res=storage`,
+    created_at: r.at, updated_at: r.at, status: "needs", pane_tags: [], pane_states: [],
+    clean: { id: r.id, host: r.host, remove: r.remove, upper: r.upper, by: r.by, expired: r.expired },
+  });
   const key = o.sort === "updated" ? "updated_at" : "created_at";
   return rows.sort((a, b) => (o.desc === false ? a[key] - b[key] : b[key] - a[key]) || (b.id ?? 0) - (a.id ?? 0));
 }
@@ -92,7 +102,7 @@ export async function handle(db: Database, url: URL): Promise<Response | null> {
   const reports = lastReports(db);
   const rows = needsList(db, { sort: q.get("sort") ?? undefined, desc: q.get("desc") !== "0" }).map((r) => ({
     ...r, ...(r.id !== null ? (() => { const it = db.query<any, [number]>("SELECT id, title, meta, ask, rev, owner_runs FROM items WHERE id = ?").get(r.id!); return { ask: askFor(it), last_report: reports.get(r.id!) ?? null, approval: approvalOf(db, it), revision: it.rev ?? 1, owner_runs: !!it.owner_runs }; })() : {}),
-    ...(r.source === "close" ? {} : {
+    ...(r.source === "close" || r.source === "clean" ? {} : {
     queued: queuedOf(db, r.id !== null ? { kind: "item", id: r.id } : { kind: "pane", pane: r.pane! }),
     actions: r.id !== null ? availability(db, { kind: "item", id: r.id }, ROW_ACTIONS.choice) : availability(db, { kind: "pane", pane: r.pane! }, ROW_ACTIONS.pane) }),
   }));

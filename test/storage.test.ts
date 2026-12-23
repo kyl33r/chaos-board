@@ -175,7 +175,7 @@ describe("the alert", () => {
     const v = storageByHost(db)[here.toLowerCase()];
     expect(v.level).toBe("low");
     expect(v.suggestions[0]).toEqual({ path: "Library/Caches/Homebrew", bytes: 6 * 1024 ** 3, what: "Homebrew downloads", cmd: "brew cleanup --prune=all" });
-    const out = (await call(db, "storage", { host: here }, OWNER)) as any;
+    const out = (await call(db, "storage.status", { machine: here }, OWNER)) as any;
     expect(out.compact.split("\n")[0]).toBe(`${here.toLowerCase()}: /: 18.0 GB free of 200 GB (9%) · LOW`);
   });
 

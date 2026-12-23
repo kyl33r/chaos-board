@@ -415,6 +415,21 @@ export function notify(db: Database, ctx: Ctx, closeId: number, kind: "close" | 
   return sent;
 }
 
+/**
+ * One notice for one pane about one event (kind: "close", "reopen", "clean"; ref: that event's id), at most
+ * once: a report on `item` when given, and the stored text that `board mine` and the next report show.
+ * Returns false when that pane was already told about that event.
+ */
+export function sendNotice(db: Database, ctx: Ctx, n: { ref: number; kind: string; pane: string; item: number | null; plain: string; md: string }): { report: number | null } | false {
+  ensure(db);
+  const ins = db.query<{ id: number }, [number, string, string, number | null, string, string]>(
+    "INSERT INTO focus_close_notices (close_id, kind, pane, item_id, plain, md) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id").get(n.ref, n.kind, n.pane, n.item, n.plain, n.md);
+  if (!ins) return false;
+  const report = n.item != null ? ops.itemReport(db, ctx, n.item, n.plain.length <= MAX_REPORT ? n.plain : `${n.plain.slice(0, MAX_REPORT)}\n… the rest: board mine`) : null;
+  db.run("UPDATE focus_close_notices SET report_id = ? WHERE id = ?", [report, ins.id]);
+  return { report };
+}
+
 /** The notices addressed to a pane (the master gets the summaries), newest first; `unseen` marks them read. */
 export function noticesFor(db: Database, ctx: Ctx, o: { unseen?: boolean; days?: number } = {}) {
   ensure(db);

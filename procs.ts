@@ -444,6 +444,14 @@ export function memoryByHost(): Record<string, MemView> {
   return cacheGet<Record<string, MemView>>("procs:memory", 3600) ?? {};
 }
 
+/** The pane a process on a machine belongs to, from the poller's last pass (null when unknown). */
+export function paneOfPid(host: string, pid: number): string | null {
+  const v = views?.find((x) => x.host.toLowerCase() === host.toLowerCase());
+  if (!v) return null;
+  const n = flatten(v.roots).find((x) => x.pid === pid);
+  return n ? (n.tag?.pane ?? n.tags.find((t) => t.pane)?.pane ?? null) : null;
+}
+
 /** Each machine's GPU read from the poller's last pass, by lower-case name (the CLI reads it from the cache). */
 export function gpuByHost(): Record<string, GpuRead> {
   if (views) return Object.fromEntries(views.filter((v) => v.gpu).map((v) => [v.host.toLowerCase(), v.gpu!]));

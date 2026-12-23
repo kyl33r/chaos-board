@@ -96,3 +96,4 @@
 #page-compute .cspark { color: var(--accent); vertical-align: middle; }
 #page-compute .hotText { color: var(--warn); }
 #page-compute .cscanhead { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+#page-compute .cclean { border: 1px solid var(--warn); border-radius: 8px; padding: 6px 10px; margin: 6px 0; }

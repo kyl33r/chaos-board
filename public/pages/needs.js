@@ -31,7 +31,22 @@
   }
 
   const ago = (t) => { const s = Math.floor(Date.now() / 1000) - t; return s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : s < 129600 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
-  const SRC = { item: "item", prompt: "prompt", pane: "pane waiting", close: "close request" };
+  const SRC = { item: "item", prompt: "prompt", pane: "pane waiting", close: "close request", clean: "clean request" };
+  // An agent's request to remove worktrees (storage-clean.ts): Apply runs it (the owner only), in measured batches.
+  const cleanRow = (r) => Row({
+    ref: null, cls: "nrow needs ncleanrow", attrs: { "data-key": r.key, "data-n": shown.indexOf(r) },
+    title: [h("span", { class: "nsrc src-clean" }, SRC.clean), " ", r.title],
+    brief: r.brief,
+    pills: [h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)), r.pane ? h("span", { class: "muted small" }, `from ${r.pane}`) : null],
+    cta: [
+      h("button", { "data-op": "storage.clean", class: "primary", onclick: async () => {
+        const x = await op("storage.clean", { request: r.clean.id, apply: true });
+        if (x.ok) toast(x.result.compact.split("\n")[0]);
+        load();
+      } }, "Apply"),
+      h("a", { "data-op": "open", href: "/compute?res=storage" }, "Review"),
+    ],
+  });
   // An agent's request to close a focus (focus-close.ts): one row; Apply defaults applies it as asked. A request
   // that expired or whose items changed is refused, and the Focus page opens the fresh preview.
   const closeRow = (r) => Row({
@@ -70,6 +85,7 @@
     // Each choice is the one Row; its buttons are its declared pane actions (rows.js / actions.ts).
     const body = shown.length ? shown.map((r, n) => {
       if (r.source === "close") return closeRow(r);
+      if (r.source === "clean") return cleanRow(r);
       const ref = r.id !== null ? { kind: "item", id: r.id, rev: r.revision } : { kind: "pane", pane: r.pane };
       // ✓ approves (its pane is told, or the master when it has none), ✗ deletes (nothing sent; Undo), and the
       // reply box answers in words. Only the owner can run it (a password, a login, sudo): Copy command and

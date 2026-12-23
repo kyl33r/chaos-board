@@ -1,0 +1,297 @@
+// Cleaning a machine's disk (docs/processes.md, "Cleaning up"). Agents audit and ask; only the owner applies.
+//   storage candidates: a read-only audit of the git worktrees and clones under the roots. Each gets its
+//     tracked changes, untracked files, commits on no remote (git rev-list HEAD --not --remotes), last commit
+//     age, and whether a process has it as its working folder (lsof -d cwd), with the pane that owns that
+//     process. A linked worktree with none of those, older than --min-age, can be removed; anything else is
+//     kept, with why. Sizes come from du and are upper bounds (APFS clones count in full).
+//   storage clean request: freezes that plan for chosen worktrees as one pending request: one row on Needs
+//     You and the Compute page. An agent can never apply it.
+//   storage clean --request N --apply: the owner only. Each worktree is checked again; one that changed since
+//     the plan is skipped and named. The rest go in batches of 5 with `git worktree remove` (no --force; the
+//     branch stays), with df before and after each batch in a run record. A batch that frees under
+//     storage.clean_min_batch_mb stops it. Each owning pane then gets one notice with its table and the line
+//     that recreates each worktree.
+import type { Database } from "bun:sqlite";
+import { hostname } from "node:os";
+import type { Command } from "./api";
+import { CONFIG } from "./config";
+import { exec, hostArgv, reach, type Exec } from "./compute";
+import { getSetting } from "./settings";
+import { BoardError, type Ctx } from "./store";
+import { DISK_SCRIPT, forHost, parseDisk, record, storageByHost } from "./storage";
+import { sendNotice, tables } from "./focus-close";
+import { paneOfPid } from "./procs";
+import { end as runEnd, paneItems, start as runStart } from "./runs";
+
+const here = () => hostname().split(".")[0];
+const GB = 1024 ** 3;
+const gb = (b: number | null | undefined) => (b == null ? "?" : b >= 100 * GB ? `${Math.round(b / GB)} GB` : b >= GB / 10 ? `${(b / GB).toFixed(1)} GB` : `${Math.round(b / 1024 ** 2)} MB`);
+const UPPER = "du upper bound: APFS clones count in full, so removing one can free far less; df measures each batch";
+
+/** How a command reaches a machine: a shell here, or compute.host_probe and the target for a host in compute.host_ssh. */
+function argvFor(host: string, script: string): { argv: string[]; local: boolean } {
+  if (host.toLowerCase() === here().toLowerCase()) return { argv: ["/bin/sh", "-c", script], local: true };
+  const t = Object.entries(CONFIG.hostSsh ?? {}).find(([k]) => k.toLowerCase() === host.toLowerCase())?.[1];
+  if (!t || !CONFIG.hostProbe?.length) throw new BoardError(`no way to reach ${host}`, "not_found", "this machine, or a host in compute.host_ssh with compute.host_probe set");
+  return { argv: hostArgv(CONFIG.hostProbe, t, script), local: false };
+}
+
+// ---- the audit ----
+
+const PLAIN = /^[\w.@+ \/~-]+$/;
+const shPath = (p: string) => {
+  if (!PLAIN.test(p) || p.split("/").includes("..")) throw new BoardError(`can't use the path "${p}"`, "invalid", "~, ~/folder or /absolute/folder, plain characters only");
+  return p === "~" ? '"$HOME"' : p.startsWith("~/") ? `"$HOME/${p.slice(2)}"` : `"${p}"`;
+};
+
+/** Facts for each repository found under the roots (or for exactly these folders): one tab-separated line each. */
+export function auditScript(o: { roots?: string[]; depth?: number; only?: string[] }): string {
+  const list = o.only ? `printf '%s\\n' ${o.only.map((p) => shPath(`${p}/.git`)).join(" ")}`
+    : `for r in ${(o.roots ?? ["~"]).map(shPath).join(" ")}; do find "$r" -maxdepth ${o.depth ?? 4} \\( -name node_modules -o -name Library -o -name .Trash -o -name .cache \\) -prune -o -name .git -print -prune 2>/dev/null; done`;
+  return 'echo "#home $HOME"; echo "#cwd"; lsof -d cwd -Fpn 2>/dev/null; echo "#repos"; ' +
+    `${list} | while IFS= read -r g; do d=\${g%/.git}; [ -e "$g" ] || { printf 'gone\\t%s\\n' "$d"; continue; }; ` +
+    'if [ -f "$g" ]; then k=worktree; else k=clone; fi; ' +
+    'b=$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null); ' +
+    'dirty=$(git -C "$d" status --porcelain -uno 2>/dev/null | wc -l | tr -d " "); ' +
+    'untr=$(git -C "$d" status --porcelain -unormal 2>/dev/null | grep -c "^??"); ' +
+    'ahead=$(git -C "$d" rev-list --count HEAD --not --remotes 2>/dev/null); ' +
+    'last=$(git -C "$d" log -1 --format=%ct 2>/dev/null); ' +
+    'common=$(cd "$d" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P); ' +
+    'size=""; [ "$k" = worktree ] && size=$(nice -n 19 du -sk "$d" 2>/dev/null | cut -f1); ' +
+    'printf "repo\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n" "$d" "$k" "$b" "$dirty" "$untr" "$ahead" "$last" "$common" "$size"; done; echo "#end"';
+}
+
+export interface Fact { path: string; kind: "worktree" | "clone"; branch: string; dirty: number; untracked: number; unpushed: number | null; last_commit_at: number | null; common_dir: string; size: number | null; gone?: boolean }
+export interface Audit { home: string | null; repos: Fact[]; cwd: { pid: number; path: string }[] }
+
+export function parseAudit(out: string): Audit {
+  const home = /^#home (.+)$/m.exec(out)?.[1] ?? null;
+  const cwdPart = (out.split(/^#cwd$/m)[1] ?? "").split(/^#repos$/m)[0];
+  const cwd: Audit["cwd"] = [];
+  let pid = 0;
+  for (const l of cwdPart.split("\n")) {
+    if (l.startsWith("p")) pid = Number(l.slice(1));
+    else if (l.startsWith("n/") && pid) cwd.push({ pid, path: l.slice(1) });
+  }
+  const repos: Fact[] = [];
+  for (const l of (out.split(/^#repos$/m)[1] ?? "").split("\n")) {
+    const f = l.split("\t");
+    if (f[0] === "gone") repos.push({ path: f[1], kind: "worktree", branch: "", dirty: 0, untracked: 0, unpushed: null, last_commit_at: null, common_dir: "", size: null, gone: true });
+    if (f[0] !== "repo" || f.length < 10) continue;
+    const n = (s: string) => (/^\d+$/.test(s) ? Number(s) : null);
+    repos.push({ path: f[1], kind: f[2] === "worktree" ? "worktree" : "clone", branch: f[3], dirty: n(f[4]) ?? 0, untracked: n(f[5]) ?? 0, unpushed: n(f[6]), last_commit_at: n(f[7]), common_dir: f[8], size: n(f[9]) == null ? null : n(f[9])! * 1024 });
+  }
+  return { home, repos, cwd };
+}
+
+export interface Candidate extends Fact {
+  display: string; // ~/… when under the home folder
+  age_d: number | null;
+  in_use: { pid: number; pane: string | null }[];
+  owner: string | null; // the pane whose process works in it
+  action: "remove" | "keep";
+  why: string[]; // why it is kept, or what makes it safe to remove
+  recreate: string | null;
+}
+
+/** Each repository with its action: remove only a clean, pushed, unused linked worktree older than minAgeD. */
+export function classify(a: Audit, host: string, minAgeD: number, nowS = Math.floor(Date.now() / 1000)): Candidate[] {
+  return a.repos.filter((r) => !r.gone).map((r) => {
+    const display = a.home && (r.path === a.home || r.path.startsWith(`${a.home}/`)) ? `~${r.path.slice(a.home.length)}` : r.path;
+    const in_use = a.cwd.filter((c) => c.path === r.path || c.path.startsWith(`${r.path}/`)).map((c) => ({ pid: c.pid, pane: paneOfPid(host, c.pid) }));
+    const age_d = r.last_commit_at == null ? null : Math.floor((nowS - r.last_commit_at) / 86_400);
+    const why: string[] = [];
+    if (r.kind === "clone") why.push("a clone, not a linked worktree: the board removes worktrees only");
+    if (r.dirty) why.push(`${r.dirty} tracked change${r.dirty === 1 ? "" : "s"}`);
+    if (r.untracked) why.push(`${r.untracked} untracked file${r.untracked === 1 ? "" : "s"}`);
+    if (r.unpushed == null) why.push("couldn't count commits on no remote");
+    else if (r.unpushed) why.push(`${r.unpushed} commit${r.unpushed === 1 ? "" : "s"} on no remote`);
+    if (in_use.length) why.push(`in use: ${in_use.map((u) => `pid ${u.pid}${u.pane ? ` (${u.pane})` : ""}`).join(", ")}`);
+    if (r.branch === "HEAD" || !r.branch) why.push("detached HEAD: no branch to recreate it from");
+    if (age_d != null && age_d < minAgeD) why.push(`last commit ${age_d} d ago (under --min-age ${minAgeD} d)`);
+    const action = why.length ? "keep" : "remove";
+    const repo = r.common_dir.replace(/\/\.git$/, "");
+    return {
+      ...r, display, age_d, in_use, owner: in_use.find((u) => u.pane)?.pane ?? null, action,
+      why: action === "remove" ? [`clean, pushed, unused, last commit ${age_d ?? "?"} d ago`] : why,
+      recreate: r.kind === "worktree" && r.branch && r.branch !== "HEAD" ? `git -C ${repo} worktree add ${r.path} ${r.branch}` : null,
+    };
+  });
+}
+
+export async function candidates(db: Database, host: string, o: { roots?: string[]; minAgeD?: number; only?: string[] } = {}, run: Exec = exec) {
+  const roots = o.roots?.length ? o.roots : (getSetting(db, "storage.candidate_roots") as string[]) ?? ["~"];
+  const minAgeD = o.minAgeD ?? Number(getSetting(db, "storage.candidate_min_age_d") ?? 7);
+  const { argv } = argvFor(host, auditScript({ roots, depth: Number(getSetting(db, "storage.candidate_depth") ?? 4), only: o.only }));
+  const { out } = await reach(argv, Number(getSetting(db, "storage.scan_timeout_s") ?? 180) * 1000, run);
+  if (out == null || !/^#end$/m.test(out)) throw new BoardError(`the audit of ${host} didn't finish`, "conflict", "try fewer --roots, or raise storage.scan_timeout_s");
+  const a = parseAudit(out);
+  const list = classify(a, host, minAgeD);
+  const caches = storageByHost(db)[host.toLowerCase()]?.suggestions ?? [];
+  return { host, roots, min_age_d: minAgeD, candidates: list, gone: a.repos.filter((r) => r.gone).map((r) => r.path), caches, reclaim_upper: list.filter((c) => c.action === "remove").reduce((s, c) => s + (c.size ?? 0), 0) };
+}
+
+function candidatesText(r: Awaited<ReturnType<typeof candidates>>): string {
+  const rm = r.candidates.filter((c) => c.action === "remove"), keep = r.candidates.filter((c) => c.action === "keep");
+  return [
+    `${r.host}: ${r.candidates.length} repositories under ${r.roots.join(", ")}: ${rm.length} removable worktrees, up to ${gb(r.reclaim_upper)} (${UPPER})`,
+    ...(rm.length ? ["", "REMOVABLE", ...rm.map((c) => `  ${c.display}  ${c.branch}  ${gb(c.size)}  last commit ${c.age_d} d ago`)] : []),
+    ...(keep.length ? ["", "KEPT", ...keep.map((c) => `  ${c.display}  ${c.kind}${c.size != null ? `  ${gb(c.size)}` : ""}: ${c.why.join("; ")}`)] : []),
+    ...(r.caches.length ? ["", "REGENERABLE CACHES (you run these; the board never does)", ...r.caches.map((x) => `  ${gb(x.bytes)} ${x.what}: ${x.cmd}`)] : []),
+    "", rm.length ? `ask the owner: board storage clean request ${r.host} --candidates ${rm.map((c) => c.display).join(",")} --reason "…"` : "nothing to remove",
+  ].join("\n");
+}
+
+// ---- the request ----
+
+const ready = new WeakSet<Database>();
+function ensure(db: Database) {
+  if (ready.has(db)) return;
+  db.exec(`CREATE TABLE IF NOT EXISTS storage_clean_requests (id INTEGER PRIMARY KEY, host TEXT NOT NULL, by TEXT NOT NULL, reason TEXT NOT NULL,
+    plan TEXT NOT NULL, at INTEGER NOT NULL, expires_at INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'pending', run_id INTEGER, result TEXT)`);
+  ready.add(db);
+}
+export const REQUEST_TTL_S = 86_400;
+export interface CleanRequest { id: number; host: string; by: string; reason: string; at: number; expires_at: number; expired: boolean; plan: Candidate[]; remove: number; upper: number }
+const out = (r: any, now: number): CleanRequest => {
+  const plan = JSON.parse(r.plan) as Candidate[];
+  const rm = plan.filter((c) => c.action === "remove");
+  return { id: r.id, host: r.host, by: r.by, reason: r.reason, at: r.at, expires_at: r.expires_at, expired: now > r.expires_at, plan, remove: rm.length, upper: rm.reduce((s, c) => s + (c.size ?? 0), 0) };
+};
+export function pendingCleans(db: Database, now = Math.floor(Date.now() / 1000)): CleanRequest[] {
+  ensure(db);
+  return db.query<any, []>("SELECT * FROM storage_clean_requests WHERE state = 'pending' ORDER BY id").all().map((r) => out(r, now));
+}
+export const cleanTitle = (r: CleanRequest) => `Clean ${r.host}: ${r.remove} worktree${r.remove === 1 ? "" : "s"}, up to ${gb(r.upper)} (du upper bound; df measures each batch)`;
+
+/** An agent (or anyone) asks: the chosen worktrees, audited now, frozen as one pending plan. */
+export async function request(db: Database, ctx: Ctx, host: string, a: { candidates: string[]; reason: string; minAgeD?: number }, run: Exec = exec, now = Math.floor(Date.now() / 1000)) {
+  ensure(db);
+  const reason = a.reason.trim();
+  if (!reason) throw new BoardError("a clean request needs a reason", "invalid", 'board storage clean request <machine> --candidates … --reason "why"');
+  if (!a.candidates.length) throw new BoardError("name the worktrees to remove", "invalid", "board storage candidates lists them: --candidates ~/a,~/b");
+  const audit = await candidates(db, host, { only: a.candidates, minAgeD: a.minAgeD }, run); // ~/… expands on the machine
+  const plan = audit.candidates;
+  for (const g of audit.gone) plan.push({ path: g, display: g, kind: "worktree", branch: "", dirty: 0, untracked: 0, unpushed: null, last_commit_at: null, common_dir: "", size: null, age_d: null, in_use: [], owner: null, action: "keep", why: ["not there (or not a repository)"], recreate: null });
+  db.run("UPDATE storage_clean_requests SET state = 'superseded' WHERE host = ? AND state = 'pending'", [host.toLowerCase()]);
+  const id = Number(db.run("INSERT INTO storage_clean_requests (host, by, reason, plan, at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+    [host.toLowerCase(), ctx.actor, reason, JSON.stringify(plan), now, now + REQUEST_TTL_S]).lastInsertRowid);
+  const r = out(db.query<any, [number]>("SELECT * FROM storage_clean_requests WHERE id = ?").get(id), now);
+  return { request: r, compact: [`Request ${id}: ${cleanTitle(r)}. Waiting on the owner; nothing removed.`, ...planLines(r.plan), "", `the owner applies: board storage clean --request ${id} --apply (or Apply on Needs You or the Compute page)`].join("\n") };
+}
+const planLines = (plan: Candidate[]) => plan.map((c) => `  ${c.action === "remove" ? "remove" : "keep  "}  ${c.display}  ${c.branch || "-"}  ${gb(c.size)}${c.owner ? `  (${c.owner})` : ""}: ${c.why.join("; ")}`);
+
+// ---- apply ----
+
+const isOwner = (ctx: Ctx) => ctx.role === "owner" && !ctx.granted;
+const BATCH = 5;
+
+export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec, now = Math.floor(Date.now() / 1000)) {
+  if (!isOwner(ctx)) throw new BoardError("only the owner applies a cleanup", "forbidden", "the owner runs it in a terminal or with Apply on Needs You or the Compute page; agents request only");
+  ensure(db);
+  const row = db.query<any, [number]>("SELECT * FROM storage_clean_requests WHERE id = ?").get(id);
+  if (!row) throw new BoardError(`no clean request ${id}`, "not_found", "board needs lists the pending ones");
+  if (row.state !== "pending") throw new BoardError(`clean request ${id} is ${row.state}`, "conflict", "audit again: board storage candidates");
+  const r = out(row, now);
+  if (r.expired) throw new BoardError(`clean request ${id} expired`, "conflict", `audit again and ask again: board storage candidates ${r.host}`);
+  const want = r.plan.filter((c) => c.action === "remove");
+  // Check each again: anything that changed since the plan (changes, files, commits, a process in it) stays.
+  const fresh = new Map((await candidates(db, r.host, { only: want.map((c) => c.path), minAgeD: 0 }, run)).candidates.map((c) => [c.path, c]));
+  const rows: { c: Candidate; action: string; batch: number | null; freed: number | null }[] = [];
+  const go: Candidate[] = [];
+  for (const c of want) {
+    const f = fresh.get(c.path);
+    const changed = !f ? ["it is gone"] : [f.dirty ? `${f.dirty} tracked changes` : "", f.untracked ? `${f.untracked} untracked files` : "", f.unpushed ? `${f.unpushed} commits on no remote` : "", f.unpushed == null ? "commits on no remote unknown" : "", f.in_use.length ? `in use by pid ${f.in_use.map((u) => u.pid).join(", ")}` : "", f.branch !== c.branch ? `branch now ${f.branch}` : ""].filter(Boolean);
+    if (changed.length) rows.push({ c, action: `skipped: changed since the plan (${changed.join("; ")})`, batch: null, freed: null });
+    else go.push(c);
+  }
+  const minFree = Number(getSetting(db, "storage.clean_min_batch_mb") ?? 256) * 1024 ** 2;
+  const runRec = runStart(db, ctx, { label: `storage clean ${r.host}: ${go.length} worktrees (request ${id})`, machine: r.host });
+  const notes: string[] = [];
+  const main = async () => { const d = await reach(argvFor(r.host, DISK_SCRIPT).argv, 20_000, run); const p = d.out ? parseDisk(d.out, Date.now()) : null; if (p) record(db, r.host, p); return p?.main?.free ?? null; };
+  let stopped: string | null = null;
+  for (let b = 0; b * BATCH < go.length; b++) {
+    const batch = go.slice(b * BATCH, b * BATCH + BATCH);
+    if (stopped) { for (const c of batch) rows.push({ c, action: `not attempted: ${stopped}`, batch: null, freed: null }); continue; }
+    const before = await main();
+    const script = batch.map((c) => `if git --git-dir=${shq(c.common_dir)} worktree remove ${shq(c.path)} 2>/tmp/chaos-wt-err.$$; then echo "ok ${c.path}"; else echo "fail ${c.path} $(head -c 200 /tmp/chaos-wt-err.$$ | tr '\\n' ' ')"; fi; rm -f /tmp/chaos-wt-err.$$`).join("; ") + '; echo "#end"';
+    const res = (await reach(argvFor(r.host, script).argv, 300_000, run)).out ?? "";
+    const after = await main();
+    const freed = before != null && after != null ? after - before : null;
+    const ok = batch.filter((c) => res.split("\n").includes(`ok ${c.path}`));
+    for (const c of batch) {
+      const fail = new RegExp(`^fail ${c.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} (.*)$`, "m").exec(res)?.[1];
+      rows.push({ c, action: ok.includes(c) ? "removed (branch kept)" : `not removed: ${fail?.trim() || "no answer"}`, batch: b + 1, freed });
+    }
+    notes.push(`batch ${b + 1}: ${ok.length}/${batch.length} removed, df ${gb(before)} → ${gb(after)} free (${freed == null ? "not measured" : `${freed >= 0 ? "+" : "−"}${gb(Math.abs(freed))}`})`);
+    db.run("UPDATE runs SET note = ?, last_beat = ? WHERE id = ?", [notes.join("; ").slice(0, 900), Math.floor(Date.now() / 1000), runRec.id]);
+    if (freed != null && freed < minFree && b * BATCH + BATCH < go.length) stopped = `batch ${b + 1} freed ${gb(Math.max(0, freed))}, under storage.clean_min_batch_mb (${gb(minFree)})`;
+  }
+  for (const c of r.plan.filter((x) => x.action === "keep")) rows.push({ c, action: `kept: ${c.why.join("; ")}`, batch: null, freed: null });
+  runEnd(db, ctx, runRec.id, { state: "done", note: notes.join("; ").slice(0, 900) || "nothing removed" });
+  const total = notes.length ? rows.filter((x) => x.batch != null).reduce((m, x) => m.set(x.batch!, x.freed ?? 0), new Map<number, number>()) : new Map();
+  const freedTotal = [...total.values()].reduce((s, v) => s + v, 0);
+  const result = { removed: rows.filter((x) => x.action.startsWith("removed")).length, skipped: rows.filter((x) => !x.action.startsWith("removed")).length, freed: freedTotal, batches: notes, stopped, run: runRec.id };
+  db.run("UPDATE storage_clean_requests SET state = 'applied', run_id = ?, result = ? WHERE id = ?", [runRec.id, JSON.stringify(result), id]);
+  const notices = notify(db, ctx, r, rows);
+  return { ...result, rows: rows.map((x) => ({ path: x.c.display, owner: x.c.owner, action: x.action, batch: x.batch, freed: x.freed, recreate: x.c.recreate })), notices,
+    compact: [`Cleaned ${r.host}: ${result.removed} removed, ${result.skipped} kept or skipped, ${gb(freedTotal)} freed (measured by df), run ${runRec.id}`, ...notes.map((n) => `  ${n}`), ...(stopped ? [`  stopped: ${stopped}`] : [])].join("\n") };
+}
+const shq = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
+
+/** Each owning pane gets its table once; the caller and the master get the whole table. */
+function notify(db: Database, ctx: Ctx, r: CleanRequest, rows: { c: Candidate; action: string; batch: number | null; freed: number | null }[]) {
+  const head = ["worktree", "action", "freed", "recreate"];
+  const line = (x: (typeof rows)[number]) => [x.c.display, x.action, x.batch == null ? "-" : `batch ${x.batch}: ${x.freed == null ? "not measured" : gb(x.freed)}`, x.c.recreate && x.action.startsWith("removed") ? forHost(x.c.recreate, r.host) : "-"];
+  const sent: { pane: string; item: number | null }[] = [];
+  for (const pane of [...new Set(rows.map((x) => x.c.owner).filter((o): o is string => !!o))].sort()) {
+    const mine = rows.filter((x) => x.c.owner === pane);
+    const t = tables(head, mine.map(line));
+    const intro = `To ${pane}: the owner cleaned ${r.host} (request ${r.id}, asked by ${r.by}). Your ${mine.length} worktree${mine.length === 1 ? "" : "s"}:`;
+    const item = paneItems(db, pane)[0] ?? null;
+    if (sendNotice(db, ctx, { ref: r.id, kind: "clean", pane, item, plain: `${intro}\n${t.plain}`, md: `${intro}\n\n${t.md}` })) sent.push({ pane, item });
+  }
+  const t = tables(["owner", ...head], rows.map((x) => [x.c.owner ?? "(none)", ...line(x)]));
+  const intro = `The owner cleaned ${r.host} (request ${r.id}, asked by ${r.by}: ${r.reason}). Freed space is df's, per batch; du sizes were upper bounds.`;
+  for (const pane of ["master", /^(?:cli|mcp):(.+)$/.exec(r.by)?.[1]].filter((p): p is string => !!p && !sent.some((s) => s.pane === p)))
+    if (sendNotice(db, ctx, { ref: r.id, kind: "clean", pane, item: null, plain: `${intro}\n${t.plain}`, md: `${intro}\n\n${t.md}` })) sent.push({ pane, item: null });
+  return sent;
+}
+
+// ---- commands ----
+
+const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : String(v ?? "").split(",")).map((s) => s.trim()).filter(Boolean);
+export const COMMANDS: Command[] = [
+  {
+    name: "storage.candidates", tool: "storage_candidates",
+    summary: `Audit a machine's git worktrees and clones under --roots (default storage.candidate_roots): tracked changes, untracked files, commits on no remote, last commit age, any process working in it (and its pane). A clean, pushed, unused worktree older than --min-age days is removable; the rest are kept with why. Plus regenerable caches with the command to run (never run by the board). Read-only. Sizes: ${UPPER}.`,
+    props: { machine: { type: "string", description: "the machine (default: this one)" }, roots: { type: "array", items: { type: "string" }, description: "folders to search, comma-separated (~/code,~/work)" }, min_age: { type: "integer", description: "days since the last commit before a worktree can go (default storage.candidate_min_age_d)" } },
+    positional: ["machine"],
+    run: async (db, a) => {
+      const host = String(a.machine ?? here());
+      const r = await candidates(db, host, { roots: a.roots ? list(a.roots) : undefined, minAgeD: a.min_age as number | undefined });
+      return { ...r, compact: candidatesText(r) };
+    },
+  },
+  {
+    name: "storage.clean.request", tool: "storage_clean_request", write: true, noTx: true,
+    summary: "Ask the owner to remove worktrees: audits the chosen ones now and freezes the plan (what goes, what stays and why, the pane working in each) as one row on Needs You and the Compute page. Only the owner applies it; it expires in 24 h.",
+    props: { machine: { type: "string", description: "the machine (default: this one)" }, candidates: { type: "array", items: { type: "string" }, description: "the worktree folders, comma-separated (from storage candidates)" }, reason: { type: "string", description: "why (shown to the owner)" }, min_age: { type: "integer", description: "days since the last commit (default storage.candidate_min_age_d)" } },
+    required: ["candidates", "reason"], positional: ["machine"],
+    run: (db, a, ctx) => request(db, ctx, String(a.machine ?? here()), { candidates: list(a.candidates), reason: String(a.reason ?? ""), minAgeD: a.min_age as number | undefined }),
+  },
+  {
+    name: "storage.clean", tool: "storage_clean", write: true, noTx: true,
+    summary: "Apply a clean request (the owner only): each worktree checked again, the unchanged ones removed with git worktree remove in batches of 5 (branches kept), df before and after each batch in a run record, stopping when a batch frees under storage.clean_min_batch_mb; each owning pane gets a table with the line that recreates its worktree. Without --apply: the plan.",
+    props: { request: { type: "integer", description: "the clean request's number" }, apply: { type: "boolean", description: "do it (the owner only)" } },
+    required: ["request"],
+    run: async (db, a, ctx) => {
+      if (a.apply) return apply(db, ctx, Number(a.request));
+      const r = pendingCleans(db).find((x) => x.id === a.request);
+      if (!r) throw new BoardError(`no pending clean request ${a.request}`, "not_found", "board needs lists the pending ones");
+      return { request: r, compact: [`${cleanTitle(r)}: asked by ${r.by}: ${r.reason}`, ...planLines(r.plan), "", `apply: board storage clean --request ${r.id} --apply (the owner only)`].join("\n") };
+    },
+  },
+];
+
+export async function handle(): Promise<Response | null> { return null; }

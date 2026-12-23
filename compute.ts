@@ -11,6 +11,7 @@ import { cpus, freemem, homedir, hostname, loadavg, totalmem } from "node:os";
 import type { Command } from "./api";
 import { gpuByHost, memoryByHost, TOP_K } from "./procs";
 import { storageByHost, type StorageView } from "./storage";
+import { cleanTitle, pendingCleans } from "./storage-clean";
 import type { GpuRead } from "./gpu";
 import { withKill, type MemView } from "./memory";
 import { CONFIG } from "./config";
@@ -446,11 +447,12 @@ export async function handle(db: Database, url: URL, _req: Request): Promise<Res
 
 /** Each host with its storage and GPU reads (the process poller's), and a storage alert when its main disk is low. */
 function withResources(db: Database, s: ComputeOut): ComputeOut {
-  const st = storageByHost(db), gp = gpuByHost();
+  const st = storageByHost(db), gp = gpuByHost(), cleans = pendingCleans(db);
   const hosts = s.hosts.map((h) => {
     const storage = st[h.name.toLowerCase()] ?? null;
     const extra: Alert[] = storage?.level === "low" ? ["storage-low"] : storage?.level === "warn" ? ["storage-warn"] : [];
-    return { ...h, storage, gpu: gp[h.name.toLowerCase()] ?? null, alerts: [...h.alerts, ...extra] };
+    const clean = cleans.filter((c) => c.host === h.name.toLowerCase()).map((c) => ({ id: c.id, title: cleanTitle(c), by: c.by, reason: c.reason, expired: c.expired }));
+    return { ...h, storage, gpu: gp[h.name.toLowerCase()] ?? null, cleans: clean, alerts: [...h.alerts, ...extra] };
   });
   return { ...s, hosts, alerts: hosts.flatMap((h) => h.alerts.map((alert) => ({ host: h.name, alert }))) };
 }
