@@ -596,3 +596,20 @@ body:not(.sb-wide) #sidebar a.sbitem:hover .sbwhy, body:not(.sb-wide) #sidebar a
 /* In the wide view the heading names the section, so the label drops it. */
 body.sb-wide #sidebar .sbpre, body.sb-open #sidebar .sbpre { display: none; }
 #sidebar .sbpre { color: var(--muted); }
+
+/* ---- the top bar (ui.nav_layout top, the default): the sidebar's pages as tabs in the header ---- */
+body.nav-top { --sb-w: 0px; }
+body.nav-top #sidebar { display: none; }
+body.nav-top #nav-menu { display: none; }
+#topnav { flex: 1 1 auto; min-width: 0; }
+#topnav #nav { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+#topnav a.tab { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 500; white-space: nowrap; }
+#topnav a.tab:hover { color: var(--text); background: var(--bg); border-color: var(--border); }
+#topnav a.tab.on { color: var(--accent); background: var(--select); border-color: var(--accent); font-weight: 600; }
+#topnav a.tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+#topnav a.tab kbd { font-size: 10px; padding: 0 4px; }
+#topnav .tsep { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
+#topnav .sbdot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+@media (max-width: 720px) { #topnav a.tab { padding: 0 6px; } #topnav a.tab kbd { display: none; } }
+#topnav .nbadge { min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--bg); font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; }
+#topnav .nbadge.risky { background: var(--danger, #d33); }

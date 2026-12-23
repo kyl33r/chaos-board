@@ -63,9 +63,28 @@ const NavBar = (() => {
   const badges = {}; // page → { n, risky, dot, title }
   const icon = (p) => (SETTINGS["ui.icons"]?.[`page.${p}`]) || PAGE_META[p].icon;
 
+  const top = () => (SETTINGS["ui.nav_layout"] ?? "top") !== "sidebar";
+  /** The top bar (ui.nav_layout top, the default): the same pages, order, keys and badges as tabs in the header. */
+  function renderTop(l) {
+    const host = document.getElementById("topnav");
+    const tab = (p) => {
+      const m = PAGE_META[p], k = Keymap.keyFor(`page.${p}`), b = badges[p];
+      return h("a", { "data-op": m.op, href: m.path, "data-page": p, id: p === "needs" ? "needs-link" : p === "map" ? "map-link" : undefined, class: `tab${p === page ? " on" : ""}`, draggable: "true",
+        title: b?.title ? `${m.label}: ${b.title}` : m.label, "aria-label": `${m.label}${k ? `, key ${Keymap.display(k)}` : ""}${b?.n ? `, ${b.n}` : ""}`, ...(p === page ? { "aria-current": "page" } : {}) },
+        k ? h("kbd", {}, Keymap.display(k)) : null, h("span", { class: "tlabel" }, m.label),
+        b?.n ? h("span", { class: `nbadge${b.risky ? " risky" : ""}`, id: p === "needs" ? "needs-badge" : undefined }, b.n > 99 ? "99+" : String(b.n)) : b?.dot ? h("span", { class: "sbdot" }) : null);
+    };
+    host.replaceChildren(h("nav", { id: "nav", "aria-label": "Pages" },
+      ...l.flatMap((sec, n) => { const ps = sec.pages.filter((p) => shown(p) && p !== "settings"); return ps.length ? [n ? h("span", { class: "tsep", "aria-hidden": "true", title: sec.label }) : null, ...ps.map(tab)] : []; })));
+    bar.replaceChildren();
+  }
+
   function render() {
     const l = lay();
     Keymap.order(l.flatMap((x) => x.pages).filter((p) => Keymap.NUMBERED.includes(p) && shown(p)));
+    document.body.classList.toggle("nav-top", top());
+    if (top()) return renderTop(l);
+    document.getElementById("topnav")?.replaceChildren();
     document.body.classList.toggle("sb-wide", wide);
     const item = (sec, p) => {
       const m = PAGE_META[p], k = Keymap.keyFor(`page.${p}`), b = badges[p];
@@ -104,18 +123,21 @@ const NavBar = (() => {
   }
   // Drag a page within its section, or a section by its heading.
   let drag = null;
-  bar.addEventListener("dragstart", (e) => {
+  const navRoots = [bar, document.getElementById("topnav")].filter(Boolean);
+  for (const root of navRoots) {
+  root.addEventListener("dragstart", (e) => {
     const a = e.target.closest?.("a[data-page]"), s = e.target.closest?.(".sbsec");
     drag = a ? { page: a.dataset.page } : s ? { section: s.dataset.section } : null;
     if (!drag) return;
     e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", drag.page ?? drag.section);
   });
-  bar.addEventListener("dragover", (e) => { if (drag && (e.target.closest?.("a[data-page]") || e.target.closest?.(".sbsec"))) e.preventDefault(); });
-  bar.addEventListener("drop", (e) => {
+  root.addEventListener("dragover", (e) => { if (drag && (e.target.closest?.("a[data-page]") || e.target.closest?.(".sbsec"))) e.preventDefault(); });
+  root.addEventListener("drop", (e) => {
     if (!drag) return;
     e.preventDefault();
     const l = lay(), a = e.target.closest?.("a[data-page]"), s = e.target.closest?.(".sbsec");
-    const below = (el) => e.clientY > el.getBoundingClientRect().top + el.offsetHeight / 2;
+    // After the target: below its middle in the sidebar, right of its middle in the top bar.
+    const below = (el) => { const r = el.getBoundingClientRect(); return top() ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2; };
     if (drag.page && a) {
       const sec = l.find((x) => x.pages.includes(drag.page));
       if (!sec || !sec.pages.includes(a.dataset.page) || a.dataset.page === drag.page) return;
@@ -130,20 +152,21 @@ const NavBar = (() => {
       save(ids.map((id) => l.find((x) => x.id === id)));
     }
   });
-  bar.addEventListener("dragend", () => { drag = null; });
-  bar.addEventListener("click", (e) => {
+  root.addEventListener("dragend", () => { drag = null; });
+  root.addEventListener("click", (e) => {
     const a = e.target.closest("a[data-page]");
     if (!a || e.metaKey || e.ctrlKey) return;
     e.preventDefault();
     document.body.classList.remove("sb-open");
     showPage(a.dataset.page, true);
   });
+  }
   // Narrow windows: the ☰ in the header opens the sidebar over the page.
   document.getElementById("nav-menu")?.addEventListener("click", () => document.body.classList.toggle("sb-open"));
   document.addEventListener("settingschange", render);
   return {
     render, toggle, move,
-    mark(p) { for (const a of bar.querySelectorAll("a[data-page]")) { a.classList.toggle("on", a.dataset.page === p); if (a.dataset.page === p) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); } },
+    mark(p) { for (const a of document.querySelectorAll("#sidebar a[data-page], #topnav a[data-page]")) { a.classList.toggle("on", a.dataset.page === p); if (a.dataset.page === p) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); } },
     /** A page's badge: a count (risky: red), or a dot; title says why. Rendered at once and rolled up on a folded section. */
     badge(p, b) { badges[p] = b; render(); },
   };

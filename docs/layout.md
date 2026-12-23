@@ -86,7 +86,13 @@ No max-width cap above 1600 px. `main` becomes a responsive grid. The board colu
 
 ## The sidebar (the owner, 2026-12-23)
 
-The pages live in a sidebar on the left, in sections:
+Where the pages go is the `ui.nav_layout` setting, under Appearance in Settings: `top` (the default) puts
+them as tabs across the top, and `sidebar` puts them in a sidebar on the left. The change applies at once.
+Both show the same pages, in the same order and sections, with the same number keys, badges and URLs, so
+switching changes no address. In the top bar a thin divider separates the sections, the tabs can be dragged
+within their section, and Settings stays the gear button.
+
+The pages sit in sections:
 
 | Section | Pages | URL |
 |---|---|---|

@@ -77,3 +77,15 @@ test("the layout is a setting: saved, read back, refused when malformed, and res
     expect(((await call(db, "settings.get", { key: "ui.nav_order" }, UI)) as any).value).toEqual({});
   } finally { closeDb(db); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("where the pages go is a setting: the top bar by default, or the sidebar; anything else is refused", async () => {
+  const dir = mkdtempSync(`${tmpdir()}/chaos-navl-`);
+  const db = open(`${dir}/t.db`);
+  const UI: Ctx = { actor: "ui", role: "owner" };
+  try {
+    expect(((await call(db, "settings.get", { key: "ui.nav_layout" }, UI)) as any).value).toBe("top");
+    await call(db, "settings.set", { key: "ui.nav_layout", value: "sidebar" }, UI);
+    expect(((await call(db, "settings.get", { key: "ui.nav_layout" }, UI)) as any).value).toBe("sidebar");
+    await expect(call(db, "settings.set", { key: "ui.nav_layout", value: "left" }, UI)).rejects.toThrow();
+  } finally { closeDb(db); rmSync(dir, { recursive: true, force: true }); }
+});

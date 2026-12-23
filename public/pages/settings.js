@@ -289,7 +289,7 @@ function sectionBody(id) {
   const keysIn = (prefix) => meta.filter((s) => s.key.startsWith(prefix)).map((s) => s.key);
   switch (id) {
     case "keys": return [keysSection()];
-    case "appearance": return [themeChoices(), ...fields(["ui.glow", "ui.density", "ui.font_scale", "ui.reduced_motion"])];
+    case "appearance": return [themeChoices(), ...fields(["ui.nav_layout", "ui.glow", "ui.density", "ui.font_scale", "ui.reduced_motion"])];
     case "board": return [...fields(["board.import_table", "board.group_by", "board.default_filter", "board.default_sort", "board.click"]), confirmField(), field("board.poll_ms")];
     case "integrations": return [
       ...fields(["cmux.master_surface", "compute.host_probe", "compute.host_ssh", "compute.probe_ttl_s", ...keysIn("stats."), "voice.needs_limit", "secrets.local_names"]),
