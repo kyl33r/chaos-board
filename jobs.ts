@@ -25,7 +25,10 @@ export const run: Exec = async (argv, timeoutMs) => {
 export interface Raw { at: number; jobs: any[]; queues: any | null }
 export interface Read { raw: Raw | null; ok: boolean; error: string | null; age_s: number | null }
 
-let reading: Promise<Read> | null = null, last: Raw | null = null, lastAt = 0;
+let reading: Promise<Read> | null = null, last: Raw | null = null, lastAt = 0, savedAt = 0;
+// The copy kept for a restart while fleetq is down: fleetq's full answer is ~3 MB, so it is written at most every
+// 5 minutes, not on every 15 s read (that rewrote the cache row, and the WAL, all day while a page was open).
+const SAVE_MS = 300_000;
 const FRESH_MS = 15_000;
 /** One read of fleetq (shared by callers within 15 s); on failure, the last good one and why. */
 export function read(call: Exec = run, now = Date.now()): Promise<Read> {
@@ -36,7 +39,7 @@ export function read(call: Exec = run, now = Date.now()): Promise<Read> {
     try { jobs = j ? JSON.parse(j) : null; } catch {}
     try { queues = q ? JSON.parse(q) : null; } catch {}
     const good = jobs && jobs.ok !== false && Array.isArray(jobs.jobs);
-    if (good) { last = { at: now, jobs: jobs.jobs.map((x: any) => x.job ?? x), queues: queues && queues.ok !== false ? queues : null }; lastAt = now; cachePut("jobs:last", last); return { raw: last, ok: true, error: null, age_s: 0 }; }
+    if (good) { last = { at: now, jobs: jobs.jobs.map((x: any) => x.job ?? x), queues: queues && queues.ok !== false ? queues : null }; lastAt = now; if (now - savedAt >= SAVE_MS) { cachePut("jobs:last", last); savedAt = now; } return { raw: last, ok: true, error: null, age_s: 0 }; }
     const prev = last ?? cacheGet<Raw>("jobs:last", 7 * 86_400);
     const why = jobs?.error?.message ?? (j == null ? "fleetq didn't answer (not installed, down, or the daemon timed out)" : "fleetq's answer wasn't JSON");
     return { raw: prev, ok: false, error: why, age_s: prev ? Math.round((now - prev.at) / 1000) : null };
