@@ -104,3 +104,32 @@ linking to the Compute page for that item.
 
 `scripts/runs-e2e.ts` drives the Compute page and the Board in a real browser, against a server that has
 no fleetq.
+
+## The Jobs page (the owner, 2026-12-23)
+
+Jobs (Fleet, `/fleet/jobs`, key 6) is every unit of work across machines in one table: fleetq's jobs, and
+the board's runs that didn't go through fleetq (a pane's run, a long process). It shows running and queued
+work, then the last 24 hours of finished work, newest first, up to 300 rows. Each row gives:
+
+- the state, and whether it is a fleetq job, a fleetq probe, or a board run;
+- what ran: the repository and check, or its labels;
+- the machine, the owner pane (from the job's `pane=` label, else the run's pane) and the board items (from
+  the run record);
+- the queue, how long it waited, when it started and how long it took;
+- CPU as average cores, peak memory, the exit code, and the main disk's change over the run;
+- when it didn't succeed, why, in plain words: "exited 1", "hit its 30 min limit", "stalled: no progress, so
+  fleetq stopped it", "cancelled on request", "killed by signal 9", "couldn't start during setup: …". The stage
+  shows where fleetq names it;
+- `fleetq logs <id>` and `fleetq result <id>`, to copy.
+
+Above the table, a queue strip shows each fleetq queue's waiting and running jobs and its oldest wait, and
+says when fleetq's admission or dispatch is closed. Pills filter by state (running, queued, failed, done) and
+class (jobs, probes), and two lists filter by machine and pane. All the filters are in the URL, for example
+`/fleet/jobs?state=failed&host=emu`. Below the table, the "not via fleetq" group lists heavy work that skipped
+fleetq, each with the line that resubmits it.
+
+The board reads fleetq only through its CLI's JSON (`fleetq jobs --all --json`, `fleetq queues --json`),
+at most every 15 s while the page is open. It never calls anything that changes fleetq. When fleetq is down,
+not installed, or its daemon times out, the page keeps the last good read and says how old it is. `chaos jobs`
+(MCP `jobs`) answers the same from the command line. fleetq's workspaces stay on the Machines page's Storage
+pill.

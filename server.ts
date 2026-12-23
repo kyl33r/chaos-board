@@ -27,7 +27,7 @@ const BUILD = buildId();
 const NO_CACHE = { "cache-control": "no-cache" };
 
 /** The page URLs (public/nav.js PAGE_META), and the old ones that redirect to them. */
-export const PAGE_URLS = ["/", "/needs", "/work/goals", "/work/board", "/work/schedules", "/fleet/machines", "/fleet/spend", "/system/secrets", "/system/settings", "/game/map"];
+export const PAGE_URLS = ["/", "/needs", "/work/goals", "/work/board", "/work/schedules", "/fleet/machines", "/fleet/jobs", "/fleet/spend", "/system/secrets", "/system/settings", "/game/map"];
 export const OLD_URLS: Record<string, string> = {
   "/board": "/work/board", "/focus": "/work/goals", "/schedules": "/work/schedules", "/compute": "/fleet/machines", "/stats": "/fleet/spend",
   "/secrets": "/system/secrets", "/settings": "/system/settings", "/map": "/game/map",

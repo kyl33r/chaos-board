@@ -35,6 +35,7 @@ import * as focusClosePage from "./focus-close";
 import * as storagePage from "./storage";
 import * as storageCleanPage from "./storage-clean";
 import * as releasePage from "./release-plan";
+import * as jobsPage from "./jobs";
 import { goalLinksOf } from "./views";
 import { admit, canonical, exitOf } from "./perms";
 import { CONFIG, PRODUCT } from "./config";
@@ -621,7 +622,7 @@ export const COMMANDS: Command[] = [
 ];
 
 /** Page modules add their own commands (and HTTP routes, see server.ts). */
-export const PAGES = [computePage, procsPage, runsPage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, actionsPage, minePage, briefPage, approvalsPage, schedulesPage, viewsPage, centralPage, guardPage, gamePage, focusClosePage, storagePage, storageCleanPage, releasePage];
+export const PAGES = [computePage, procsPage, runsPage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, actionsPage, minePage, briefPage, approvalsPage, schedulesPage, viewsPage, centralPage, guardPage, gamePage, focusClosePage, storagePage, storageCleanPage, releasePage, jobsPage];
 COMMANDS.push(...PAGES.flatMap((p) => p.COMMANDS));
 // Compact reads (brief.ts): --short and --ids on the lists the master reads most.
 briefPage.withShort(COMMANDS.find((c) => c.name === "focus")!, async (_db, a, _ctx, run) => {

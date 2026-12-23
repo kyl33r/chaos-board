@@ -1,0 +1,24 @@
+#page-jobs .cstats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 8px 0 4px; }
+#page-jobs .cstat { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--bg); min-width: 0; }
+#page-jobs .cstat.hot { border-color: var(--warn); background: var(--warn-bg); }
+#page-jobs .cstat.hot .cval { color: var(--warn); }
+#page-jobs .clabel { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+#page-jobs .cval { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#page-jobs .csub { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#page-jobs .cempty { margin: 2px 0; font-size: 12px; }
+#page-jobs .ctable { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; table-layout: auto; }
+#page-jobs .ctable th { text-align: left; font-weight: 500; color: var(--muted); border-bottom: 1px solid var(--line); padding: 2px 6px 2px 0; }
+#page-jobs .ctable td { border-bottom: 1px solid var(--line); padding: 3px 6px 3px 0; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#page-jobs .ctable .n { text-align: right; }
+#page-jobs .ctag { margin-left: 4px; font-family: inherit; font-size: 10px; border: 1px solid var(--line); border-radius: 4px; padding: 0 3px; color: var(--muted); }
+#page-jobs .ichip { border: 1px solid var(--accent, var(--text)); border-radius: 4px; padding: 0 4px; margin-right: 3px; text-decoration: none; }
+#page-jobs .ichip.primary { background: var(--accent, var(--text)); color: var(--bg); }
+#page-jobs .cviews { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+#page-jobs .cviews .chip.on { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+#page-jobs .jstrip { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; margin: 4px 0 10px; }
+#page-jobs .jfilters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 6px 0; }
+#page-jobs .jfilters .cviews { margin: 0; }
+#page-jobs .jtable td { max-width: 260px; }
+#page-jobs .jtable .jwhy { color: var(--warn); font-family: inherit; white-space: normal; font-size: 11px; }
+#page-jobs .jtable tr.j-failed td:first-child .chip { border-color: var(--bad); color: var(--bad); }
+#page-jobs .jobs { overflow-x: auto; }

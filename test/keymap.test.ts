@@ -11,10 +11,10 @@ describe("defaults", () => {
     for (const a of Keymap.ACTIONS) expect(Keymap.validKey(a.key)).toBe(true);
     expect(Keymap.conflicts(Keymap.resolve({}))).toEqual([]);
   });
-  test("page keys 1-7 in the built-in order (1 = Needs, 2 = Goals) and , for Settings", () => {
+  test("page keys 1-8 in the built-in order (1 = Needs, 2 = Goals) and , for Settings", () => {
     const m = Keymap.resolve({});
-    expect([m["page.needs"], m["page.goals"], m["page.board"], m["page.schedules"], m["page.compute"], m["page.stats"], m["page.secrets"], m["page.settings"]]).toEqual(["1", "2", "3", "4", "5", "6", "7", ","]);
-    for (const k of ["1", "2", "3", "4", "5", "6", "7"]) expect(Object.values(m).filter((x) => x === k).length).toBe(1);
+    expect([m["page.needs"], m["page.goals"], m["page.board"], m["page.schedules"], m["page.compute"], m["page.jobs"], m["page.stats"], m["page.secrets"], m["page.settings"]]).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", ","]);
+    for (const k of ["1", "2", "3", "4", "5", "6", "7", "8"]) expect(Object.values(m).filter((x) => x === k).length).toBe(1);
   });
 });
 
