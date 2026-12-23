@@ -24,11 +24,9 @@
     { id: "nav.toggle", op: "settings.set", group: "Pages", label: "sidebar: icons only, or icons and names", key: "b", global: true },
     { id: "theme.cycle", op: "settings.set", group: "Pages", label: "next theme", key: "T", global: true },
     { id: "game.toggle", op: "game.set", group: "Pages", label: "game mode on / off: XP, streaks and confetti for closing items", key: "G", global: true },
-    { id: "help", op: "ui:help", group: "Pages", label: "this help", key: "?", global: true },
-    { id: "search", op: "search", group: "Search", label: "open search", key: "/", global: true },
-    { id: "search.ctrl", op: "search", group: "Search", label: "open or close search", key: "Ctrl-k", global: true },
-    { id: "search.meta", op: "search", group: "Search", label: "open or close search (may be taken by the browser)", key: "Meta-k", global: true },
-    { id: "close", op: "ui:close", group: "Move", label: "close drawer, search or help; clear the filter", key: "Escape", global: true },
+    { id: "help", op: "ui:help", group: "Pages", label: "this help (also Settings → Help)", key: "?", global: true },
+    { id: "view.popout", op: "view.url", group: "Pages", label: "open this view in a new window (also Settings → Window)", key: "W", global: true },
+    { id: "close", op: "ui:close", group: "Move", label: "close the drawer or help; clear the filter", key: "Escape", global: true },
     { id: "row.next", op: "ui:select", group: "Move", label: "next row", key: "j" },
     { id: "row.next.alt", op: "ui:select", group: "Move", label: "next row (second key)", key: "ArrowDown" },
     { id: "row.prev", op: "ui:select", group: "Move", label: "previous row", key: "k" },
@@ -71,7 +69,7 @@
     },
     minimal: {
       name: "Minimal",
-      overrides: Object.fromEntries(["item.ask", "item.move", "item.new", "table.rank_up", "table.rank_down", "table.park", "table.new", "tags.manage", "theme.cycle", "search.meta", "row.next.alt", "row.prev.alt"].map((id) => [id, NONE])),
+      overrides: Object.fromEntries(["item.ask", "item.move", "item.new", "table.rank_up", "table.rank_down", "table.park", "table.new", "tags.manage", "theme.cycle", "row.next.alt", "row.prev.alt"].map((id) => [id, NONE])),
     },
   };
 
@@ -214,6 +212,15 @@
     if (whole) { const j = i + by; if (j < 0 || j >= lay.length) return lay; const next = [...lay]; [next[i], next[j]] = [next[j], next[i]]; return next; }
     return lay.map((x, n) => (n === i ? { ...x, pages: movePage(x.pages, page, by) } : x));
   }
+  // ---- the top bar's tab strip: one row that scrolls sideways ----
+  /** Which edges have more tabs past them (a fade and an arrow show there). */
+  const stripEdges = (scrollLeft, scrollWidth, clientWidth) => ({ left: scrollLeft > 1, right: scrollLeft + clientWidth < scrollWidth - 1 });
+  /** The scroll position that brings a tab fully into view, moving as little as possible (pad: room left beside it). */
+  function stripScrollTo(tabLeft, tabWidth, scrollLeft, clientWidth, pad = 24) {
+    if (tabLeft - pad < scrollLeft) return Math.max(0, tabLeft - pad);
+    if (tabLeft + tabWidth + pad > scrollLeft + clientWidth) return tabLeft + tabWidth + pad - clientWidth;
+    return scrollLeft;
+  }
   /** What is saved for a layout. */
   const toSaved = (lay) => ({ sections: lay.map((x) => x.id), pages: Object.fromEntries(lay.map((x) => [x.id, x.pages])) });
   /** The order after moving one page by one place (left: -1, right: +1); unchanged at either end. */
@@ -234,7 +241,7 @@
   let lastOverrides = {};
 
   globalThis.Keymap = {
-    ACTIONS, DEFAULTS, PRESETS, NONE, NUMBERED, SECTIONS, pageOrder, movePage, layout, moveInLayout, toSaved,
+    ACTIONS, DEFAULTS, PRESETS, NONE, NUMBERED, SECTIONS, pageOrder, movePage, layout, moveInLayout, toSaved, stripEdges, stripScrollTo,
     /** Number the shown pages in this order, then re-apply the owner's overrides. */
     order(shown) { numberPages(shown); this.use(lastOverrides); },
     validKey, keyOf, resolve, conflicts, check, normalize, rebind, reset, label, display,

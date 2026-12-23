@@ -133,3 +133,27 @@ its built-in place.
 `public/keymap.js` owns the sections and the order logic (`SECTIONS`, `layout`, `moveInLayout`), and
 `public/nav.js` the sidebar. `test/nav-order.test.ts` tests the order. `test/page-globals.test.ts` runs every
 page script in one shared scope, so a script that would fail to load is caught.
+
+## The header (the owner, 2026-12-23)
+
+The header holds only three things: the page tabs (in the top layout), the Settings button, and the
+"updated" clock with its dot. Everything else it used to hold lives in Settings:
+
+| Was in the header | Now | Key |
+|---|---|---|
+| Open this view in a new window | Settings → Window. From Settings it opens the page you were on before. | `W` |
+| Theme picker | Settings → Appearance (the same swatches) | Shift+T cycles |
+| Keyboard shortcuts | Settings → Help, with the start guide and the agent guide | `?` |
+| Search (⌘K) | Removed | – |
+
+**Search is gone from the page.** The palette, its button and its keys (`/`, Ctrl+K, ⌘K) and the
+`/api/index` route it read are removed. `chaos search` (and `board_search` over MCP) still searches from the
+command line. The shared search grammar (`public/search-core.js`) stays, because the board's sort, the tag
+pickers and the CLI use it.
+
+**The tabs stay on one row.** When they don't fit, the row scrolls sideways: two-finger swipe, a mouse wheel,
+or dragging a tab near an end. A fade and a small arrow appear only on a side where more tabs are hidden. The
+scrollbar is hidden, the row snaps to tab edges, and a long name is cut off with an ellipsis rather than
+wrapping. The current tab is brought into view on load, on a number-key jump and when it gets keyboard focus.
+Settings and the clock sit outside the row, so they never scroll away. Narrow windows behave the same way; the
+☰ button appears only with the sidebar layout.

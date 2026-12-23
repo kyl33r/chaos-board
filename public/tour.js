@@ -3,14 +3,13 @@
 (() => {
   /** Steps: a selector to spotlight and one fact. Rows may be missing on an empty board. */
   const BOARD_STEPS = [
-    { sel: "#help-btn", title: "Help", text: "Shortcuts and the icon legend live here. You can replay this guide from it too." },
+    { sel: "#settings-link", title: "Settings", text: "Everything else lives here: the theme, the layout, a new window for this view, and Help (shortcuts, the icon legend, this guide again). ? opens the shortcuts from anywhere." },
     { sel: "#nav", title: "Pages", text: "The sidebar: Needs You first, then Work (Goals, Board, Schedules), Fleet (Machines, Spend) and System. Hover an icon for its name and key; b shows the names." },
     { sel: ".item .st", title: "Status", text: "The left icon says what an item is doing: ▶ running, ⚠ needs you, ⏸ queued, ⛔ blocked, ○ unowned." },
     { sel: ".item > .title", title: "Title and brief", text: "Each item shows its title, then a short brief. Click it for the full details." },
     { sel: "#filterrow", title: "Filter", text: "One filter for every page: words, tags, status, pane, time and risk. Clicking a tag on a row filters by it too." },
     { sel: "#filterbar select", title: "Sort", text: "Manual is your own order. Other sorts are views; switch back to Manual to reorder." },
     { sel: ".item .cta", title: "Act", text: "Open jumps to the item's pane, doc or link. Copy prompt and Ask master hand it to an agent." },
-    { sel: "#search-btn", title: "Search", text: "Press / or Ctrl-K to search items, tables, panes and docs." },
   ];
   const EMPTY_STEPS = [
     BOARD_STEPS[0],

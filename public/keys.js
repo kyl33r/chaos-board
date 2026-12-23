@@ -1,4 +1,4 @@
-// Keyboard, selection, detail drawer, search palette and help overlay. Loaded after app.js and
+// Keyboard, selection, detail drawer and help overlay. Loaded after app.js and
 // shares its globals (S, h, op, jump, toast, refresh).
 
 // ---- selection over a flat list: focus tables' items, parked tables, inbox items ----
@@ -196,117 +196,9 @@ function renderDrawer(d) {
   drawer.replaceChildren(body);
 }
 
-// ---- search palette ----
-const pal = document.getElementById("palette");
-const palInput = pal.querySelector("input");
-const palList = pal.querySelector(".results");
-const palFoot = pal.querySelector(".foot");
-let index = null, indexAt = 0, results = [], palSel = 0;
-
-async function openPalette(q = "") {
-  pal.classList.add("open");
-  palInput.value = q;
-  palInput.focus();
-  if (!index || Date.now() - indexAt > 60_000) {
-    index = await (await fetch("/api/index")).json();
-    // Secrets page rows (metadata only) join the palette; the server index leaves them out.
-    index.secrets = await fetch("/api/secrets").then((r) => (r.ok ? r.json() : null)).then((j) => j?.secrets ?? []).catch(() => []);
-    indexAt = Date.now();
-  }
-  search();
-}
-function closePalette() { pal.classList.remove("open"); palInput.blur(); }
-
-/** The tag token being typed at the end of the query ("tag:de" or "-tag:" or "tag:a,b"), if any. */
-function tagToken(q) {
-  const m = /(^|\s)(-?tag:)([^\s]*)$/i.exec(q);
-  if (!m) return null;
-  const parts = m[3].split(",");
-  return { prefix: m[2], done: parts.slice(0, -1), partial: parts.at(-1).replace(/^#/, "").toLowerCase(), at: m.index + m[1].length };
-}
-
-function search() {
-  const t0 = performance.now();
-  const tok = tagToken(palInput.value);
-  const sugg = tok
-    ? (S.tags ?? []).filter((t) => !tok.done.includes(t.name) && (!tok.partial || BoardSearch.fuzzy(tok.partial, t.name) > 0))
-        .sort((a, b) => (tok.partial ? BoardSearch.fuzzy(tok.partial, b.name) - BoardSearch.fuzzy(tok.partial, a.name) : 0) || b.items - a.items)
-        .slice(0, 12).map((t) => ({ kind: "tagsugg", tag: t, tok }))
-    : [];
-  results = [...sugg, ...BoardSearch.run(S, index, tok && !tok.done.length && !tok.partial ? palInput.value.slice(0, tok.at) : palInput.value)];
-  palSel = 0;
-  const ms = performance.now() - t0;
-  renderResults();
-  palFoot.textContent = `${results.length} results · ${ms.toFixed(1)} ms · ↑↓ or Ctrl-J/K move · Enter details · ⌘/Ctrl-Enter open · Esc close`;
-}
-
-const PICON = { tagsugg: "#", item: "", table: "▦", pane: "●", doc: "📄", tracker: "☰", secret: "🔑", closed: "✓" };
-const PNAME = { tagsugg: "Tags · Enter adds to the query", item: "Items", table: "Tables", pane: "Panes", doc: "Review docs and drafts", tracker: "Asks tracker", secret: "Secrets", closed: "Merged or closed MRs/PRs" };
-
-function renderResults() {
-  const kids = [];
-  let lastKind = null;
-  results.forEach((r, n) => {
-    if (r.kind !== lastKind) { kids.push(h("div", { class: "grp" }, PNAME[r.kind])); lastKind = r.kind; }
-    const [icon, main, sub] =
-      r.kind === "tagsugg" ? ["", `${r.tok.prefix.startsWith("-") ? "not " : ""}#${r.tag.name}`, `${r.tag.items} open item${r.tag.items === 1 ? "" : "s"}`] :
-      r.kind === "item" ? [r.i.pinned ? "📌" : r.i.needs_you ? "⚠" : KIND[r.i.kind] ?? "○", r.i.title, `${r.t.name}${r.i.meta ? " · " + r.i.meta : ""}`] :
-      r.kind === "table" ? [PICON.table, r.t.name, `${r.t.items.length} items`] :
-      r.kind === "pane" ? [PICON.pane, r.p.name, `${r.p.state} · ${r.p.workspace}`] :
-      r.kind === "doc" ? [PICON.doc, r.d.heading || r.d.path, r.d.path] :
-      r.kind === "tracker" ? [PICON.tracker, `#${r.r.n} ${r.r.text}`, r.r.section] :
-      r.kind === "secret" ? [PICON.secret, r.x.name, `${r.x.status} · ${r.x.kind} · ${r.x.machine || "?"}`] :
-      [PICON.closed, r.c.title, "left the open list (merged or closed)"];
-    kids.push(h("div", { "data-op": r.kind === "tagsugg" ? "tag.list" : r.kind === "pane" || r.kind === "doc" ? "open" : r.kind === "secret" ? "secret.show" : "search", class: `hit${n === palSel ? " on" : ""}`, onmousemove: () => { if (palSel !== n) { palSel = n; markRes(); } }, onclick: (e) => choose(e.metaKey || e.ctrlKey) },
-      r.kind === "tagsugg" ? h("span", { class: "ricon" }, h("span", { class: "tagdot", style: `--tag:${tagColor(r.tag.name)}` })) :
-      h("span", { class: `ricon${r.kind === "pane" ? ` dot ${r.p.state}` : ""}` }, r.kind === "pane" ? "" : icon),
-      h("span", { class: "rmain" }, main), h("span", { class: "rsub" }, sub)));
-  });
-  palList.replaceChildren(...(kids.length ? kids : [h("div", { class: "grp" }, "no matches")]));
-}
-function markRes() {
-  palList.querySelectorAll(".hit").forEach((e, n) => e.classList.toggle("on", n === palSel));
-  palList.querySelectorAll(".hit")[palSel]?.scrollIntoView({ block: "nearest" });
-}
-
-function choose(run) {
-  const r = results[palSel];
-  if (!r) return;
-  if (r.kind === "tagsugg") { // complete the token and keep typing
-    const q = palInput.value;
-    palInput.value = `${q.slice(0, r.tok.at)}${r.tok.prefix}${[...r.tok.done, r.tag.name].join(",")} `;
-    palInput.focus();
-    return search();
-  }
-  closePalette();
-  if (r.kind === "item") { select({ type: "item", id: r.i.id }); run ? jump({ item: r.i.id }) : openDrawer(); }
-  else if (r.kind === "closed") { if (run) jump({ item: r.c.id }); else { drawer.classList.add("open"); loadDrawer(r.c.id); } }
-  else if (r.kind === "table") { const n = nav.find((x) => x.table === r.t.name); n ? select(n) : toast(`${r.t.name} has no items`); }
-  else if (r.kind === "pane") jump({ pane: r.p.name });
-  else if (r.kind === "doc") jump({ doc: r.d.path });
-  else if (r.kind === "tracker") index?.trackerFile && jump({ doc: index.trackerFile });
-  else if (r.kind === "secret") {
-    const t = r.x.pane ? { pane: r.x.pane } : r.x.doc ? { doc: r.x.doc } : null;
-    if (run && t) jump(t);
-    else { showPage("secrets", true); Pages.secrets?.reveal?.(r.x.name); }
-  }
-}
-
-palInput.addEventListener("input", search);
-palInput.addEventListener("keydown", (e) => {
-  const down = e.key === "ArrowDown" || (e.ctrlKey && (e.key === "j" || e.key === "n"));
-  const up = e.key === "ArrowUp" || (e.ctrlKey && (e.key === "k" || e.key === "p"));
-  if (down || up) { e.preventDefault(); palSel = Math.max(0, Math.min(results.length - 1, palSel + (down ? 1 : -1))); markRes(); }
-  else if (e.key === "Enter") { e.preventDefault(); choose(e.metaKey || e.ctrlKey); }
-  else if (e.key === "Escape") { e.preventDefault(); closePalette(); }
-  e.stopPropagation();
-});
-pal.addEventListener("mousedown", (e) => { if (e.target === pal) closePalette(); });
-
 // ---- help ----
 const help = document.getElementById("help");
 // Key rows come from the keymap (public/keymap.js + the ui.keymap setting); the Search rows are syntax.
-const SEARCH_HELP = ["Search syntax", [[["↑↓", "Ctrl-J/K"], "move in results"], [["Enter"], "details (or open pane / doc)"], [["Ctrl-Enter", "⌘Enter"], "Open directly"], [["is:needs", "is:pinned"], "filter items"], [["is:running", "is:blocked", "is:queued"], "by status (legend above)"], [["sort:priority", "sort:updated-desc"], "sort results"], [["tag:a tag:b", "tag:a,b", "-tag:x"], "tags: all, any, not"], [["pane:<name>", 'table:"Roadmap"'], "by pane or table"], [["state:draft", "state:ready", "state:merged"], "MRs/PRs by state"], [["!123", "#4567"], "that MR/PR"]]];
 function helpSections() {
   const groups = new Map();
   for (const a of Keymap.ACTIONS) {
@@ -316,7 +208,6 @@ function helpSections() {
     const same = rows.find((r) => r[1] === a.label.replace(/ \(second key\)$/, ""));
     if (same) same[0].push(Keymap.display(k)); else rows.push([[Keymap.display(k)], a.label.replace(/ \(second key\)$/, "")]);
   }
-  if (groups.has("Pages")) groups.get("Pages").push([["◐"], "theme picker"]);
   // Needs You (page 5) reuses the [ and ] keys (table.rank_up/down) and j/k, so rebinding follows.
   const kd = (id) => Keymap.display(Keymap.keyFor(id) ?? "") || "—";
   groups.set("Needs You", [
@@ -334,7 +225,7 @@ function helpSections() {
     [["clear all"], "clear every filter; Esc clears it on the Board too"],
     [["?f=…"], "it lives in the URL (the same grammar as the CLI's --filter), so a link keeps it"],
   ]);
-  return [...groups, SEARCH_HELP];
+  return [...groups];
 }
 function renderHelp() {
   help.querySelector(".hbody").replaceChildren(
@@ -348,8 +239,6 @@ document.addEventListener("settingschange", renderHelp);
 help.addEventListener("mousedown", (e) => { if (e.target === help) help.classList.remove("open"); });
 help.querySelector(".hbox h2").append(" ", h("button", { "data-op": "tag.list", class: "big", onclick: () => openTagManager() }, "# Tags…"));
 
-document.getElementById("search-btn").addEventListener("click", () => openPalette());
-document.getElementById("help-btn").addEventListener("click", () => help.classList.toggle("open"));
 
 // ---- keys ----
 function itemTable() {
@@ -361,9 +250,8 @@ function itemTable() {
 // Every binding comes from the keymap: Keymap.action(e) names the action, this table runs it.
 document.addEventListener("keydown", (e) => {
   const action = Keymap.action(e);
-  if (action === "search.ctrl" || action === "search.meta") { e.preventDefault(); return pal.classList.contains("open") ? closePalette() : openPalette(); }
-  if (pal.classList.contains("open") || picker.classList.contains("open") || tagman.classList.contains("open") || globalThis.tourActive?.()) return;
-  if (typeof currentPage === "function" && currentPage() !== "board" && !["help", "search", "close"].includes(action)) return;
+  if (picker.classList.contains("open") || tagman.classList.contains("open") || globalThis.tourActive?.()) return;
+  if (typeof currentPage === "function" && currentPage() !== "board" && !["help", "close"].includes(action)) return;
   const typing = e.target.closest?.("input, textarea, select, [contenteditable]");
   if (typing) { if (e.key === "Escape") { e.target.value = ""; e.target.blur(); } return; }
 
@@ -421,7 +309,6 @@ document.addEventListener("keydown", (e) => {
       const f = document.querySelector(`form.add[data-table="${CSS.escape(t)}"] input`);
       if (f) { f.focus(); f.scrollIntoView({ block: "nearest" }); } else toast(`can't add to ${t} here`);
     },
-    search: () => openPalette(),
     "item.tags": () => need() && openTagPicker(it),
     "tags.manage": () => openTagManager(),
     "board.filter": () => { const el = document.getElementById("filter-input"); el.focus(); el.select(); },

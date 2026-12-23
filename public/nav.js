@@ -33,6 +33,7 @@ function showPage(name, push) {
   if (name === page) return;
   const prev = page;
   if (prev && Pages[prev]?.unmount) Pages[prev].unmount();
+  if (prev && prev !== "settings") lastPage = prev;
   page = name;
   for (const el of document.querySelectorAll("main.page")) el.hidden = el.id !== `page-${name}`;
   NavBar.mark(name);
@@ -75,9 +76,28 @@ const NavBar = (() => {
         k ? h("kbd", {}, Keymap.display(k)) : null, h("span", { class: "tlabel" }, m.label),
         b?.n ? h("span", { class: `nbadge${b.risky ? " risky" : ""}`, id: p === "needs" ? "needs-badge" : undefined }, b.n > 99 ? "99+" : String(b.n)) : b?.dot ? h("span", { class: "sbdot" }) : null);
     };
-    host.replaceChildren(h("nav", { id: "nav", "aria-label": "Pages" },
+    const strip = h("div", { class: "tstrip" }, h("nav", { id: "nav", "aria-label": "Pages" },
       ...l.flatMap((sec, n) => { const ps = sec.pages.filter((p) => shown(p) && p !== "settings"); return ps.length ? [n ? h("span", { class: "tsep", "aria-hidden": "true", title: sec.label }) : null, ...ps.map(tab)] : []; })));
+    const arrow = (side) => h("button", { "data-op": "ui:nav", class: `tarrow ${side}`, type: "button", tabindex: "-1", "aria-label": `more pages ${side === "left" ? "to the left" : "to the right"}`,
+      onclick: () => strip.scrollBy({ left: (side === "left" ? -0.7 : 0.7) * strip.clientWidth, behavior: "smooth" }) }, side === "left" ? "‹" : "›");
+    const wrap = h("div", { class: "twrap" }, arrow("left"), strip, arrow("right"));
+    host.replaceChildren(wrap);
+    // Edges: a fade and an arrow only where more tabs are hidden; a mouse wheel scrolls the row sideways.
+    const edges = () => { const e = Keymap.stripEdges(strip.scrollLeft, strip.scrollWidth, strip.clientWidth); wrap.classList.toggle("more-left", e.left); wrap.classList.toggle("more-right", e.right); };
+    strip.addEventListener("scroll", edges, { passive: true });
+    strip.addEventListener("wheel", (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && strip.scrollWidth > strip.clientWidth) { e.preventDefault(); strip.scrollLeft += e.deltaY; } }, { passive: false });
+    stripResize?.disconnect();
+    stripResize = new ResizeObserver(edges);
+    stripResize.observe(strip);
+    requestAnimationFrame(() => { reveal(page); edges(); });
     bar.replaceChildren();
+  }
+  let stripResize = null;
+  /** Bring a page's tab into view in the top bar's strip (on load, a number-key jump, or focus). */
+  function reveal(p) {
+    const strip = document.querySelector("#topnav .tstrip"), a = strip?.querySelector(`a[data-page="${p}"]`);
+    if (!strip || !a) return;
+    strip.scrollLeft = Keymap.stripScrollTo(a.offsetLeft, a.offsetWidth, strip.scrollLeft, strip.clientWidth);
   }
 
   function render() {
@@ -138,7 +158,12 @@ const NavBar = (() => {
     if (!drag) return;
     e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", drag.page ?? drag.section);
   });
-  root.addEventListener("dragover", (e) => { if (drag && (e.target.closest?.("a[data-page]") || e.target.closest?.(".sbsec"))) e.preventDefault(); });
+  root.addEventListener("dragover", (e) => {
+    if (drag && (e.target.closest?.("a[data-page]") || e.target.closest?.(".sbsec"))) e.preventDefault();
+    // Near either end of the top bar's strip, keep scrolling so a tab can be dropped past the visible ones.
+    const strip = drag && e.target.closest?.(".tstrip");
+    if (strip) { const r = strip.getBoundingClientRect(); if (e.clientX < r.left + 40) strip.scrollLeft -= 12; else if (e.clientX > r.right - 40) strip.scrollLeft += 12; }
+  });
   root.addEventListener("drop", (e) => {
     if (!drag) return;
     e.preventDefault();
@@ -160,6 +185,7 @@ const NavBar = (() => {
     }
   });
   root.addEventListener("dragend", () => { drag = null; });
+  root.addEventListener("focusin", (e) => { const a = e.target.closest?.("#topnav a[data-page]"); if (a) reveal(a.dataset.page); });
   root.addEventListener("click", (e) => {
     const a = e.target.closest("a[data-page]");
     if (!a || e.metaKey || e.ctrlKey) return;
@@ -173,7 +199,7 @@ const NavBar = (() => {
   document.addEventListener("settingschange", render);
   return {
     render, toggle, move,
-    mark(p) { for (const a of document.querySelectorAll("#sidebar a[data-page], #topnav a[data-page]")) { a.classList.toggle("on", a.dataset.page === p); if (a.dataset.page === p) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); } },
+    mark(p) { for (const a of document.querySelectorAll("#sidebar a[data-page], #topnav a[data-page]")) { a.classList.toggle("on", a.dataset.page === p); if (a.dataset.page === p) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); } reveal(p); },
     /** A page's badge: a count (risky: red), or a dot; title says why. Rendered at once and rolled up on a folded section. */
     badge(p, b) { badges[p] = b; render(); },
   };
@@ -214,60 +240,19 @@ async function refreshNeedsBadge() {
 refreshNeedsBadge();
 setInterval(refreshNeedsBadge, 60_000);
 
-// Theme picker: ◐ lists the themes (public/themes.js) with a preview swatch; a click applies at once.
-// The theme.cycle key (Shift+T) cycles them anywhere except while typing. The choice is saved to the
-// ui.theme setting (and mirrored per browser for the first paint); ?theme=<id> wins on load.
+// Themes live in Settings → Appearance (the same swatches); the theme.cycle key (Shift+T) cycles them
+// anywhere except while typing. The choice is saved to the ui.theme setting (and mirrored per browser for
+// the first paint); ?theme=<id> wins on load.
 (() => {
-  const btn = document.getElementById("theme-btn");
-  const box = document.getElementById("themepick");
   const el = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); e.append(...kids); return e; };
-  const swatch = (t) => {
+  globalThis.ThemeSwatch = (t) => {
     const light = Themes.byId("light").tokens, dark = Themes.byId("dark").tokens;
     const k = t.tokens ?? light;
     const vars = { bg: k.bg, bg2: dark.bg, surface: k.surface, border: k.border, text: k.text, muted: k.muted, accent: k.accent, tag2: k["tag-2"], tag3: k["tag-3"] };
     return el("span", { class: `swatch${t.tokens ? "" : " system"}`, "aria-hidden": "true", style: Object.entries(vars).map(([n, v]) => `--sw-${n}:${v}`).join(";") },
       el("b"), el("b"), el("i"), el("i"), el("i"));
   };
-  globalThis.ThemeSwatch = swatch; // the Settings page shows the same swatches
-  const glowBox = el("input", { type: "checkbox", "data-op": "settings.set" });
-  const glowRow = el("label", { class: "tglow" }, glowBox, "Neon glow on accent text");
-  const opts = Themes.CHOICES.map((t) => {
-    const b = el("button", { class: "topt", "data-op": "settings.set", "data-id": t.id, role: "menuitemradio" }, swatch(t), t.name);
-    b.addEventListener("click", () => { Themes.apply(t.id); saveSetting("ui.theme", t.id); });
-    return b;
-  });
-  box.append(...opts, glowRow);
-  glowBox.addEventListener("change", () => { Themes.setGlow(glowBox.checked); saveSetting("ui.glow", glowBox.checked); });
-
-  const sync = () => {
-    const id = Themes.current();
-    for (const b of opts) { b.classList.toggle("on", b.dataset.id === id); b.setAttribute("aria-checked", String(b.dataset.id === id)); }
-    glowRow.hidden = !Themes.byId(id)?.glow;
-    glowBox.checked = Themes.glow();
-  };
-  const open = (on) => {
-    box.classList.toggle("open", on);
-    btn.setAttribute("aria-expanded", String(on));
-    if (on) {
-      const r = btn.getBoundingClientRect();
-      box.style.top = `${r.bottom + 6}px`;
-      box.style.right = `${Math.max(8, innerWidth - r.right)}px`;
-      sync();
-      (opts.find((b) => b.classList.contains("on")) ?? opts[0]).focus();
-    }
-  };
-  document.addEventListener("themechange", sync);
-  btn.addEventListener("click", () => open(!box.classList.contains("open")));
-  document.addEventListener("mousedown", (e) => { if (box.classList.contains("open") && !box.contains(e.target) && e.target !== btn) open(false); });
-  box.addEventListener("keydown", (e) => {
-    const i = opts.indexOf(document.activeElement);
-    if (e.key === "Escape") { e.preventDefault(); open(false); btn.focus(); }
-    else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); opts[(i + (e.key === "ArrowDown" ? 1 : -1) + opts.length) % opts.length].focus(); }
-    else if (e.key !== "Enter" && e.key !== " ") return;
-    e.stopPropagation();
-  });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && box.classList.contains("open")) return open(false);
     if (Keymap.action(e) !== "theme.cycle") return;
     if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
     e.preventDefault();
@@ -275,7 +260,6 @@ setInterval(refreshNeedsBadge, 60_000);
     saveSetting("ui.theme", t.id);
     if (typeof toast === "function") toast(`Theme: ${t.name}`);
   });
-  sync();
 })();
 
 // Keys only reach the page when it has focus (not the address bar). Focus the page on load, and
@@ -291,4 +275,11 @@ setInterval(refreshNeedsBadge, 60_000);
   setInterval(update, 1500);
 })();
 
-document.getElementById("popout-btn").addEventListener("click", () => window.open(location.href, "_blank", "popup,width=1000,height=900"));
+/** Open a page in a new window (Settings → Window, or the view.popout key): this view, or from Settings the page before it. */
+let lastPage = null;
+function popOut(url = page === "settings" && lastPage ? (PAGE_META[lastPage]?.path ?? "/") + location.search : location.href) { window.open(url, "_blank", "popup,width=1000,height=900"); }
+document.addEventListener("keydown", (e) => {
+  if (Keymap.action(e) !== "view.popout" || e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+  e.preventDefault();
+  popOut();
+});

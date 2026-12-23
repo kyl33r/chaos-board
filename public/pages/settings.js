@@ -5,7 +5,7 @@
 (() => {
 const Q = { quiet: true, refresh: false };
 const SECTIONS = [
-  ["keys", "Keyboard shortcuts"], ["appearance", "Appearance"], ["board", "Board behaviour"], ["integrations", "Integrations"],
+  ["keys", "Keyboard shortcuts"], ["appearance", "Appearance"], ["window", "Window"], ["help", "Help"], ["board", "Board behaviour"], ["integrations", "Integrations"],
   ["agents", "Agents"], ["data", "Data"], ["about", "About"],
 ];
 let root = null, meta = [], about = null, actors = [], backups = { dir: "", backups: [] };
@@ -289,6 +289,18 @@ function sectionBody(id) {
   const keysIn = (prefix) => meta.filter((s) => s.key.startsWith(prefix)).map((s) => s.key);
   switch (id) {
     case "keys": return [keysSection()];
+    // What the header used to hold: a new window for a view, and the help overlay, with their keys.
+    case "window": return [
+      h("p", { class: "muted" }, `Open a page in a window of its own: it stays live with this one. From here it opens the page you were on before Settings. Key: ${Keymap.display(Keymap.keyFor("view.popout") ?? "") || "none"}.`),
+      h("button", { "data-op": "view.url", class: "big", type: "button", onclick: () => popOut() }, "Open this view in a new window"),
+    ];
+    case "help": return [
+      h("p", { class: "muted" }, `Every key, the status legend and the filter grammar. Key: ${Keymap.display(Keymap.keyFor("help") ?? "") || "none"} from any page.`),
+      h("div", { class: "row" },
+        h("button", { "data-op": "ui:help", class: "big", type: "button", onclick: () => document.getElementById("help").classList.add("open") }, "Keyboard shortcuts"),
+        h("button", { "data-op": "onboarding.reset", class: "big", type: "button", onclick: () => globalThis.startTour?.() }, "Play the start guide"),
+        h("a", { "data-op": "ui:doc-link", class: "big", href: "/AGENTS.md", target: "_blank", rel: "noreferrer" }, "Agent guide (AGENTS.md)")),
+    ];
     case "appearance": return [themeChoices(), ...fields(["ui.nav_layout", "ui.nav_labels", "ui.glow", "ui.density", "ui.font_scale", "ui.reduced_motion"])];
     case "board": return [...fields(["board.import_table", "board.group_by", "board.default_filter", "board.default_sort", "board.click"]), confirmField(), field("board.poll_ms")];
     case "integrations": return [

@@ -6,7 +6,7 @@ import { codeVersion, RELEASE, SCHEMA } from "./version";
 import { runImport, syncPanes } from "./importer";
 import { resources, type Resources } from "./resources";
 import { resolveDoc, resolveHandoff, perform } from "./jump";
-import { denialDetail, itemDetail, paneDetail, searchIndex } from "./detail";
+import { denialDetail, itemDetail, paneDetail } from "./detail";
 import { availability, ROW_ACTIONS } from "./actions";
 import { getSetting } from "./settings";
 import { noteWatch, startPoller } from "./procs";
@@ -104,7 +104,6 @@ export function serve(port: number) {
           return Response.json({ error: e instanceof BoardError ? e.message : String(e) }, { status: 400 });
         }
       }
-      if (url.pathname === "/api/index") return Response.json(searchIndex(db));
       if (url.pathname === "/api/ops") return Response.json({ ops: COMMANDS.map((c) => c.name) });
       if (url.pathname === "/api/op" && req.method === "POST") {
         const { op, args } = (await req.json()) as { op: string; args: any };
