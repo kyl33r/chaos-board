@@ -83,6 +83,9 @@ describe("request and apply", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].title).toMatch(new RegExp(`^Clean ${here.toLowerCase()}: 6 worktrees, up to .+ \\(du upper bound; df measures each batch\\)$`));
     expect((await refusal(call(db, "storage.clean", { request: id, apply: true }, agent))).message).toBe("only the owner applies a cleanup");
+    const c = (await call(db, "cleanup", {}, agent)) as any; // Settings → Cleanup: the request with the owner's exact line
+    expect(c.pending).toEqual([expect.objectContaining({ kind: "storage-clean", id, apply: `board storage clean --request ${id} --apply`, review: "/fleet/machines?res=storage" })]);
+    expect(c.compact).toContain(`apply: board storage clean --request ${id} --apply`);
 
     writeFileSync(`${wt("c6")}/a.txt`, "changed after the plan\n");
     const out = (await call(db, "storage.clean", { request: id, apply: true }, OWNER)) as any;

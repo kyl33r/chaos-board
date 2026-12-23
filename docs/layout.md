@@ -167,3 +167,19 @@ scrollbar is hidden, and a long name is cut off with an ellipsis rather than
 wrapping. The current tab is brought into view on load, on a number-key jump and when it gets keyboard focus.
 Settings and the clock sit outside the row, so they never scroll away. Narrow windows behave the same way; the
 ☰ button appears only with the sidebar layout.
+
+## Settings → Cleanup (the owner, 2026-12-23)
+
+Settings has a **Cleanup** section (`#set-cleanup`) for the requests that only the owner applies:
+
+- **Requests waiting on you.** Each pending storage clean request (an agent's `board storage clean request`)
+  and focus close request (`board focus close request`): what it does, who asked, when, why, and the exact
+  line to type, with Copy and a Review link (Machines → Storage, or the Focus page's close preview). For
+  example `board storage clean --request 3 --apply`. An expired request says to review it again first. The
+  same requests show on Needs with an Apply button.
+- **Disk.** One line per machine: free space, its share of the disk, and the time to full when the disk is
+  filling. A machine below `storage.warn_pct` is red. The link goes to Machines → Storage, which has the
+  volumes, the biggest folders and the suggested removals.
+
+`chaos cleanup` (`cleanup` over MCP) prints the same, read-only. `cleanup.ts` builds it from
+`focus-close.ts` and `storage-clean.ts`.

@@ -6,9 +6,9 @@
 const Q = { quiet: true, refresh: false };
 const SECTIONS = [
   ["keys", "Keyboard shortcuts"], ["appearance", "Appearance"], ["window", "Window"], ["help", "Help"], ["board", "Board behaviour"], ["integrations", "Integrations"],
-  ["agents", "Agents"], ["data", "Data"], ["about", "About"],
+  ["agents", "Agents"], ["cleanup", "Cleanup"], ["data", "Data"], ["about", "About"],
 ];
-let root = null, meta = [], about = null, actors = [], backups = { dir: "", backups: [] };
+let root = null, meta = [], about = null, actors = [], backups = { dir: "", backups: [] }, cleanup = null;
 let recording = null; // action id while waiting for a keypress
 let importText = null, importDiff = null;
 
@@ -17,11 +17,12 @@ const when = (t) => (t ? new Date(t * 1000).toLocaleString([], { year: "numeric"
 const show = (v) => (v === null || v === undefined ? "none" : typeof v === "string" ? (v === "" ? "empty" : v) : JSON.stringify(v));
 
 async function load() {
-  const [l, a, ac, b] = await Promise.all([op("settings.list", {}, Q), op("about", {}, Q), op("actors.list", {}, Q), op("backup.list", {}, Q)]);
+  const [l, a, ac, b, c] = await Promise.all([op("settings.list", {}, Q), op("about", {}, Q), op("actors.list", {}, Q), op("backup.list", {}, Q), op("cleanup", {}, Q)]);
   meta = l.ok ? l.result.settings : [];
   about = a.ok ? a.result : null;
   actors = ac.ok ? ac.result.actors : [];
   if (b.ok) backups = b.result;
+  if (c.ok) cleanup = c.result;
   if (root) render();
 }
 
@@ -285,11 +286,32 @@ function resetAllBlock() {
 }
 
 // ---- page ----
+// Cleanup (/api/cleanup): agents' requests only the owner applies, each with its exact line, and the disk.
+const gbs = (b) => (b == null ? "?" : `${(b / 2 ** 30).toFixed(0)} GB`);
+function cleanupSection() {
+  if (!cleanup) return [h("p", { class: "muted" }, "Loading…")];
+  const copy = (t) => h("button", { "data-op": "ui:copy-text", class: "big", type: "button", title: "copy the line", onclick: () => navigator.clipboard?.writeText(t).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, "Copy");
+  const ago = (t) => { const s = Math.floor(Date.now() / 1000) - t; return s < 5400 ? `${Math.round(s / 60)}m ago` : s < 172800 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`; };
+  return [
+    h("h3", {}, "Requests waiting on you"),
+    cleanup.pending.length ? h("ul", { class: "scleanup" }, cleanup.pending.map((p) => h("li", {},
+      h("div", {}, h("b", {}, p.kind === "storage-clean" ? "Storage clean " : "Close focus "), p.title, h("span", { class: "muted small" }, ` · from ${p.by} · ${ago(p.at)}${p.expired ? " · expired: review it again first" : ""}`)),
+      p.reason ? h("div", { class: "muted small" }, p.reason) : null,
+      h("div", { class: "row" }, h("code", {}, p.apply), copy(p.apply), h("a", { "data-op": "open", href: p.review }, "Review"))))) : h("p", { class: "muted" }, "None. Agents ask with board storage clean request or board focus close request; the request shows here and on Needs."),
+    h("p", { class: "muted small" }, "Only you can apply these: type the line at a terminal, or use Apply on Needs."),
+    h("h3", {}, "Disk"),
+    cleanup.disk.length ? h("ul", { class: "sdisk" }, cleanup.disk.map((d) => h("li", { class: d.level === "ok" ? "" : "cbad" },
+      `${d.host}: ${gbs(d.free)} free of ${gbs(d.total)} (${d.free_pct == null ? "?" : Math.round(d.free_pct)}%)`, d.full_in_s ? h("span", { class: "muted small" }, ` · full in about ${Math.round(d.full_in_s / 3600)} h at the current rate`) : null))) : h("p", { class: "muted" }, "no disk reads yet"),
+    h("a", { "data-op": "open", href: "/fleet/machines?res=storage" }, "Machines → Storage: volumes, the biggest folders and what to remove →"),
+  ];
+}
+
 function sectionBody(id) {
   const fields = (keys) => keys.map((k) => field(k));
   const keysIn = (prefix) => meta.filter((s) => s.key.startsWith(prefix)).map((s) => s.key);
   switch (id) {
     case "keys": return [keysSection()];
+    case "cleanup": return cleanupSection();
     // What the header used to hold: a new window for a view, and the help overlay, with their keys.
     case "window": return [
       h("p", { class: "muted" }, `Open a page in a window of its own: it stays live with this one. From here it opens the page you were on before Settings. Key: ${Keymap.display(Keymap.keyFor("view.popout") ?? "") || "none"}.`),

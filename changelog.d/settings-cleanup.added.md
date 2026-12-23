@@ -1,0 +1,1 @@
+Settings has a Cleanup section: the pending storage clean and focus close requests with the exact line the owner types to apply each (Copy, Review), and one disk line per machine linking to Machines → Storage (`chaos cleanup`).

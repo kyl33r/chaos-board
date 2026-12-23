@@ -59,3 +59,7 @@ button.big.danger { color: var(--err); border-color: color-mix(in srgb, var(--er
   .ktbl td { border-top: 0; padding: 0; }
   .ktbl td.klabel { flex: 1 1 100%; }
 }
+.scleanup, .sdisk { list-style: none; padding: 0; margin: 0 0 0.5rem; display: grid; gap: 0.5rem; }
+.scleanup li { padding: 0.5rem 0.625rem; border: 1px solid var(--border); border-radius: 8px; display: grid; gap: 0.25rem; }
+.scleanup .row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.sdisk li { font-variant-numeric: tabular-nums; }

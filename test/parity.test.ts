@@ -22,6 +22,7 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/runs": ["run.list"],
   "/api/jobs": ["jobs"],
   "/api/jobs/rollup": ["jobs.rollup"],
+  "/api/cleanup": ["cleanup"],
   "/api/runs/start": ["run.start"], // launchers, with this machine's run token (docs/runs.md)
   "/api/runs/beat": ["run.beat"],
   "/api/runs/end": ["run.end"],
