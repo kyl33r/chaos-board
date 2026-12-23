@@ -24,7 +24,7 @@
 
   async function load() {
     const p = new URLSearchParams({ sort: st.sort || "created", desc: st.desc ? "1" : "0" });
-    try { const j = await (await fetch(`/api/needs?${p}`)).json(); rows = j.needs ?? []; } catch { rows = []; }
+    try { const j = await (await fetch(`/api/needs?${p}`)).json(); rows = j.needs ?? []; focusInfo = j.focus ?? null; } catch { rows = []; }
     renderChoice();
     renderTop();
     Actions.deleted(deletedEl, { needs: true, after: load });
@@ -108,6 +108,95 @@
       h("p", { class: "muted small" }, "Change them at a terminal (the owner only): ", h("code", {}, "chaos perms allow \"<command>\""), ", ", h("code", {}, "chaos perms deny …"), ", ", h("code", {}, "chaos perms mode audit|explicit"), ", ", h("code", {}, "chaos perms review"), ". File: ", h("code", {}, perms.path)));
   }
 
+  /** One choice as the full Row: its buttons are its declared pane actions (rows.js / actions.ts). */
+  function fullRow(r, n) {
+    if (r.source === "close") return closeRow(r);
+    if (r.source === "clean") return cleanRow(r);
+    const ref = r.id !== null ? { kind: "item", id: r.id, rev: r.revision } : { kind: "pane", pane: r.pane };
+    // ✓ approves (its pane is told, or the master when it has none), ✗ deletes (nothing sent; Undo), and the
+    // reply box answers in words. Only the owner can run it (a password, a login, sudo): Copy command and
+    // Open terminal, no ✓.
+    const declared = r.owner_runs ? ["copy", "terminal", ...(r.pane ? ["open"] : []), "done", "trash"]
+      : r.id !== null ? ["approve", "trash", "submit", ...(r.pane ? ["open", "paste"] : []), "copy", "ask-master", "done"] : ["open", "submit"];
+    const el = Row({
+      cls: `nrow${r.status === "needs" || r.source !== "pane" ? " needs" : ""}${focusSide === "choice" && n === selChoice ? " sel" : ""}`,
+      attrs: { "data-n": n },
+      ref, report: r.last_report,
+      lead: [
+        h("input", { "data-op": "ui:quick-reply", type: "checkbox", "aria-label": `Select ${r.title}`, checked: picked.has(keyOf(r)), onchange: (e) => { e.target.checked ? picked.add(keyOf(r)) : picked.delete(keyOf(r)); renderChoice(); } }),
+      ],
+      title: [h("span", { class: `nsrc src-${r.source}` }, SRC[r.source]), " ", r.title],
+      brief: r.brief,
+      pills: [
+        h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)),
+        r.pane ? h("span", { class: "muted small" }, `pane ${r.pane}`) : null,
+        r.closed_owner ? ownerClosed(r.closed_owner, r.handoff) : null,
+        r.table ? h("span", { class: "muted small" }, r.table) : null,
+        ...(r.tags ?? []).slice(0, 4).map((t) => h("span", { class: "tag" }, `#${t}`)),
+      ],
+      cta: [r.owner_runs ? h("span", { class: "spill ownrun", title: "an agent can't run this (a password, a login or sudo)" }, "run it yourself") : null,
+        ...Actions.buttons(ref, r.actions, declared, { pane: r.pane, kind: "needs-you", reason: !r.owner_runs, queued: r.queued, labels: { open: r.pane ? `Open ${r.pane}` : "Open", ...(r.owner_runs ? { copy: "📋 Copy command" } : {}) }, after: load })],
+    });
+    return el;
+  }
+
+  // ---- Waiting on you, by kind of ask (needs-view.ts gives each row its kind, line, unblocks, focus, live):
+  // Type this line, Decide, FYI; at most 5 live rows, focus first, then "+N more"; the rest folded under
+  // "Older, not this focus". ?nview=list shows every row in full instead. ----
+  const KIND = { type: "Type this line", decide: "Decide", fyi: "FYI" }, ORDER = ["type", "decide", "fyi"], LIVE_MAX = 5;
+  const byKind = () => new URLSearchParams(location.search).get("nview") !== "list";
+  let allLive = false, focusInfo = null;
+  const opened = new Set(); // rows expanded to their full Row
+  const clip = (t, n) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
+  const rank = (a, b) => (b.view?.focus ? 1 : 0) - (a.view?.focus ? 1 : 0) || ORDER.indexOf(a.view?.ask_kind) - ORDER.indexOf(b.view?.ask_kind)
+    || (b.view?.unblocks_n ?? 0) - (a.view?.unblocks_n ?? 0) || a.created_at - b.created_at;
+  function lineRow(r) {
+    const v = r.view ?? { ask_kind: "decide", line: r.title }, key = keyOf(r), n = shown.indexOf(r);
+    const ref = r.id !== null ? { kind: "item", id: r.id, rev: r.revision } : r.request?.goal != null ? { kind: "item", id: r.request.goal } : null;
+    const isOpen = opened.has(key);
+    const toggle = () => { isOpen ? opened.delete(key) : opened.add(key); renderChoice(); };
+    const cta = r.source === "close" ? h("button", { class: "primary", "data-op": "focus.close", onclick: async () => { const x = await op("focus.close", { tag: r.request.tag, request: r.request.id, apply: true }); if (x.ok) toast(x.result.applied.summary); else if (x.code === "conflict") location.href = `/work/goals?close=${encodeURIComponent(r.request.tag)}`; load(); } }, "Apply defaults")
+      : r.source === "clean" ? h("button", { "data-op": "storage.clean", class: "primary", onclick: async () => { const x = await op("storage.clean", { request: r.clean.id, apply: true }); if (x.ok) toast(x.result.compact.split("\n")[0]); load(); } }, "Apply")
+      : v.ask_kind === "type" ? h("button", { "data-op": "ui:copy-text", type: "button", title: "copy the line", onclick: () => navigator.clipboard?.writeText(v.line).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, "Copy")
+      : null;
+    return [h("div", { class: `nline k-${v.ask_kind}${v.focus ? " infocus" : ""}${isOpen ? " open" : ""}`, "data-key": key, "data-n": n },
+      h("input", { "data-op": "ui:quick-reply", type: "checkbox", "aria-label": `Select ${r.title}`, checked: picked.has(key), onchange: (e) => { e.target.checked ? picked.add(key) : picked.delete(key); renderChoice(); } }),
+      h("button", { class: "nid", "data-op": "show", type: "button", title: ref ? "open its details" : SRC[r.source], onclick: () => (ref ? openDetails(ref) : toggle()) }, r.id !== null ? `#${r.id}` : SRC[r.source]),
+      h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)),
+      h(v.ask_kind === "type" ? "code" : "span", { class: "nlinetext", title: v.line }, clip(v.line, 100)),
+      v.unblocks ? h("span", { class: "nunb muted", title: `unblocks ${v.unblocks}` }, `→ ${clip(v.unblocks, 40)}`) : h("span", { class: "nunb" }),
+      cta,
+      h("button", { class: "nmore", "data-op": "ui:view", type: "button", "aria-expanded": String(isOpen), title: isOpen ? "hide the actions" : "all its actions", onclick: toggle }, isOpen ? "▾" : "▸")),
+      isOpen ? (r.source === "close" ? closeRow(r) : r.source === "clean" ? cleanRow(r) : fullRow(r, n)) : null];
+  }
+  function grouped() {
+    const live = shown.filter((r) => r.view?.live).sort(rank), older = shown.filter((r) => !r.view?.live).sort((a, b) => b.created_at - a.created_at);
+    const top = allLive ? live : live.slice(0, LIVE_MAX);
+    const f = focusInfo?.table ? `focus ${focusInfo.table}${focusInfo.goals?.length ? ` (${focusInfo.goals.slice(0, 2).map((g) => `#${g.id} ${clip(g.title, 30)}`).join(", ")})` : ""}` : "no focus table";
+    const out = [h("p", { class: "nviewsum muted small" }, `${f} · ${live.length} live, ${older.length} older`)];
+    for (const k of ORDER) {
+      const rs = top.filter((r) => (r.view?.ask_kind ?? "decide") === k);
+      if (rs.length) out.push(h("div", { class: `ngroup g-${k}` }, h("h4", { class: "ngh" }, `${KIND[k]} `, h("span", { class: "muted" }, `(${live.filter((r) => (r.view?.ask_kind ?? "decide") === k).length})`)), ...rs.flatMap(lineRow)));
+    }
+    if (!live.length) out.push(h("p", { class: "muted pad" }, "Nothing live waits on you."));
+    if (live.length > LIVE_MAX) out.push(h("button", { class: "chip nplus", "data-op": "ui:view", type: "button", onclick: () => { allLive = !allLive; renderChoice(); } }, allLive ? "show 5" : `+${live.length - LIVE_MAX} more`));
+    if (older.length) {
+      const d = h("details", { class: "nolder" }, h("summary", {}, `Older, not this focus (${older.length})`), h("div", {}, ...older.flatMap(lineRow)));
+      if (olderOpen) d.open = true;
+      d.addEventListener("toggle", () => { olderOpen = d.open; });
+      out.push(d);
+    }
+    return out;
+  }
+  let olderOpen = false;
+  function setView(list) {
+    const u = new URL(location.href);
+    list ? u.searchParams.set("nview", "list") : u.searchParams.delete("nview");
+    history.replaceState(history.state, "", u);
+    selChoice = 0;
+    renderChoice();
+  }
+
   function renderChoice() {
     if (!choice) return;
     const ids = new Set(Filter.view("needs", rows).visible);
@@ -117,41 +206,17 @@
       h("span", { class: "tname" }, "Your choice"), h("span", { class: "count" }, shown.length === rows.length ? String(rows.length) : `${shown.length} of ${rows.length}`),
       ...bulkBar(),
       h("span", { class: "spacer" }),
+      h("div", { class: "cviews", role: "tablist", "aria-label": "How the choices show" },
+        h("button", { "data-op": "ui:view", class: `chip${byKind() ? " on" : ""}`, role: "tab", type: "button", title: "grouped by what you do: type a line, decide, or just know", onclick: () => setView(false) }, "By kind"),
+        h("button", { "data-op": "ui:view", class: `chip${byKind() ? "" : " on"}`, role: "tab", type: "button", title: "every choice as a full row with all its buttons", onclick: () => setView(true) }, "Full rows")),
       h("select", { "data-op": "needs", "aria-label": "Sort your choices", onchange: (e) => { const [k, d] = e.target.value.split(":"); st.sort = k; st.desc = d === "desc"; syncUrl(); load(); } },
         ...[["created:desc", "newest first"], ["created:asc", "oldest first"], ["updated:desc", "recently updated"], ["updated:asc", "least recently updated"]].map(([v, t]) => h("option", { value: v, ...(v === `${st.sort}:${st.desc ? "desc" : "asc"}` ? { selected: true } : {}) }, t))));
     // Each choice is the one Row; its buttons are its declared pane actions (rows.js / actions.ts).
-    const body = shown.length ? shown.map((r, n) => {
-      if (r.source === "close") return closeRow(r);
-      if (r.source === "clean") return cleanRow(r);
-      const ref = r.id !== null ? { kind: "item", id: r.id, rev: r.revision } : { kind: "pane", pane: r.pane };
-      // ✓ approves (its pane is told, or the master when it has none), ✗ deletes (nothing sent; Undo), and the
-      // reply box answers in words. Only the owner can run it (a password, a login, sudo): Copy command and
-      // Open terminal, no ✓.
-      const declared = r.owner_runs ? ["copy", "terminal", ...(r.pane ? ["open"] : []), "done", "trash"]
-        : r.id !== null ? ["approve", "trash", "submit", ...(r.pane ? ["open", "paste"] : []), "copy", "ask-master", "done"] : ["open", "submit"];
-      const el = Row({
-        cls: `nrow${r.status === "needs" || r.source !== "pane" ? " needs" : ""}${focusSide === "choice" && n === selChoice ? " sel" : ""}`,
-        attrs: { "data-n": n },
-        ref, report: r.last_report,
-        lead: [
-          h("input", { "data-op": "ui:quick-reply", type: "checkbox", "aria-label": `Select ${r.title}`, checked: picked.has(keyOf(r)), onchange: (e) => { e.target.checked ? picked.add(keyOf(r)) : picked.delete(keyOf(r)); renderChoice(); } }),
-        ],
-        title: [h("span", { class: `nsrc src-${r.source}` }, SRC[r.source]), " ", r.title],
-        brief: r.brief,
-        pills: [
-          h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)),
-          r.pane ? h("span", { class: "muted small" }, `pane ${r.pane}`) : null,
-          r.closed_owner ? ownerClosed(r.closed_owner, r.handoff) : null,
-          r.table ? h("span", { class: "muted small" }, r.table) : null,
-          ...(r.tags ?? []).slice(0, 4).map((t) => h("span", { class: "tag" }, `#${t}`)),
-        ],
-        cta: [r.owner_runs ? h("span", { class: "spill ownrun", title: "an agent can't run this (a password, a login or sudo)" }, "run it yourself") : null,
-          ...Actions.buttons(ref, r.actions, declared, { pane: r.pane, kind: "needs-you", reason: !r.owner_runs, queued: r.queued, labels: { open: r.pane ? `Open ${r.pane}` : "Open", ...(r.owner_runs ? { copy: "📋 Copy command" } : {}) }, after: load })],
-      });
-      return el;
-    })
-      : [h("p", { class: "muted pad" }, rows.length ? "Nothing matches the filters." : "Nothing waits on you.")];
+    const empty = [h("p", { class: "muted pad" }, rows.length ? "Nothing matches the filters." : "Nothing waits on you.")];
+    const body = !shown.length ? empty : byKind() ? grouped() : shown.map((r, n) => fullRow(r, n));
+
     choice.replaceChildren(h("div", { class: `table ntable${focusSide === "choice" ? " focused" : ""}` }, head, h("div", { class: "items" }, body)));
+    if (byKind()) choice.querySelectorAll(".nline").forEach((el, n) => el.classList.toggle("sel", focusSide === "choice" && n === selChoice));
   }
 
   // ---- the selection: every row can be ticked; the bar counts what each action would do ----
@@ -204,20 +269,22 @@
     if (!step && act !== "item.details" && e.key !== "i") return;
     e.preventDefault(); e.stopImmediatePropagation();
     if (focusSide === "choice") {
-      if (!step) { choice.querySelectorAll(".nrow")[selChoice]?.querySelector(".dbtn")?.click(); return; } // Enter or i: details
-      selChoice = Math.max(0, Math.min(shown.length - 1, selChoice + step));
+      const lines = choice.querySelectorAll(choiceSel());
+      if (!step) { const el = lines[selChoice]; (el?.querySelector(".dbtn") ?? el?.querySelector(".nmore"))?.click(); return; } // Enter or i: details (by kind: expand)
+      selChoice = Math.max(0, Math.min(lines.length - 1, selChoice + step));
     } else {
       if (!step) { denied.querySelectorAll(".drow")[selDenied]?.querySelector(".dbtn")?.click(); return; } // Enter or i: details
       selDenied = Math.max(0, Math.min(denied.querySelectorAll(".drow").length - 1, selDenied + step));
     }
     paint();
   }
+  const choiceSel = () => (byKind() ? ".nline" : ".nrow");
   function paint() {
     choice?.querySelector(".ntable")?.classList.toggle("focused", focusSide === "choice");
     denied?.classList.toggle("focused", focusSide === "denied");
-    choice?.querySelectorAll(".nrow").forEach((el, n) => el.classList.toggle("sel", focusSide === "choice" && n === selChoice));
+    choice?.querySelectorAll(choiceSel()).forEach((el, n) => el.classList.toggle("sel", focusSide === "choice" && n === selChoice));
     denied?.querySelectorAll(".drow").forEach((el, n) => el.classList.toggle("sel", focusSide === "denied" && n === selDenied));
-    (focusSide === "choice" ? choice?.querySelectorAll(".nrow")[selChoice] : denied?.querySelectorAll(".drow")[selDenied])?.scrollIntoView({ block: "nearest" });
+    (focusSide === "choice" ? choice?.querySelectorAll(choiceSel())[selChoice] : denied?.querySelectorAll(".drow")[selDenied])?.scrollIntoView({ block: "nearest" });
   }
 
   (globalThis.Pages ??= {}).needs = {

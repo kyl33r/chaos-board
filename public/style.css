@@ -636,6 +636,26 @@ body.sb-wide #sidebar .sblabel kbd { margin-top: 1px; }
 .needs .njump { margin: 0 0 10px; }
 .needs .nsec { margin: 0 0 18px; scroll-margin-top: 120px; }
 .needs .nsech { margin: 8px 0 6px; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+/* Waiting on you, by kind of ask: one line per row */
+.needs .nviewsum { margin: 6px 10px; }
+.needs .ngroup { margin: 4px 0 8px; }
+.needs .ngh { margin: 8px 10px 2px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text); }
+.needs .g-type .ngh { color: var(--accent); }
+.needs .g-fyi .ngh { color: var(--muted); }
+.needs .nline { display: grid; grid-template-columns: auto auto 3.2em minmax(0, 1fr) minmax(0, max-content) auto auto; align-items: center; gap: 8px; padding: 4px 10px; border-left: 3px solid transparent; min-height: 32px; }
+.needs .nline:hover { background: var(--bg); }
+.needs .nline.sel { background: var(--select); }
+.needs .nline.infocus { border-left-color: var(--accent); }
+.needs .nline .nid { font: inherit; font-variant-numeric: tabular-nums; background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; white-space: nowrap; }
+.needs .nline .nage { color: var(--muted); font-size: 12px; text-align: right; }
+.needs .nline .nlinetext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.needs .nline.k-fyi .nlinetext { color: var(--muted); }
+.needs .nline .nunb { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 22ch; }
+.needs .nline .nmore { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0 4px; }
+.needs .nplus { margin: 2px 10px 6px; }
+.needs .nolder { margin: 6px 0; }
+.needs .nolder > summary { padding: 6px 10px; color: var(--muted); cursor: pointer; }
+@media (max-width: 720px) { .needs .nline { grid-template-columns: auto auto 2.6em minmax(0, 1fr) auto auto; } .needs .nline .nunb { display: none; } }
 .needs .nrgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 16px; }
 .needs .nrlist h4 { margin: 4px 0; font-size: 13px; }
 .needs .nrlist ul { margin: 0; padding-left: 18px; }

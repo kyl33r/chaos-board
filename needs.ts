@@ -11,6 +11,7 @@ import { approvalOf } from "./approvals";
 import { handoffFor } from "./jump";
 import { pendingRequests } from "./focus-close";
 import { cleanTitle, pendingCleans } from "./storage-clean";
+import { viewFacts } from "./needs-view";
 
 export interface NeedRow {
   source: "item" | "prompt" | "pane" | "close" | "clean"; // close: a request to close a focus (focus-close.ts); clean: a request to remove worktrees (storage-clean.ts)
@@ -106,5 +107,7 @@ export async function handle(db: Database, url: URL): Promise<Response | null> {
     queued: queuedOf(db, r.id !== null ? { kind: "item", id: r.id } : { kind: "pane", pane: r.pane! }),
     actions: r.id !== null ? availability(db, { kind: "item", id: r.id }, ROW_ACTIONS.choice) : availability(db, { kind: "pane", pane: r.pane! }, ROW_ACTIONS.pane) }),
   }));
-  return Response.json({ needs: rows, total: rows.length });
+  // The "Waiting on you" view's facts (needs-view.ts): kind of ask, the line, what it unblocks, focus, live.
+  const v = viewFacts(db, rows as any);
+  return Response.json({ needs: rows.map((r) => ({ ...r, view: v.facts[String(r.key ?? r.id ?? `pane:${r.pane}`)] })), total: rows.length, focus: v.focus });
 }

@@ -161,7 +161,7 @@ describe("contract", () => {
   test("every row kind renders through Row and the action registry", () => {
     expect(Object.keys(ROW_ACTIONS).sort()).toEqual(["choice", "denial", "item", "pane"]);
     const fn = (file: string, start: string) => { const s = src(file); const i = s.indexOf(start); return s.slice(i, s.indexOf("\n}\n", i)); };
-    for (const [file, start] of [["public/app.js", "function itemRow("], ["public/pages/denied.js", "function row(d)"], ["public/pages/needs.js", "  function renderChoice()"]] as const) {
+    for (const [file, start] of [["public/app.js", "function itemRow("], ["public/pages/denied.js", "function row(d)"], ["public/pages/needs.js", "  function fullRow("]] as const) {
       const body = fn(file, start);
       expect([file, /\bRow\(/.test(body), /Actions\.buttons\(/.test(body)]).toEqual([file, true, true]);
     }

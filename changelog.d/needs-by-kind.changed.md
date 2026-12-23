@@ -1,0 +1,1 @@
+Waiting on you on the Needs page is grouped by what you do: Type this line (with Copy), Decide, and FYI. It shows one line per row with the age and what it unblocks, focus items first, at most 5 live rows with "+N more", and everything stale or outside the focus folded under "Older, not this focus". "Full rows" switches back to the old list.

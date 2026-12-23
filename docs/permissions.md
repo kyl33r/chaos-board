@@ -276,3 +276,39 @@ action and every owner-only gate is as before, and the CLI and MCP are unchanged
 Permissions is no longer a page of its own. `/denied`, `/system/permissions` and `/permissions` redirect to
 `/needs#denied`, with their query. The number keys close up: Secrets moves from 8 to 7. `[` focuses Waiting
 on you and `]` focuses Denied calls; Tab switches between them.
+
+### Waiting on you, by kind of ask (the owner, 2026-12-23)
+
+Waiting on you groups what waits by what you do about it, so you can clear every line to type in one sitting:
+
+```
+focus Launch (#12 Launch the beta) · 5 live, 11 older
+TYPE THIS LINE (2)
+  #21  1d  merge 41 then 42                          → the beta build        [Copy] ▸
+  #24  2d  security unlock-keychain …                → #30                   [Copy] ▸
+DECIDE (2)
+  #17  4d  which region: east or west?               → Launch the beta              ▸
+  close request  1d  Close launch: 9 items …                          [Apply defaults] ▸
+FYI (1)
+  #25  1d  optional: the perms audit                                                ▸
+▸ Older, not this focus (11)
+```
+
+- **Kind of ask.** Type: an exact line for a pane or a terminal (an ask that starts `run:` or `say`, a
+  command the owner must run, or a title such as "merge …" or "go …"). Decide: a question, a pane waiting for
+  input, or a close or clean request. FYI: "optional" or "FYI" in the ask. Anything else is Decide. An owner
+  tag `ask-type`, `ask-decide` or `ask-fyi` on the item overrides the guess.
+- **One line per row.** The item id, its age, the exact line to type (Copy copies it) or the question, and
+  `→` what it unblocks: the items whose note says "blocked by #id", else the goal's "contributes" line, else
+  the pane. ▸ opens the row's full set of buttons, the same row as before.
+- **Focus first.** The focus is the top-ranked table that isn't parked. Its items, and the steps of its
+  goals, come first, marked with a bar on the left. Then Type, Decide, FYI; then the rows that unblock the
+  most; then the oldest.
+- **At most 5 live rows**, then "+N more". A row is live when it changed in the last 7 days and is in the
+  focus, in a ranked table, or a step of an open goal (a pane waiting, or a request, is live when it is
+  recent). Everything else folds under **Older, not this focus (N)**, closed by default.
+- **Full rows.** The "Full rows" switch in the section's head (`?nview=list`) shows every row in full, as
+  before. The filters, the sort and the bulk selection apply to both.
+
+`needs-view.ts` works out each row's facts, served on `/api/needs` as `view` and `focus`;
+`test/needs-view.test.ts` tests them.
