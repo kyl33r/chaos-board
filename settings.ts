@@ -108,7 +108,7 @@ export const SCHEMA: Record<string, Spec> = {
   "ui.reduced_motion": { kind: "bool", default: false, group: "appearance", help: "turn off transitions", display: true },
   "ui.nav_layout": { kind: "enum", values: ["top", "sidebar"], default: "top", group: "appearance", help: "where the pages are: tabs across the top, or a sidebar on the left (same pages, order, keys and URLs)", display: true },
   "ui.nav_labels": { kind: "enum", values: ["icons", "full"], default: "icons", group: "appearance", help: "the sidebar: icons only (each name, key and badge on hover or focus), or icons and full names, which wrap rather than cut off (b switches)", display: true },
-  "ui.nav_order": { kind: "navlayout", default: {}, group: "appearance", help: "the sidebar's order: { sections: [ids], pages: { section: [pages] } } (drag them; the number keys 1–9 follow); empty = the built-in order", display: true },
+  "ui.nav_order": { kind: "navlayout", default: {}, group: "appearance", help: "the pages' order, kept per layout: the sidebar's { sections: [ids], pages: { section: [pages] } } and the top bar's flat top: [pages] (drag them; the number keys 1–9 follow the layout in use); a top bar never dragged follows the sidebar; empty = the built-in order", display: true },
   "ui.keymap": { kind: "keymap", default: {}, group: "appearance", help: "action → key overrides (empty = defaults)", display: true },
 };
 
@@ -140,8 +140,9 @@ function check(key: string, v: unknown): unknown {
     case "navlayout": {
       // The sidebar's order (public/keymap.js layout): sections, and each section's pages; unknown ids are ignored when read.
       const ok = v && typeof v === "object" && !Array.isArray(v) && (v.sections === undefined || (Array.isArray(v.sections) && v.sections.every((x: unknown) => typeof x === "string")))
-        && (v.pages === undefined || (typeof v.pages === "object" && !Array.isArray(v.pages) && Object.values(v.pages).every((x) => Array.isArray(x) && x.every((y) => typeof y === "string"))));
-      if (!ok) bad("must be { sections: [ids], pages: { section: [pages] } }");
+        && (v.pages === undefined || (typeof v.pages === "object" && !Array.isArray(v.pages) && Object.values(v.pages).every((x) => Array.isArray(x) && x.every((y) => typeof y === "string"))))
+        && (v.top === undefined || (Array.isArray(v.top) && v.top.every((x: unknown) => typeof x === "string")));
+      if (!ok) bad("must be { sections: [ids], pages: { section: [pages] }, top: [pages] }");
       return v;
     }
     case "record": if (!v || typeof v !== "object" || Array.isArray(v) || Object.values(v).some((x) => typeof x !== "string")) bad("must be an object of strings"); return v;

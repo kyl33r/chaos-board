@@ -1,0 +1,1 @@
+Dragging a tab in the top bar works again across the whole row: any tab can be dropped before or after any other, with a marker where it lands, and the number keys follow. The top bar keeps its own order, separate from the sidebar's sections; Settings → Reset page order resets both.

@@ -71,7 +71,7 @@ const NavBar = (() => {
     // The strip is rebuilt only when its tabs change (order, keys, which are shown). A badge or a page change
     // updates the tabs in place: rebuilding mid-swipe dropped the scroll position and jumped back to the
     // current tab.
-    const sig = JSON.stringify(l.map((x) => x.pages.filter((p) => shown(p) && p !== "settings").map((p) => `${p}:${Keymap.keyFor(`page.${p}`)}`)));
+    const sig = JSON.stringify(l.map((p) => `${p}:${Keymap.keyFor(`page.${p}`)}`));
     if (sig === topSig && host.querySelector(".tstrip")) return updateTabs(host);
     topSig = sig;
     const tab = (p) => {
@@ -82,7 +82,7 @@ const NavBar = (() => {
         b?.n ? h("span", { class: `nbadge${b.risky ? " risky" : ""}`, id: p === "needs" ? "needs-badge" : undefined, "data-v": `${b.n > 99 ? "99+" : b.n}|${b.risky ? 1 : 0}` }, b.n > 99 ? "99+" : String(b.n)) : b?.dot ? h("span", { class: "sbdot", "data-v": "dot" }) : null);
     };
     const strip = h("div", { class: "tstrip" }, h("nav", { id: "nav", "aria-label": "Pages" },
-      ...l.flatMap((sec, n) => { const ps = sec.pages.filter((p) => shown(p) && p !== "settings"); return ps.length ? [n ? h("span", { class: "tsep", "aria-hidden": "true", title: sec.label }) : null, ...ps.map(tab)] : []; })));
+      ...l.map(tab)));
     const arrow = (side) => h("button", { "data-op": "ui:nav", class: `tarrow ${side}`, type: "button", tabindex: "-1", "aria-label": `more pages ${side === "left" ? "to the left" : "to the right"}`,
       onclick: () => strip.scrollBy({ left: (side === "left" ? -0.7 : 0.7) * strip.clientWidth, behavior: "smooth" }) }, side === "left" ? "‹" : "›");
     const wrap = h("div", { class: "twrap" }, arrow("left"), strip, arrow("right"));
@@ -120,11 +120,14 @@ const NavBar = (() => {
     strip.scrollLeft = Keymap.stripScrollTo(a.offsetLeft, a.offsetWidth, strip.scrollLeft, strip.clientWidth);
   }
 
+  /** The top bar's tabs: its own flat order (ui.nav_order's top), the pages shown. */
+  const topTabs = () => Keymap.topOrder(SETTINGS[SETTING]).filter(shown);
   function render() {
     const l = lay();
-    Keymap.order(l.flatMap((x) => x.pages).filter((p) => Keymap.NUMBERED.includes(p) && shown(p)));
+    // The number keys follow the order on screen: the top bar's flat order, or the sidebar's sections top to bottom.
+    Keymap.order((top() ? topTabs() : l.flatMap((x) => x.pages)).filter((p) => Keymap.NUMBERED.includes(p) && shown(p)));
     document.body.classList.toggle("nav-top", top());
-    if (top()) return renderTop(l);
+    if (top()) return renderTop(topTabs());
     document.getElementById("topnav")?.replaceChildren();
     const wide = isWide();
     document.body.classList.toggle("sb-wide", wide);
@@ -155,21 +158,39 @@ const NavBar = (() => {
     const r = await saveSetting("ui.nav_labels", SETTINGS["ui.nav_labels"]);
     if (!r.ok) toast(`couldn't save the sidebar labels: ${r.error}`, "err");
   }
-  async function save(next) {
-    SETTINGS[SETTING] = Keymap.toSaved(next);
+  // Each layout keeps its own order in ui.nav_order: the sidebar's sections and pages, and the top bar's flat
+  // list (top). Saving one leaves the other as it was.
+  async function store(value, what) {
+    SETTINGS[SETTING] = value;
     render();
-    const r = await saveSetting(SETTING, SETTINGS[SETTING]);
-    if (!r.ok) toast(`couldn't save the sidebar order: ${r.error}`, "err");
+    const r = await saveSetting(SETTING, value);
+    if (!r.ok) toast(`couldn't save the ${what} order: ${r.error}`, "err");
+  }
+  const save = (next) => store(Keymap.toSaved(next, SETTINGS[SETTING]), "sidebar");
+  function saveTop(order) {
+    if (JSON.stringify(order) === JSON.stringify(Keymap.topOrder(SETTINGS[SETTING]))) return false;
+    store(Keymap.withTop(SETTINGS[SETTING], order), "top bar");
+    return true;
   }
   function move(p, by, whole) {
+    if (top()) {
+      if (whole) { toast("sections are the sidebar's (Settings → Appearance → where the pages go); in the top bar, move a tab with Alt-Shift-← →"); return; }
+      if (!saveTop(Keymap.movePage(Keymap.topOrder(SETTINGS[SETTING]), p, by))) return;
+      const k = Keymap.keyFor(`page.${p}`);
+      toast(`${PAGE_META[p]?.label ?? p} moved${k ? `: key ${Keymap.display(k)}` : ""}`);
+      return;
+    }
     const l = lay(), next = Keymap.moveInLayout(l, p, by, whole);
     if (JSON.stringify(next) === JSON.stringify(l)) return;
     save(next);
     const k = Keymap.keyFor(`page.${p}`);
     toast(`${PAGE_META[p]?.label ?? p}${whole ? "'s section moved" : " moved"}${k ? `: key ${Keymap.display(k)}` : ""}`);
   }
-  // Drag a page within its section, or a section by its heading.
-  let drag = null;
+  // Drag a tab anywhere in the top bar's one row; in the sidebar, a page within its section, or a section by
+  // its heading. A marker shows where it lands. The browser starts a drag only after the pointer moves a few
+  // pixels with the button held, so a click and a trackpad swipe along the row never start one.
+  let drag = null, marked = null;
+  const unmark = () => { marked?.classList.remove("drop-before", "drop-after"); marked = null; };
   const navRoots = [bar, document.getElementById("topnav")].filter(Boolean);
   for (const root of navRoots) {
   root.addEventListener("dragstart", (e) => {
@@ -178,33 +199,56 @@ const NavBar = (() => {
     if (!drag) return;
     e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", drag.page ?? drag.section);
   });
+  // After the target: right of its middle in the top bar, below its middle in the sidebar.
+  const after = (e, el) => { const r = el.getBoundingClientRect(); return top() ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2; };
+  /** Where a drop would land in the top bar: before or after a tab, or after the last one past the row's end. */
+  function topTarget(e) {
+    const a = e.target.closest?.("a[data-page]");
+    if (a) return { el: a, page: a.dataset.page, after: after(e, a) };
+    const tabs = [...(e.target.closest?.(".tstrip")?.querySelectorAll("a[data-page]") ?? [])];
+    const last = tabs[tabs.length - 1];
+    return last ? { el: last, page: last.dataset.page, after: true } : null;
+  }
   root.addEventListener("dragover", (e) => {
-    if (drag && (e.target.closest?.("a[data-page]") || e.target.closest?.(".sbsec"))) e.preventDefault();
-    // Near either end of the top bar's strip, keep scrolling so a tab can be dropped past the visible ones.
-    const strip = drag && e.target.closest?.(".tstrip");
-    if (strip) { const r = strip.getBoundingClientRect(); if (e.clientX < r.left + 40) strip.scrollLeft -= 12; else if (e.clientX > r.right - 40) strip.scrollLeft += 12; }
+    if (!drag) return;
+    const strip = e.target.closest?.(".tstrip");
+    if (strip && drag.page) {
+      e.preventDefault();
+      const t = topTarget(e);
+      if (t && t.page !== drag.page) { if (marked !== t.el) unmark(); marked = t.el; t.el.classList.toggle("drop-after", t.after); t.el.classList.toggle("drop-before", !t.after); } else unmark();
+      // Near either end, keep scrolling so a tab can be dropped past the visible ones.
+      const r = strip.getBoundingClientRect(); if (e.clientX < r.left + 40) strip.scrollLeft -= 12; else if (e.clientX > r.right - 40) strip.scrollLeft += 12;
+      return;
+    }
+    if (e.target.closest?.("a[data-page]") || e.target.closest?.(".sbsec")) e.preventDefault();
   });
+  root.addEventListener("dragleave", (e) => { if (!root.contains(e.relatedTarget)) unmark(); });
   root.addEventListener("drop", (e) => {
     if (!drag) return;
     e.preventDefault();
+    unmark();
+    if (top()) {
+      const t = drag.page && topTarget(e);
+      if (t) saveTop(Keymap.dropInOrder(Keymap.topOrder(SETTINGS[SETTING]), drag.page, t.page, t.after));
+      return;
+    }
     const l = lay(), a = e.target.closest?.("a[data-page]"), s = e.target.closest?.(".sbsec");
-    // After the target: below its middle in the sidebar, right of its middle in the top bar.
-    const below = (el) => { const r = el.getBoundingClientRect(); return top() ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2; };
     if (drag.page && a) {
       const sec = l.find((x) => x.pages.includes(drag.page));
-      if (!sec || !sec.pages.includes(a.dataset.page) || a.dataset.page === drag.page) return;
+      if (!sec || a.dataset.page === drag.page) return;
+      if (!sec.pages.includes(a.dataset.page)) { toast(`${PAGE_META[drag.page]?.label} stays in ${sec.label}: drag the ${sec.label} heading to move the whole section`); return; }
       const pages = sec.pages.filter((p) => p !== drag.page);
-      pages.splice(pages.indexOf(a.dataset.page) + (below(a) ? 1 : 0), 0, drag.page);
+      pages.splice(pages.indexOf(a.dataset.page) + (after(e, a) ? 1 : 0), 0, drag.page);
       save(l.map((x) => (x.id === sec.id ? { ...x, pages } : x)));
     } else if (s && (drag.section || drag.page)) {
       const from = drag.section ?? l.find((x) => x.pages.includes(drag.page))?.id;
       if (!from || from === s.dataset.section || (drag.page && !drag.section)) return;
       const ids = l.map((x) => x.id).filter((x) => x !== from);
-      ids.splice(ids.indexOf(s.dataset.section) + (below(s) ? 1 : 0), 0, from);
+      ids.splice(ids.indexOf(s.dataset.section) + (after(e, s) ? 1 : 0), 0, from);
       save(ids.map((id) => l.find((x) => x.id === id)));
     }
   });
-  root.addEventListener("dragend", () => { drag = null; });
+  root.addEventListener("dragend", () => { drag = null; unmark(); });
   root.addEventListener("focusin", (e) => { const a = e.target.closest?.("#topnav a[data-page]"); if (a) reveal(a.dataset.page); });
   root.addEventListener("click", (e) => {
     const a = e.target.closest("a[data-page]");

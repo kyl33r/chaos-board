@@ -88,9 +88,9 @@ No max-width cap above 1600 px. `main` becomes a responsive grid. The board colu
 
 Where the pages go is the `ui.nav_layout` setting, under Appearance in Settings: `top` (the default) puts
 them as tabs across the top, and `sidebar` puts them in a sidebar on the left. The change applies at once.
-Both show the same pages, in the same order and sections, with the same number keys, badges and URLs, so
-switching changes no address. In the top bar a thin divider separates the sections, the tabs can be dragged
-within their section, and Settings stays the gear button.
+Both show the same pages, badges and URLs, so switching changes no address. Each keeps its own order (see
+**Order** below), and the number keys follow the layout in use. In the top bar the tabs are one flat row with
+no section dividers, any tab can be dragged anywhere in it, and Settings stays the gear button.
 
 The pages sit in sections:
 
@@ -121,16 +121,26 @@ denied call is high risk. Its tooltip gives the split.
 page has no number, and the pages after it close up. Settings keeps `,` and Map keeps `M`. A key you set
 yourself for a page in the keymap still wins over its position.
 
-**Order.** Drag a page within its section, or drag a section by its heading. From the keyboard,
-Alt+Shift+↑ or ↓ moves the current page within its section, and Ctrl+Alt+Shift+↑ or ↓ moves its section.
-The order is the `ui.nav_order` setting (`{ sections: [...], pages: { section: [...] } }`), so it survives a
-reload and a restart. **Reset sidebar order** in Settings, under the keymap, goes back to the built-in order.
+**Order.** Each layout keeps its own order, and saving one never changes the other.
+
+- **Top bar.** One flat row. Drag any tab before or after any other tab; a bar on the tab's edge shows where
+  it lands, and dragging near an end of the row scrolls it. Alt+Shift+↑ or ↓ moves the current tab one place
+  left or right. Until you first drag a tab here, the row follows the sidebar's order read flat.
+- **Sidebar.** Drag a page within its section, or drag a section by its heading. A page can't be dropped into
+  another section: the sections group pages by what they are about, so a page dropped there says to move its
+  whole section instead. Alt+Shift+↑ or ↓ moves the current page within its section, and Ctrl+Alt+Shift+↑ or
+  ↓ moves its section.
+
+A drag starts only after the pointer moves a few pixels with the button held, so a click opens the page and a
+trackpad swipe scrolls the row. The order is the `ui.nav_order` setting
+(`{ sections: [...], pages: { section: [...] }, top: [...] }`), so it survives a reload and a restart. **Reset
+page order** in Settings, under the keymap, puts both layouts back to the built-in order.
 A saved order is read safely: a section or page the board no longer has is ignored, and a new one is added in
 its built-in place.
 
 **Narrow windows.** Under 720 px the sidebar hides, and ☰ in the header opens it over the page, with names.
 
-`public/keymap.js` owns the sections and the order logic (`SECTIONS`, `layout`, `moveInLayout`), and
+`public/keymap.js` owns the sections and the order logic (`SECTIONS`, `layout`, `moveInLayout`, `topOrder`, `dropInOrder`), and
 `public/nav.js` the sidebar. `test/nav-order.test.ts` tests the order. `test/page-globals.test.ts` runs every
 page script in one shared scope, so a script that would fail to load is caught.
 
@@ -153,7 +163,7 @@ pickers and the CLI use it.
 
 **The tabs stay on one row.** When they don't fit, the row scrolls sideways: two-finger swipe, a mouse wheel,
 or dragging a tab near an end. A fade and a small arrow appear only on a side where more tabs are hidden. The
-scrollbar is hidden, the row snaps to tab edges, and a long name is cut off with an ellipsis rather than
+scrollbar is hidden, and a long name is cut off with an ellipsis rather than
 wrapping. The current tab is brought into view on load, on a number-key jump and when it gets keyboard focus.
 Settings and the clock sit outside the row, so they never scroll away. Narrow windows behave the same way; the
 ☰ button appears only with the sidebar layout.

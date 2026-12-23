@@ -144,7 +144,8 @@ function keysSection() {
     h("div", { class: "srow" }, h("span", { class: "muted" }, "Presets"),
       ...Object.entries(Keymap.PRESETS).map(([id, p]) => h("button", { "data-op": "settings.set", class: "big", type: "button", "data-preset": id, onclick: () => saveKeymap(Keymap.normalize(p.overrides)) }, p.name)),
       h("button", { "data-op": "settings.reset", class: "big", type: "button", onclick: async () => { keysErr.textContent = ""; const r = await op("settings.reset", { key: "ui.keymap" }, Q); if (!r.ok) keysErr.textContent = r.error; SETTINGS["ui.keymap"] = {}; settingsChanged(); renderKeys(); } }, "Reset all"),
-      h("button", { "data-op": "settings.reset", class: "big", type: "button", title: "the sidebar's sections and pages back to the built-in order; the number keys follow", onclick: async () => { const r = await op("settings.reset", { key: "ui.nav_order" }, Q); if (!r.ok) { keysErr.textContent = r.error; return; } SETTINGS["ui.nav_order"] = []; settingsChanged(); renderKeys(); } }, "Reset sidebar order")),
+      h("button", { "data-op": "settings.reset", class: "big", type: "button", title: "both layouts back to the built-in order; the number keys follow", onclick: async () => { const r = await op("settings.reset", { key: "ui.nav_order" }, Q); if (!r.ok) { keysErr.textContent = r.error; return; } SETTINGS["ui.nav_order"] = {}; settingsChanged(); renderKeys(); } }, "Reset page order")),
+    h("p", { class: "muted small", id: "nav-order-rule" }, "Drag the tabs to reorder them. The top bar and the sidebar each keep their own order: in the top bar any tab goes anywhere in the one row; in the sidebar a page moves within its section, and a section moves by its heading. Until you drag a tab in the top bar, it follows the sidebar's order. Reset page order puts both back."),
     keysErr, box);
   return sec;
 }

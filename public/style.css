@@ -618,7 +618,9 @@ body.nav-top #nav-menu { display: none; }
 #topnav a.tab.on { color: var(--accent); background: var(--select); border-color: var(--accent); font-weight: 600; }
 #topnav a.tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 #topnav a.tab kbd { font-size: 10px; padding: 0 4px; }
-#topnav .tsep { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
+#topnav a.tab.drop-before { box-shadow: inset 3px 0 0 var(--accent); }
+#topnav a.tab.drop-after { box-shadow: inset -3px 0 0 var(--accent); }
+#topnav a.tab[draggable="true"] { -webkit-user-drag: element; }
 #topnav .sbdot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
 @media (max-width: 720px) { #topnav a.tab { padding: 0 6px; } #topnav a.tab kbd { display: none; } }
 #topnav .nbadge { min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--bg); font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; }

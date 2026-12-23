@@ -102,3 +102,41 @@ test("the sidebar's labels are a setting: icons by default, or full names", asyn
     await expect(call(db, "settings.set", { key: "ui.nav_labels", value: "huge" }, UI)).rejects.toThrow();
   } finally { closeDb(db); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("the top bar is one flat row: a tab dropped across a section boundary moves there, the keys follow, the sidebar's order is kept", () => {
+  const side = { sections: ["work", "fleet"], pages: { fleet: ["stats", "compute", "jobs"] } };
+  expect(K.topOrder(side)).toEqual(["goals", "board", "schedules", "stats", "compute", "jobs", "needs", "secrets", "map"]); // never dragged: the sidebar read flat
+  const moved = K.dropInOrder(K.topOrder(side), "jobs", "goals", false); // Fleet's Jobs before Work's Goals
+  expect(moved.slice(0, 2)).toEqual(["jobs", "goals"]);
+  const saved = K.withTop(side, moved);
+  expect(K.topOrder(saved)).toEqual(moved);
+  expect(K.layout(saved).map((x: any) => [x.id, x.pages])).toEqual(K.layout(side).map((x: any) => [x.id, x.pages]));
+  expect(K.toSaved(K.moveInLayout(K.layout(saved), "board", -1, false), saved).top).toEqual(moved); // a sidebar move keeps the top bar's order
+  K.order(K.topOrder(saved).filter((p: string) => K.NUMBERED.includes(p)));
+  expect(key("1")).toBe("page.jobs");
+  expect(key("2")).toBe("page.goals");
+  expect(K.dropInOrder(moved, "jobs", "jobs", true)).toEqual(moved);
+  expect(K.dropInOrder(moved, "needs", "map", true).at(-1)).toBe("needs");
+  K.order(K.NUMBERED);
+});
+
+test("a saved top-bar order is read safely: unknown pages dropped, Settings never a tab, a new page after the one it follows", () => {
+  expect(K.topOrder({ top: ["secrets", "gone", "settings", "needs"] })).toEqual(["secrets", "map", "needs", "goals", "board", "schedules", "compute", "jobs", "stats"]);
+  const o = K.topOrder({ top: ["secrets", "needs", "compute", "stats"] });
+  expect(o).not.toContain("settings");
+  expect(o.indexOf("secrets")).toBeLessThan(o.indexOf("needs")); // the saved order holds
+  expect(o.indexOf("jobs")).toBe(o.indexOf("compute") + 1); // added after the page before it in the built-in order
+  expect(K.topOrder(["board", "goals"])).toEqual(K.layout(["board", "goals"]).flatMap((x: any) => x.pages).filter((p: string) => p !== "settings"));
+});
+
+test("the top bar's order is saved with the sidebar's and refused when malformed", async () => {
+  const dir = mkdtempSync(`${tmpdir()}/chaos-navt-`);
+  const db = open(`${dir}/t.db`);
+  const UI: Ctx = { actor: "ui", role: "owner" };
+  try {
+    const v = { sections: ["fleet"], pages: {}, top: ["jobs", "needs"] };
+    await call(db, "settings.set", { key: "ui.nav_order", value: JSON.stringify(v) }, UI);
+    expect(((await call(db, "settings.get", { key: "ui.nav_order" }, UI)) as any).value).toEqual(v);
+    await expect(call(db, "settings.set", { key: "ui.nav_order", value: JSON.stringify({ top: "jobs" }) }, UI)).rejects.toThrow(/top/);
+  } finally { closeDb(db); rmSync(dir, { recursive: true, force: true }); }
+});

@@ -17,10 +17,10 @@
     { id: "page.schedules", op: "schedules", group: "Pages", label: "Schedules", key: "4", global: true },
     { id: "page.map", op: "game.map", group: "Pages", label: "Map: game mode's map, quests and character (game mode on)", key: "M", global: true },
     { id: "page.settings", op: "settings.list", group: "Pages", label: "Settings", key: ",", global: true },
-    { id: "nav.up", op: "settings.set", group: "Pages", label: "move this page up in its section (the number keys follow)", key: "Alt-Shift-ArrowUp", global: true },
-    { id: "nav.down", op: "settings.set", group: "Pages", label: "move this page down in its section (the number keys follow)", key: "Alt-Shift-ArrowDown", global: true },
-    { id: "nav.section_up", op: "settings.set", group: "Pages", label: "move this page's section up", key: "Ctrl-Alt-Shift-ArrowUp", global: true },
-    { id: "nav.section_down", op: "settings.set", group: "Pages", label: "move this page's section down", key: "Ctrl-Alt-Shift-ArrowDown", global: true },
+    { id: "nav.up", op: "settings.set", group: "Pages", label: "move this page up (left in the top bar, up in its sidebar section; the number keys follow)", key: "Alt-Shift-ArrowUp", global: true },
+    { id: "nav.down", op: "settings.set", group: "Pages", label: "move this page down (right in the top bar, down in its sidebar section; the number keys follow)", key: "Alt-Shift-ArrowDown", global: true },
+    { id: "nav.section_up", op: "settings.set", group: "Pages", label: "move this page's sidebar section up", key: "Ctrl-Alt-Shift-ArrowUp", global: true },
+    { id: "nav.section_down", op: "settings.set", group: "Pages", label: "move this page's sidebar section down", key: "Ctrl-Alt-Shift-ArrowDown", global: true },
     { id: "nav.toggle", op: "settings.set", group: "Pages", label: "sidebar: icons only, or icons and names", key: "b", global: true },
     { id: "theme.cycle", op: "settings.set", group: "Pages", label: "next theme", key: "T", global: true },
     { id: "game.toggle", op: "game.set", group: "Pages", label: "game mode on / off: XP, streaks and confetti for closing items", key: "G", global: true },
@@ -223,8 +223,37 @@
   }
   /** The Needs tab's one badge: what waits on you plus the denied calls awaiting a decision, the split in its tooltip. */
   const needsBadge = (waiting, denied, risky) => ({ n: waiting + denied, risky, title: `${waiting} waiting on you · ${denied} denied call${denied === 1 ? "" : "s"} awaiting a decision` });
-  /** What is saved for a layout. */
-  const toSaved = (lay) => ({ sections: lay.map((x) => x.id), pages: Object.fromEntries(lay.map((x) => [x.id, x.pages])) });
+  /** What is saved for the sidebar's layout; the top bar's own order (top) is kept as it was. */
+  const toSaved = (lay, saved) => ({ ...(saved && typeof saved === "object" && !Array.isArray(saved) && Array.isArray(saved.top) ? { top: saved.top } : {}),
+    sections: lay.map((x) => x.id), pages: Object.fromEntries(lay.map((x) => [x.id, x.pages])) });
+  // ---- the top bar's order: one flat list, separate from the sidebar's sections ----
+  const TOP_PAGES = SECTIONS.flatMap((x) => x.pages).filter((p) => p !== "settings");
+  /**
+   * The top bar's tabs in order. Its own saved order (saved.top) once a tab has been dragged there; before
+   * that, the sidebar's order read flat. Unknown pages are dropped; a page the board added since goes after the
+   * page it follows in the built-in order.
+   */
+  function topOrder(saved) {
+    const own = saved && typeof saved === "object" && !Array.isArray(saved) && Array.isArray(saved.top) ? saved.top : null;
+    const base = own ?? layout(saved).flatMap((x) => x.pages);
+    const out = [];
+    for (const p of base) if (TOP_PAGES.includes(p) && !out.includes(p)) out.push(p);
+    for (const p of TOP_PAGES) {
+      if (out.includes(p)) continue;
+      const before = TOP_PAGES.slice(0, TOP_PAGES.indexOf(p)).reverse().find((x) => out.includes(x));
+      out.splice(before ? out.indexOf(before) + 1 : 0, 0, p);
+    }
+    return out;
+  }
+  /** The order after dropping a page before (after: false) or after a target page; unchanged on itself or an unknown page. */
+  function dropInOrder(order, page, target, after) {
+    if (page === target || !order.includes(page) || !order.includes(target)) return order;
+    const next = order.filter((p) => p !== page);
+    next.splice(next.indexOf(target) + (after ? 1 : 0), 0, page);
+    return next;
+  }
+  /** The saved value with the top bar's order replaced; the sidebar's sections and pages are kept as they were. */
+  const withTop = (saved, order) => ({ ...toSaved(layout(saved)), ...(saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {}), top: order });
   /** The order after moving one page by one place (left: -1, right: +1); unchanged at either end. */
   function movePage(order, page, by) {
     const i = order.indexOf(page), j = i + by;
@@ -243,7 +272,7 @@
   let lastOverrides = {};
 
   globalThis.Keymap = {
-    ACTIONS, DEFAULTS, PRESETS, NONE, NUMBERED, SECTIONS, pageOrder, movePage, layout, moveInLayout, toSaved, stripEdges, stripScrollTo, needsBadge,
+    ACTIONS, DEFAULTS, PRESETS, NONE, NUMBERED, SECTIONS, pageOrder, movePage, layout, moveInLayout, toSaved, topOrder, dropInOrder, withTop, stripEdges, stripScrollTo, needsBadge,
     /** Number the shown pages in this order, then re-apply the owner's overrides. */
     order(shown) { numberPages(shown); this.use(lastOverrides); },
     validKey, keyOf, resolve, conflicts, check, normalize, rebind, reset, label, display,
