@@ -143,7 +143,8 @@ function keysSection() {
       h("span", { class: "spref" }, "owner's preference")),
     h("div", { class: "srow" }, h("span", { class: "muted" }, "Presets"),
       ...Object.entries(Keymap.PRESETS).map(([id, p]) => h("button", { "data-op": "settings.set", class: "big", type: "button", "data-preset": id, onclick: () => saveKeymap(Keymap.normalize(p.overrides)) }, p.name)),
-      h("button", { "data-op": "settings.reset", class: "big", type: "button", onclick: async () => { keysErr.textContent = ""; const r = await op("settings.reset", { key: "ui.keymap" }, Q); if (!r.ok) keysErr.textContent = r.error; SETTINGS["ui.keymap"] = {}; settingsChanged(); renderKeys(); } }, "Reset all")),
+      h("button", { "data-op": "settings.reset", class: "big", type: "button", onclick: async () => { keysErr.textContent = ""; const r = await op("settings.reset", { key: "ui.keymap" }, Q); if (!r.ok) keysErr.textContent = r.error; SETTINGS["ui.keymap"] = {}; settingsChanged(); renderKeys(); } }, "Reset all"),
+      h("button", { "data-op": "settings.reset", class: "big", type: "button", title: "the page tabs back to the built-in order; the number keys follow", onclick: async () => { const r = await op("settings.reset", { key: "ui.nav_order" }, Q); if (!r.ok) { keysErr.textContent = r.error; return; } SETTINGS["ui.nav_order"] = []; settingsChanged(); renderKeys(); } }, "Reset tab order")),
     keysErr, box);
   return sec;
 }

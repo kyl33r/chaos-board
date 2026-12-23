@@ -83,3 +83,18 @@ No max-width cap above 1600 px. `main` becomes a responsive grid. The board colu
 4. Layouts.
 5. Linked windows.
 6. Dashboard.
+
+## Page tabs (the owner, 2026-12-23)
+
+The page tabs in the nav can be reordered. Drag a tab to a new place, or press Alt+Shift+← or Alt+Shift+→ to
+move the current page's tab one place. The order is saved in the `ui.nav_order` setting, so it survives a
+reload and a restart. **Reset tab order** in Settings, under the keymap, goes back to the built-in order.
+
+The number keys follow the tabs as they are shown: the first tab is 1, the second is 2, and so on up to 9. The
+hint on each tab changes as soon as you drop it. A hidden tab has no number, and the tabs after it close up,
+so N is always the count of tabs shown. Map (M) and Settings (,) keep their keys. A key you set yourself for a
+page in the keymap still wins over its position.
+
+A stored order is read safely: a page the board no longer has is ignored, and a page the order doesn't name
+(a new one) is added at the end, in the built-in order. `public/keymap.js` owns this logic (`pageOrder`,
+`movePage`), and `test/nav-order.test.ts` tests it.

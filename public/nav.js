@@ -39,10 +39,69 @@ document.addEventListener("keydown", (e) => {
   if (document.querySelector("#palette.open, #help.open, #tagpick.open, #tagman.open")) return;
   if (typeof movePending !== "undefined" && movePending) return; // m then 1–9 moves an item
   const action = Keymap.action(e);
+  if (action === "nav.left" || action === "nav.right") { e.preventDefault(); e.stopImmediatePropagation(); NavOrder.moveTab(page, action === "nav.left" ? -1 : 1); return; }
   const n = action?.startsWith("page.") ? action.slice(5) : null;
   if (n && Object.values(ROUTES).includes(n) && Pages[n]?.enabled?.() !== false) { e.preventDefault(); e.stopImmediatePropagation(); showPage(n, true); }
 }, true);
 showPage(ROUTES[location.pathname] ?? (/^\/item\/\d+$/.test(location.pathname) ? "board" : "board"), false);
+
+// ---- the tab order (keymap.js pageOrder): drag a tab, or Alt+Shift+←/→ moves the current page's tab; the
+// order is the ui.nav_order setting, and the number keys 1–9 follow the shown tabs left to right ----
+const NavOrder = (() => {
+const navEl = document.getElementById("nav");
+const numbered = () => [...navEl.querySelectorAll("a[data-page]")].filter((a) => Keymap.NUMBERED.includes(a.dataset.page));
+function applyNavOrder() {
+  const order = Keymap.pageOrder(SETTINGS["ui.nav_order"]);
+  const links = numbered(), anchor = document.getElementById("map-link");
+  for (const p of order) { const a = links.find((x) => x.dataset.page === p); if (a) navEl.insertBefore(a, anchor); }
+  Keymap.order(order.filter((p) => !links.find((x) => x.dataset.page === p)?.hidden));
+  for (const a of links) {
+    const k = Keymap.keyFor(`page.${a.dataset.page}`), kbd = a.querySelector("kbd");
+    kbd.textContent = k ? Keymap.display(k) : "";
+    kbd.hidden = !k;
+    a.draggable = true;
+  }
+}
+async function saveNavOrder(order) {
+  SETTINGS["ui.nav_order"] = order;
+  applyNavOrder();
+  const r = await saveSetting("ui.nav_order", order);
+  if (!r.ok) toast(`couldn't save the tab order: ${r.error}`, "err");
+}
+function moveTab(name, by) {
+  if (!Keymap.NUMBERED.includes(name)) return;
+  const order = Keymap.pageOrder(SETTINGS["ui.nav_order"]);
+  const next = Keymap.movePage(order, name, by);
+  if (next !== order) { saveNavOrder(next); toast(`${name === "goals" ? "Focus" : name[0].toUpperCase() + name.slice(1)} is now key ${next.indexOf(name) + 1}`); }
+}
+let dragging = null;
+navEl.addEventListener("dragstart", (e) => {
+  const a = e.target.closest?.("a[data-page]");
+  if (!a || !Keymap.NUMBERED.includes(a.dataset.page)) return;
+  dragging = a.dataset.page;
+  e.dataTransfer.effectAllowed = "move";
+  e.dataTransfer.setData("text/plain", dragging);
+  a.classList.add("dragging");
+});
+navEl.addEventListener("dragover", (e) => {
+  const a = e.target.closest?.("a[data-page]");
+  if (!dragging || !a || !Keymap.NUMBERED.includes(a.dataset.page)) return;
+  e.preventDefault();
+  for (const x of numbered()) x.classList.toggle("dropbefore", x === a && a.dataset.page !== dragging);
+});
+navEl.addEventListener("drop", (e) => {
+  const a = e.target.closest?.("a[data-page]");
+  if (!dragging || !a) return;
+  e.preventDefault();
+  const order = Keymap.pageOrder(SETTINGS["ui.nav_order"]).filter((p) => p !== dragging);
+  order.splice(order.indexOf(a.dataset.page) + (e.offsetX > a.offsetWidth / 2 ? 1 : 0), 0, dragging);
+  saveNavOrder(order);
+});
+navEl.addEventListener("dragend", () => { dragging = null; for (const x of numbered()) x.classList.remove("dragging", "dropbefore"); });
+document.addEventListener("settingschange", applyNavOrder);
+applyNavOrder();
+return { moveTab, apply: applyNavOrder };
+})();
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** The Needs You link's badge: your choices plus new (unreviewed) denied calls; red when a denied one is high risk. */

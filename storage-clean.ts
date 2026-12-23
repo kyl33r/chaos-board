@@ -17,11 +17,12 @@ import type { Command } from "./api";
 import { CONFIG } from "./config";
 import { exec, hostArgv, reach, type Exec } from "./compute";
 import { getSetting } from "./settings";
-import { BoardError, type Ctx } from "./store";
+import { BoardError, cachePut, type Ctx } from "./store";
 import { DISK_SCRIPT, forHost, parseDisk, record, storageByHost } from "./storage";
 import { sendNotice, tables } from "./focus-close";
 import { paneOfPid } from "./procs";
 import { end as runEnd, paneItems, start as runStart } from "./runs";
+import * as fq from "./storage-fleetq";
 
 const here = () => hostname().split(".")[0];
 const GB = 1024 ** 3;
@@ -119,7 +120,9 @@ export function classify(a: Audit, host: string, minAgeD: number, nowS = Math.fl
   });
 }
 
-export async function candidates(db: Database, host: string, o: { roots?: string[]; minAgeD?: number; only?: string[] } = {}, run: Exec = exec) {
+/** How tests (and nothing else) swap fleetq's read. */
+type FqRead = () => Promise<fq.Read>;
+export async function candidates(db: Database, host: string, o: { roots?: string[]; minAgeD?: number; only?: string[]; fleetq?: FqRead | false } = {}, run: Exec = exec) {
   const roots = o.roots?.length ? o.roots : (getSetting(db, "storage.candidate_roots") as string[]) ?? ["~"];
   const minAgeD = o.minAgeD ?? Number(getSetting(db, "storage.candidate_min_age_d") ?? 7);
   const { argv } = argvFor(host, auditScript({ roots, depth: Number(getSetting(db, "storage.candidate_depth") ?? 4), only: o.only }));
@@ -128,7 +131,15 @@ export async function candidates(db: Database, host: string, o: { roots?: string
   const a = parseAudit(out);
   const list = classify(a, host, minAgeD);
   const caches = storageByHost(db)[host.toLowerCase()]?.suggestions ?? [];
-  return { host, roots, min_age_d: minAgeD, candidates: list, gone: a.repos.filter((r) => r.gone).map((r) => r.path), caches, reclaim_upper: list.filter((c) => c.action === "remove").reduce((s, c) => s + (c.size ?? 0), 0) };
+  // fleetq's workspaces on this machine (a provider of its own: no fleetq here, and the worktrees still work).
+  const off = getSetting(db, "storage.fleetq") === false;
+  const fr = o.fleetq === false ? null : off ? { installed: true, ok: false, error: "the fleetq provider is off (storage.fleetq)", at: Date.now(), hosts: [], workspaces: [] } : await (o.fleetq ?? (() => fq.read()))();
+  const fsum = fq.summary(fr, host, minAgeD);
+  const fc = fr && fsum.managed ? fq.candidates(fr, host, minAgeD) : [];
+  if (fr?.ok) cachePut("storage:fleetq", fr);
+  const fleetq = { ...fsum, candidates: fc, reclaim: fc.filter((c) => c.action === "clean").reduce((s, c) => s + (c.size_bytes ?? 0), 0),
+    refs_note: "fleetq checks refs at clean time: it refuses a cache whose refs or stash hold unpushed work, and anything pinned or in use" };
+  return { host, roots, min_age_d: minAgeD, candidates: list, gone: a.repos.filter((r) => r.gone).map((r) => r.path), caches, reclaim_upper: list.filter((c) => c.action === "remove").reduce((s, c) => s + (c.size ?? 0), 0), fleetq };
 }
 
 function candidatesText(r: Awaited<ReturnType<typeof candidates>>): string {
@@ -138,8 +149,20 @@ function candidatesText(r: Awaited<ReturnType<typeof candidates>>): string {
     ...(rm.length ? ["", "REMOVABLE", ...rm.map((c) => `  ${c.display}  ${c.branch}  ${gb(c.size)}  last commit ${c.age_d} d ago`)] : []),
     ...(keep.length ? ["", "KEPT", ...keep.map((c) => `  ${c.display}  ${c.kind}${c.size != null ? `  ${gb(c.size)}` : ""}: ${c.why.join("; ")}`)] : []),
     ...(r.caches.length ? ["", "REGENERABLE CACHES (you run these; the board never does)", ...r.caches.map((x) => `  ${gb(x.bytes)} ${x.what}: ${x.cmd}`)] : []),
+    "", ...fleetqLines(r.fleetq),
     "", rm.length ? `ask the owner: board storage clean request ${r.host} --candidates ${rm.map((c) => c.display).join(",")} --reason "…"` : "nothing to remove",
   ].join("\n");
+}
+
+function fleetqLines(f: Awaited<ReturnType<typeof candidates>>["fleetq"]): string[] {
+  if (!f.managed) return [`FLEETQ WORKSPACES: ${f.note}`];
+  const kinds = Object.entries(f.by_kind).map(([k, v]) => `${v.count} ${k} (${gb(v.bytes)})`).join(", ");
+  const go = f.candidates.filter((c) => c.action === "clean");
+  return [`FLEETQ WORKSPACES: ${f.count}, ${gb(f.bytes)}: ${kinds}; ${f.pinned} pinned, ${f.in_use} in use, ${f.archived} archived`,
+    `  ${go.length} can be cleaned (idle ${f.older.days} d or more), about ${gb(f.reclaim)} by fleetq's own measure; ${f.refs_note}`,
+    ...go.slice(0, 10).map((c) => `  ${c.name}  ${c.kind}  ${gb(c.size_bytes)}  idle ${c.age_d} d  ${c.owner}: ${c.does}`),
+    ...(go.length > 10 ? [`  … ${go.length - 10} more (--json lists them all)`] : []),
+    go.length ? `  ask the owner: board storage clean request <machine> --older-than ${f.older.days} --reason "…"  (fleetq's own call: ${f.cmd})` : ""].filter(Boolean);
 }
 
 // ---- the request ----
@@ -152,33 +175,51 @@ function ensure(db: Database) {
   ready.add(db);
 }
 export const REQUEST_TTL_S = 86_400;
-export interface CleanRequest { id: number; host: string; by: string; reason: string; at: number; expires_at: number; expired: boolean; plan: Candidate[]; remove: number; upper: number }
+/** fleetq's part of a plan: the workspaces to clean (each as it was), the ones kept, and fleetq's own call. */
+export interface FqPlan { clean: fq.FqCandidate[]; keep: fq.FqCandidate[]; call: string }
+export interface CleanRequest { id: number; host: string; by: string; reason: string; at: number; expires_at: number; expired: boolean; plan: Candidate[]; fleetq: FqPlan | null; remove: number; upper: number; fq_count: number; fq_bytes: number }
 const out = (r: any, now: number): CleanRequest => {
-  const plan = JSON.parse(r.plan) as Candidate[];
+  const raw = JSON.parse(r.plan);
+  const plan = (Array.isArray(raw) ? raw : raw.worktrees) as Candidate[], fleetq = (Array.isArray(raw) ? null : raw.fleetq) as FqPlan | null;
   const rm = plan.filter((c) => c.action === "remove");
-  return { id: r.id, host: r.host, by: r.by, reason: r.reason, at: r.at, expires_at: r.expires_at, expired: now > r.expires_at, plan, remove: rm.length, upper: rm.reduce((s, c) => s + (c.size ?? 0), 0) };
+  return { id: r.id, host: r.host, by: r.by, reason: r.reason, at: r.at, expires_at: r.expires_at, expired: now > r.expires_at, plan, fleetq, remove: rm.length, upper: rm.reduce((s, c) => s + (c.size ?? 0), 0),
+    fq_count: fleetq?.clean.length ?? 0, fq_bytes: (fleetq?.clean ?? []).reduce((s, c) => s + (c.size_bytes ?? 0), 0) };
 };
 export function pendingCleans(db: Database, now = Math.floor(Date.now() / 1000)): CleanRequest[] {
   ensure(db);
   return db.query<any, []>("SELECT * FROM storage_clean_requests WHERE state = 'pending' ORDER BY id").all().map((r) => out(r, now));
 }
-export const cleanTitle = (r: CleanRequest) => `Clean ${r.host}: ${r.remove} worktree${r.remove === 1 ? "" : "s"}, up to ${gb(r.upper)} (du upper bound; df measures each batch)`;
+export const cleanTitle = (r: CleanRequest) => `Clean ${r.host}: ${[r.remove ? `${r.remove} worktree${r.remove === 1 ? "" : "s"}, up to ${gb(r.upper)} (du upper bound; df measures each batch)` : null, r.fq_count ? `${r.fq_count} fleetq workspace${r.fq_count === 1 ? "" : "s"}, about ${gb(r.fq_bytes)} (fleetq's measure)` : null].filter(Boolean).join("; ") || "nothing to remove"}`;
 
 /** An agent (or anyone) asks: the chosen worktrees, audited now, frozen as one pending plan. */
-export async function request(db: Database, ctx: Ctx, host: string, a: { candidates: string[]; reason: string; minAgeD?: number }, run: Exec = exec, now = Math.floor(Date.now() / 1000)) {
+export async function request(db: Database, ctx: Ctx, host: string, a: { candidates: string[]; reason: string; minAgeD?: number; workspaces?: string[]; olderThanD?: number; fleetq?: FqRead }, run: Exec = exec, now = Math.floor(Date.now() / 1000)) {
   ensure(db);
   const reason = a.reason.trim();
   if (!reason) throw new BoardError("a clean request needs a reason", "invalid", 'board storage clean request <machine> --candidates … --reason "why"');
-  if (!a.candidates.length) throw new BoardError("name the worktrees to remove", "invalid", "board storage candidates lists them: --candidates ~/a,~/b");
-  const audit = await candidates(db, host, { only: a.candidates, minAgeD: a.minAgeD }, run); // ~/… expands on the machine
+  const wantFq = !!a.workspaces?.length || a.olderThanD != null;
+  if (!a.candidates.length && !wantFq) throw new BoardError("name what to remove", "invalid", "worktrees: --candidates ~/a,~/b; fleetq workspaces: --workspaces <names> or --older-than <days> (board storage candidates lists both)");
+  const audit = a.candidates.length ? await candidates(db, host, { only: a.candidates, minAgeD: a.minAgeD, fleetq: false }, run) : { candidates: [] as Candidate[], gone: [] as string[] }; // ~/… expands on the machine
   const plan = audit.candidates;
+  let fleetq: FqPlan | null = null;
+  if (wantFq) {
+    const r = await (a.fleetq ?? (() => fq.read()))();
+    const s = fq.summary(r, host, a.olderThanD ?? a.minAgeD ?? 7);
+    if (!s.managed) throw new BoardError(`no fleetq workspaces to clean on ${host}: ${s.note}`, "invalid", "the worktrees alone: --candidates");
+    const all = fq.candidates(r, host, a.olderThanD ?? a.minAgeD ?? Number(getSetting(db, "storage.candidate_min_age_d") ?? 7));
+    const named = a.workspaces?.length ? all.filter((c) => a.workspaces!.includes(c.name)) : all;
+    const missing = (a.workspaces ?? []).filter((n) => !all.some((c) => c.name === n));
+    if (missing.length) throw new BoardError(`fleetq has no workspace ${missing.slice(0, 3).join(", ")} on ${host}`, "not_found", "board storage candidates lists them");
+    const go = named.filter((c) => c.action === "clean");
+    fleetq = { clean: go, keep: a.workspaces?.length ? named.filter((c) => c.action === "keep") : [], call: `fleetq clean --json --host ${host} <${go.length} names>` };
+  }
   for (const g of audit.gone) plan.push({ path: g, display: g, kind: "worktree", branch: "", dirty: 0, untracked: 0, unpushed: null, last_commit_at: null, common_dir: "", size: null, age_d: null, in_use: [], owner: null, action: "keep", why: ["not there (or not a repository)"], recreate: null });
   db.run("UPDATE storage_clean_requests SET state = 'superseded' WHERE host = ? AND state = 'pending'", [host.toLowerCase()]);
   const id = Number(db.run("INSERT INTO storage_clean_requests (host, by, reason, plan, at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
-    [host.toLowerCase(), ctx.actor, reason, JSON.stringify(plan), now, now + REQUEST_TTL_S]).lastInsertRowid);
+    [host.toLowerCase(), ctx.actor, reason, JSON.stringify({ worktrees: plan, fleetq }), now, now + REQUEST_TTL_S]).lastInsertRowid);
   const r = out(db.query<any, [number]>("SELECT * FROM storage_clean_requests WHERE id = ?").get(id), now);
-  return { request: r, compact: [`Request ${id}: ${cleanTitle(r)}. Waiting on the owner; nothing removed.`, ...planLines(r.plan), "", `the owner applies: board storage clean --request ${id} --apply (or Apply on Needs You or the Compute page)`].join("\n") };
+  return { request: r, compact: [`Request ${id}: ${cleanTitle(r)}. Waiting on the owner; nothing removed.`, ...planLines(r.plan), ...fqPlanLines(r.fleetq), "", `the owner applies: board storage clean --request ${id} --apply (or Apply on Needs You or the Compute page)`].join("\n") };
 }
+const fqPlanLines = (f: FqPlan | null) => (!f ? [] : [`  fleetq: ${f.call}`, ...f.clean.slice(0, 20).map((c) => `  clean   ${c.name}  ${c.kind}  ${gb(c.size_bytes)}  ${c.owner}: ${c.does}`), ...(f.clean.length > 20 ? [`  … ${f.clean.length - 20} more`] : []), ...f.keep.map((c) => `  keep    ${c.name}: ${c.why}`)]);
 const planLines = (plan: Candidate[]) => plan.map((c) => `  ${c.action === "remove" ? "remove" : "keep  "}  ${c.display}  ${c.branch || "-"}  ${gb(c.size)}${c.owner ? `  (${c.owner})` : ""}: ${c.why.join("; ")}`);
 
 // ---- apply ----
@@ -186,7 +227,8 @@ const planLines = (plan: Candidate[]) => plan.map((c) => `  ${c.action === "remo
 const isOwner = (ctx: Ctx) => ctx.role === "owner" && !ctx.granted;
 const BATCH = 5;
 
-export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec, now = Math.floor(Date.now() / 1000)) {
+interface FqRow { c: fq.FqCandidate; action: string; freed: number | null }
+export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec, now = Math.floor(Date.now() / 1000), o: { fleetq?: FqRead; fleetqRun?: Exec } = {}) {
   if (!isOwner(ctx)) throw new BoardError("only the owner applies a cleanup", "forbidden", "the owner runs it in a terminal or with Apply on Needs You or the Compute page; agents request only");
   ensure(db);
   const row = db.query<any, [number]>("SELECT * FROM storage_clean_requests WHERE id = ?").get(id);
@@ -196,7 +238,7 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
   if (r.expired) throw new BoardError(`clean request ${id} expired`, "conflict", `audit again and ask again: board storage candidates ${r.host}`);
   const want = r.plan.filter((c) => c.action === "remove");
   // Check each again: anything that changed since the plan (changes, files, commits, a process in it) stays.
-  const fresh = new Map((await candidates(db, r.host, { only: want.map((c) => c.path), minAgeD: 0 }, run)).candidates.map((c) => [c.path, c]));
+  const fresh = new Map(want.length ? (await candidates(db, r.host, { only: want.map((c) => c.path), minAgeD: 0, fleetq: false }, run)).candidates.map((c) => [c.path, c]) : []);
   const rows: { c: Candidate; action: string; batch: number | null; freed: number | null }[] = [];
   const go: Candidate[] = [];
   for (const c of want) {
@@ -228,30 +270,66 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
     if (freed != null && freed < minFree && b * BATCH + BATCH < go.length) stopped = `batch ${b + 1} freed ${gb(Math.max(0, freed))}, under storage.clean_min_batch_mb (${gb(minFree)})`;
   }
   for (const c of r.plan.filter((x) => x.action === "keep")) rows.push({ c, action: `kept: ${c.why.join("; ")}`, batch: null, freed: null });
+  // fleetq's workspaces: checked again (pinned, in use, used since the plan, gone), then one fleetq clean with
+  // df on the host before and after. fleetq's own refusals come back in the rows.
+  const fqRows: FqRow[] = [];
+  let fqFreed: number | null = null;
+  if (r.fleetq?.clean.length) {
+    const now2 = await (o.fleetq ?? (() => fq.read()))();
+    const live = new Map(now2.workspaces.filter((w) => w.host.toLowerCase() === r.host).map((w) => [w.name, w]));
+    const go2: fq.FqCandidate[] = [];
+    for (const c of r.fleetq.clean) {
+      const w = live.get(c.name);
+      const why = !now2.ok ? `fleetq didn't answer: ${now2.error}` : !w ? "gone" : w.pinned ? "pinned since the plan" : w.in_use ? `in use: ${w.in_use_by ?? "a job"}` : w.last_used_ms > c.last_used_ms ? "used since the plan" : "";
+      if (why) fqRows.push({ c, action: `skipped: ${why}`, freed: null }); else go2.push(c);
+    }
+    if (go2.length) {
+      const before = await main();
+      const res = await fq.clean(r.host, go2.map((c) => c.name), o.fleetqRun);
+      const after = await main();
+      fqFreed = before != null && after != null ? after - before : null;
+      for (const c of go2) {
+        const done = res.cleaned.find((x) => x.name === c.name), refused = res.refused.find((x) => x.name === c.name);
+        fqRows.push({ c, action: done ? (c.does.startsWith("archive") ? "archived (restorable)" : "deleted") : refused ? `refused by fleetq: ${refused.reason}` : res.not_found.includes(c.name) ? "fleetq didn't find it" : "no answer from fleetq", freed: done?.freed_bytes ?? null });
+      }
+      notes.push(`fleetq: ${res.cleaned.length}/${go2.length} cleaned, ${res.refused.length} refused, fleetq says ${gb(res.freed_bytes)} freed; df ${gb(before)} → ${gb(after)} free (${fqFreed == null ? "not measured" : `${fqFreed >= 0 ? "+" : "−"}${gb(Math.abs(fqFreed))}`})`);
+      db.run("UPDATE runs SET note = ?, last_beat = ? WHERE id = ?", [notes.join("; ").slice(0, 900), Math.floor(Date.now() / 1000), runRec.id]);
+    }
+  }
+  for (const c of r.fleetq?.keep ?? []) fqRows.push({ c, action: `kept: ${c.why}`, freed: null });
   runEnd(db, ctx, runRec.id, { state: "done", note: notes.join("; ").slice(0, 900) || "nothing removed" });
   const total = notes.length ? rows.filter((x) => x.batch != null).reduce((m, x) => m.set(x.batch!, x.freed ?? 0), new Map<number, number>()) : new Map();
-  const freedTotal = [...total.values()].reduce((s, v) => s + v, 0);
-  const result = { removed: rows.filter((x) => x.action.startsWith("removed")).length, skipped: rows.filter((x) => !x.action.startsWith("removed")).length, freed: freedTotal, batches: notes, stopped, run: runRec.id };
+  const freedTotal = [...total.values()].reduce((s, v) => s + v, 0) + (fqFreed ?? 0);
+  const result = {
+    removed: rows.filter((x) => x.action.startsWith("removed")).length, skipped: rows.filter((x) => !x.action.startsWith("removed")).length, freed: freedTotal, batches: notes, stopped, run: runRec.id,
+    fleetq: r.fleetq ? { cleaned: fqRows.filter((x) => x.action === "deleted" || x.action.startsWith("archived")).length, refused: fqRows.filter((x) => x.action.startsWith("refused")).map((x) => ({ name: x.c.name, reason: x.action.replace(/^refused by fleetq: /, "") })), skipped: fqRows.filter((x) => x.action.startsWith("skipped")).length, df_freed: fqFreed } : null,
+  };
   db.run("UPDATE storage_clean_requests SET state = 'applied', run_id = ?, result = ? WHERE id = ?", [runRec.id, JSON.stringify(result), id]);
-  const notices = notify(db, ctx, r, rows);
-  return { ...result, rows: rows.map((x) => ({ path: x.c.display, owner: x.c.owner, action: x.action, batch: x.batch, freed: x.freed, recreate: x.c.recreate })), notices,
+  const notices = notify(db, ctx, r, rows, fqRows);
+  return { ...result, rows: rows.map((x) => ({ path: x.c.display, owner: x.c.owner, action: x.action, batch: x.batch, freed: x.freed, recreate: x.c.recreate })),
+    fleetq_rows: fqRows.map((x) => ({ name: x.c.name, kind: x.c.kind, owner: x.c.pane, action: x.action, freed: x.freed, recreate: x.c.recreate })), notices,
     compact: [`Cleaned ${r.host}: ${result.removed} removed, ${result.skipped} kept or skipped, ${gb(freedTotal)} freed (measured by df), run ${runRec.id}`, ...notes.map((n) => `  ${n}`), ...(stopped ? [`  stopped: ${stopped}`] : [])].join("\n") };
 }
 const shq = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
 
 /** Each owning pane gets its table once; the caller and the master get the whole table. */
-function notify(db: Database, ctx: Ctx, r: CleanRequest, rows: { c: Candidate; action: string; batch: number | null; freed: number | null }[]) {
-  const head = ["worktree", "action", "freed", "recreate"];
-  const line = (x: (typeof rows)[number]) => [x.c.display, x.action, x.batch == null ? "-" : `batch ${x.batch}: ${x.freed == null ? "not measured" : gb(x.freed)}`, x.c.recreate && x.action.startsWith("removed") ? forHost(x.c.recreate, r.host) : "-"];
+function notify(db: Database, ctx: Ctx, r: CleanRequest, wtRows: { c: Candidate; action: string; batch: number | null; freed: number | null }[], fqRows: FqRow[] = []) {
+  const head = ["what", "action", "freed", "recreate"];
+  // One shape for both: a worktree (freed: its batch's df) and a fleetq workspace (freed: fleetq's measure).
+  const rows = [
+    ...wtRows.map((x) => ({ owner: x.c.owner, cells: [x.c.display, x.action, x.batch == null ? "-" : `batch ${x.batch}: ${x.freed == null ? "not measured" : gb(x.freed)}`, x.c.recreate && x.action.startsWith("removed") ? forHost(x.c.recreate, r.host) : "-"] })),
+    ...fqRows.map((x) => ({ owner: x.c.pane, cells: [`fleetq ${x.c.kind} ${x.c.name}`, x.action, x.freed == null ? "-" : `${gb(x.freed)} (fleetq)`, x.action === "deleted" || x.action.startsWith("archived") ? x.c.recreate : "-"] })),
+  ];
+  const line = (x: (typeof rows)[number]) => x.cells;
   const sent: { pane: string; item: number | null }[] = [];
-  for (const pane of [...new Set(rows.map((x) => x.c.owner).filter((o): o is string => !!o))].sort()) {
-    const mine = rows.filter((x) => x.c.owner === pane);
+  for (const pane of [...new Set(rows.map((x) => x.owner).filter((o): o is string => !!o))].sort()) {
+    const mine = rows.filter((x) => x.owner === pane);
     const t = tables(head, mine.map(line));
-    const intro = `To ${pane}: the owner cleaned ${r.host} (request ${r.id}, asked by ${r.by}). Your ${mine.length} worktree${mine.length === 1 ? "" : "s"}:`;
+    const intro = `To ${pane}: the owner cleaned ${r.host} (request ${r.id}, asked by ${r.by}). Your ${mine.length} worktree${mine.length === 1 ? "" : "s"} and workspace${mine.length === 1 ? "" : "s"}:`;
     const item = paneItems(db, pane)[0] ?? null;
     if (sendNotice(db, ctx, { ref: r.id, kind: "clean", pane, item, plain: `${intro}\n${t.plain}`, md: `${intro}\n\n${t.md}` })) sent.push({ pane, item });
   }
-  const t = tables(["owner", ...head], rows.map((x) => [x.c.owner ?? "(none)", ...line(x)]));
+  const t = tables(["owner", ...head], rows.map((x) => [x.owner ?? "(none)", ...line(x)]));
   const intro = `The owner cleaned ${r.host} (request ${r.id}, asked by ${r.by}: ${r.reason}). Freed space is df's, per batch; du sizes were upper bounds.`;
   for (const pane of ["master", /^(?:cli|mcp):(.+)$/.exec(r.by)?.[1]].filter((p): p is string => !!p && !sent.some((s) => s.pane === p)))
     if (sendNotice(db, ctx, { ref: r.id, kind: "clean", pane, item: null, plain: `${intro}\n${t.plain}`, md: `${intro}\n\n${t.md}` })) sent.push({ pane, item: null });
@@ -276,9 +354,16 @@ export const COMMANDS: Command[] = [
   {
     name: "storage.clean.request", tool: "storage_clean_request", write: true, noTx: true,
     summary: "Ask the owner to remove worktrees: audits the chosen ones now and freezes the plan (what goes, what stays and why, the pane working in each) as one row on Needs You and the Compute page. Only the owner applies it; it expires in 24 h.",
-    props: { machine: { type: "string", description: "the machine (default: this one)" }, candidates: { type: "array", items: { type: "string" }, description: "the worktree folders, comma-separated (from storage candidates)" }, reason: { type: "string", description: "why (shown to the owner)" }, min_age: { type: "integer", description: "days since the last commit (default storage.candidate_min_age_d)" } },
-    required: ["candidates", "reason"], positional: ["machine"],
-    run: (db, a, ctx) => request(db, ctx, String(a.machine ?? here()), { candidates: list(a.candidates), reason: String(a.reason ?? ""), minAgeD: a.min_age as number | undefined }),
+    props: {
+      machine: { type: "string", description: "the machine (default: this one)" },
+      candidates: { type: "array", items: { type: "string" }, description: "the worktree folders, comma-separated (from storage candidates)" },
+      workspaces: { type: "array", items: { type: "string" }, description: "fleetq workspaces by name, comma-separated (from storage candidates)" },
+      older_than: { type: "integer", description: "every fleetq workspace idle at least this many days that fleetq would clean (not pinned, not in use)" },
+      reason: { type: "string", description: "why (shown to the owner)" },
+      min_age: { type: "integer", description: "days since the last commit (default storage.candidate_min_age_d)" },
+    },
+    required: ["reason"], positional: ["machine"],
+    run: (db, a, ctx) => request(db, ctx, String(a.machine ?? here()), { candidates: list(a.candidates), workspaces: list(a.workspaces), olderThanD: a.older_than as number | undefined, reason: String(a.reason ?? ""), minAgeD: a.min_age as number | undefined }),
   },
   {
     name: "storage.clean", tool: "storage_clean", write: true, noTx: true,
@@ -289,7 +374,7 @@ export const COMMANDS: Command[] = [
       if (a.apply) return apply(db, ctx, Number(a.request));
       const r = pendingCleans(db).find((x) => x.id === a.request);
       if (!r) throw new BoardError(`no pending clean request ${a.request}`, "not_found", "board needs lists the pending ones");
-      return { request: r, compact: [`${cleanTitle(r)}: asked by ${r.by}: ${r.reason}`, ...planLines(r.plan), "", `apply: board storage clean --request ${r.id} --apply (the owner only)`].join("\n") };
+      return { request: r, compact: [`${cleanTitle(r)}: asked by ${r.by}: ${r.reason}`, ...planLines(r.plan), ...fqPlanLines(r.fleetq), "", `apply: board storage clean --request ${r.id} --apply (the owner only)`].join("\n") };
     },
   },
 ];

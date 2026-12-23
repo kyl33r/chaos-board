@@ -42,6 +42,7 @@ beforeAll(async () => {
   writeFileSync(`${wt("unpushed")}/b.txt`, "b\n"); git(wt("unpushed"), "add", "b.txt"); git(wt("unpushed"), "commit", "-q", "-m", "local only");
   busy = Bun.spawn(["sleep", "300"], { cwd: wt("busy") });
   await call(db, "settings.set", { key: "storage.clean_min_batch_mb", value: "0" }, OWNER);
+  await call(db, "settings.set", { key: "storage.fleetq", value: "false" }, OWNER); // fleetq's provider has its own test
 });
 
 describe("the audit", () => {

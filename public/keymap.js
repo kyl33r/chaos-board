@@ -16,6 +16,8 @@
     { id: "page.schedules", op: "schedules", group: "Pages", label: "Schedules", key: "7", global: true },
     { id: "page.map", op: "game.map", group: "Pages", label: "Map: game mode's map, quests and character (game mode on)", key: "M", global: true },
     { id: "page.settings", op: "settings.list", group: "Pages", label: "Settings", key: ",", global: true },
+    { id: "nav.left", op: "settings.set", group: "Pages", label: "move this page's tab left (the number keys follow)", key: "Alt-Shift-ArrowLeft", global: true },
+    { id: "nav.right", op: "settings.set", group: "Pages", label: "move this page's tab right (the number keys follow)", key: "Alt-Shift-ArrowRight", global: true },
     { id: "theme.cycle", op: "settings.set", group: "Pages", label: "next theme", key: "T", global: true },
     { id: "game.toggle", op: "game.set", group: "Pages", label: "game mode on / off: XP, streaks and confetti for closing items", key: "G", global: true },
     { id: "help", op: "ui:help", group: "Pages", label: "this help", key: "?", global: true },
@@ -170,11 +172,43 @@
   const index = () => { reverse = new Map(Object.entries(current).filter(([, k]) => k).map(([id, k]) => [k, id])); };
   index();
 
+  // ---- the nav's page order: the number keys 1–9 follow the tabs as they are, left to right ----
+  /** The pages that carry a number key, in their built-in order (Map has M, Settings has ,). */
+  const NUMBERED = ["board", "goals", "compute", "stats", "secrets", "needs", "schedules"];
+  /**
+   * A stored order made safe: its known pages in its order, unknown ones ignored, duplicates dropped, and any
+   * page it doesn't name (a new one) appended in the built-in order.
+   */
+  function pageOrder(stored, available = NUMBERED) {
+    const out = [];
+    for (const p of Array.isArray(stored) ? stored : []) if (available.includes(p) && !out.includes(p)) out.push(p);
+    for (const p of available) if (!out.includes(p)) out.push(p);
+    return out;
+  }
+  /** The order after moving one page by one place (left: -1, right: +1); unchanged at either end. */
+  function movePage(order, page, by) {
+    const i = order.indexOf(page), j = i + by;
+    if (i < 0 || j < 0 || j >= order.length) return order;
+    const next = [...order];
+    [next[i], next[j]] = [next[j], next[i]];
+    return next;
+  }
+  /** Number the shown pages 1–9 left to right: each page.* default becomes its position (a hidden page: unbound). */
+  function numberPages(shown) {
+    for (const p of NUMBERED) {
+      const a = BY_ID.get(`page.${p}`), n = shown.indexOf(p);
+      a.key = DEFAULTS[a.id] = n >= 0 && n < 9 ? String(n + 1) : NONE;
+    }
+  }
+  let lastOverrides = {};
+
   globalThis.Keymap = {
-    ACTIONS, DEFAULTS, PRESETS, NONE,
+    ACTIONS, DEFAULTS, PRESETS, NONE, NUMBERED, pageOrder, movePage,
+    /** Number the shown pages in this order, then re-apply the owner's overrides. */
+    order(shown) { numberPages(shown); this.use(lastOverrides); },
     validKey, keyOf, resolve, conflicts, check, normalize, rebind, reset, label, display,
     /** Use these overrides from now on. */
-    use(overrides) { current = resolve(overrides ?? {}); index(); },
+    use(overrides) { lastOverrides = overrides ?? {}; current = resolve(lastOverrides); index(); },
     /** The action bound to this keydown event, or null. */
     action(e) { const k = keyOf(e); return (k && reverse.get(k)) ?? null; },
     /** The key now bound to an action (null when unbound). */

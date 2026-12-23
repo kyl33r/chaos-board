@@ -219,6 +219,60 @@ request` as P2. Apply:
    the line that recreates it, such as `git -C ~/code/app worktree add ~/wt/feature-x feature-x`. The caller
    and the master get the whole table.
 
+## fleetq workspaces
+
+fleetq, the job queue, keeps workspaces on each host it manages:
+
+| Kind | What it is | What `fleetq clean` does | How it comes back |
+|---|---|---|---|
+| lane | A checkout a job works in. | Archives it (HEAD, uncommitted changes, untracked files). | `fleetq restore <name>` |
+| adopted | A lane fleetq registered but didn't make. | Archives it. | `fleetq restore <name>` |
+| cache | A repo cache jobs clone from. | Deletes it. | The next job that needs the repo clones it again. |
+| job | A finished job's folder. | Deletes it. | Nothing to restore. |
+| archive | An archived lane. | Kept (`--purge` deletes it). | – |
+
+`storage-fleetq.ts` reads them with `fleetq workspaces --json` on the machine that runs the board, which
+answers for every host fleetq manages. A workspace can be cleaned only when it is live, not pinned, not in
+use, and idle for at least the age (default `storage.candidate_min_age_d`, 7 days). Sizes are fleetq's own
+measure.
+
+fleetq's rules always hold. It refuses anything pinned or in use, and a repo cache whose refs or stash hold
+unpushed work. The board can't see refs ahead of time, so it shows each refusal in the result.
+
+- **The Storage pill** shows one line per host: "fleetq workspaces: N, X GiB, Y older than 7 d", the split by
+  kind, how many are pinned and in use, and fleetq's own command (`fleetq clean --host <host> --older-than
+  7d`). The board never runs that command. The list is read at most every `storage.probe_s` while the page is
+  open.
+- **`chaos storage candidates`** adds a fleetq section with every workspace on that machine: its owner,
+  size, age, pinned, in use, its action (clean or keep, with why), what clean does to it, and how it comes
+  back.
+- **`chaos storage clean request <machine> --older-than D`** (or `--workspaces <names>`) freezes the
+  workspaces to clean into the same plan as any worktrees. It is one row on Needs You, and only the owner
+  applies it. Apply checks each workspace again, and skips one that is gone, now pinned, in use, or used since
+  the plan. It then runs `fleetq clean --json --host <host> <names>` in chunks of 50, with `df` on the host
+  before and after, written to the run record. Each pane that owned a workspace gets one notice with its
+  table, including fleetq's refusals.
+
+When fleetq isn't installed, or doesn't manage a machine, the provider says so and the worktree audit still
+runs. `storage.fleetq` set to false turns the provider off.
+
+## Not via fleetq
+
+Heavy work that doesn't go through fleetq loses what fleetq gives a job: queueing and load limits, stall and
+timeout handling, workspace tracking and cleanup, and an owner pane. Examples are a raw `ssh host
+long-job`, a local `bun test`, or a long `git log -S` search.
+
+A heavy process (over `runs.heavy_cpu` for `runs.heavy_min`) that is neither a fleetq job nor under one is
+flagged "not via fleetq":
+
+- in the Runs section of the Compute page, next to the untracked heavy flag;
+- in `chaos procs`, as a warning and in `not_via_fleetq`;
+- in `PROCESSES.md`.
+
+Each flagged row prints the line that resubmits it, such as `cd ~/code/app && fleetq submit --label
+pane=pane-a -- bun test`. The board never runs it. Agent sessions and apps (Claude, editors, browsers) are
+sessions, not jobs, and are not flagged. Neither are system processes.
+
 ## The Compute page at a glance
 
 Each machine's card shows four small gauges:

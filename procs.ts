@@ -17,7 +17,7 @@ import { valueReason } from "./secrets";
 import { getSetting } from "./settings";
 import { BoardError } from "./store";
 import * as probes from "./probes";
-import { adapt, heavy, heavyNow, list as runList, paneItems, type Heavy, type Run } from "./runs";
+import { adapt, heavy, heavyNow, list as runList, notViaFleetq, paneItems, type Heavy, type Run } from "./runs";
 import { FOOT_MS, memView, parseFoot, parsePss, parseStats, type MemRaw, type MemView } from "./memory";
 import { cacheGet, cachePut } from "./store";
 import { GPU_SCRIPT, parseGpu, type GpuRead } from "./gpu";
@@ -541,7 +541,7 @@ const chips = (tags: Tag[]) => tags.filter((t) => t.item != null).map((t) => `${
  * their subtree's totals), then untracked heavy, panes with no item, and a line per machine. Relevant
  * processes only, every item.
  */
-export function markdown(views: HostView[], at = Date.now(), untracked: Heavy[] = [], runs: Run[] = [], reads: probes.Probe[] = []): string {
+export function markdown(views: HostView[], at = Date.now(), untracked: Heavy[] = [], runs: Run[] = [], reads: probes.Probe[] = [], notFleetq: (Heavy & { resubmit: string })[] = []): string {
   const lines = [`# Processes`, "", `Generated ${new Date(at).toISOString().slice(0, 19).replace("T", " ")} UTC by the board. Commands are redacted. Only processes the work needs: tagged to an item, under an open run, untracked heavy, or a Claude pane's (\`chaos procs --show all\` lists every one). **#N** is a process's primary item.`, ""];
   const items = byItem(views, runs, null, (i) => flatten(views.flatMap((h) => h.roots)).flatMap((n) => n.tags).find((t) => t.item === i)?.title ?? null);
   const hosts = views.map((h) => h.host);
@@ -563,6 +563,11 @@ export function markdown(views: HostView[], at = Date.now(), untracked: Heavy[] 
   if (untracked.length) {
     lines.push(`## Untracked heavy (${untracked.length})`, "", "Busy for a long time with no run and no tag. Record it (`board run start --item N --machine M --pid P -- <label>`) or tag it (`board proc tag <pid> <item>`).", "", "| machine | pid | elapsed | cpu | command |", "| --- | --- | --- | --- | --- |");
     for (const x of untracked) lines.push(`| ${cell(x.machine)} | ${x.pid} | ${ago(x.elapsed_s)} | ${x.cpu.toFixed(1)} | \`${cell(x.cmd)}\` |`);
+    lines.push("");
+  }
+  if (notFleetq.length) {
+    lines.push(`## Not via fleetq (${notFleetq.length})`, "", "Heavy work that skipped fleetq, so it has no queue, load limit, stall or timeout handling, workspace tracking or owner pane. The line resubmits it; the board never runs it.", "", "| machine | pid | elapsed | cpu | resubmit |", "| --- | --- | --- | --- | --- |");
+    for (const x of notFleetq) lines.push(`| ${cell(x.machine)} | ${x.pid} | ${ago(x.elapsed_s)} | ${x.cpu.toFixed(1)} | \`${cell(x.resubmit)}\` |`);
     lines.push("");
   }
   const panes = views.flatMap((h) => flatten(h.roots).filter((n) => n.tag?.source === "pane" && n.tag.item == null).map((n) => [h.host, n] as const));
@@ -603,7 +608,7 @@ function afterPass(db: Database) {
   cachePut("procs:memory", memoryByHost());
   cachePut("procs:gpu", gpuByHost());
   const path = mdPath(db);
-  if (path) writeAtomic(path, markdown(vs, Date.now(), heavyNow().filter((x) => !x.tracked), runList(db), probes.view(db)));
+  if (path) writeAtomic(path, markdown(vs, Date.now(), heavyNow().filter((x) => !x.tracked), runList(db), probes.view(db), notViaFleetq(heavyNow())));
 }
 
 /** The answer for a page or the CLI: relevant processes (or every one) for my items (or all), and the items × machines summary. */
@@ -667,7 +672,8 @@ export const COMMANDS: Command[] = [
       let hosts = view(db, await current(db));
       if (a.host) hosts = hosts.filter((h) => h.host === a.host);
       const r = answer(db, hosts, { show: a.show, scope: a.scope });
-      if (a.md) return { markdown: markdown(hosts, Date.now(), r.untracked, runList(db), probes.view(db)) };
+      const nf = notViaFleetq(heavyNow()).filter((x) => !a.host || x.machine === a.host);
+      if (a.md) return { markdown: markdown(hosts, Date.now(), r.untracked, runList(db), probes.view(db), nf) };
       const keepNode = (n: Node): Node | null => {
         const kids = n.children.map(keepNode).filter((x): x is Node => !!x);
         const self = (a.system || !n.noise || r.show === "relevant") && (a.item == null || n.tags.some((t) => t.item === a.item));
@@ -675,9 +681,10 @@ export const COMMANDS: Command[] = [
       };
       const warnings = [
         ...r.untracked.map((x) => `untracked heavy: ${x.machine} pid ${x.pid} ${x.exe} at ${x.cpu.toFixed(0)}% CPU for ${ago(x.elapsed_s)}, with no run or tag (board run start --item N --machine ${x.machine} --pid ${x.pid} -- <label>)`),
+        ...nf.map((x) => `not via fleetq: ${x.machine} pid ${x.pid} ${x.exe} at ${x.cpu.toFixed(0)}% CPU for ${ago(x.elapsed_s)}: no queue, load limit, timeout or workspace tracking (resubmit: ${x.resubmit})`),
         ...r.duplicates.map((d) => `duplicate command: ${d.host} runs it ${d.pids.length} times (pids ${d.pids.join(", ")}): ${d.cmd.slice(0, 160)}`),
       ];
-      return { ...(warnings.length ? { warnings } : {}), duplicates: r.duplicates, show: r.show, scope: r.scope, items: r.items, hosts: r.hosts.map((h) => ({ ...h, roots: h.roots.map(keepNode).filter(Boolean) })) };
+      return { ...(warnings.length ? { warnings } : {}), not_via_fleetq: nf, duplicates: r.duplicates, show: r.show, scope: r.scope, items: r.items, hosts: r.hosts.map((h) => ({ ...h, roots: h.roots.map(keepNode).filter(Boolean) })) };
     },
   },
   {

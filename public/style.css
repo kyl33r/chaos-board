@@ -567,3 +567,6 @@ details.deleted .item { opacity: 0.8; }
 
 .perms-review { margin: 0 0 8px; padding: 4px 8px; border-left: 3px solid var(--warn); font-size: 13px; }
 #appfoot { padding: 1.5rem 1rem 1rem; text-align: center; }
+#nav a[draggable="true"] { cursor: grab; }
+#nav a.dragging { opacity: 0.5; }
+#nav a.dropbefore { box-shadow: -3px 0 0 var(--accent); }

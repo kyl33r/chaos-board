@@ -7,6 +7,16 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **The page tabs can be dragged into any order, and the number keys follow.** The order is saved, Alt+Shift+←
+  and → move the current tab, and Settings has **Reset tab order**. A hidden tab gives up its number, and a
+  stored order with a retired or a new page still works.
+- **fleetq's workspaces are a storage provider.** The Storage pill shows each host's lanes, caches and job
+  folders with what is old. `storage candidates` lists them, and a clean request can include them. The owner's
+  apply runs `fleetq clean`, honours fleetq's pins and refusals, and measures each host with df.
+- **Heavy work that skipped fleetq is flagged "not via fleetq".** The Compute page, `chaos procs` and
+  PROCESSES.md show it, each with the line that resubmits it through fleetq.
+
 ## [0.2.0] - 2026-12-23
 
 ### Added

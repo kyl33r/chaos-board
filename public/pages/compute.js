@@ -160,6 +160,11 @@
       s.containers.length ? h("p", { class: "muted small" }, "APFS containers (the volumes in one share its free space, so a volume's own numbers hide it): ",
         s.containers.map((c) => `${c.id} ${gb(c.free)} free of ${gb(c.total)} (${c.mounts.join(", ")})`).join(" · ")) : null,
       s.swap ? h("p", { class: "muted small" }, `Swap: ${gb(s.swap.used)} used of ${gb(s.swap.total)}`) : null,
+      s.fleetq ? (s.fleetq.managed
+        ? h("p", { class: "cfleetq" }, h("b", {}, `fleetq workspaces: ${s.fleetq.count}, ${gb(s.fleetq.bytes)}, ${s.fleetq.older.count} older than ${s.fleetq.older.days} d (${gb(s.fleetq.older.bytes)})`),
+          h("span", { class: "muted small" }, ` · ${Object.entries(s.fleetq.by_kind).map(([k, v]) => `${v.count} ${k} ${gb(v.bytes)}`).join(", ")} · ${s.fleetq.pinned} pinned, ${s.fleetq.in_use} in use · `),
+          h("code", { class: "ckill", title: "fleetq's own call; it refuses anything pinned or in use and a cache holding unpushed work. The board never runs it; ask with board storage clean request --older-than" }, s.fleetq.cmd))
+        : h("p", { class: "muted small" }, `fleetq workspaces: ${s.fleetq.note}`)) : null,
       h("div", { class: "cscanhead" }, h("h3", {}, "Biggest folders ", h("span", { class: "muted" }, !sc ? "no scan yet" : sc.ok ? `scan ${age(sc.age_s)} ago, took ${Math.round(sc.took_ms / 1000)} s; du sizes are upper bounds (APFS clones count in full)` : `last scan failed: ${sc.error}`)), scanBtn),
       sc?.ok ? h("table", { class: "ctable" }, h("thead", {}, h("tr", {}, h("th", {}, "folder"), h("th", { class: "n" }, "size"))),
         h("tbody", {}, sc.rows.slice(0, 10).map((r) => h("tr", {}, h("td", { class: "mono" }, `~/${r.path}`), h("td", { class: "n" }, gb(r.bytes)))))) : null,
@@ -231,7 +236,8 @@
     return h("section", { class: "ccard runs", id: "runs" },
       h("div", { class: "chead" },
         h("h2", {}, "Runs ", h("span", { class: "muted" }, only == null ? "every machine, whatever started them" : `for item #${only}`)),
-        hot ? h("span", { class: "chip hot" }, `⚠ ${hot} untracked heavy`) : null),
+        hot ? h("span", { class: "chip hot" }, `⚠ ${hot} untracked heavy`) : null,
+        r.not_via_fleetq?.length ? h("span", { class: "chip hot", title: "heavy work that skipped fleetq: no queue, load limit, stall or timeout handling, workspace tracking or owner pane" }, `⚠ ${r.not_via_fleetq.length} not via fleetq`) : null),
       h("div", { class: "cstats rmachines" }, r.machines.map((m) =>
         h("div", { class: `cstat rmachine${m.untracked ? " hot" : ""}`, "data-machine": m.machine },
           h("div", { class: "clabel" }, m.machine),
@@ -255,7 +261,15 @@
           h("tbody", {}, r.untracked.map((x) => h("tr", { "data-untracked": `${x.machine}:${x.pid}` },
             h("td", {}, x.machine), h("td", { class: "n mono" }, String(x.pid)), h("td", { class: "mono", title: x.cmd }, x.cmd || x.exe),
             h("td", { class: "n" }, x.cpu.toFixed(0)), h("td", { class: "n" }, age(x.elapsed_s)),
-            h("td", {}, x.kill ? h("code", { class: "ckill", title: "the board never runs this; copy it to your terminal if the process should stop" }, x.kill) : null)))))) : null);
+            h("td", {}, x.kill ? h("code", { class: "ckill", title: "the board never runs this; copy it to your terminal if the process should stop" }, x.kill) : null)))))) : null,
+      r.not_via_fleetq?.length ? h("div", { class: "untracked" },
+        h("h3", {}, `Not via fleetq (${r.not_via_fleetq.length}) `, h("span", { class: "muted" }, "heavy work with no queue, load limit, timeout or workspace tracking; the line resubmits it (you run it)")),
+        h("table", { class: "ctable" },
+          h("thead", {}, h("tr", {}, h("th", {}, "machine"), h("th", { class: "n" }, "pid"), h("th", {}, "command"), h("th", { class: "n" }, "%CPU"), h("th", { class: "n" }, "age"), h("th", {}, "resubmit through fleetq"))),
+          h("tbody", {}, r.not_via_fleetq.map((x) => h("tr", { "data-notfleetq": `${x.machine}:${x.pid}` },
+            h("td", {}, x.machine, x.tracked ? null : h("span", { class: "ctag" }, "untracked")), h("td", { class: "n mono" }, String(x.pid)), h("td", { class: "mono", title: x.cmd }, x.exe),
+            h("td", { class: "n" }, x.cpu.toFixed(0)), h("td", { class: "n" }, age(x.elapsed_s)),
+            h("td", {}, h("code", { class: "ckill" }, x.resubmit))))))) : null);
   }
 
   let data = null, runs = null;

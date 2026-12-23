@@ -64,6 +64,7 @@ export const SCHEMA: Record<string, Spec> = {
   "storage.probe_s": { kind: "int", default: 300, min: 0, max: 86400, group: "integrations", help: "read each machine's disks (df, the APFS containers, swap) at most this often, in seconds, on the process poller's pass; 0 = never" },
   "storage.scan_s": { kind: "int", default: 0, min: 0, max: 604800, group: "integrations", help: "scan each machine's home folder for its biggest folders (du, niced, one at a time) this often, in seconds; 0 = on demand only (board storage scan, or the Scan button)" },
   "storage.scan_timeout_s": { kind: "int", default: 180, min: 10, max: 3600, group: "integrations", help: "give up a folder scan after this many seconds" },
+  "storage.fleetq": { kind: "bool", default: true, group: "integrations", help: "list and clean fleetq's workspaces (lanes, repo caches, job folders) as a storage provider, through `fleetq workspaces` and `fleetq clean`" },
   "storage.candidate_roots": { kind: "string[]", default: ["~"], group: "integrations", help: "folders `storage candidates` searches for git worktrees and clones (~ is each machine's home folder)" },
   "storage.candidate_depth": { kind: "int", default: 4, min: 1, max: 8, group: "integrations", help: "how many folder levels below each root `storage candidates` searches" },
   "storage.candidate_min_age_d": { kind: "int", default: 7, min: 0, max: 3650, group: "integrations", help: "a worktree's last commit must be at least this many days old before a cleanup can remove it" },
@@ -105,6 +106,7 @@ export const SCHEMA: Record<string, Spec> = {
   "ui.density": { kind: "enum", values: ["comfortable", "compact"], default: "comfortable", group: "appearance", help: "row density", display: true },
   "ui.font_scale": { kind: "int", default: 100, min: 80, max: 150, group: "appearance", help: "font size (% of browser default)", display: true },
   "ui.reduced_motion": { kind: "bool", default: false, group: "appearance", help: "turn off transitions", display: true },
+  "ui.nav_order": { kind: "string[]", default: [], group: "appearance", help: "the order of the page tabs in the nav (drag them; the number keys 1–9 follow); empty = the built-in order", display: true },
   "ui.keymap": { kind: "keymap", default: {}, group: "appearance", help: "action → key overrides (empty = defaults)", display: true },
 };
 

@@ -41,7 +41,11 @@ export interface MachineRuns {
   heavy: number; untracked: number; // processes over the CPU and age thresholds; those with no tag and no run
 }
 
-export interface Heavy { machine: string; pid: number; exe: string; cmd: string; cpu: number; elapsed_s: number; user?: string }
+export interface Heavy {
+  machine: string; pid: number; exe: string; cmd: string; cpu: number; elapsed_s: number; user?: string;
+  fleetq?: boolean; // runs as (or under) a fleetq job: queued, load-limited, watched, its workspace tracked
+  cwd?: string | null; pane?: string | null;
+}
 
 export const here = () => hostname().split(".")[0];
 const now = () => Math.floor(Date.now() / 1000);
@@ -170,7 +174,7 @@ export function fromFleetq(jobs: { host: string; started_s: number; pane: string
 }
 
 type ProcTag = { item: number | null; source: string; pane: string | null };
-interface ProcNode { pid: number; started: number; elapsed_s: number; cpu: number; exe: string; cmd: string; user?: string; tag: ProcTag | null; tags: ProcTag[]; children: ProcNode[] }
+interface ProcNode { pid: number; started: number; elapsed_s: number; cpu: number; exe: string; cmd: string; user?: string; cwd?: string | null; tag: ProcTag | null; tags: ProcTag[]; children: ProcNode[] }
 
 /** Long-running processes with their own explicit or path tags to items, as runs with all those items (fleetq and pane tags have their own record). */
 export function fromProcesses(hosts: { host: string; roots: ProcNode[] }[], minAgeS: number, skip: Set<string>): Seen[] {
@@ -189,15 +193,29 @@ export function fromProcesses(hosts: { host: string; roots: ProcNode[] }[], minA
 export function heavy(hosts: { host: string; roots: ProcNode[] }[], runs: Run[], cpu: number, ageS: number): (Heavy & { tracked: boolean })[] {
   const out: (Heavy & { tracked: boolean })[] = [];
   for (const h of hosts) {
-    const runPids = new Set(runs.filter((r) => r.ended_at == null && r.pid != null && r.machine.toLowerCase() === h.host.toLowerCase()).map((r) => r.pid!));
-    const walk = (ns: ProcNode[], underRun: boolean) => { for (const n of ns) {
+    const open = runs.filter((r) => r.ended_at == null && r.pid != null && r.machine.toLowerCase() === h.host.toLowerCase());
+    const runPids = new Set(open.map((r) => r.pid!)), fleetqPids = new Set(open.filter((r) => r.source === "fleetq").map((r) => r.pid!));
+    const walk = (ns: ProcNode[], underRun: boolean, underFleetq: boolean) => { for (const n of ns) {
       const covered = underRun || runPids.has(n.pid);
-      if (n.cpu >= cpu && n.elapsed_s >= ageS) out.push({ machine: h.host, pid: n.pid, exe: n.exe, cmd: n.cmd.slice(0, 160), cpu: n.cpu, elapsed_s: n.elapsed_s, user: n.user, tracked: covered || n.tag?.item != null });
-      walk(n.children, covered);
+      const fq = underFleetq || fleetqPids.has(n.pid) || /(^|\/)fleetq/i.test(n.exe);
+      if (n.cpu >= cpu && n.elapsed_s >= ageS) out.push({ machine: h.host, pid: n.pid, exe: n.exe, cmd: n.cmd.slice(0, 160), cpu: n.cpu, elapsed_s: n.elapsed_s, user: n.user, tracked: covered || n.tag?.item != null, fleetq: fq, cwd: n.cwd ?? null, pane: n.tag?.pane ?? n.tags.find((t) => t.pane)?.pane ?? null });
+      walk(n.children, covered, fq);
     } };
-    walk(h.roots, false);
+    walk(h.roots, false, false);
   }
   return out;
+}
+
+/** Agents and apps are sessions, not jobs: a heavy one isn't asked to go through fleetq. */
+const NOT_A_JOB = /^(claude|codex|opencode|cmux|Cursor|Code|Electron|Google Chrome|Safari|Finder|WindowServer|ssh-agent)$/;
+/**
+ * Heavy work that doesn't go through fleetq, so it has none of fleetq's queueing, load limits, stall and
+ * timeout handling, workspace tracking or owner pane: raw ssh, a local test run, a long git search. Each
+ * carries the line that resubmits it through fleetq (text only; the board never runs it).
+ */
+export function notViaFleetq(list: Heavy[]): (Heavy & { resubmit: string })[] {
+  return list.filter((x) => !x.fleetq && killable(x.user, x.cmd) && !NOT_A_JOB.test(x.exe))
+    .map((x) => ({ ...x, resubmit: `${x.cwd ? `cd ${x.cwd} && ` : ""}fleetq submit --label pane=${x.pane ?? "<pane>"} -- ${x.cmd}` }));
 }
 
 /** The counters per machine, from the run record (and the heavy list): never from fleetq. */
@@ -249,7 +267,7 @@ export function summary(db: Database, f: Parameters<typeof list>[1] = {}) {
     const local = x.machine.toLowerCase() === here().toLowerCase();
     return killable(x.user, x.cmd) && (local || sshOf(x.machine)) ? { ...x, kill: killLine(x.pid, local, sshOf(x.machine)) } : x;
   });
-  return { at: t, stale_after_s: staleAfter(db), runs, machines: machines(open, lastHeavy, lastNames, t), untracked };
+  return { at: t, stale_after_s: staleAfter(db), runs, machines: machines(open, lastHeavy, lastNames, t), untracked, not_via_fleetq: notViaFleetq(lastHeavy) };
 }
 
 // ---- the launcher token (POST /api/runs/*) ----
