@@ -107,7 +107,7 @@ no fleetq.
 
 ## The Jobs page (the owner, 2026-12-23)
 
-Jobs (Fleet, `/fleet/jobs`, key 6) is every unit of work across machines in one table: fleetq's jobs, and
+Jobs (Fleet, `/fleet/jobs`, key 6 in the built-in order) is every unit of work across machines in one table: fleetq's jobs, and
 the board's runs that didn't go through fleetq (a pane's run, a long process). It shows running and queued
 work, then the last 24 hours of finished work, newest first, up to 300 rows. Each row gives:
 

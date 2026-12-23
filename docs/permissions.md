@@ -208,8 +208,8 @@ Hard rules:
 
 ### Page
 
-- Its place: the left-hand table, "Permission denied", of the **Needs You** page (key 5, keymap action
-  `page.needs`, route `/needs`; `/denied` redirects there). The right-hand table, "Your choice", lists
+- Its place: the "Denied calls" section of the **Needs** page (key 1, keymap action `page.needs`, route
+  `/needs#denied`; `/denied` redirects there; see "The Needs page" below). The "Waiting on you" section lists
   needs-you items, imported prompts and panes waiting for input (`chaos needs --json`, read-only; clearing
   an item is the owner's). The nav badge counts both: your choices plus new denied rows, red when a denied
   one is high risk. Shared filters (pane, tag, time) apply to both tables; each has its own sort (kept in the
@@ -312,3 +312,21 @@ FYI (1)
 
 `needs-view.ts` works out each row's facts, served on `/api/needs` as `view` and `focus`;
 `test/needs-view.test.ts` tests them.
+
+### What reaches you, and how
+
+Everything that waits on the owner shows on Needs and counts in its tab's badge. Only two events also raise a
+desktop notification. The table lists each event, where it shows, and what else happens.
+
+| Event | Where it shows | Notification | Afterwards |
+|---|---|---|---|
+| An agent marks an item needs-you, or a prompt is imported | Needs → Waiting on you (by kind of ask); the badge | none | Approve, reply, Done or delete it from its row |
+| A pane waits for input (a question, a dialog) | Waiting on you, "pane waiting"; the badge | none | Open the pane and answer |
+| An agent's tool call is denied | Needs → Denied calls; the badge, red when high risk | none | Send to the pane, Copy, Dismiss, or approve in bulk |
+| A secret use is refused or blocked (docs/secret-guardrails.md) | the secret's history and the board's history | yes, a macOS notification "Chaos Board: secret refused" | none needed; the agent was told why |
+| A machine's main disk falls below `storage.alert_pct` (10%) | an Inbox needs-you item; Machines → Storage; Settings → Cleanup | none | Clears itself above `storage.clear_pct` (12%) |
+| An agent asks to clean worktrees or close a focus | Waiting on you with Apply; Settings → Cleanup with the exact line | none | On apply, each affected pane gets one notice: a report on its item and in `board mine` |
+| Game mode: a level-up or a milestone (`board game notify on`) | the game bar | yes, a cmux notification | none |
+
+A pane is told about a close, a reopen or a clean once per event (`focus_close_notices`), so applying twice
+never sends twice.

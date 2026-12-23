@@ -117,7 +117,8 @@ pages' badges. When icons only, a section heading is a thin divider whose name s
 **Badges.** Needs shows one count: what waits on you plus the denied calls awaiting a decision, red when a
 denied call is high risk. Its tooltip gives the split.
 
-**Number keys.** 1–9 follow the pages as shown, top to bottom: Needs You is 1, Goals 2, and so on. A hidden
+**Number keys.** 1–9 follow the pages as shown: the top bar's tabs left to right, or the sidebar top to bottom.
+In the built-in order Needs is 1, Goals 2, and so on (docs/keys.md lists every key). A hidden
 page has no number, and the pages after it close up. Settings keeps `,` and Map keeps `M`. A key you set
 yourself for a page in the keymap still wins over its position.
 
