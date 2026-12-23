@@ -82,9 +82,27 @@ export interface Ctx {
 export const UI: Ctx = { actor: "ui", role: "owner" };
 export const IMPORT: Ctx = { actor: "import", role: "import" };
 
+/**
+ * db.query() backed by a 500-statement cache. bun's own cache holds only a few statements, and one /api/state
+ * read runs about 50 distinct ones, so it kept compiling them again: 40% of the request in prepare(). Least
+ * recently used goes first, so SQL built with values in it can't grow the cache without bound.
+ */
+function cacheStatements(db: Database, max = 500) {
+  const cache = new Map<string, ReturnType<Database["prepare"]>>();
+  (db as any).query = (sql: string) => {
+    let st = cache.get(sql);
+    if (st) { cache.delete(sql); cache.set(sql, st); return st; }
+    st = db.prepare(sql);
+    cache.set(sql, st);
+    if (cache.size > max) cache.delete(cache.keys().next().value!);
+    return st;
+  };
+}
+
 export function open(path = DB_PATH): Database {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true }); // a fresh install's data folder
   const db = new Database(path, { create: true });
+  cacheStatements(db);
   db.exec("PRAGMA busy_timeout = 3000; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;"); // the timeout first: switching to WAL takes a lock too
   // The schema this file was last opened with (docs/releasing.md): only ever raised, never lowered.
   if ((db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0) < SCHEMA) db.exec(`PRAGMA user_version = ${SCHEMA}`);
