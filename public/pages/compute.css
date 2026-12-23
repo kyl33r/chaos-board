@@ -97,3 +97,13 @@
 #page-compute .hotText { color: var(--warn); }
 #page-compute .cscanhead { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 #page-compute .cclean { border: 1px solid var(--warn); border-radius: 8px; padding: 6px 10px; margin: 6px 0; }
+#page-compute .overview .ofacts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 4px 16px; margin: 6px 0; }
+#page-compute .overview .ofact { display: flex; gap: 8px; }
+#page-compute .overview .olabel { min-width: 4.5em; font-weight: 700; }
+#page-compute .overview h3 { margin: 10px 0 4px; }
+#page-compute .cprobe.warn { color: var(--warn); }
+#page-compute .cdevs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+#page-compute .cdevs .nbadge { margin-left: 4px; min-width: 14px; padding: 0 4px; border-radius: 8px; background: var(--warn); color: var(--bg); font-size: 10px; font-weight: 700; }
+#page-compute .ocompact td { white-space: nowrap; }
+#page-compute .ocompact td:last-child { white-space: normal; }
+#page-compute .ccard { min-width: 0; overflow-x: auto; } /* a wide table (the run record) scrolls inside its card on a narrow window */

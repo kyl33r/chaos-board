@@ -273,6 +273,31 @@ Each flagged row prints the line that resubmits it, such as `cd ~/code/app && fl
 pane=pane-a -- bun test`. The board never runs it. Agent sessions and apps (Claude, editors, browsers) are
 sessions, not jobs, and are not flagged. Neither are system processes.
 
+## Machines (the page that was Compute)
+
+The page opens on one overview of the whole fleet, then lets you pick a machine.
+
+**The overview** has five parts:
+
+- **Fleet line.** How many machines are ok, warning, low or down.
+- **Gauges across every machine.** CPU load against all cores, memory available against the total, GPU
+  (how many are readable, and the busiest), main-disk free space, and swap used.
+- **Facts.** Jobs running, queued and failed; the open alerts by kind and how many machines each is on; and
+  heavy processes that are untracked or not via fleetq.
+- **Health.** One row per machine, with its worst state and each cause as a plain fact, such as "storage
+  5.3% free (24 GiB of 460)" or "swap full (8.0 of 8.0 GiB)". A probe that failed means down. A low disk,
+  or fleetq's NEEDS-DISK notice, means low. A disk getting low, a nearly full swap, load above the cores or
+  memory pressure means warning. `public/fleet-health.js` holds these rules.
+- **Top across machines.** The biggest consumers by CPU, by memory and by storage (folders from the last
+  scan, which are upper bounds, and fleetq's workspaces), each row naming its machine.
+
+**Device pills** sit under the overview: All, then each machine with its state's dot and its alert count.
+All shows one compact row per machine. A machine shows its full detail: gauges, probe times, the CPU,
+memory, GPU and storage tables, processes and fleetq workspaces. The resource pills (All, CPU, Memory, GPU,
+Storage) still pick the detail tables within the choice. With All and a resource chosen, each machine shows
+that resource. Both choices are in the URL, for example `/fleet/machines?dev=mini&res=storage`, so any view
+can be linked. The run record stays at the bottom.
+
 ## The Compute page at a glance
 
 Each machine's card shows four small gauges:
