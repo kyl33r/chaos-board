@@ -4,7 +4,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { closeDb, open } from "../store";
-import { fromBoard, fromFleetq, jobsView, queueStrip, read, reason } from "../jobs";
+import { fromBoard, fromFleetq, jobsView, queueStrip, read, reason, rollup } from "../jobs";
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-jobs-`);
 const db = open(`${dir}/t.db`);
@@ -66,5 +66,33 @@ describe("reading fleetq", () => {
     ] }) : JSON.stringify({ ordinary: [] }));
     const v = await jobsView(db, call, NOW + 10 * MIN);
     expect(v.rows.filter((x) => x.source === "fleetq").map((x) => x.id)).toEqual(["r", "q", "done"]);
+  });
+});
+
+describe("the rollup on the Spend page", () => {
+  const done = (o: any) => job({ state: "succeeded", outcome: { state: "succeeded", exit_code: 0, command_user_cpu_seconds: 600, command_system_cpu_seconds: 0, finished_at_ms: NOW - 5 * MIN }, ...o });
+  test("per pane and per class in the window: jobs, failed, CPU, wall, wait, peak memory; older jobs only in the trend", () => {
+    const jobs = [
+      done({ id: "a", kind: "check:tests" }),
+      done({ id: "b", kind: "check:tests", state: "failed", outcome: { state: "failed", exit_code: 1, command_user_cpu_seconds: 100, command_system_cpu_seconds: 20, finished_at_ms: NOW - MIN } }),
+      done({ id: "c", labels: ["host-a"], kind: undefined }),
+      done({ id: "old", outcome: { state: "succeeded", command_user_cpu_seconds: 999, finished_at_ms: NOW - 3 * 86_400_000 } }),
+      job({ id: "q", state: "queued", started_at_ms: null }),
+    ];
+    const r = rollup(jobs, 86_400, NOW);
+    expect(r.by_pane).toEqual([
+      { name: "pane-a", jobs: 2, failed: 1, cpu_s: 720, wall_s: 300 + 540, wait_s: 1200, peak_mem: 2 ** 30 },
+      { name: "no pane", jobs: 1, failed: 0, cpu_s: 600, wall_s: 300, wait_s: 600, peak_mem: 2 ** 30 },
+    ]);
+    expect(r.by_class.map((x) => [x.name, x.jobs, x.cpu_s])).toEqual([["check:tests", 2, 720], ["command", 1, 600]]);
+    expect(r.total).toMatchObject({ jobs: 3, failed: 1, cpu_s: 1320 });
+    const a = r.trend.panes.find((x) => x.pane === "pane-a")!;
+    expect(a.cpu_s).toEqual([0, 0, 0, 999, 0, 0, 720]); // three days ago, and today
+  });
+  test("more than 5 panes: the top 5 by CPU and the rest as other", () => {
+    const jobs = Array.from({ length: 7 }, (_, n) => done({ id: `p${n}`, labels: [`pane=p${n}`], outcome: { state: "succeeded", command_user_cpu_seconds: (n + 1) * 10, finished_at_ms: NOW - MIN } }));
+    const t = rollup(jobs, 86_400, NOW).trend.panes;
+    expect(t.map((x) => x.pane)).toEqual(["p6", "p5", "p4", "p3", "p2", "other (2)"]);
+    expect(t.at(-1)!.cpu_s.at(-1)).toBe(30);
   });
 });

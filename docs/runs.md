@@ -133,3 +133,22 @@ at most every 15 s while the page is open. It never calls anything that changes 
 not installed, or its daemon times out, the page keeps the last good read and says how old it is. `chaos jobs`
 (MCP `jobs`) answers the same from the command line. fleetq's workspaces stay on the Machines page's Storage
 pill.
+
+## The jobs rollup (Spend page)
+
+Spend (`/fleet/spend`) has a **Jobs** section (`#jobs`) under the token usage. It uses the same fleetq read as
+the Jobs page (`fleetq jobs --all --json`, shared within 15 s, the last good read when fleetq is down) and the
+same window as the page's time filter (24 h, or 7 days).
+
+- **Per pane** and **per class**: jobs, failed, CPU, wall, wait and peak memory. CPU is the jobs' user +
+  system time: the compute cost. Wall is how long they ran, wait how long they queued. The pane is the job's
+  `pane=` label ("no pane" without one). The class is fleetq's kind (`check:tests`, `check:run`,
+  `check:typecheck`), or `command` for a plain submission. A job counts in the window it ended in; a running
+  job counts now.
+- **CPU per pane, last 7 days**: one point a day, today last, for the top 5 panes by CPU and the rest as
+  "other". fleetq keeps about 7 days of jobs, so the trend stops there.
+- Each pane and class links to the Jobs page filtered to it (`/fleet/jobs?pane=…`, `?kind=…`), and the Jobs
+  page links back here ("Cost per pane and class").
+
+`chaos jobs rollup --since 24h|7d` (`jobs_rollup` over MCP) returns the same numbers. `rollup()` in `jobs.ts`
+works them out; `test/jobs.test.ts` tests them.

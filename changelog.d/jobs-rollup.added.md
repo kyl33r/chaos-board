@@ -1,0 +1,1 @@
+Spend has a Jobs section: fleetq's CPU, wall time, queue wait and failures per pane and per job class for the page's window, and each pane's CPU per day over the last 7 days, linked both ways with the Jobs page (`chaos jobs rollup`).

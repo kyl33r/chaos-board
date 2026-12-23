@@ -49,7 +49,7 @@ export type State = "running" | "queued" | "succeeded" | "failed" | "cancelled" 
 /** The four states the filter pills use. */
 export const GROUP = (s: string) => (s === "running" || s === "stale" ? "running" : s === "queued" ? "queued" : s === "succeeded" || s === "done" ? "done" : "failed");
 export interface Row {
-  id: string; source: "fleetq" | "board"; class: "job" | "probe"; state: string; group: string;
+  id: string; source: "fleetq" | "board"; kind?: string; class: "job" | "probe"; state: string; group: string;
   queue: string | null; host: string | null; pane: string | null; items: number[]; label: string;
   submitted_at: number | null; started_at: number | null; finished_at: number | null; duration_s: number | null; wait_s: number | null;
   cpu_cores: number | null; peak_mem: number | null; exit: number | null; reason: string | null; disk_delta: number | null;
@@ -86,7 +86,7 @@ export function fromFleetq(jobs: any[], runs: Run[], now = Date.now()): Row[] {
     const cpuS = (o.command_user_cpu_seconds ?? 0) + (o.command_system_cpu_seconds ?? 0);
     const label = (j.labels ?? []).filter((l: string) => !/^pane=/.test(l)).join(" ") || j.kind || "job";
     return {
-      id: j.id, source: "fleetq", class: /probe/i.test(j.kind ?? "") || (j.labels ?? []).includes("probe") ? "probe" : "job",
+      id: j.id, source: "fleetq", kind: classOfJob(j), class: /probe/i.test(j.kind ?? "") || (j.labels ?? []).includes("probe") ? "probe" : "job",
       state: j.state, group: GROUP(j.state), queue: j.queue_limit_ms ? `≤ ${dur(j.queue_limit_ms)}` : null, host: j.host ?? null,
       pane: (j.labels ?? []).find((l: string) => l.startsWith("pane="))?.slice(5) ?? r?.pane ?? null, items: r?.items ?? [],
       label: j.check?.repo_name ? `${j.check.repo_name} ${j.check.check ?? ""}`.trim() : label,
@@ -139,7 +139,62 @@ export async function jobsView(db: Database, call: Exec = run, now = Date.now())
   };
 }
 
+// ---- the rollup on the Spend page (docs/runs.md, "The jobs rollup") ----
+
+export interface Agg { name: string; jobs: number; failed: number; cpu_s: number; wall_s: number; wait_s: number; peak_mem: number | null }
+const DAY_MS = 86_400_000;
+/** A job's pane (its pane= label), its class (fleetq's kind: check:tests, check:run, …; a plain command otherwise). */
+export const paneOfJob = (j: any): string => (j.labels ?? []).find((l: string) => l.startsWith("pane="))?.slice(5) ?? "no pane";
+export const classOfJob = (j: any): string => j.kind ?? "command";
+
+/**
+ * fleetq's jobs that ended (or are running) in the window, summed per pane and per class: jobs, failed, CPU
+ * seconds (user + system: the compute cost), wall time, queue wait and the largest peak memory. Plus each pane's
+ * CPU per day over the last 7 days (fleetq keeps about 7 days), the top 5 panes and the rest as "other".
+ */
+export function rollup(jobs: any[], windowS: number, now = Date.now()) {
+  const from = now - windowS * 1000;
+  const byPane = new Map<string, Agg>(), byClass = new Map<string, Agg>(), total: Agg = { name: "total", jobs: 0, failed: 0, cpu_s: 0, wall_s: 0, wait_s: 0, peak_mem: null };
+  const days = 7, daily = new Map<string, number[]>();
+  const into = (m: Map<string, Agg>, k: string) => m.get(k) ?? m.set(k, { name: k, jobs: 0, failed: 0, cpu_s: 0, wall_s: 0, wait_s: 0, peak_mem: null }).get(k)!;
+  for (const j of jobs) {
+    const o = j.outcome ?? {}, start = j.started_at_ms;
+    if (!start) continue;
+    const end = o.finished_at_ms ?? (j.state === "running" ? now : null);
+    if (end == null) continue;
+    const cpu = (o.command_user_cpu_seconds ?? 0) + (o.command_system_cpu_seconds ?? 0), pane = paneOfJob(j);
+    const day = Math.floor((now - end) / DAY_MS);
+    if (day >= 0 && day < days) { const d = daily.get(pane) ?? daily.set(pane, Array(days).fill(0)).get(pane)!; d[days - 1 - day] += cpu; }
+    if (end < from) continue;
+    const mem = j.stats?.peak_sampled_footprint_bytes ?? o.stats?.peak_sampled_footprint_bytes ?? null;
+    for (const a of [into(byPane, pane), into(byClass, classOfJob(j)), total]) {
+      a.jobs++; if (GROUP(j.state) === "failed") a.failed++;
+      a.cpu_s += cpu; a.wall_s += (end - start) / 1000; a.wait_s += j.submitted_at_ms ? Math.max(0, (start - j.submitted_at_ms) / 1000) : 0;
+      if (mem != null) a.peak_mem = Math.max(a.peak_mem ?? 0, mem);
+    }
+  }
+  const round = (a: Agg) => ({ ...a, cpu_s: Math.round(a.cpu_s), wall_s: Math.round(a.wall_s), wait_s: Math.round(a.wait_s) });
+  const sorted = (m: Map<string, Agg>) => [...m.values()].sort((a, b) => b.cpu_s - a.cpu_s || a.name.localeCompare(b.name)).map(round);
+  const ranked = [...daily].map(([pane, d]) => ({ pane, d, sum: d.reduce((x, y) => x + y, 0) })).sort((a, b) => b.sum - a.sum);
+  const trend = ranked.slice(0, 5).map((x) => ({ pane: x.pane, cpu_s: x.d.map(Math.round) }));
+  const rest = ranked.slice(5);
+  if (rest.length) trend.push({ pane: `other (${rest.length})`, cpu_s: Array.from({ length: days }, (_, i) => Math.round(rest.reduce((k, x) => k + x.d[i], 0))) });
+  return { window_s: windowS, by_pane: sorted(byPane), by_class: sorted(byClass), total: round(total), trend: { days, unit: "cpu_s per day, oldest first", panes: trend } };
+}
+
+/** The rollup from the same fleetq read as the Jobs page (shared within 15 s; the last good read when fleetq is down). */
+export async function rollupView(windowS: number, call: Exec = run, now = Date.now()) {
+  const r = await read(call, now);
+  return { at: now, fleetq: { ok: r.ok, error: r.error, age_s: r.age_s }, ...rollup(r.raw?.jobs ?? [], windowS, now) };
+}
+
 export const COMMANDS: Command[] = [
+  {
+    name: "jobs.rollup", tool: "jobs_rollup",
+    summary: "fleetq's jobs summed per pane and per class (check:tests, check:run, …) over a window: jobs, failed, CPU seconds (the compute cost), wall time, queue wait, peak memory; and each pane's CPU per day for the last 7 days. The same read as `jobs`. Read-only.",
+    props: { since: { type: "string", enum: ["24h", "7d"], description: "the window (default 24h)" } },
+    run: async (_db, a) => rollupView(a.since === "7d" ? 7 * 86_400 : 86_400),
+  },
   {
     name: "jobs", tool: "jobs",
     summary: "Every unit of work across machines: fleetq's jobs (running, queued, and the last 24 h) and the board's runs that didn't go through fleetq, each with state, queue, machine, pane, item, times, CPU, peak memory, exit, disk delta and a reason in plain words; fleetq's queue strip; heavy work not via fleetq. Read-only; never changes fleetq.",
@@ -153,6 +208,7 @@ export const COMMANDS: Command[] = [
 ];
 
 export async function handle(db: Database, url: URL): Promise<Response | null> {
+  if (url.pathname === "/api/jobs/rollup") return Response.json(await rollupView(url.searchParams.get("since") === "7d" ? 7 * 86_400 : 86_400));
   if (url.pathname !== "/api/jobs") return null;
   return Response.json(await jobsView(db));
 }

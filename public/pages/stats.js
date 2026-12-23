@@ -1,7 +1,7 @@
 // Stats page: token usage from Claude Code transcripts (one /api/stats payload), plus board activity.
 // Uses h() and toast() from app.js. Everything sits in this block so no globals leak.
 (() => {
-  let el = null, timer = null, by = "pane", data = null;
+  let el = null, timer = null, by = "pane", data = null, jobs = null;
   try { by = localStorage.getItem("stats.by") || by; } catch {}
 
   const fmt = (n) => (n == null ? "–" : n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "K" : String(Math.round(n)));
@@ -17,14 +17,14 @@
   }
 
   /** 24 hourly points → a small area sparkline; the last point is the current, partial hour. */
-  function sparkline(points, label) {
+  function sparkline(points, label, tip) {
     const W = 168, H = 26, max = Math.max(1, ...points), step = W / (points.length - 1);
     const xy = points.map((v, i) => [i * step, H - 1 - (v / max) * (H - 3)]);
     const line = xy.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join("");
     return svg("svg", { class: "spark", viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": label },
       svg("path", { d: `${line}L${W},${H}L0,${H}Z`, class: "area" }),
       svg("path", { d: line, class: "line" }),
-      svg("title", {}, `${label}: busiest hour ${fmt(max)} weighted`));
+      svg("title", {}, `${label}: ${tip ?? `busiest hour ${fmt(max)} weighted`}`));
   }
 
   function seg(name, options, value, set) {
@@ -130,10 +130,46 @@
       h("div", { class: "cols" }, panesCard(sparks), reloadsCard(reloads, label)),
       h("h2", {}, "Board ", h("span", { class: "muted" }, "from board history")),
       h("div", { class: "cols" }, perDayCard(data.activity.per_day), h("div", { class: "stack" }, needsCard(data.activity.needs_you, label), tablesCard(data.activity.tables, label))),
+      jobsSection(label),
       data.scan ? h("p", { class: "muted small" }, `Transcripts: ${data.scan.files} files, last scan ${data.scan.ms} ms${data.scan.bytes ? `, read ${fmt(data.scan.bytes)}B` : ""}.`) : null));
   }
 
   let seq = 0, unsubscribe = null;
+  // ---- Jobs: fleetq's compute per pane and per class (/api/jobs/rollup, the same read as the Jobs page) ----
+  const hrs = (s) => (s == null ? "–" : s < 3600 ? `${Math.round(s / 60)}m` : `${(s / 3600).toFixed(s < 36000 ? 1 : 0)}h`);
+  const gib = (b) => (b == null ? "–" : `${(b / 2 ** 30).toFixed(1)}G`);
+  function jobsTable(title, rows, link) {
+    if (!rows.length) return h("div", { class: "card" }, h("h3", {}, title), h("p", { class: "muted" }, "no fleetq jobs in this window"));
+    return h("div", { class: "card" }, h("h3", {}, title),
+      h("table", { class: "usage" }, h("thead", {}, h("tr", {}, ...["", "jobs", "failed", "CPU", "wall", "wait", "peak mem"].map((t) => h("th", {}, t)))),
+        h("tbody", {}, rows.slice(0, 12).map((r) => h("tr", {},
+          h("td", {}, h("a", { "data-op": "open", href: link(r.name), title: "these jobs on the Jobs page" }, r.name)),
+          h("td", { class: "n" }, String(r.jobs)), h("td", { class: `n${r.failed ? " cbad" : ""}` }, String(r.failed)),
+          h("td", { class: "n", title: `${r.cpu_s} CPU seconds (user + system)` }, hrs(r.cpu_s)), h("td", { class: "n" }, hrs(r.wall_s)), h("td", { class: "n" }, hrs(r.wait_s)), h("td", { class: "n" }, gib(r.peak_mem)))))));
+  }
+  function jobsTrend(t) {
+    if (!t?.panes.length) return null;
+    return h("div", { class: "card" }, h("h3", {}, "CPU per pane, last 7 days ", h("span", { class: "muted" }, "one point a day, today last")),
+      h("div", { class: "sparks" }, t.panes.map((p) => {
+        const sum = p.cpu_s.reduce((a, b) => a + b, 0);
+        return h("div", { class: "srow" }, h("span", { class: "sname", title: p.pane }, p.pane.startsWith("other") ? p.pane : h("a", { "data-op": "open", href: `/fleet/jobs?pane=${encodeURIComponent(p.pane)}` }, p.pane)),
+          sparkline(p.cpu_s, `${p.pane} CPU per day`, `busiest day ${hrs(Math.max(...p.cpu_s))} CPU`), h("span", { class: "n" }, hrs(sum)));
+      })));
+  }
+  function jobsSection(label) {
+    if (!jobs) return h("section", { id: "jobs" }, h("h2", {}, "Jobs ", h("span", { class: "muted" }, "loading fleetq…")));
+    const f = jobs.fleetq;
+    return h("section", { id: "jobs" },
+      h("h2", {}, "Jobs ", h("span", { class: "muted" }, `fleetq compute per pane and per class, ${label}`), " ", h("a", { "data-op": "open", href: "/fleet/jobs", class: "small" }, "every job →")),
+      h("p", { class: "muted small" }, `CPU is user + system time, the compute cost; wall is how long the jobs ran; wait is time queued. Total: ${jobs.total.jobs} jobs, ${hrs(jobs.total.cpu_s)} CPU, ${hrs(jobs.total.wall_s)} wall.`,
+        f.ok ? "" : ` fleetq: ${f.error}${f.age_s != null ? ` · the last good read, ${hrs(f.age_s)} old` : ""}`),
+      h("div", { class: "cols" }, jobsTable("Per pane", jobs.by_pane, (n) => `/fleet/jobs?pane=${encodeURIComponent(n)}`), jobsTable("Per class", jobs.by_class, (n) => `/fleet/jobs?kind=${encodeURIComponent(n)}`)),
+      jobsTrend(jobs.trend));
+  }
+  async function loadJobs() {
+    try { const r = await fetch(`/api/jobs/rollup?since=${data?.usage?.since === "7d" ? "7d" : "24h"}`); if (r.ok) { jobs = await r.json(); render(); } } catch {}
+  }
+
   async function load() {
     const mine = ++seq;
     render();
@@ -145,7 +181,7 @@
     } catch (e) {
       toast(String(e.message || e));
     }
-    if (mine === seq) render();
+    if (mine === seq) { render(); loadJobs(); }
   }
 
   (globalThis.Pages ??= {}).stats = {
