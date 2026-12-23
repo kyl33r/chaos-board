@@ -2,7 +2,7 @@ import { open, BoardError, UI, auditTags } from "./store";
 import { fromBrowserUi, uiToken } from "./gate";
 import { call, errorOut, boardState, PAGES, COMMANDS } from "./api";
 import { CONFIG, DB_PATH, PRODUCT } from "./config";
-import { codeVersion, RELEASE, SCHEMA } from "./version";
+import { buildLabel, codeVersion, describeHere, RELEASE, SCHEMA } from "./version";
 import { runImport, syncPanes } from "./importer";
 import { resources, type Resources } from "./resources";
 import { resolveDoc, resolveHandoff, perform } from "./jump";
@@ -38,6 +38,7 @@ export const OLD_URLS: Record<string, string> = {
 export function serve(port: number) {
   const db = open();
   const version = codeVersion(); // the source this process runs; chaos up compares it with the files on disk
+  const label = buildLabel(describeHere(), RELEASE); // "0.2.0 + 4 commits (9fa1c2e)": the footer and chaos status
   const startedAt = Math.floor(Date.now() / 1000);
   // A server a test (or chaos up --watch) started dies with its parent, so it can never be orphaned
   // holding a port.
@@ -74,7 +75,7 @@ export function serve(port: number) {
         const l = loadRules(db);
         return Response.json({ path: l.path, exists: l.exists, mode: l.mode, trusted: l.trusted, rules: { allow: l.file.allow, ask: l.file.ask, deny: l.file.deny }, journal: { needs_review: journal.needsReview(db), chain: journal.verify(db) } }, { headers: NO_CACHE });
       }
-      if (url.pathname === "/api/health") return Response.json({ ok: true, product: PRODUCT.name, pid: process.pid, port, db: DB_PATH, started_at: startedAt, build: BUILD, version, release: RELEASE, schema: SCHEMA, cmux: cmuxOk }, { headers: NO_CACHE });
+      if (url.pathname === "/api/health") return Response.json({ ok: true, product: PRODUCT.name, pid: process.pid, port, db: DB_PATH, started_at: startedAt, build: BUILD, version, release: RELEASE, label, schema: SCHEMA, cmux: cmuxOk }, { headers: NO_CACHE });
       if (url.pathname === "/api/compute" || url.pathname === "/api/runs") noteWatch(); // the Compute page is open: read processes at procs.poll_s
       if (url.pathname.startsWith("/api/")) {
         for (const p of PAGES) {

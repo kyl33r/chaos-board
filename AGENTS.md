@@ -158,6 +158,11 @@ Before pushing, enable the guard once per clone: `git config core.hooksPath scri
 refuses the private history branch, commits with other emails, secret-scan findings and denylist words
 in the exact pushed tree.
 
+After every push, run `chaos update` (or `board update`). It fast-forwards the live board's checkout to
+origin/main, restarts the board and smoke-checks it, and rolls back on its own if the check fails
+(docs/releasing.md, "Seeing a change on your own board"). A release is only for people who install from
+GitHub.
+
 `test/denylist.test.ts` searches `git ls-files` for cmux surface ids, home paths, emails and each
 word of a private denylist kept outside the repo. `test/parity.test.ts` fails when the UI calls an op
 or endpoint the registry doesn't have, or when this file's op list is stale (`chaos docs` rewrites it).

@@ -3,6 +3,7 @@
 // /api/health returns it; chaos up restarts a server whose version differs from the files on disk.
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 
 /** The release version (docs/releasing.md): package.json is its one source; a release tag vX.Y.Z matches it. */
 export const RELEASE: string = JSON.parse(readFileSync(`${import.meta.dir}/package.json`, "utf8")).version;
@@ -14,8 +15,18 @@ export const RELEASE: string = JSON.parse(readFileSync(`${import.meta.dir}/packa
  */
 export const SCHEMA = 1;
 
-/** "0.2.0 (schema 1, code 1a2b3c4d5e6f)": what `chaos --version`, status and the page footer show. */
-export const versionLine = (code = codeVersion()) => `${RELEASE} (schema ${SCHEMA}, code ${code})`;
+/** "0.2.0 + 4 commits (9fa1c2e)" from `git describe --tags --long --dirty`; the release alone on its own tag. */
+export function buildLabel(describe: string | null, release: string): string {
+  const m = describe ? /^v?(.+)-(\d+)-g([0-9a-f]+)(-dirty)?$/.exec(describe) : null;
+  if (!m) return release;
+  const n = Number(m[2]);
+  return n === 0 && !m[4] ? m[1] : `${m[1]}${n ? ` + ${n} commit${n === 1 ? "" : "s"}` : ""} (${m[3]}${m[4] ? ", changed files" : ""})`;
+}
+/** This checkout's `git describe`, or null outside git (an installed copy). */
+export const describeHere = (cwd = import.meta.dir) => { const p = spawnSync("git", ["describe", "--tags", "--long", "--dirty", "--match", "v[0-9]*"], { cwd, encoding: "utf8" }); return p.status === 0 ? p.stdout.trim() : null; };
+
+/** "0.2.0 + 4 commits (9fa1c2e) (schema 1, code 1a2b3c4d5e6f)": what `chaos --version` shows. */
+export const versionLine = (code = codeVersion(), label = buildLabel(describeHere(), RELEASE)) => `${label} (schema ${SCHEMA}, code ${code})`;
 
 export function codeVersion(root = import.meta.dir): string {
   const h = createHash("sha256");

@@ -132,7 +132,7 @@ function overview() {
     "",
     ...[...groups.values()].map((l) => l.join("\n")),
     "",
-    `  ${B} up [--open] [--watch] | down | status | serve [--port N] | import | seed | docs | --version | help agents | help <command>`,
+    `  ${B} up [--open] [--watch] | down | status | update | serve [--port N] | import | seed | docs | --version | help agents | help <command>`,
   ].join("\n");
 }
 
@@ -336,6 +336,16 @@ async function main(argv: string[]) {
       const { serve } = await import("./server");
       return serve(Number(flags.port ?? CONFIG.port));
     }
+    case "update": {
+      // Check a merged change on this board now (docs/releasing.md): fetch, fast-forward, schema, restart, smoke, roll back on failure.
+      const db = open();
+      const port = Number(flags.port ?? CONFIG.port);
+      void db;
+      const r = await (await import("./update")).update(port, (s) => console.log(s));
+      if (flags.json) console.log(JSON.stringify({ ok: r.ok, before: r.before, after: r.after, checks: r.checks }));
+      process.exitCode = r.ok ? 0 : 1;
+      return;
+    }
     case "up": case "down": case "status": {
       // Run the board from anywhere: chaos up [--port N] [--open] [--watch] · chaos down · chaos status
       const u = await import("./up");
@@ -343,7 +353,7 @@ async function main(argv: string[]) {
       const port = Number(flags.port ?? CONFIG.port);
       try {
         if (words[0] === "down") { const p = await u.down(port); return console.log(p.length ? `stopped ${p.join(", ")} on port ${port}` : `no board server on port ${port}`); }
-        if (words[0] === "status") { const s = await u.status(port); if (flags.json) return console.log(JSON.stringify({ ok: true, ...s })); console.log((await import("./game")).statusRow(db)); const rel = (await import("./release-plan")).statusLine((await import("./release-plan")).here()); return console.log(s.up ? `up · v${s.running_release && s.running_release !== s.release ? `${s.running_release} (on disk: ${rel})` : rel} · schema ${s.schema} · ${s.url} · pid ${s.pid} · ${Math.round((s.uptime_s ?? 0) / 60)} min · ${s.current ? "current code" : `OLD code (${s.version ?? "?"} vs ${s.disk_version} on disk): run chaos up`} · db ${s.db} · log ${s.log}${s.cmux === false ? " · can't drive cmux (start it from a cmux pane)" : ""}` : `down · ${s.url}${s.stale_servers.length ? ` · stale servers: ${s.stale_servers.join(", ")}` : ""} · log ${s.log}`); }
+        if (words[0] === "status") { const s = await u.status(port); if (flags.json) return console.log(JSON.stringify({ ok: true, ...s })); console.log((await import("./game")).statusRow(db)); const rel = (await import("./release-plan")).statusLine((await import("./release-plan")).here()); return console.log(s.up ? `up · v${rel.replace(/^[^ ]+/, s.running_label ?? s.running_release ?? s.release)}${s.running_release && s.running_release !== s.release ? ` (on disk: ${s.release})` : ""} · schema ${s.schema} · ${s.url} · pid ${s.pid} · ${Math.round((s.uptime_s ?? 0) / 60)} min · ${s.current ? "current code" : `OLD code (${s.version ?? "?"} vs ${s.disk_version} on disk): run chaos up`} · db ${s.db} · log ${s.log}${s.cmux === false ? " · can't drive cmux (start it from a cmux pane)" : ""}` : `down · ${s.url}${s.stale_servers.length ? ` · stale servers: ${s.stale_servers.join(", ")}` : ""} · log ${s.log}`); }
         if (flags.watch) return await u.watch(port);
         return await u.up(port, { open: !!flags.open });
       } catch (e) { console.error(`${B}: ${(e as Error).message}`); process.exitCode = 1; return; }

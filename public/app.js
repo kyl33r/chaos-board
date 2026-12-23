@@ -749,6 +749,6 @@ function loadItemPage() {
   try {
     const j = await (await fetch("/api/health")).json();
     const el = document.getElementById("appfoot");
-    if (el && j.release) el.textContent = `Chaos Board v${j.release} · schema ${j.schema} · code ${j.version}`;
+    if (el && j.release) el.textContent = `Chaos Board v${j.label ?? j.release} · schema ${j.schema} · code ${j.version}`;
   } catch { /* the footer stays empty offline */ }
 })();

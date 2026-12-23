@@ -1,0 +1,105 @@
+// `chaos update` (docs/releasing.md, "Seeing a change on your own board"): the live board runs from this
+// checkout, so a change merged to main can be checked on it at once, without a release. It fetches,
+// fast-forwards to origin/main (or keeps a local HEAD that is ahead of it), checks the store schema,
+// restarts the board, and runs a smoke check: health on the new code, every page URL, every page script,
+// the redirects, the main APIs, and every page script loading in one shared scope. A failed smoke undoes the
+// fast-forward and restarts again. It prints the commit before and after.
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import { Database } from "bun:sqlite";
+import { DB_PATH } from "./config";
+
+const root = import.meta.dir;
+const git = (...a: string[]) => { const p = spawnSync("git", a, { cwd: root, encoding: "utf8" }); return { ok: p.status === 0, out: (p.stdout ?? "").trim(), err: (p.stderr ?? "").trim() }; };
+
+export { buildLabel, describeHere } from "./version";
+
+// ---- the plan ----
+
+export type Plan = { action: "fast-forward"; behind: number } | { action: "keep"; ahead: number } | { action: "none" } | { action: "refuse"; why: string };
+/** What the update does, from how HEAD and origin/main relate: commits HEAD lacks, and commits only HEAD has. */
+export function plan(behind: number, ahead: number): Plan {
+  if (behind && ahead) return { action: "refuse", why: `this checkout and origin/main have both moved (${ahead} local, ${behind} on origin): rebase first` };
+  if (behind) return { action: "fast-forward", behind };
+  if (ahead) return { action: "keep", ahead };
+  return { action: "none" };
+}
+
+// ---- the smoke ----
+
+export interface Check { name: string; ok: boolean; detail: string }
+/** The page scripts in index.html, each run in one shared context: a redeclared top-level name stops a script loading. */
+export function scriptsLoad(dir = root): Check {
+  const html = readFileSync(`${dir}/public/index.html`, "utf8");
+  const scripts = [...html.matchAll(/<script src="\/([^"]+)"/g)].map((m) => m[1]);
+  const ctx = vm.createContext({});
+  const bad: string[] = [];
+  for (const f of scripts) {
+    try { vm.runInContext(readFileSync(`${dir}/public/${f}`, "utf8"), ctx, { filename: f }); }
+    catch (e) { const m = String((e as Error).message); if (/already been declared|duplicate variable|SyntaxError|Unexpected/.test(m) || (e as Error).name === "SyntaxError") bad.push(`${f}: ${m}`); }
+  }
+  return { name: "page scripts load together", ok: !bad.length, detail: bad.join("; ") || `${scripts.length} scripts` };
+}
+
+export async function smoke(base: string, expectCode: string, f: typeof fetch = fetch): Promise<Check[]> {
+  const { PAGE_URLS, OLD_URLS } = await import("./server");
+  const out: Check[] = [];
+  const get = async (path: string, o: RequestInit = {}) => { try { return await f(new URL(path, base), { ...o, signal: AbortSignal.timeout(20_000) }); } catch (e) { return null; } };
+  const h = await get("api/health");
+  const hj = h?.ok ? await h.json() : null;
+  out.push({ name: "health", ok: !!hj?.ok && hj.version === expectCode, detail: hj ? `code ${hj.version}${hj.version === expectCode ? "" : `, expected ${expectCode}`}` : `HTTP ${h?.status ?? "no answer"}` });
+  for (const p of PAGE_URLS) { const r = await get(p.slice(1)); const t = r?.ok ? await r.text() : ""; out.push({ name: `page ${p}`, ok: !!r?.ok && /src="\/nav\.js(\?[^"]*)?"/.test(t), detail: `HTTP ${r?.status ?? "no answer"}` }); }
+  const html = readFileSync(`${root}/public/index.html`, "utf8");
+  for (const s of [...html.matchAll(/<script src="\/([^"]+)"/g)].map((m) => m[1])) { const r = await get(s); out.push({ name: `script /${s}`, ok: !!r?.ok, detail: `HTTP ${r?.status ?? "no answer"}` }); }
+  const [old, to] = Object.entries(OLD_URLS)[0];
+  const red = await get(old.slice(1), { redirect: "manual" });
+  out.push({ name: `redirect ${old}`, ok: red?.status === 301 && (red.headers.get("location") ?? "").includes(to.split("#")[0]), detail: `HTTP ${red?.status ?? "no answer"} → ${red?.headers.get("location") ?? "-"}` });
+  for (const api of ["api/state", "api/needs", "api/goals", "api/runs"]) { const r = await get(api); out.push({ name: `/${api}`, ok: !!r?.ok, detail: `HTTP ${r?.status ?? "no answer"}` }); }
+  out.push(scriptsLoad());
+  return out;
+}
+
+// ---- the update ----
+
+/** The schema the code at HEAD declares, and the one the database file was last opened with. */
+function schemas() {
+  const code = Number(/export const SCHEMA = (\d+);/.exec(readFileSync(`${root}/version.ts`, "utf8"))?.[1] ?? 0);
+  let file = 0;
+  try { const db = new Database(DB_PATH, { readonly: true }); file = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version; db.close(); } catch {}
+  return { code, file };
+}
+
+export async function update(port: number, say: (s: string) => void = console.log): Promise<{ ok: boolean; before: string; after: string; checks: Check[] }> {
+  const { up, down, urlOf } = await import("./up");
+  const { codeVersion } = await import("./version");
+  const before = git("rev-parse", "--short", "HEAD").out;
+  if (!git("fetch", "-q", "origin", "main").ok) say("update: couldn't fetch origin; checking this checkout as it is");
+  const behind = Number(git("rev-list", "--count", "HEAD..origin/main").out || 0), ahead = Number(git("rev-list", "--count", "origin/main..HEAD").out || 0);
+  const p = plan(behind, ahead);
+  if (p.action === "refuse") { say(`update: ${p.why}`); return { ok: false, before, after: before, checks: [] }; }
+  let moved = false;
+  if (p.action === "fast-forward") {
+    const ff = git("merge", "--ff-only", "-q", "origin/main");
+    if (!ff.ok) { say(`update: couldn't fast-forward (${ff.err.split("\n")[0]}): commit or stash local changes first`); return { ok: false, before, after: before, checks: [] }; }
+    moved = true;
+    say(`update: fast-forwarded ${p.behind} commit${p.behind === 1 ? "" : "s"} from origin/main`);
+  } else if (p.action === "keep") say(`update: this checkout is ${p.ahead} commit${p.ahead === 1 ? "" : "s"} ahead of origin/main; checking it as it is`);
+  const after = git("rev-parse", "--short", "HEAD").out;
+  const undo = async (why: string) => {
+    if (moved) { git("reset", "-q", "--keep", before); say(`update: ${why}; rolled back to ${before}`); await down(port); await up(port, { quiet: true }); }
+    else say(`update: ${why}; nothing was fast-forwarded, so nothing to roll back`);
+  };
+  const s = schemas();
+  if (s.file > s.code) { await undo(`the database is at schema ${s.file}, newer than this code's ${s.code}`); return { ok: false, before, after: moved ? before : after, checks: [] }; }
+  if (s.code > s.file) { const b = spawnSync("bun", [`${root}/cli.ts`, "backup", "create"], { cwd: root, encoding: "utf8" }); say(`update: schema ${s.file} → ${s.code}; backup ${b.status === 0 ? "made" : "failed (continuing)"}`); }
+  await down(port);
+  await up(port, { quiet: true });
+  const checks = await smoke(urlOf(port), codeVersion());
+  const failed = checks.filter((c) => !c.ok);
+  for (const c of failed) say(`update: FAILED ${c.name}: ${c.detail}`);
+  if (failed.length) { await undo(`${failed.length} smoke check${failed.length === 1 ? "" : "s"} failed`); return { ok: false, before, after: moved ? before : after, checks }; }
+  const { buildLabel, describeHere } = await import("./version");
+  say(`update: ${before} → ${after} · ${checks.length} smoke checks passed · ${buildLabel(describeHere(), JSON.parse(readFileSync(`${root}/package.json`, "utf8")).version)}`);
+  return { ok: true, before, after, checks };
+}

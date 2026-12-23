@@ -44,6 +44,41 @@ know. Back up before upgrading across a schema change: `chaos backup create`.
 |---|---|---|
 | 1 | 0.2.0 | First numbered schema: everything up to 0.2.0, including focus closes, close requests and close notices, and storage (`storage_samples`, `storage_scans`, `storage_clean_requests`). |
 
+## Seeing a change on your own board
+
+The live board runs from its own checkout, so a change merged to main can be seen there at once, without a
+release:
+
+```sh
+chaos update
+```
+
+The command works in five steps:
+
+1. **Fetch.** It fetches origin. If origin's main is ahead, it fast-forwards the checkout. If the checkout is
+   ahead of origin (commits not pushed yet), it keeps them and checks them as they are. If both moved, it
+   stops and asks you to rebase.
+2. **Check the schema.** If the database was last opened by a newer schema than the code's, it stops. If
+   the code's schema is newer, it makes a backup first.
+3. **Restart.** It restarts the live board.
+4. **Smoke check.** It checks that:
+   - `/api/health` answers, running the new code;
+   - every page URL answers with the page;
+   - every page script loads;
+   - an old URL redirects;
+   - the main APIs answer;
+   - every page script loads together in one shared scope, so a script that would break the page is
+     caught.
+5. **Roll back on failure.** If any check fails, it undoes the fast-forward (`git reset --keep` to the commit
+   before) and restarts again. It prints each failed check. It never rolls back commits it didn't move.
+
+It prints the commit before and after, and the build. Run it after every push.
+
+**The build.** `chaos --version`, `chaos status` and the page footer show the release and how far the
+checkout is past it, for example "0.2.0 + 4 commits (9fa1c2e)", from `git describe`. On a release tag it is
+the release alone, and changed files add ", changed files". A release is for people who install from GitHub;
+the owner's own board is always on main.
+
 ## Changes go in fragments
 
 Several panes land changes at the same time, so no one edits a shared changelog section. Each change adds
