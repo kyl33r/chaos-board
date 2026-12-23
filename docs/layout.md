@@ -108,9 +108,10 @@ the same list Needs You shows on its left. The old URLs (`/focus`, `/compute`, `
 stays the Board. The CLI is unchanged.
 
 **Icons first.** The sidebar shows icons only by default, about 48 px wide. Hovering an icon, or tabbing to
-it, shows a label beside it: the section and page, its number key, and the reason for any badge. `b` (or the »
-button at the bottom) widens the sidebar to icons and names, about 200 px, and the choice is kept in this
-browser. In the wide view, a section heading folds its pages away, and a folded section shows the sum of its
+it, shows a label beside it: the section and page, its number key, and the reason for any badge. The
+`ui.nav_labels` setting (Appearance in Settings) switches to full names, about 220 px: every page shows its
+name at all times, a long name wraps onto a second line rather than being cut off, and the section headings
+show. `b`, or the » button at the bottom, switches between the two and saves the choice. In the wide view, a section heading folds its pages away, and a folded section shows the sum of its
 pages' badges. When icons only, a section heading is a thin divider whose name shows as a tooltip.
 
 **Badges.** Needs You shows your choices plus new denied calls, red when a denied call is high risk.

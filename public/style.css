@@ -554,7 +554,7 @@ details.deleted .item { opacity: 0.8; }
 
 /* ---- the sidebar (public/nav.js): icons only by default, icons and names with b ---- */
 :root { --sb-w: 48px; }
-body.sb-wide { --sb-w: 200px; }
+body.sb-wide { --sb-w: 220px; }
 #sidebar { position: fixed; inset: 0 auto 0 0; width: var(--sb-w); z-index: 5; background: var(--surface); border-right: 1px solid var(--border); overflow: visible; }
 body { padding-left: var(--sb-w); box-sizing: border-box; }
 #sidebar #nav { display: flex; flex-direction: column; gap: 2px; padding: 8px 4px; height: 100%; box-sizing: border-box; overflow: visible; }
@@ -613,3 +613,8 @@ body.nav-top #nav-menu { display: none; }
 @media (max-width: 720px) { #topnav a.tab { padding: 0 6px; } #topnav a.tab kbd { display: none; } }
 #topnav .nbadge { min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--bg); font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; }
 #topnav .nbadge.risky { background: var(--danger, #d33); }
+/* Full names (ui.nav_labels full): every name shows, wrapping to a second line rather than cut off. */
+body.sb-wide #sidebar a.sbitem { min-height: 36px; height: auto; padding-top: 4px; padding-bottom: 4px; }
+body.sb-wide #sidebar .sblabel { white-space: normal; align-items: flex-start; }
+body.sb-wide #sidebar .sblabel .sbname { overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.25; }
+body.sb-wide #sidebar .sblabel kbd { margin-top: 1px; }

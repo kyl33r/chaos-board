@@ -89,3 +89,15 @@ test("where the pages go is a setting: the top bar by default, or the sidebar; a
     await expect(call(db, "settings.set", { key: "ui.nav_layout", value: "left" }, UI)).rejects.toThrow();
   } finally { closeDb(db); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("the sidebar's labels are a setting: icons by default, or full names", async () => {
+  const dir = mkdtempSync(`${tmpdir()}/chaos-navlb-`);
+  const db = open(`${dir}/t.db`);
+  const UI: Ctx = { actor: "ui", role: "owner" };
+  try {
+    expect(((await call(db, "settings.get", { key: "ui.nav_labels" }, UI)) as any).value).toBe("icons");
+    await call(db, "settings.set", { key: "ui.nav_labels", value: "full" }, UI);
+    expect(((await call(db, "settings.get", { key: "ui.nav_labels" }, UI)) as any).value).toBe("full");
+    await expect(call(db, "settings.set", { key: "ui.nav_labels", value: "huge" }, UI)).rejects.toThrow();
+  } finally { closeDb(db); rmSync(dir, { recursive: true, force: true }); }
+});

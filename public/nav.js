@@ -58,7 +58,8 @@ const NavBar = (() => {
   const shown = (p) => p !== "map" || !document.body.classList.contains("no-game");
   const pref = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
   const setPref = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
-  let wide = pref("chaos.sidebar", "icons") === "wide";
+  // Icons only, or icons and full names (ui.nav_labels): a setting, so it follows the owner to every browser.
+  const isWide = () => SETTINGS["ui.nav_labels"] === "full";
   let folded = new Set(JSON.parse(pref("chaos.sidebar.folded", "[]")));
   const badges = {}; // page → { n, risky, dot, title }
   const icon = (p) => (SETTINGS["ui.icons"]?.[`page.${p}`]) || PAGE_META[p].icon;
@@ -85,6 +86,7 @@ const NavBar = (() => {
     document.body.classList.toggle("nav-top", top());
     if (top()) return renderTop(l);
     document.getElementById("topnav")?.replaceChildren();
+    const wide = isWide();
     document.body.classList.toggle("sb-wide", wide);
     const item = (sec, p) => {
       const m = PAGE_META[p], k = Keymap.keyFor(`page.${p}`), b = badges[p];
@@ -107,7 +109,12 @@ const NavBar = (() => {
       }),
       h("button", { class: "sbtoggle", "data-op": "ui:nav", type: "button", title: `${wide ? "Icons only" : "Icons and names"} (${Keymap.display(Keymap.keyFor("nav.toggle") ?? "b")})`, "aria-pressed": String(wide), onclick: toggle }, h("span", { class: "sbicon" }, wide ? "«" : "»"), h("span", { class: "sblabel" }, h("span", { class: "sbname" }, wide ? "Icons only" : "Icons and names")))));
   }
-  function toggle() { wide = !wide; setPref("chaos.sidebar", wide ? "wide" : "icons"); render(); }
+  async function toggle() {
+    SETTINGS["ui.nav_labels"] = isWide() ? "icons" : "full";
+    render();
+    const r = await saveSetting("ui.nav_labels", SETTINGS["ui.nav_labels"]);
+    if (!r.ok) toast(`couldn't save the sidebar labels: ${r.error}`, "err");
+  }
   async function save(next) {
     SETTINGS[SETTING] = Keymap.toSaved(next);
     render();
