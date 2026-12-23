@@ -210,10 +210,10 @@ function helpSections() {
   }
   // Needs You (page 5) reuses the [ and ] keys (table.rank_up/down) and j/k, so rebinding follows.
   const kd = (id) => Keymap.display(Keymap.keyFor(id) ?? "") || "—";
-  groups.set("Needs You", [
-    [[kd("table.rank_up")], "focus the left table: Permission denied"],
-    [[kd("table.rank_down")], "focus the right table: Your choice"],
-    [["Tab"], "switch tables"],
+  groups.set("Needs", [
+    [[kd("table.rank_up")], "focus Waiting on you"],
+    [[kd("table.rank_down")], "focus Denied calls"],
+    [["Tab"], "switch between the two"],
     [[kd("row.next"), kd("row.prev")], "move inside the focused table"],
     [[kd("item.details")], "open the selected choice's pane"],
     [["✓", "✗", "reply"], "✓ approve (its pane, else the master, hears \"Approved: …\"); ✗ delete (nothing sent; Undo, or Restore under Deleted); reply: your words, naming what they answer"],

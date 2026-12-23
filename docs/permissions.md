@@ -257,3 +257,22 @@ for a risk confirmation; high risk is a label.
 - Reading the denied tool-call inputs from transcripts, redacted (above).
 - Send to pane is one click; bulk Send N has no batches (2026-12-10).
 - No Allow rule option: the page gets a denied call to its pane, nothing else (2026-12-10).
+
+## The Needs page (the owner, 2026-12-23)
+
+Needs (key 1) is one page with three sections that scroll in one view. Each has an anchor, and pills at the
+top jump to it:
+
+| Section | Anchor | What it holds |
+|---|---|---|
+| Waiting on you | `#waiting` | The needs-you queue, including an agent's close-focus or storage-clean request. |
+| Denied calls | `#denied` | Agents' denied tool calls, with Send to pane, Copy, Dismiss and the bulk approve. |
+| Allow rules | `#rules` | The allowlist (allow, ask, deny), the mode (explicit or audit), and the review journal: how many entries to review, and whether the hash chain is intact. |
+
+A summary line at the top reads, for example, "3 waiting, 2 denied, audit mode off". The page reads the rules
+from `/api/perms`, read-only; they still change only through `chaos perms …`, by the owner at a terminal. Every
+action and every owner-only gate is as before, and the CLI and MCP are unchanged.
+
+Permissions is no longer a page of its own. `/denied`, `/system/permissions` and `/permissions` redirect to
+`/needs#denied`, with their query. The number keys close up: Secrets moves from 8 to 7. `[` focuses Waiting
+on you and `]` focuses Denied calls; Tab switches between them.

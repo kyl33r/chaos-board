@@ -628,3 +628,13 @@ body.sb-wide #sidebar a.sbitem { min-height: 36px; height: auto; padding-top: 4p
 body.sb-wide #sidebar .sblabel { white-space: normal; align-items: flex-start; }
 body.sb-wide #sidebar .sblabel .sbname { overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.25; }
 body.sb-wide #sidebar .sblabel kbd { margin-top: 1px; }
+
+/* ---- Needs: one page, three sections (Waiting on you, Denied calls, Allow rules) ---- */
+.needs .nsummary { margin: 2px 0 6px; font-weight: 600; }
+.needs .njump { margin: 0 0 10px; }
+.needs .nsec { margin: 0 0 18px; scroll-margin-top: 120px; }
+.needs .nsech { margin: 8px 0 6px; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.needs .nrgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 16px; }
+.needs .nrlist h4 { margin: 4px 0; font-size: 13px; }
+.needs .nrlist ul { margin: 0; padding-left: 18px; }
+.needs .nrules code { font-size: 12px; }

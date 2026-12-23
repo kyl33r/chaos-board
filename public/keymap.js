@@ -7,15 +7,14 @@
 (() => {
   /** @type {{ id: string, group: string, label: string, key: string, global?: boolean }[]} */
   const ACTIONS = [
-    { id: "page.board", op: "focus", group: "Pages", label: "Board", key: "1", global: true },
-    { id: "page.goals", op: "goals", group: "Pages", label: "Focus", key: "2", global: true },
-    { id: "page.compute", op: "compute", group: "Pages", label: "Compute", key: "3", global: true },
-    { id: "page.stats", op: "stats", group: "Pages", label: "Stats", key: "4", global: true },
-    { id: "page.secrets", op: "secret.list", group: "Pages", label: "Secrets", key: "5", global: true },
-    { id: "page.needs", op: "needs", group: "Pages", label: "Needs You", key: "6", global: true },
-    { id: "page.schedules", op: "schedules", group: "Pages", label: "Schedules", key: "7", global: true },
+    { id: "page.board", op: "focus", group: "Pages", label: "Board", key: "3", global: true },
+    { id: "page.goals", op: "goals", group: "Pages", label: "Goals", key: "2", global: true },
+    { id: "page.compute", op: "compute", group: "Pages", label: "Machines", key: "5", global: true },
+    { id: "page.stats", op: "stats", group: "Pages", label: "Spend", key: "6", global: true },
+    { id: "page.secrets", op: "secret.list", group: "Pages", label: "Secrets", key: "7", global: true },
+    { id: "page.needs", op: "needs", group: "Pages", label: "Needs: waiting, denied calls, allow rules", key: "1", global: true },
+    { id: "page.schedules", op: "schedules", group: "Pages", label: "Schedules", key: "4", global: true },
     { id: "page.map", op: "game.map", group: "Pages", label: "Map: game mode's map, quests and character (game mode on)", key: "M", global: true },
-    { id: "page.permissions", op: "denials.list", group: "Pages", label: "Permissions: denied tool calls", key: "8", global: true },
     { id: "page.settings", op: "settings.list", group: "Pages", label: "Settings", key: ",", global: true },
     { id: "nav.up", op: "settings.set", group: "Pages", label: "move this page up in its section (the number keys follow)", key: "Alt-Shift-ArrowUp", global: true },
     { id: "nav.down", op: "settings.set", group: "Pages", label: "move this page down in its section (the number keys follow)", key: "Alt-Shift-ArrowDown", global: true },
@@ -180,7 +179,7 @@
     { id: "needs", label: "Needs", pages: ["needs"] },
     { id: "work", label: "Work", pages: ["goals", "board", "schedules"] },
     { id: "fleet", label: "Fleet", pages: ["compute", "stats"] },
-    { id: "system", label: "System", pages: ["secrets", "permissions", "settings"] },
+    { id: "system", label: "System", pages: ["secrets", "settings"] },
     { id: "game", label: "Game", pages: ["map"] },
   ];
   const UNNUMBERED = ["settings", "map"];
@@ -221,6 +220,8 @@
     if (tabLeft + tabWidth + pad > scrollLeft + clientWidth) return tabLeft + tabWidth + pad - clientWidth;
     return scrollLeft;
   }
+  /** The Needs tab's one badge: what waits on you plus the denied calls awaiting a decision, the split in its tooltip. */
+  const needsBadge = (waiting, denied, risky) => ({ n: waiting + denied, risky, title: `${waiting} waiting on you · ${denied} denied call${denied === 1 ? "" : "s"} awaiting a decision` });
   /** What is saved for a layout. */
   const toSaved = (lay) => ({ sections: lay.map((x) => x.id), pages: Object.fromEntries(lay.map((x) => [x.id, x.pages])) });
   /** The order after moving one page by one place (left: -1, right: +1); unchanged at either end. */
@@ -241,7 +242,7 @@
   let lastOverrides = {};
 
   globalThis.Keymap = {
-    ACTIONS, DEFAULTS, PRESETS, NONE, NUMBERED, SECTIONS, pageOrder, movePage, layout, moveInLayout, toSaved, stripEdges, stripScrollTo,
+    ACTIONS, DEFAULTS, PRESETS, NONE, NUMBERED, SECTIONS, pageOrder, movePage, layout, moveInLayout, toSaved, stripEdges, stripScrollTo, needsBadge,
     /** Number the shown pages in this order, then re-apply the owner's overrides. */
     order(shown) { numberPages(shown); this.use(lastOverrides); },
     validKey, keyOf, resolve, conflicts, check, normalize, rebind, reset, label, display,

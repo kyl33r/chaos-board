@@ -27,10 +27,12 @@ const BUILD = buildId();
 const NO_CACHE = { "cache-control": "no-cache" };
 
 /** The page URLs (public/nav.js PAGE_META), and the old ones that redirect to them. */
-export const PAGE_URLS = ["/", "/needs", "/work/goals", "/work/board", "/work/schedules", "/fleet/machines", "/fleet/spend", "/system/secrets", "/system/permissions", "/system/settings", "/game/map"];
+export const PAGE_URLS = ["/", "/needs", "/work/goals", "/work/board", "/work/schedules", "/fleet/machines", "/fleet/spend", "/system/secrets", "/system/settings", "/game/map"];
 export const OLD_URLS: Record<string, string> = {
   "/board": "/work/board", "/focus": "/work/goals", "/schedules": "/work/schedules", "/compute": "/fleet/machines", "/stats": "/fleet/spend",
-  "/secrets": "/system/secrets", "/settings": "/system/settings", "/denied": "/system/permissions", "/map": "/game/map",
+  "/secrets": "/system/secrets", "/settings": "/system/settings", "/map": "/game/map",
+  // Denied calls and the allowlist are sections of Needs now.
+  "/denied": "/needs#denied", "/system/permissions": "/needs#denied", "/permissions": "/needs#denied",
 };
 
 export function serve(port: number) {
@@ -65,6 +67,13 @@ export function serve(port: number) {
       // The page's token, again (after a restart or a daily rotation): same-origin pages only.
       if (url.pathname === "/api/ui-nonce") return req.headers.get("sec-fetch-site") === "same-origin" ? Response.json({ nonce: uiToken() }, { headers: NO_CACHE }) : Response.json({ error: "not found" }, { status: 404 });
       // chaos up / status: is this the board, and is it well?
+      // Needs → Allow rules: the allowlist, the mode and the review journal, read-only (edits stay `chaos perms`, owner, CLI).
+      if (url.pathname === "/api/perms") {
+        const { loadRules } = await import("./perms");
+        const journal = await import("./perm-journal");
+        const l = loadRules(db);
+        return Response.json({ path: l.path, exists: l.exists, mode: l.mode, trusted: l.trusted, rules: { allow: l.file.allow, ask: l.file.ask, deny: l.file.deny }, journal: { needs_review: journal.needsReview(db), chain: journal.verify(db) } }, { headers: NO_CACHE });
+      }
       if (url.pathname === "/api/health") return Response.json({ ok: true, product: PRODUCT.name, pid: process.pid, port, db: DB_PATH, started_at: startedAt, build: BUILD, version, release: RELEASE, schema: SCHEMA, cmux: cmuxOk }, { headers: NO_CACHE });
       if (url.pathname === "/api/compute" || url.pathname === "/api/runs") noteWatch(); // the Compute page is open: read processes at procs.poll_s
       if (url.pathname.startsWith("/api/")) {
@@ -119,7 +128,7 @@ export function serve(port: number) {
       if (url.pathname === "/AGENTS.md") return new Response(Bun.file(`${import.meta.dir}/AGENTS.md`), { headers: { "content-type": "text/plain; charset=utf-8", ...NO_CACHE } });
       // The sidebar's URLs (public/nav.js): an old page URL redirects to its new one, with its query.
       const moved = OLD_URLS[url.pathname];
-      if (moved) return Response.redirect(`${url.origin}${moved}${url.search}`, 301);
+      if (moved) { const [path, hash] = moved.split("#"); return Response.redirect(`${url.origin}${path}${url.search}${hash ? `#${hash}` : ""}`, 301); }
       // The filter module's shared core (filter/core.js) runs in the browser too.
       if (url.pathname === "/filter/core.js") return new Response(Bun.file(`${import.meta.dir}/filter/core.js`), { headers: { "content-type": "text/javascript; charset=utf-8", ...NO_CACHE } });
       // The filter's starting state from settings: board.default_filter plus filter.tags / filter.tag_mode.

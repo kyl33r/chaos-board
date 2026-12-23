@@ -8,21 +8,20 @@
 const Pages = (globalThis.Pages ??= {});
 /** Each page: its URL, its name in the sidebar, and its icon (the icon registry's page.<name>, overridable by ui.icons). */
 const PAGE_META = {
-  needs: { path: "/needs", label: "Needs You", icon: "⚠", op: "needs" },
+  needs: { path: "/needs", label: "Needs", icon: "⚠", op: "needs" },
   goals: { path: "/work/goals", label: "Goals", icon: "◎", op: "goals" },
   board: { path: "/work/board", label: "Board", icon: "▤", op: "focus" },
   schedules: { path: "/work/schedules", label: "Schedules", icon: "⏲", op: "schedules" },
   compute: { path: "/fleet/machines", label: "Machines", icon: "▣", op: "compute" },
   stats: { path: "/fleet/spend", label: "Spend", icon: "∑", op: "stats" },
   secrets: { path: "/system/secrets", label: "Secrets", icon: "⚿", op: "secret.list" },
-  permissions: { path: "/system/permissions", label: "Permissions", icon: "⛨", op: "denials.list" },
   settings: { path: "/system/settings", label: "Settings", icon: "⚙", op: "settings.list" },
   map: { path: "/game/map", label: "Map", icon: "⚑", op: "game.map" },
 };
 const ROUTES = {
   ...Object.fromEntries(Object.entries(PAGE_META).map(([name, m]) => [m.path, name])),
   "/": "board", "/board": "board", "/compute": "compute", "/stats": "stats", "/secrets": "secrets", "/settings": "settings",
-  "/denied": "permissions", "/schedules": "schedules", "/focus": "goals", "/map": "map",
+  "/schedules": "schedules", "/focus": "goals", "/map": "map",
 };
 let page = null;
 const PRODUCT_NAME = document.querySelector("title").textContent;
@@ -48,8 +47,6 @@ function showPage(name, push) {
   if (name !== "board" && Pages[name]?.mount) Pages[name].mount(el);
 }
 
-// Permissions: the denied tool calls on a page of their own (the same list Needs You shows on its left).
-Pages.permissions = { mount(el) { Pages.denied?.mount(el); }, unmount() { Pages.denied?.unmount(); }, reload() { Pages.denied?.reload?.(); } };
 
 // ---- the sidebar ----
 const NavBar = (() => {
@@ -250,15 +247,15 @@ showPage(ROUTES[location.pathname] ?? (/^\/item\/\d+$/.test(location.pathname) ?
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** The Needs You link's badge: your choices plus new (unreviewed) denied calls; red when a denied one is high risk. */
-/** Permissions carries the new denied calls alone. */
+/** One badge on Needs: what waits on you plus the denied calls awaiting a decision, the split in its tooltip. */
 async function refreshNeedsBadge() {
   try {
     const [c, n] = await Promise.all([(await fetch("/api/denials?count=1")).json(), (await fetch("/api/needs?since=")).json()]);
-    const total = (c.new ?? 0) + (n.total ?? 0);
-    NavBar.badge("needs", { n: total, risky: !!c.new_risky, title: `${plural(n.total ?? 0, "choice")} · ${plural(c.new ?? 0, "new denied call")}` });
-    NavBar.badge("permissions", { n: c.new ?? 0, risky: !!c.new_risky, title: c.new ? plural(c.new, "new denied call") : undefined });
+    const b = Keymap.needsBadge(n.total ?? 0, c.new ?? 0, !!c.new_risky);
+    NavBar.badge("needs", b);
   } catch {}
 }
+
 refreshNeedsBadge();
 setInterval(refreshNeedsBadge, 60_000);
 

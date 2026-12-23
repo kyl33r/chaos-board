@@ -26,6 +26,7 @@
     const p = new URLSearchParams({ sort: st.sort || "created", desc: st.desc ? "1" : "0" });
     try { const j = await (await fetch(`/api/needs?${p}`)).json(); rows = j.needs ?? []; } catch { rows = []; }
     renderChoice();
+    renderTop();
     Actions.deleted(deletedEl, { needs: true, after: load });
     if (typeof refreshNeedsBadge === "function") refreshNeedsBadge();
   }
@@ -68,7 +69,43 @@
 
   function title() {
     return h("div", { class: "sect-head nhead" },
-      h("h2", {}, "Needs You ", h("span", { class: "muted" }, "your choices, and tool calls waiting on your yes")));
+      h("h2", {}, "Needs ", h("span", { class: "muted" }, "what waits on you, denied tool calls, and the rules for agents")));
+  }
+
+  // ---- one page, three sections (docs/permissions.md, "The Needs page"): Waiting on you, Denied calls,
+  // Allow rules. A summary line and pills at the top jump to each (#waiting, #denied, #rules). ----
+  let summaryEl = null, pillsEl = null, rulesEl = null, perms = null, deniedCount = 0;
+  const SECTIONS = [["waiting", "Waiting on you"], ["denied", "Denied calls"], ["rules", "Allow rules"]];
+  function jump(id) {
+    document.getElementById(id)?.scrollIntoView({ block: "start" });
+    history.replaceState(history.state, "", `${location.pathname}${location.search}#${id}`);
+  }
+  function renderTop() {
+    if (!summaryEl) return;
+    const waiting = rows.length, audit = perms?.mode === "audit";
+    summaryEl.textContent = `${waiting} waiting, ${deniedCount} denied, audit mode ${audit ? "on" : "off"}${perms?.journal?.needs_review ? `, ${perms.journal.needs_review} journal entr${perms.journal.needs_review === 1 ? "y" : "ies"} to review` : ""}`;
+    const count = { waiting, denied: deniedCount, rules: perms ? perms.rules.allow.length + perms.rules.ask.length + perms.rules.deny.length : null };
+    pillsEl.replaceChildren(...SECTIONS.map(([id, label]) => h("button", { "data-op": "ui:view", class: "chip", type: "button", onclick: () => jump(id) }, label, count[id] != null ? h("b", {}, ` ${count[id]}`) : null)));
+  }
+  async function loadRules() {
+    try { perms = await (await fetch("/api/perms")).json(); } catch { perms = null; }
+    try { deniedCount = (await (await fetch("/api/denials?count=1")).json()).new ?? 0; } catch {}
+    renderRules();
+    renderTop();
+  }
+  /** The allowlist, the mode and the review journal. Only the owner at a terminal changes them (chaos perms …). */
+  function renderRules() {
+    if (!rulesEl) return;
+    if (!perms) { rulesEl.replaceChildren(h("p", { class: "muted" }, "couldn't read the rules")); return; }
+    const list = (kind, why) => h("div", { class: "nrlist" }, h("h4", {}, `${kind} `, h("span", { class: "muted" }, why)),
+      perms.rules[kind].length ? h("ul", {}, perms.rules[kind].map((r) => h("li", {}, h("code", {}, r)))) : h("p", { class: "muted small" }, "none"));
+    const chain = perms.journal.chain;
+    rulesEl.replaceChildren(
+      h("p", {}, h("b", {}, `Mode: ${perms.mode}`), h("span", { class: "muted" }, perms.mode === "audit" ? " · an agent's command with no rule goes by its class" : " · each command's own checks apply; owner-only commands refuse agents"),
+        perms.trusted ? null : h("span", { class: "chip hot" }, "the file changed outside the board: only deny counts until chaos perms accept")),
+      h("div", { class: "nrgrid" }, list("allow", "runs as the owner"), list("ask", "refused, and put on Needs with the command"), list("deny", "refused, always")),
+      h("p", {}, h("b", {}, "Review journal: "), `${perms.journal.needs_review} to review`, " · ", chain.ok ? `chain intact (${chain.rows} entries)` : h("span", { class: "chip hot" }, `chain broken: ${chain.why}`)),
+      h("p", { class: "muted small" }, "Change them at a terminal (the owner only): ", h("code", {}, "chaos perms allow \"<command>\""), ", ", h("code", {}, "chaos perms deny …"), ", ", h("code", {}, "chaos perms mode audit|explicit"), ", ", h("code", {}, "chaos perms review"), ". File: ", h("code", {}, perms.path)));
   }
 
   function renderChoice() {
@@ -154,12 +191,12 @@
   // ---- keyboard: [ left (Permission denied), ] right (Your choice), Tab toggles, j/k move, Enter opens ----
   function onKey(e) {
     if (!root || e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.("input, select, textarea")) return;
-    if (document.querySelector("#palette.open, #help.open")) return;
+    if (document.querySelector("#help.open")) return;
     const act = Keymap.action(e);
     const tab = e.key === "Tab" && !e.shiftKey && document.activeElement === document.body;
     if (act === "table.rank_up" || act === "table.rank_down" || tab) {
       e.preventDefault(); e.stopImmediatePropagation();
-      focusSide = act === "table.rank_up" ? "denied" : act === "table.rank_down" ? "choice" : focusSide === "denied" ? "choice" : "denied";
+      focusSide = act === "table.rank_up" ? "choice" : act === "table.rank_down" ? "denied" : focusSide === "denied" ? "choice" : "denied";
       paint();
       return;
     }
@@ -187,14 +224,21 @@
     mount(el) {
       root = el;
       if (!st.sort) st.sort = S?.prefs?.needs_sort ?? "created";
-      focusSide = "denied";
-      denied = h("div", { class: "ncol ndenied focused" });
-      choice = h("div", { class: "ncol nchoice" });
+      focusSide = "choice";
+      denied = h("div", { class: "ncol ndenied" });
+      choice = h("div", { class: "ncol nchoice focused" });
       deletedEl = h("div", { class: "ndeleted" });
-      el.replaceChildren(h("section", { class: "needs" }, title(), h("div", { class: "ngrid" }, denied, choice), deletedEl));
+      summaryEl = h("p", { class: "nsummary" });
+      pillsEl = h("div", { class: "cviews njump", role: "navigation", "aria-label": "Sections" });
+      rulesEl = h("div", { class: "nrules" });
+      const sec = (id, label, body) => h("section", { id, class: "nsec", "aria-label": label }, h("h3", { class: "nsech" }, label), body);
+      el.replaceChildren(h("section", { class: "needs" }, title(), summaryEl, pillsEl,
+        sec("waiting", "Waiting on you", choice), sec("denied", "Denied calls", denied), sec("rules", "Allow rules", rulesEl), deletedEl));
       Pages.denied?.mount(denied);
       load();
-      timer = { i: setInterval(load, 30_000) };
+      loadRules();
+      timer = { i: setInterval(() => { load(); loadRules(); }, 30_000) };
+      if (location.hash) requestAnimationFrame(() => jump(location.hash.slice(1)));
       addEventListener("keydown", onKey, true);
       unsubscribe = Filter.subscribe("needs", () => renderChoice());
     },
@@ -204,7 +248,7 @@
       Pages.denied?.unmount();
       removeEventListener("keydown", onKey, true);
       unsubscribe?.();
-      root = choice = denied = deletedEl = null;
+      root = choice = denied = deletedEl = summaryEl = pillsEl = rulesEl = null;
     },
     reload: () => load(),
   };

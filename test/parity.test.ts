@@ -42,6 +42,7 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/ui-nonce": [], // the page's token again after a restart (same-origin only) // chaos up / status: is the board up (no op; the CLI asks it over HTTP) // the action registry: owner actions human only; copy/open also the act op
   "/api/filter-defaults": ["settings.get"], // the filter's starting state: board.default_filter + filter.tags
   "/api/denials": ["denials.list", "denials.show"],
+  "/api/perms": [], // Needs → Allow rules, read-only: `chaos perms list` and `chaos perms review`, CLI built-ins
   // Human-only (docs/permissions.md): no registry op on purpose; agents get 403. See HUMAN_ONLY below.
 };
 

@@ -99,13 +99,13 @@ The pages sit in sections:
 | Needs | Needs You | `/needs` |
 | Work | Goals, Board, Schedules | `/work/goals`, `/work/board`, `/work/schedules` |
 | Fleet | Machines, Spend | `/fleet/machines`, `/fleet/spend` |
-| System | Secrets, Permissions, Settings | `/system/secrets`, `/system/permissions`, `/system/settings` |
+| System | Secrets, Settings | `/system/secrets`, `/system/settings` |
 | Game | Map, while game mode is on | `/game/map` |
 
-Machines is the old Compute page, and Spend the old Stats page. Permissions shows the denied tool calls,
-the same list Needs You shows on its left. The old URLs (`/focus`, `/compute`, `/stats`, `/secrets`,
-`/settings`, `/schedules`, `/map`, `/denied`, `/board`) redirect to the new ones with their query, and `/`
-stays the Board. The CLI is unchanged.
+Machines is the old Compute page, and Spend the old Stats page. Needs holds the denied tool calls and the
+allowlist too (docs/permissions.md, "The Needs page"). The old URLs (`/focus`, `/compute`, `/stats`,
+`/secrets`, `/settings`, `/schedules`, `/map`, `/board`) redirect to the new ones with their query;
+`/denied` and `/system/permissions` go to `/needs#denied`. `/` stays the Board. The CLI is unchanged.
 
 **Icons first.** The sidebar shows icons only by default, about 48 px wide. Hovering an icon, or tabbing to
 it, shows a label beside it: the section and page, its number key, and the reason for any badge. The
@@ -114,8 +114,8 @@ name at all times, a long name wraps onto a second line rather than being cut of
 show. `b`, or the » button at the bottom, switches between the two and saves the choice. In the wide view, a section heading folds its pages away, and a folded section shows the sum of its
 pages' badges. When icons only, a section heading is a thin divider whose name shows as a tooltip.
 
-**Badges.** Needs You shows your choices plus new denied calls, red when a denied call is high risk.
-Permissions shows the new denied calls.
+**Badges.** Needs shows one count: what waits on you plus the denied calls awaiting a decision, red when a
+denied call is high risk. Its tooltip gives the split.
 
 **Number keys.** 1–9 follow the pages as shown, top to bottom: Needs You is 1, Goals 2, and so on. A hidden
 page has no number, and the pages after it close up. Settings keeps `,` and Map keeps `M`. A key you set

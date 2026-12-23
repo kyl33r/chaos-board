@@ -14,8 +14,8 @@ const flat = (lay: any[]) => lay.flatMap((x) => x.pages).filter((p: string) => K
 afterAll(() => { K.order(K.NUMBERED); K.use({}); });
 
 test("the built-in sections, and the numbered pages in their order (Settings and Map keep , and M)", () => {
-  expect(K.layout(null).map((x: any) => [x.id, x.pages])).toEqual([["needs", ["needs"]], ["work", ["goals", "board", "schedules"]], ["fleet", ["compute", "stats"]], ["system", ["secrets", "permissions", "settings"]], ["game", ["map"]]]);
-  expect(K.NUMBERED).toEqual(["needs", "goals", "board", "schedules", "compute", "stats", "secrets", "permissions"]);
+  expect(K.layout(null).map((x: any) => [x.id, x.pages])).toEqual([["needs", ["needs"]], ["work", ["goals", "board", "schedules"]], ["fleet", ["compute", "stats"]], ["system", ["secrets", "settings"]], ["game", ["map"]]]);
+  expect(K.NUMBERED).toEqual(["needs", "goals", "board", "schedules", "compute", "stats", "secrets"]);
 });
 
 test("a saved layout is made safe: unknown sections and pages ignored, new ones appended in their built-in place", () => {
@@ -40,8 +40,8 @@ test("a hidden page loses its number and the ones after it close up; N is the co
   K.order(K.NUMBERED.filter((p: string) => p !== "goals"));
   expect(K.keyFor("page.goals")).toBeNull();
   expect(key("2")).toBe("page.board");
-  expect(key("7")).toBe("page.permissions");
-  expect(key("8")).toBeNull();
+  expect(key("6")).toBe("page.secrets");
+  expect(key("7")).toBeNull();
 });
 
 test("an owner's own key for a page still wins over its position", () => {
