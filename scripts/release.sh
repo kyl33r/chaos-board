@@ -1,5 +1,5 @@
 #!/bin/sh
-# Cut a release (docs/releasing.md): scripts/release.sh X.Y.Z --host <ssh host> [--dir <path on the host>]
+# Cut a release (docs/releasing.md): scripts/release.sh X.Y.Z --host <ssh host> [--fleetq <label>] [--dir <path on the host>]
 #
 # The version is always given: there is no default bump. Checks first, and stops at the first that fails:
 #   - X.Y.Z is semver, higher than package.json's, and the tag vX.Y.Z is free here and on origin;
@@ -7,17 +7,20 @@
 #   - CHANGELOG.md's Unreleased section has entries;
 #   - the pre-push guard (private names, merge-request numbers, secrets, emails) passes over the tree and
 #     the messages of everything not yet on origin;
-#   - the test suite passes on --host (a copy of HEAD over ssh; never this machine's own tree).
+#   - the test suite passes on --host (a copy of HEAD over ssh; never this machine's own tree). With
+#     --fleetq <label>, the copy still goes over ssh but `bun test` runs as a fleetq job with that label
+#     (queued and load-limited like any other job); the label must place it on --host.
 # Then it bumps package.json, rolls Unreleased into "## [X.Y.Z] - <today>", commits "release: vX.Y.Z" (no
 # trailer lines), tags vX.Y.Z (annotated, with the changelog section), and prints the push line and the
 # GitHub release line. It never pushes and never reads a credential: a person runs both printed lines.
 set -eu
 die() { echo "release: $*" >&2; exit 1; }
-v=""; host=""; dir=/tmp/chaos-release
+v=""; host=""; dir=/tmp/chaos-release; label=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --host) host=${2:-}; shift 2 ;;
     --dir) dir=${2:-}; shift 2 ;;
+    --fleetq) label=${2:-}; shift 2 ;;
     -*) die "unknown flag $1" ;;
     *) [ -z "$v" ] || die "one version only"; v=$1; shift ;;
   esac
@@ -47,10 +50,22 @@ unreleased=$(awk '/^## \[Unreleased\]/ { on = 1; next } on && /^## \[/ { exit } 
 
 guard() { echo "$1 $2 $3 $4" | sh scripts/hooks/pre-push || die "the pre-push guard refused ($1)"; }
 guard refs/heads/main "$(git rev-parse HEAD)" refs/heads/main "$(git rev-parse origin/main)"
-echo "release: guard ok; testing $(git rev-parse --short HEAD) on $host:$dir"
-git archive HEAD | ssh -o BatchMode=yes "$host" "rm -rf '$dir' && mkdir -p '$dir' && tar -x -C '$dir' && cd '$dir' && PATH=\$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:\$PATH && git init -q && git add -A && bun test" \
-  > "${TMPDIR:-/tmp}/chaos-release-test.log" 2>&1 || { tail -30 "${TMPDIR:-/tmp}/chaos-release-test.log" >&2; die "the tests failed on $host (log: ${TMPDIR:-/tmp}/chaos-release-test.log)"; }
-grep -E '^ *[0-9]+ (pass|fail|skip)' "${TMPDIR:-/tmp}/chaos-release-test.log" | tr '\n' ' ' | sed 's/^/release: tests on '"$host"': /'; echo
+echo "release: guard ok; testing $(git rev-parse --short HEAD) on $host:$dir${label:+ through fleetq (label $label)}"
+log="${TMPDIR:-/tmp}/chaos-release-test.log"
+test_cmd="cd '$dir' && PATH=\$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:\$PATH && git init -q && git add -A && bun test"
+if [ -n "$label" ]; then
+  git archive HEAD | ssh -o BatchMode=yes "$host" "rm -rf '$dir' && mkdir -p '$dir' && tar -x -C '$dir'" || die "couldn't copy HEAD to $host:$dir"
+  job=$(fleetq submit --json --wait --label "$label" --timeout 30m --token "chaos-release-$v-$(git rev-parse --short HEAD)-$$" -- /bin/bash -c "$test_cmd") || true
+  id=$(printf '%s' "$job" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p' | head -1)
+  ran=$(printf '%s' "$job" | sed -n 's/.*"summary":"\([^"]*\)".*/\1/p' | head -1)
+  [ -n "$id" ] && fleetq logs "$id" > "$log" 2>&1
+  printf '%s' "$job" | grep -q '"exit_code":0,' || { tail -30 "$log" >&2; die "the tests failed in fleetq job ${id:-?} ($ran; log: $log)"; }
+  echo "release: fleetq job $id: $ran"
+else
+  git archive HEAD | ssh -o BatchMode=yes "$host" "rm -rf '$dir' && mkdir -p '$dir' && tar -x -C '$dir' && $test_cmd" \
+    > "$log" 2>&1 || { tail -30 "$log" >&2; die "the tests failed on $host (log: $log)"; }
+fi
+grep -E '^ *[0-9]+ (pass|fail|skip)' "$log" | tr '\n' ' ' | sed 's/^/release: tests on '"$host"': /'; echo
 
 today=$(date +%Y-%m-%d)
 prev=${newest:-}

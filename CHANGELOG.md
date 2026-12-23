@@ -25,7 +25,7 @@ All notable changes to this project are listed here. The format follows
   `/api/health` and every page's footer show them. `package.json` is the single source of the release. The
   database file records the schema it was opened with.
 - **Releases are cut by one script that never pushes.** `scripts/release.sh X.Y.Z --host <host>` checks the
-  tree, the changelog, the private-name guard and the tests on another host. It then bumps, rolls the
+  tree, the changelog, the private-name guard and the tests on another host, as a fleetq job with `--fleetq`. It then bumps, rolls the
   changelog, commits and tags, and prints the push and `gh release` lines. `scripts/release-notes.sh` prints
   the release body.
 - **Agents can preview and request a focus close, and the panes hear back.** `focus close preview` and

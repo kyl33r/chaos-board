@@ -49,7 +49,7 @@ know. Back up before upgrading across a schema change: `chaos backup create`.
 You always name the version. There is no default bump.
 
 ```sh
-GIT_AUTHOR_NAME=<public name> GIT_COMMITTER_NAME=<public name> scripts/release.sh 0.2.0 --host <ssh host>
+GIT_AUTHOR_NAME=<public name> GIT_COMMITTER_NAME=<public name> scripts/release.sh 0.2.0 --host <ssh host> --fleetq <label>
 ```
 
 The release commit and the tag carry the name of the person who runs the script, and the guard checks
@@ -65,7 +65,9 @@ The script checks, and stops at the first check that fails:
 5. The pre-push guard passes: private names, merge-request numbers, secrets and commit emails, over the
    tree and every commit not yet on origin.
 6. The test suite passes on `--host`. The script copies `HEAD` to that host over ssh (`git archive`) and
-   runs `bun test` there, never on the machine running the script.
+   runs `bun test` there, never on the machine running the script. With `--fleetq <label>`, `bun test` runs
+   as a fleetq job with that label, queued and load-limited like any other job; the label must place it on
+   `--host`.
 
 Then it:
 
