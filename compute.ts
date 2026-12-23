@@ -9,7 +9,9 @@ import { existsSync, mkdirSync, readFileSync, statfsSync } from "node:fs";
 import { basename } from "node:path";
 import { cpus, freemem, homedir, hostname, loadavg, totalmem } from "node:os";
 import type { Command } from "./api";
-import { memoryByHost, TOP_K } from "./procs";
+import { gpuByHost, memoryByHost, TOP_K } from "./procs";
+import { storageByHost, type StorageView } from "./storage";
+import type { GpuRead } from "./gpu";
 import { withKill, type MemView } from "./memory";
 import { CONFIG } from "./config";
 import { cacheGet, cachePut } from "./store";
@@ -32,7 +34,7 @@ export interface JobOut {
 
 export interface ProcOut { comm: string; cpu: number; age_s: number | null }
 
-export type Alert = "load" | "queued-while-free" | "needs-disk" | "probe";
+export type Alert = "load" | "queued-while-free" | "needs-disk" | "probe" | "storage-warn" | "storage-low";
 
 export interface HostOut {
   name: string;
@@ -46,6 +48,8 @@ export interface HostOut {
   queue: JobOut[];
   procs: { list: ProcOut[]; at: number | null; error: string | null; source: "ps" | "ssh" | "off" };
   mem: MemView | null; // the process poller's memory read (memory.ts): categories, pressure, top processes by memory
+  storage?: StorageView | null; // volumes, containers, swap, trend, last scan (storage.ts)
+  gpu?: GpuRead | null; // what the OS shows of its GPUs (gpu.ts)
   alerts: Alert[];
 }
 
@@ -427,7 +431,7 @@ export const COMMANDS: Command[] = [
       ...FILTER_PROPS,
     },
     run: async (db, a) => {
-      const raw = withProbes(db, withFacts(db, await snapshot({ probe: a.probe !== false })));
+      const raw = withResources(db, withProbes(db, withFacts(db, await snapshot({ probe: a.probe !== false }))));
       const st = fromFlags(a);
       const s = { ...raw, hosts: raw.hosts.map((h) => ({ ...h, jobs: keep("compute", h.jobs, st) })) };
       return a.host ? { ...s, hosts: s.hosts.filter((h) => h.name === a.host), alerts: s.alerts.filter((x) => x.host === a.host) } : s;
@@ -437,7 +441,18 @@ export const COMMANDS: Command[] = [
 
 export async function handle(db: Database, url: URL, _req: Request): Promise<Response | null> {
   if (url.pathname !== "/api/compute") return null;
-  return Response.json(withProbes(db, withFacts(db, await snapshot({ probe: url.searchParams.get("probe") !== "0" })))); // the page applies the shared filter
+  return Response.json(withResources(db, withProbes(db, withFacts(db, await snapshot({ probe: url.searchParams.get("probe") !== "0" }))))); // the page applies the shared filter
+}
+
+/** Each host with its storage and GPU reads (the process poller's), and a storage alert when its main disk is low. */
+function withResources(db: Database, s: ComputeOut): ComputeOut {
+  const st = storageByHost(db), gp = gpuByHost();
+  const hosts = s.hosts.map((h) => {
+    const storage = st[h.name.toLowerCase()] ?? null;
+    const extra: Alert[] = storage?.level === "low" ? ["storage-low"] : storage?.level === "warn" ? ["storage-warn"] : [];
+    return { ...h, storage, gpu: gp[h.name.toLowerCase()] ?? null, alerts: [...h.alerts, ...extra] };
+  });
+  return { ...s, hosts, alerts: hosts.flatMap((h) => h.alerts.map((alert) => ({ host: h.name, alert }))) };
 }
 
 /** Each host with its probe times (probes.ts): the flat fields from the health probe, and every kind of read in `reads`. */

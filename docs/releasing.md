@@ -42,7 +42,7 @@ know. Back up before upgrading across a schema change: `chaos backup create`.
 
 | Schema | Release | Change |
 |---|---|---|
-| 1 | 0.2.0 | First numbered schema: everything up to 0.2.0, including focus closes, close requests and close notices. |
+| 1 | 0.2.0 | First numbered schema: everything up to 0.2.0, including focus closes, close requests and close notices, and storage (`storage_samples`, `storage_scans`). |
 
 ## Cutting a release
 

@@ -15,6 +15,7 @@ import { redactArgs } from "./procs";
 import { killable, killLine } from "./memory";
 import { getSetting } from "./settings";
 import { BoardError, type Ctx } from "./store";
+import { freeAt } from "./storage";
 
 export const SOURCES = ["pane", "fleetq", "process"] as const;
 export type Source = (typeof SOURCES)[number];
@@ -27,6 +28,8 @@ export interface Run {
   items: number[]; // every item it works for, the primary first (stored: item, and the rest in `also`)
   started_at: number; last_beat: number; ended_at: number | null; // epoch seconds
   state: State; exit_code: number | null; note: string;
+  /** The machine's main-disk free space at the start and at the end (or now), from the storage samples; delta = end - start. */
+  disk?: { start: number | null; end: number | null; delta: number | null };
 }
 
 /** What an adapter saw running in one pass: keyed by `ext` within its source. */
@@ -61,6 +64,12 @@ const staleAfter = (db: Database) => Number(getSetting(db, "runs.stale_min") ?? 
 function shape({ also, ...r }: any, t: number, staleS: number): Run {
   const rest: number[] = (() => { try { return JSON.parse(also ?? "[]"); } catch { return []; } })();
   return { ...r, items: r.item == null ? [] : [r.item, ...rest.filter((i) => i !== r.item)], state: r.state === "running" && t - r.last_beat > staleS ? "stale" : r.state };
+}
+
+/** A run that filled (or freed) the disk shows it: free space at its start and its end, from storage samples. */
+function withDisk(db: Database, r: Run, t: number): Run {
+  const start = freeAt(db, r.machine, r.started_at), end = freeAt(db, r.machine, r.ended_at ?? t);
+  return start == null && end == null ? r : { ...r, disk: { start, end, delta: start != null && end != null ? end - start : null } };
 }
 
 /** A command line as stored: redacted the way the process view redacts one, and capped. */
@@ -122,7 +131,7 @@ export function list(db: Database, f: { state?: string; machine?: string; item?:
   ensure(db);
   const staleS = staleAfter(db);
   const want = f.state ?? "open";
-  const rows = db.query<any, [number]>("SELECT * FROM runs WHERE ended_at IS NULL OR ended_at > ? ORDER BY ended_at IS NOT NULL, started_at DESC").all(t - 86_400 * 7).map((r) => shape(r, t, staleS));
+  const rows = db.query<any, [number]>("SELECT * FROM runs WHERE ended_at IS NULL OR ended_at > ? ORDER BY ended_at IS NOT NULL, started_at DESC").all(t - 86_400 * 7).map((r) => withDisk(db, shape(r, t, staleS), t));
   return rows.filter((r) => (want === "all" || (want === "open" ? r.ended_at == null : r.state === want))
     && (!f.machine || r.machine.toLowerCase() === f.machine.toLowerCase()) && (f.item == null || r.items.includes(f.item))).slice(0, f.limit ?? 500);
 }

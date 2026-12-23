@@ -181,7 +181,9 @@ describe("collection", () => {
       return stale ? null : PS_MAC;
     };
     await pollOnce(db, run, NOW_S * 1000, [t]);
-    expect(calls.map((c) => (c.includes("-O") ? "drop" : "read"))).toEqual(["read", "drop", "read"]);
+    const disk = calls.filter((c) => c.at(-1) === t.diskArgv!.at(-1)); // the disk probe (storage.ts) follows a good read
+    expect(disk).toHaveLength(1);
+    expect(calls.filter((c) => !disk.includes(c)).map((c) => (c.includes("-O") ? "drop" : "read"))).toEqual(["read", "drop", "read"]);
     expect(calls[1]).toEqual(["ssh", "-O", "exit", ...t.argv.slice(1, -1)]);
     expect(calls[1].at(-1)).toBe("target-c");
     const p = probes.all(db).find((x) => x.kind === "process" && x.host === "host-c")!;

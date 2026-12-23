@@ -22,6 +22,8 @@
     "queued-while-free": "queued while slots are free",
     "needs-disk": "NEEDS-DISK",
     probe: "probe error",
+    "storage-warn": "storage getting low",
+    "storage-low": "storage low",
   };
 
   const stat = (label, value, sub, hot) =>
@@ -78,6 +80,107 @@
       h("span", { class: "cpressure" }, `pressure ${p.level ?? "?"}${p.detail ? ` (${p.detail})` : ""}`));
   }
 
+  // ---- resources at a glance (docs/processes.md): four small gauges per machine, and pills that pick the detail ----
+  const VIEWS = [["all", "All"], ["cpu", "CPU"], ["memory", "Memory"], ["gpu", "GPU"], ["storage", "Storage"]];
+  const viewNow = () => { const v = new URLSearchParams(location.search).get("res"); return VIEWS.some(([k]) => k === v) ? v : "all"; };
+  function setView(v) {
+    const u = new URL(location.href);
+    v === "all" ? u.searchParams.delete("res") : u.searchParams.set("res", v);
+    history.replaceState(history.state, "", u);
+    rerender();
+  }
+  const pills = () => h("div", { class: "cviews", role: "tablist", "aria-label": "Detail tables" }, VIEWS.map(([k, label]) =>
+    h("button", { "data-op": "ui:view", class: `chip${viewNow() === k ? " on" : ""}`, role: "tab", "aria-selected": String(viewNow() === k), onclick: () => setView(k) }, label)));
+  const gauge = (label, pct, text, hot, title) => h("div", { class: `cgauge${hot ? " hot" : ""}`, title: title ?? text },
+    h("span", { class: "glabel" }, label),
+    h("span", { class: "gbar" }, pct == null ? null : h("span", { class: "gfill", style: `width:${Math.max(0, Math.min(100, pct)).toFixed(0)}%` })),
+    h("span", { class: "gtext muted" }, text));
+  function gauges(x) {
+    const l = x.load, s = x.mem?.stats, g = x.gpu, st = x.storage?.main;
+    const cpu = l.l1 != null && l.cores ? (l.l1 / l.cores) * 100 : null;
+    const total = s?.total ?? x.memory.physical_bytes, avail = s?.available ?? x.memory.available_bytes;
+    const mem = total && avail != null ? (1 - avail / total) * 100 : null;
+    const dev = g?.devices?.[0];
+    return h("div", { class: "cgauges" },
+      gauge("CPU", cpu, cpu == null ? "–" : `load ${num(l.l1)} / ${l.cores} cores`, cpu != null && cpu > 100),
+      gauge("Memory", mem, avail == null ? "–" : `${gb(avail)} available of ${gb(total)}`, !!s?.pressure?.level && s.pressure.level !== "normal"),
+      dev ? gauge("GPU", dev.util_pct, dev.util_pct == null ? "not readable" : `${dev.util_pct}% · ${dev.name}`, false, g.note) : null,
+      gauge("Storage", st ? 100 - st.free_pct : null, st ? `${gb(st.free)} free of ${gb(st.total)}` : "not read yet", x.storage && x.storage.level !== "ok", st?.label));
+  }
+
+  function gpuBlock(g) {
+    if (!g) return [h("h3", {}, "GPU"), h("p", { class: "muted cempty" }, "the process poller hasn't read this machine")];
+    if (g.source === "none") return [h("h3", {}, "GPU"), h("p", { class: "muted cempty" }, g.note)];
+    return [h("h3", {}, "GPU ", h("span", { class: "muted" }, g.note)),
+      h("table", { class: "ctable" },
+        h("thead", {}, h("tr", {}, h("th", {}, "device"), h("th", { class: "n" }, "utilization"), h("th", { class: "n" }, "memory used"), h("th", { class: "n" }, "of"))),
+        h("tbody", {}, g.devices.map((d) => h("tr", {}, h("td", {}, d.name), h("td", { class: "n" }, d.util_pct == null ? "not readable" : `${d.util_pct}%`), h("td", { class: "n" }, gb(d.mem_used)), h("td", { class: "n" }, gb(d.mem_total)))))),
+      g.procs == null ? h("p", { class: "muted small" }, "Per-process GPU use: not readable here.")
+        : !g.procs.length ? h("p", { class: "muted small" }, "No process is using the GPU.")
+        : h("table", { class: "ctable" }, h("thead", {}, h("tr", {}, h("th", { class: "n" }, "pid"), h("th", { class: "n" }, "GPU memory"))),
+          h("tbody", {}, g.procs.slice(0, 8).map((p) => h("tr", {}, h("td", { class: "n mono" }, String(p.pid)), h("td", { class: "n" }, gb(p.mem))))))];
+  }
+
+  /** The main disk's free space over 24 h as a line (lower = fuller). */
+  function sparkline(points) {
+    if (points.length < 2) return h("span", { class: "muted small" }, "trend: not enough samples yet");
+    const W = 160, H = 28, xs = points.map((p) => p.at), ys = points.map((p) => p.free);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const pts = points.map((p) => `${(((p.at - x0) / (x1 - x0 || 1)) * W).toFixed(1)},${(H - 2 - ((p.free - y0) / (y1 - y0 || 1)) * (H - 4)).toFixed(1)}`).join(" ");
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("width", W); svg.setAttribute("height", H); svg.setAttribute("class", "cspark");
+    svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `free space over 24 h, from ${gb(ys[0])} to ${gb(ys[ys.length - 1])}`);
+    const pl = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+    pl.setAttribute("points", pts); pl.setAttribute("fill", "none"); pl.setAttribute("stroke", "currentColor"); pl.setAttribute("stroke-width", "1.5");
+    svg.append(pl);
+    return svg;
+  }
+  const scanning = new Set();
+  function storageBlock(x) {
+    const s = x.storage;
+    if (!s) return [h("h3", {}, "Storage"), h("p", { class: "muted cempty" }, "not read yet: the process poller reads disks every storage.probe_s (300 s)")];
+    const t = s.trend, m = s.main;
+    const rate = t.rate_per_h == null ? "rate: needs an hour of samples" : `${t.rate_per_h < 0 ? "−" : "+"}${gb(Math.abs(t.rate_per_h))}/h free`;
+    const scanBtn = h("button", { "data-op": "storage.scan", disabled: scanning.has(x.name) ? "" : null, onclick: async () => {
+      scanning.add(x.name); rerender();
+      const r = await op("storage.scan", { host: x.name }, { refresh: false });
+      scanning.delete(x.name);
+      if (r.ok) toast(`scanned ${x.name} in ${Math.round(r.result.scan.took_ms / 1000)} s`);
+      poll();
+    } }, scanning.has(x.name) ? "Scanning…" : "Scan folders now");
+    const sc = s.scan;
+    return [
+      h("h3", {}, "Storage ", h("span", { class: "muted" }, m ? m.label : "no main disk")),
+      m ? h("p", { class: `cstoreline${s.level !== "ok" ? " hot" : ""}` },
+        h("b", {}, `${gb(m.free)} free of ${gb(m.total)} (${m.free_pct}%)`), s.level === "low" ? h("span", { class: "chip hot" }, "low: on Needs You") : s.level === "warn" ? h("span", { class: "chip hot" }, "warning") : null, " ",
+        sparkline(t.points), " ", h("span", { class: "muted" }, rate), t.full_in_s != null ? h("span", { class: "hotText" }, ` · full in about ${age(t.full_in_s)}`) : null) : null,
+      h("table", { class: "ctable" },
+        h("thead", {}, h("tr", {}, h("th", {}, "volume"), h("th", { class: "n" }, "size"), h("th", { class: "n" }, "used"), h("th", { class: "n" }, "free"), h("th", { class: "n" }, "used %"), h("th", {}, "container"))),
+        h("tbody", {}, s.volumes.map((v) => h("tr", {}, h("td", { class: "mono", title: v.fs }, v.mount), h("td", { class: "n" }, gb(v.size)), h("td", { class: "n" }, gb(v.used)), h("td", { class: "n" }, gb(v.free)), h("td", { class: "n" }, `${v.pct}%`), h("td", { class: "muted" }, v.container ?? "–"))))),
+      s.containers.length ? h("p", { class: "muted small" }, "APFS containers (the volumes in one share its free space, so a volume's own numbers hide it): ",
+        s.containers.map((c) => `${c.id} ${gb(c.free)} free of ${gb(c.total)} (${c.mounts.join(", ")})`).join(" · ")) : null,
+      s.swap ? h("p", { class: "muted small" }, `Swap: ${gb(s.swap.used)} used of ${gb(s.swap.total)}`) : null,
+      h("div", { class: "cscanhead" }, h("h3", {}, "Biggest folders ", h("span", { class: "muted" }, !sc ? "no scan yet" : sc.ok ? `scan ${age(sc.age_s)} ago, took ${Math.round(sc.took_ms / 1000)} s; du sizes are upper bounds (APFS clones count in full)` : `last scan failed: ${sc.error}`)), scanBtn),
+      sc?.ok ? h("table", { class: "ctable" }, h("thead", {}, h("tr", {}, h("th", {}, "folder"), h("th", { class: "n" }, "size"))),
+        h("tbody", {}, sc.rows.slice(0, 10).map((r) => h("tr", {}, h("td", { class: "mono" }, `~/${r.path}`), h("td", { class: "n" }, gb(r.bytes)))))) : null,
+      s.suggestions.length ? h("div", {}, h("h3", {}, "To free space ", h("span", { class: "muted" }, "regenerable; you run these, the board never does")),
+        h("table", { class: "ctable" }, h("tbody", {}, s.suggestions.map((g) => h("tr", {}, h("td", { class: "n" }, gb(g.bytes)), h("td", {}, g.what), h("td", {}, h("code", { class: "ckill" }, g.cmd))))))) : null,
+    ];
+  }
+  /** The detail under each card for the chosen pill: All is the full view; each other pill one resource. */
+  function detail(x, coord) {
+    const v = viewNow();
+    if (v === "cpu") return h("div", { class: "cgrid one" }, h("div", {}, ...procTable(x.procs)));
+    if (v === "memory") return h("div", { class: "cgrid one" }, h("div", {}, memLine(x.mem), ...memTable(x.mem)));
+    if (v === "gpu") return h("div", { class: "cgrid one" }, h("div", {}, ...gpuBlock(x.gpu)));
+    if (v === "storage") return h("div", { class: "cgrid one" }, h("div", {}, ...storageBlock(x)));
+    return h("div", { class: "cgrid" },
+      coord ? null : h("div", {}, h("h3", {}, `Running now (${x.jobs.length})`), jobTable(x.jobs, false)),
+      h("div", {}, h("h3", {}, `${coord ? "Queue, not pinned to a host" : "Queue"} (${x.queue.length})`), jobTable(x.queue, true)),
+      h("div", {}, ...procTable(x.procs)),
+      h("div", {}, ...memTable(x.mem)));
+  }
+
   function runStat(name) {
     const m = runs?.machines.find((y) => same(y.machine, name));
     return stat("Runs", m ? String(m.running) : "0", m ? [m.stale ? `${m.stale} stale` : null, m.untracked ? `${m.untracked} untracked heavy` : null].filter(Boolean).join(" · ") || "from the run record" : "from the run record", !!m?.untracked);
@@ -95,8 +198,9 @@
         h("h2", {}, x.name, " ", h("span", { class: "muted" }, coord ? "coordinator" : "fleetq host")),
         h("span", { class: `cprobe ${x.probe.ok ? "ok" : "bad"}`, title: x.probe.error ?? "host probe ok" }, x.probe.ok ? "● probe ok" : `● probe err: ${x.probe.error}`),
         h("span", { class: "calerts" }, x.alerts.filter((a) => a !== "probe").map((a) => h("span", { class: "chip hot" }, "⚠ ", ALERT[a] ?? a)))),
+      gauges(x),
       ProbeTimes.block(x.reads, data?.at),
-      memLine(x.mem),
+      viewNow() === "all" ? memLine(x.mem) : null,
       h("div", { class: "cstats" },
         runStat(x.name),
         stat(coord ? "fleetq slots, all hosts" : "fleetq slots", `${r.active}/${r.slots}`, coord ? "fleetq adapter" : `fleetq adapter · heavy ${r.heavy_active}/${r.heavy_slots}`),
@@ -105,11 +209,7 @@
         stat(coord ? "Memory free" : "Admission free", gb(m.free_bytes), memSub),
         coord ? null : stat("Memory available", gb(m.available_bytes), [m.physical_bytes != null ? `of ${gb(m.physical_bytes)}` : null, m.pressure && m.pressure !== "normal" ? `${m.pressure} pressure` : null].filter(Boolean).join(" · ")),
         stat("Disk free", gb(d.free_bytes), diskSub, hot.has("needs-disk"))),
-      h("div", { class: "cgrid" },
-        coord ? null : h("div", {}, h("h3", {}, `Running now (${x.jobs.length})`), jobTable(x.jobs, false)),
-        h("div", {}, h("h3", {}, `${coord ? "Queue, not pinned to a host" : "Queue"} (${x.queue.length})`), jobTable(x.queue, true)),
-        h("div", {}, ...procTable(x.procs)),
-        h("div", {}, ...memTable(x.mem))));
+      detail(x, coord));
   }
 
   const same = (a, b) => a.toLowerCase() === b.toLowerCase();
@@ -136,7 +236,8 @@
         h("tbody", {}, shown.map((x) => h("tr", { class: `run-${x.state}`, "data-run": String(x.id) },
           h("td", { class: "mono" }, `#${x.id}`, h("span", { class: "ctag" }, x.source)),
           h("td", {}, x.machine, x.pid ? h("span", { class: "muted" }, ` pid ${x.pid}`) : null),
-          h("td", { class: "mono", title: x.label }, x.label, x.note ? h("span", { class: "muted" }, ` · ${x.note}`) : null),
+          h("td", { class: "mono", title: x.label }, x.label, x.note ? h("span", { class: "muted" }, ` · ${x.note}`) : null,
+            x.disk?.delta != null ? h("span", { class: `rdisk${x.disk.delta < -GiB ? " hotText" : " muted"}`, title: `main disk free: ${gb(x.disk.start)} at the start, ${gb(x.disk.end)} ${x.ended_at ? "at the end" : "now"}` }, ` · disk ${x.disk.delta < 0 ? "−" : "+"}${gb(Math.abs(x.disk.delta))}`) : null),
           h("td", {}, itemLinks(x.items), x.pane ? h("span", { class: "muted" }, ` ${x.pane}`) : null),
           h("td", { class: "n" }, age((x.ended_at ?? r.at) - x.started_at)),
           h("td", { class: "n" }, age(r.at - x.last_beat)),
@@ -165,6 +266,7 @@
         h("h2", {}, "Compute ", h("span", { class: "muted" }, `updated ${new Date(s.at).toLocaleTimeString()}`)),
         s.alerts.length ? h("span", { class: "chip hot" }, `⚠ ${s.alerts.length} alert${s.alerts.length > 1 ? "s" : ""}`) : h("span", { class: "chip" }, "no alerts")),
       runs ? runsSection(runs) : null,
+      pills(),
       s.ok ? null : h("p", { class: "cbad" }, `fleetq adapter: ${s.error ?? "fleetq did not answer"}`),
       ...s.hosts.map(card)].filter(Boolean));
   }

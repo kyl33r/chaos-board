@@ -20,6 +20,8 @@ import * as probes from "./probes";
 import { adapt, heavy, heavyNow, list as runList, paneItems, type Heavy, type Run } from "./runs";
 import { FOOT_MS, memView, parseFoot, parsePss, parseStats, type MemRaw, type MemView } from "./memory";
 import { cacheGet, cachePut } from "./store";
+import { GPU_SCRIPT, parseGpu, type GpuRead } from "./gpu";
+import * as storage from "./storage";
 
 // ---- shapes ----
 
@@ -48,6 +50,7 @@ export interface HostProcs {
   procs: Proc[];
   reconnected?: boolean; // the read dropped a stale shared ssh connection and worked on a fresh one
   mem?: MemRaw; // memory categories, PSS and (at most every FOOT_MS on macOS) footprint, from the same read
+  gpu?: GpuRead; // what the OS shows an ordinary user of its GPUs (gpu.ts), from the same read
 }
 export interface HostView extends Omit<HostProcs, "procs" | "mem"> { roots: Node[]; count: number; tagged: number; memory: MemView | null }
 /** Why a process counts as relevant to the work: tagged to an item, under an open run, untracked heavy, or a Claude pane's. */
@@ -120,7 +123,7 @@ export function script(foot: boolean): string {
     (foot ? 'echo "#foot"; top -l 1 -o mem -n 16 -stats pid,mem 2>/dev/null; ' : "") +
     'else cat /proc/meminfo 2>/dev/null; [ -r /proc/pressure/memory ] && sed "s/^/psi /" /proc/pressure/memory; ' +
     'printf \'%s\\n\' "$t" | sort -k6 -nr | head -16 | while read -r i _; do v=$(awk \'/^Pss:/ {print $2}\' "/proc/$i/smaps_rollup" 2>/dev/null) && [ -n "$v" ] && echo "pss $i $v"; done; fi; ' +
-    'echo "#end"';
+    GPU_SCRIPT + 'echo "#end"';
 }
 export const SCRIPT = script(false);
 
@@ -275,26 +278,27 @@ export const flatten = (ns: Node[]) => { const out: Node[] = []; walk(ns, (n) =>
 
 // ---- collection and the poller ----
 
-export interface Target { host: string; local: boolean; argv: string[]; footArgv?: string[] }
+export interface Target { host: string; local: boolean; argv: string[]; footArgv?: string[]; diskArgv?: string[] }
 /** This machine, then each host in compute.host_ssh (reached with compute.host_probe). */
 export function targets(cfg: Pick<typeof CONFIG, "hostProbe" | "hostSsh"> = CONFIG): Target[] {
   const here = hostname().split(".")[0];
   const FOOT = script(true);
-  const out: Target[] = [{ host: here, local: true, argv: ["/bin/sh", "-c", SCRIPT], footArgv: ["/bin/sh", "-c", FOOT] }];
-  for (const [host, target] of Object.entries(cfg.hostSsh ?? {})) if (cfg.hostProbe?.length) out.push({ host, local: false, argv: hostArgv(cfg.hostProbe, target, SCRIPT), footArgv: hostArgv(cfg.hostProbe, target, FOOT) });
+  const out: Target[] = [{ host: here, local: true, argv: ["/bin/sh", "-c", SCRIPT], footArgv: ["/bin/sh", "-c", FOOT], diskArgv: ["/bin/sh", "-c", storage.DISK_SCRIPT] }];
+  for (const [host, target] of Object.entries(cfg.hostSsh ?? {})) if (cfg.hostProbe?.length) out.push({ host, local: false, argv: hostArgv(cfg.hostProbe, target, SCRIPT), footArgv: hostArgv(cfg.hostProbe, target, FOOT), diskArgv: hostArgv(cfg.hostProbe, target, storage.DISK_SCRIPT) });
   return out;
 }
 
 export async function collect(t: Target, run: Exec = exec, now = Date.now(), foot = false): Promise<HostProcs> {
   const { out, reconnected } = await reach(foot && t.footArgv ? t.footArgv : t.argv, t.local ? 10_000 : 15_000, run);
   if (out == null || !out.includes("#ps") || !/^#end$/m.test(out)) return { host: t.host, local: t.local, reachable: false, error: t.local ? "ps failed" : "ssh did not answer", at: null, procs: [] };
-  return { host: t.host, local: t.local, reachable: true, error: null, at: now, procs: parse(out, Math.floor(now / 1000)), mem: memRaw(out, now), ...(reconnected ? { reconnected } : {}) };
+  return { host: t.host, local: t.local, reachable: true, error: null, at: now, procs: parse(out, Math.floor(now / 1000)), mem: memRaw(out, now), gpu: parseGpu(out.split(/^#gpu$/m)[1]?.split(/^#end$/m)[0] ?? ""), ...(reconnected ? { reconnected } : {}) };
 }
 
 /** The #mem and #foot sections of a read (memory.ts parses them). */
 export function memRaw(out: string, now: number): MemRaw {
   const body = out.replace(/^#end$[\s\S]*/m, "");
-  const [, mem = ""] = body.split(/^#mem$/m);
+  const [, memAll = ""] = body.split(/^#mem$/m);
+  const mem = memAll.split(/^#gpu$/m)[0];
   const [stats, foot] = mem.split(/^#foot$/m);
   const f = foot == null ? null : parseFoot(foot);
   const pss = parsePss(stats);
@@ -304,7 +308,7 @@ export function memRaw(out: string, now: number): MemRaw {
 /** Seconds until a host is read again: the interval, doubled per miss in a row, at most 10 minutes. */
 export const backoff = (pollS: number, misses: number) => Math.min(pollS * 2 ** Math.min(misses, 6), 600);
 
-interface Slot { last: HostProcs | null; misses: number; at: number; footAt?: number }
+interface Slot { last: HostProcs | null; misses: number; at: number; footAt?: number; diskAt?: number }
 const slots = new Map<string, Slot>();
 let timer: ReturnType<typeof setInterval> | null = null;
 let watchedAt = 0;
@@ -361,6 +365,12 @@ export async function pollOnce(db: Database, run: Exec = exec, now = Date.now(),
     const r = await collect(t, run, now, foot);
     if (foot && r.reachable) s.footAt = now;
     if (r.mem && !r.mem.foot && prev?.foot) r.mem = { ...r.mem, foot: prev.foot, foot_at: prev.foot_at };
+    // Disks (storage.ts): a second, cheap read at most every storage.probe_s; folder scans never run here.
+    if (r.reachable && t.diskArgv && storage.probeDue(db, s.diskAt, now)) {
+      s.diskAt = now;
+      const d = await storage.probe(db, t.host, t.diskArgv, t.local, run, now).catch(() => null);
+      if (d) storage.scanIfDue(db, t.host, d, now);
+    }
     s.misses = r.reachable ? 0 : s.misses + 1;
     s.last = r;
     s.at = now;
@@ -432,6 +442,12 @@ export const TOP_K = 8;
 export function memoryByHost(): Record<string, MemView> {
   if (views) return Object.fromEntries(views.filter((v) => v.memory).map((v) => [v.host.toLowerCase(), v.memory!]));
   return cacheGet<Record<string, MemView>>("procs:memory", 3600) ?? {};
+}
+
+/** Each machine's GPU read from the poller's last pass, by lower-case name (the CLI reads it from the cache). */
+export function gpuByHost(): Record<string, GpuRead> {
+  if (views) return Object.fromEntries(views.filter((v) => v.gpu).map((v) => [v.host.toLowerCase(), v.gpu!]));
+  return cacheGet<Record<string, GpuRead>>("procs:gpu", 3600) ?? {};
 }
 
 /** Running processes per item, from the poller's last pass (Board rows show the count). */
@@ -577,6 +593,7 @@ function afterPass(db: Database) {
   counts = next;
   views = vs; version++;
   cachePut("procs:memory", memoryByHost());
+  cachePut("procs:gpu", gpuByHost());
   const path = mdPath(db);
   if (path) writeAtomic(path, markdown(vs, Date.now(), heavyNow().filter((x) => !x.tracked), runList(db), probes.view(db)));
 }

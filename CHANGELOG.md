@@ -8,6 +8,14 @@ All notable changes to this project are listed here. The format follows
 ## [Unreleased]
 
 ### Added
+- **The Compute page shows storage, and warns before a disk fills.** Each machine shows its real volumes,
+  the APFS container behind them, swap, a 24 h trend with the time until full, and its biggest folders from a
+  bounded, on-demand scan. Regenerable caches come with the command to clear them, which the board never runs.
+  Below 10% free, a Needs You item opens, and it closes itself once the disk recovers. Runs show how much disk
+  they used.
+- **Each machine card shows CPU, memory, GPU and storage gauges.** Pills pick the detail tables for every
+  machine at once, and the choice is kept in the URL. GPU use is read where the OS allows it, and shown as not
+  readable otherwise.
 - **The board has a release version and a store schema version.** `chaos --version`, `chaos status`,
   `/api/health` and every page's footer show them. `package.json` is the single source of the release. The
   database file records the schema it was opened with.

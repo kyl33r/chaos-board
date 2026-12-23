@@ -92,6 +92,100 @@ also gets the line the owner can run to stop it: `kill <pid>` on this machine, o
 `ssh <target> kill <pid>` on a remote one. The run record's untracked-heavy list (busy CPU for a long time,
 docs/runs.md) shows the same line. **The board never runs it.** It is text for the owner to copy.
 
+## GPU
+
+Each process read also reads the GPU, as far as the OS shows it to an ordinary user. `gpu.ts` owns it.
+
+| Machine | What the board reads | Per process |
+|---|---|---|
+| Linux with `nvidia-smi` | Utilization, memory used and total, for each GPU. | GPU memory for each process. |
+| macOS | Device utilization and GPU memory in use, from the IOAccelerator's statistics (`ioreg`). | Not readable: it needs root (`powermetrics`). The page says so. |
+| Anything else | Nothing. The page says there is no GPU it can read. | – |
+
+The board never estimates a number it can't read.
+
+## Storage
+
+`storage.ts` owns storage. It makes three kinds of read, each with its own cost.
+
+**The disk probe** is cheap. It runs on the process poller's pass, at most every `storage.probe_s` seconds
+(default 300), as a second command over the same ssh connection:
+
+- `df -kP` for every real volume: device-backed, not a loop device, and not a macOS helper volume such as
+  `/System/Volumes/VM`;
+- on macOS, `diskutil info` for each volume, which names its APFS container and the container's total and
+  free space;
+- swap: `vm.swapusage` on macOS, `SwapTotal` and `SwapFree` on Linux.
+
+On macOS, the volumes in one APFS container share its free space, so each volume's own "free" figure hides
+how full the disk is. The page shows both, and the **main disk** is the container behind `/`. On Linux, the
+main disk is the `/` volume. Each probe keeps one sample of the main disk's free space in `storage_samples`
+for 7 days.
+
+**The trend** is drawn from the last 24 hours of samples. The page shows it as a sparkline, with the rate (a
+least-squares fit, in GB per hour). When free space is falling, it also shows the time until the disk is
+full. The rate needs at least three samples across an hour.
+
+**The folder scan** is slow, so it never runs on the probe. It runs only:
+
+- on demand: `chaos storage scan <machine>`, or **Scan folders now** on the page;
+- every `storage.scan_s` seconds (default 0: on demand only);
+- once, when the main disk goes low and the last scan is over an hour old, so the alert can name the
+  biggest folders.
+
+A scan runs `du -xk -d 2` over the home folder, on one filesystem, at `nice -n 19`. It also sizes each known
+cache folder. Only one scan runs at a time, across all machines, and a scan stops after
+`storage.scan_timeout_s` seconds (default 180). The page shows the last scan's age and how long it took.
+`du` counts an APFS clone (a copy-on-write file) in full, so every size is an upper bound.
+
+A scan suggests commands for space that can be regenerated:
+
+- known caches, such as Homebrew downloads (`brew cleanup --prune=all`), the npm cache (`npm cache clean
+  --force`), the bun cache (`bun pm cache rm`), pip, uv, pnpm, Yarn, Go modules, Cargo downloads, Gradle, and
+  Xcode build output;
+- build output found two levels down: `node_modules`, `target`, `dist`, `build`, `.next` and the like.
+
+Each suggestion prints the exact command, through `ssh <target>` for another machine. The board never runs
+it.
+
+**The alert** uses the main disk's free space:
+
+| Free space | What happens |
+|---|---|
+| Below `storage.warn_pct` (15%) | The card shows a warning, and the Storage gauge turns amber. |
+| Below `storage.alert_pct` (10%) | A Needs You item opens: "Storage low on <machine>: N GB free". Its brief lists the biggest folders from the last scan, and the commands. |
+| Back above `storage.clear_pct` (12%) | The item closes itself, with "recovered: N GB free" as its evidence. |
+
+The gap between 10% and 12% stops the item from flapping. If the disk fills again, the same item reopens.
+
+**Runs.** Each run in the run record shows the main disk's free space at its start and at its end (or now),
+from the samples within 15 minutes of each moment. The page shows the difference, such as "disk −3.2G", next
+to the run.
+
+`chaos storage [--host <machine>]` prints all of this. `chaos storage scan [<machine>]` runs a scan.
+
+## The Compute page at a glance
+
+Each machine's card shows four small gauges:
+
+- **CPU**: the 1-minute load against the cores;
+- **Memory**: the share in use, from "available";
+- **GPU**: utilization, only when the machine has a GPU the board can read;
+- **Storage**: the main disk's share in use.
+
+A row of pills above the cards, **All**, **CPU**, **Memory**, **GPU** and **Storage**, picks the detail
+tables under every card at once:
+
+| Pill | The tables |
+|---|---|
+| All | The view as before: running jobs, the queue, the top processes by CPU, the top processes by memory. |
+| CPU | The top processes by CPU. |
+| Memory | The memory line and the top processes by memory. |
+| GPU | Each GPU, and its processes where readable. |
+| Storage | Volumes, containers, swap, the trend, the biggest folders and the suggestions. |
+
+The chosen pill is kept in the URL (`/compute?res=storage`), so a link opens the same view.
+
 ## Probe times
 
 Each machine shows one line per kind of read the board makes of it, on the Compute page (host cards and

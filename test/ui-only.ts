@@ -20,6 +20,7 @@ export const UI_ONLY: Record<string, string> = {
   "ui:denial-send": "pastes the approval (approvals.submit_text) into the agent's pane for the person to submit; human only, no op, so agents can't approve themselves (docs/permissions.md)",
   "ui:audition": "plays one of the game theme's sounds on the page (WebAudio); the terminal has no sound to audition",
   "ui:denial-select": "ticks denied rows for bulk review (display only)",
+  "ui:view": "switches which detail tables a page shows (display only, kept in the URL); the CLI prints every section: chaos compute, chaos storage",
 };
 
 /** Endpoints a person uses and no agent may (docs/permissions.md): no registry op, and each refuses any non-UI actor with 403 (test/denials.test.ts). */
