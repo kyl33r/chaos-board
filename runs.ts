@@ -135,9 +135,11 @@ export function list(db: Database, f: { state?: string; machine?: string; item?:
   ensure(db);
   const staleS = staleAfter(db);
   const want = f.state ?? "open";
-  const rows = db.query<any, [number]>("SELECT * FROM runs WHERE ended_at IS NULL OR ended_at > ? ORDER BY ended_at IS NOT NULL, started_at DESC").all(t - 86_400 * 7).map((r) => withDisk(db, shape(r, t, staleS), t));
+  const rows = db.query<any, [number]>("SELECT * FROM runs WHERE ended_at IS NULL OR ended_at > ? ORDER BY ended_at IS NOT NULL, started_at DESC").all(t - 86_400 * 7).map((r) => shape(r, t, staleS));
+  // The disk delta (two storage_samples lookups) only for the runs returned: every goal's summary asks for the
+  // running runs, and working it out for all of the last week's runs made /api/goals do ~17k lookups a call.
   return rows.filter((r) => (want === "all" || (want === "open" ? r.ended_at == null : r.state === want))
-    && (!f.machine || r.machine.toLowerCase() === f.machine.toLowerCase()) && (f.item == null || r.items.includes(f.item))).slice(0, f.limit ?? 500);
+    && (!f.machine || r.machine.toLowerCase() === f.machine.toLowerCase()) && (f.item == null || r.items.includes(f.item))).slice(0, f.limit ?? 500).map((r) => withDisk(db, r, t));
 }
 
 /**
