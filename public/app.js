@@ -109,7 +109,7 @@ let dragging = null; // {type: "item", id} | {type: "pane", name}
 function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
-    if (v === undefined || v === false) continue;
+    if (v === undefined || v === null || v === false) continue; // null: no attribute (setAttribute would write "null")
     if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
     else if (k === "class") el.className = v;
     else el.setAttribute(k, v === true ? "" : v);
@@ -291,8 +291,8 @@ function statePills(i) {
   if (i.priority != null) out.push(h("span", { class: `spill prio p${i.priority}`, title: "agent priority (urgency); manual order is the owner's" }, `P${i.priority}`));
   if (i.needs_you) out.push(h("span", { class: "spill needs" }, "needs you"));
   if (i.closed_owner) out.push(ownerClosed(i.closed_owner, i.handoff));
-  if (i.runs > 0) out.push(h("a", { "data-op": "run.list", class: "spill runs", href: `/compute?item=${i.id}#runs`, title: "runs open for this item (Compute page)", onclick: (e) => e.stopPropagation() }, `▶ ${i.runs} run${i.runs > 1 ? "s" : ""}`));
-  if (i.procs > 0) out.push(h("a", { "data-op": "procs", class: "spill procs", href: `/compute?item=${i.id}#procs`, title: "processes running for this item (Compute page)", onclick: (e) => e.stopPropagation() }, `⚙ ${i.procs} running`));
+  if (i.runs > 0) out.push(h("a", { "data-op": "run.list", class: "spill runs", href: `/fleet/machines?item=${i.id}#runs`, title: "runs open for this item (Compute page)", onclick: (e) => e.stopPropagation() }, `▶ ${i.runs} run${i.runs > 1 ? "s" : ""}`));
+  if (i.procs > 0) out.push(h("a", { "data-op": "procs", class: "spill procs", href: `/fleet/machines?item=${i.id}#procs`, title: "processes running for this item (Compute page)", onclick: (e) => e.stopPropagation() }, `⚙ ${i.procs} running`));
   if (i.kind === "pr" && i.meta) {
     const [state, pipe] = i.meta.split(" · ");
     if (state) out.push(h("span", { class: `spill pr-${state}` }, state));

@@ -84,17 +84,45 @@ No max-width cap above 1600 px. `main` becomes a responsive grid. The board colu
 5. Linked windows.
 6. Dashboard.
 
-## Page tabs (the owner, 2026-12-23)
+## The sidebar (the owner, 2026-12-23)
 
-The page tabs in the nav can be reordered. Drag a tab to a new place, or press Alt+Shift+← or Alt+Shift+→ to
-move the current page's tab one place. The order is saved in the `ui.nav_order` setting, so it survives a
-reload and a restart. **Reset tab order** in Settings, under the keymap, goes back to the built-in order.
+The pages live in a sidebar on the left, in sections:
 
-The number keys follow the tabs as they are shown: the first tab is 1, the second is 2, and so on up to 9. The
-hint on each tab changes as soon as you drop it. A hidden tab has no number, and the tabs after it close up,
-so N is always the count of tabs shown. Map (M) and Settings (,) keep their keys. A key you set yourself for a
-page in the keymap still wins over its position.
+| Section | Pages | URL |
+|---|---|---|
+| Needs | Needs You | `/needs` |
+| Work | Goals, Board, Schedules | `/work/goals`, `/work/board`, `/work/schedules` |
+| Fleet | Machines, Spend | `/fleet/machines`, `/fleet/spend` |
+| System | Secrets, Permissions, Settings | `/system/secrets`, `/system/permissions`, `/system/settings` |
+| Game | Map, while game mode is on | `/game/map` |
 
-A stored order is read safely: a page the board no longer has is ignored, and a page the order doesn't name
-(a new one) is added at the end, in the built-in order. `public/keymap.js` owns this logic (`pageOrder`,
-`movePage`), and `test/nav-order.test.ts` tests it.
+Machines is the old Compute page, and Spend the old Stats page. Permissions shows the denied tool calls,
+the same list Needs You shows on its left. The old URLs (`/focus`, `/compute`, `/stats`, `/secrets`,
+`/settings`, `/schedules`, `/map`, `/denied`, `/board`) redirect to the new ones with their query, and `/`
+stays the Board. The CLI is unchanged.
+
+**Icons first.** The sidebar shows icons only by default, about 48 px wide. Hovering an icon, or tabbing to
+it, shows a label beside it: the section and page, its number key, and the reason for any badge. `b` (or the »
+button at the bottom) widens the sidebar to icons and names, about 200 px, and the choice is kept in this
+browser. In the wide view, a section heading folds its pages away, and a folded section shows the sum of its
+pages' badges. When icons only, a section heading is a thin divider whose name shows as a tooltip.
+
+**Badges.** Needs You shows your choices plus new denied calls, red when a denied call is high risk.
+Permissions shows the new denied calls.
+
+**Number keys.** 1–9 follow the pages as shown, top to bottom: Needs You is 1, Goals 2, and so on. A hidden
+page has no number, and the pages after it close up. Settings keeps `,` and Map keeps `M`. A key you set
+yourself for a page in the keymap still wins over its position.
+
+**Order.** Drag a page within its section, or drag a section by its heading. From the keyboard,
+Alt+Shift+↑ or ↓ moves the current page within its section, and Ctrl+Alt+Shift+↑ or ↓ moves its section.
+The order is the `ui.nav_order` setting (`{ sections: [...], pages: { section: [...] } }`), so it survives a
+reload and a restart. **Reset sidebar order** in Settings, under the keymap, goes back to the built-in order.
+A saved order is read safely: a section or page the board no longer has is ignored, and a new one is added in
+its built-in place.
+
+**Narrow windows.** Under 720 px the sidebar hides, and ☰ in the header opens it over the page, with names.
+
+`public/keymap.js` owns the sections and the order logic (`SECTIONS`, `layout`, `moveInLayout`), and
+`public/nav.js` the sidebar. `test/nav-order.test.ts` tests the order. `test/page-globals.test.ts` runs every
+page script in one shared scope, so a script that would fail to load is caught.

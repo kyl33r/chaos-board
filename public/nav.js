@@ -1,9 +1,29 @@
-// Page router: the pages share one shell (nav, search, help, toast). Each page file registers
-// Pages.<name> = { mount(el), unmount() }; the board page is app.js + keys.js and is always loaded.
-// URLs: / /focus /compute /stats /secrets /needs /schedules /settings /map (game mode only) (bookmarkable; /denied redirects to /needs); the keymap's page.* keys switch
-// (1–7, and , for Settings, the gear at the right of the header). Needs You (6) carries a badge: your choices plus new denied calls.
+// Page router and the sidebar (docs/layout.md, "The sidebar"): the pages share one shell (sidebar, search,
+// help, toast). Each page file registers Pages.<name> = { mount(el), unmount() }; the board page is app.js +
+// keys.js and is always loaded. Pages sit in sections (keymap.js SECTIONS): Needs; Work: Goals, Board,
+// Schedules; Fleet: Machines, Spend; System: Secrets, Permissions, Settings; Game: Map (game mode only).
+// The sidebar is icons only by default; hover or focus shows the page's name, section, key and badge; b
+// widens it to icons and names. The number keys 1–9 follow the shown pages top to bottom. The old URLs
+// (/focus, /compute, /stats, …) redirect to the new ones on the server; the router knows both.
 const Pages = (globalThis.Pages ??= {});
-const ROUTES = { "/": "board", "/board": "board", "/compute": "compute", "/stats": "stats", "/secrets": "secrets", "/settings": "settings", "/needs": "needs", "/denied": "needs", "/schedules": "schedules", "/focus": "goals", "/map": "map" };
+/** Each page: its URL, its name in the sidebar, and its icon (the icon registry's page.<name>, overridable by ui.icons). */
+const PAGE_META = {
+  needs: { path: "/needs", label: "Needs You", icon: "⚠", op: "needs" },
+  goals: { path: "/work/goals", label: "Goals", icon: "◎", op: "goals" },
+  board: { path: "/work/board", label: "Board", icon: "▤", op: "focus" },
+  schedules: { path: "/work/schedules", label: "Schedules", icon: "⏲", op: "schedules" },
+  compute: { path: "/fleet/machines", label: "Machines", icon: "▣", op: "compute" },
+  stats: { path: "/fleet/spend", label: "Spend", icon: "∑", op: "stats" },
+  secrets: { path: "/system/secrets", label: "Secrets", icon: "⚿", op: "secret.list" },
+  permissions: { path: "/system/permissions", label: "Permissions", icon: "⛨", op: "denials.list" },
+  settings: { path: "/system/settings", label: "Settings", icon: "⚙", op: "settings.list" },
+  map: { path: "/game/map", label: "Map", icon: "⚑", op: "game.map" },
+};
+const ROUTES = {
+  ...Object.fromEntries(Object.entries(PAGE_META).map(([name, m]) => [m.path, name])),
+  "/": "board", "/board": "board", "/compute": "compute", "/stats": "stats", "/secrets": "secrets", "/settings": "settings",
+  "/denied": "permissions", "/schedules": "schedules", "/focus": "goals", "/map": "map",
+};
 let page = null;
 const PRODUCT_NAME = document.querySelector("title").textContent;
 
@@ -15,17 +35,119 @@ function showPage(name, push) {
   if (prev && Pages[prev]?.unmount) Pages[prev].unmount();
   page = name;
   for (const el of document.querySelectorAll("main.page")) el.hidden = el.id !== `page-${name}`;
-  for (const a of document.querySelectorAll("header a[data-page]")) { a.classList.toggle("on", a.dataset.page === name); if (a.dataset.page === name) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
+  NavBar.mark(name);
   if (push) {
     // The shared filter travels with you between pages (?f=…).
     const keep = new URLSearchParams([...new URLSearchParams(location.search)].filter(([k]) => k === "f"));
-    history.pushState({ page: name }, "", Object.keys(ROUTES).find((k) => ROUTES[k] === name) + (keep.toString() ? `?${keep}` : ""));
+    history.pushState({ page: name }, "", (PAGE_META[name]?.path ?? "/") + (keep.toString() ? `?${keep}` : ""));
   }
-  document.title = `${name === "board" ? "" : name[0].toUpperCase() + name.slice(1) + " · "}${PRODUCT_NAME}`;
+  document.title = `${name === "board" ? "" : (PAGE_META[name]?.label ?? name) + " · "}${PRODUCT_NAME}`;
   const el = document.getElementById(`page-${name}`);
   globalThis.Filter?.renderBar(); // the bar greys what doesn't apply on this page
   if (name !== "board" && Pages[name]?.mount) Pages[name].mount(el);
 }
+
+// Permissions: the denied tool calls on a page of their own (the same list Needs You shows on its left).
+Pages.permissions = { mount(el) { Pages.denied?.mount(el); }, unmount() { Pages.denied?.unmount(); }, reload() { Pages.denied?.reload?.(); } };
+
+// ---- the sidebar ----
+const NavBar = (() => {
+  const bar = document.getElementById("sidebar");
+  const SETTING = "ui.nav_order";
+  const lay = () => Keymap.layout(SETTINGS[SETTING]);
+  const shown = (p) => p !== "map" || !document.body.classList.contains("no-game");
+  const pref = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
+  const setPref = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+  let wide = pref("chaos.sidebar", "icons") === "wide";
+  let folded = new Set(JSON.parse(pref("chaos.sidebar.folded", "[]")));
+  const badges = {}; // page → { n, risky, dot, title }
+  const icon = (p) => (SETTINGS["ui.icons"]?.[`page.${p}`]) || PAGE_META[p].icon;
+
+  function render() {
+    const l = lay();
+    Keymap.order(l.flatMap((x) => x.pages).filter((p) => Keymap.NUMBERED.includes(p) && shown(p)));
+    document.body.classList.toggle("sb-wide", wide);
+    const item = (sec, p) => {
+      const m = PAGE_META[p], k = Keymap.keyFor(`page.${p}`), b = badges[p];
+      const pre = sec.pages.length > 1 || sec.id !== p ? `${sec.label} · ` : "", label = `${pre}${m.label}`;
+      return h("a", { "data-op": m.op, href: m.path, "data-page": p, id: p === "needs" ? "needs-link" : p === "map" ? "map-link" : null, class: `sbitem${p === page ? " on" : ""}`, draggable: "true",
+        "aria-label": `${label}${k ? `, key ${Keymap.display(k)}` : ""}${b?.n ? `, ${b.n}` : ""}`, ...(p === page ? { "aria-current": "page" } : {}), hidden: shown(p) ? null : "" },
+        h("span", { class: "sbicon", "aria-hidden": "true" }, icon(p)),
+        b?.n ? h("span", { class: `sbbadge${b.risky ? " risky" : ""}`, id: p === "needs" ? "needs-badge" : null, title: b.title ?? "" }, b.n > 99 ? "99+" : String(b.n)) : b?.dot ? h("span", { class: "sbdot", title: b.title ?? "" }) : null,
+        h("span", { class: "sblabel" }, h("span", { class: "sbname" }, pre ? h("span", { class: "sbpre" }, pre) : null, m.label), k ? h("kbd", {}, Keymap.display(k)) : null, b?.title ? h("span", { class: "sbwhy muted" }, b.title) : null));
+    };
+    bar.replaceChildren(h("nav", { id: "nav", "aria-label": "Pages" },
+      ...l.filter((sec) => sec.pages.some(shown)).map((sec) => {
+        const isFolded = folded.has(sec.id) && sec.pages.length > 1;
+        const roll = sec.pages.reduce((s, p) => s + (badges[p]?.n ?? 0), 0), dot = sec.pages.some((p) => badges[p]?.dot);
+        return h("div", { class: `sbsec${isFolded ? " folded" : ""}`, "data-section": sec.id, draggable: sec.pages.length > 1 ? "true" : null },
+          sec.pages.length > 1 ? h("button", { class: "sbhead", "data-op": "ui:nav", type: "button", title: `${sec.label}${isFolded ? " (folded: click to open)" : ""}`, "aria-expanded": String(!isFolded),
+            onclick: () => { isFolded ? folded.delete(sec.id) : folded.add(sec.id); setPref("chaos.sidebar.folded", JSON.stringify([...folded])); render(); } },
+            h("span", { class: "sbheadtext" }, sec.label), isFolded && roll ? h("span", { class: "sbbadge" }, String(roll)) : isFolded && dot ? h("span", { class: "sbdot" }) : null) : null,
+          ...(isFolded ? [] : sec.pages.map((p) => item(sec, p))));
+      }),
+      h("button", { class: "sbtoggle", "data-op": "ui:nav", type: "button", title: `${wide ? "Icons only" : "Icons and names"} (${Keymap.display(Keymap.keyFor("nav.toggle") ?? "b")})`, "aria-pressed": String(wide), onclick: toggle }, h("span", { class: "sbicon" }, wide ? "«" : "»"), h("span", { class: "sblabel" }, h("span", { class: "sbname" }, wide ? "Icons only" : "Icons and names")))));
+  }
+  function toggle() { wide = !wide; setPref("chaos.sidebar", wide ? "wide" : "icons"); render(); }
+  async function save(next) {
+    SETTINGS[SETTING] = Keymap.toSaved(next);
+    render();
+    const r = await saveSetting(SETTING, SETTINGS[SETTING]);
+    if (!r.ok) toast(`couldn't save the sidebar order: ${r.error}`, "err");
+  }
+  function move(p, by, whole) {
+    const l = lay(), next = Keymap.moveInLayout(l, p, by, whole);
+    if (JSON.stringify(next) === JSON.stringify(l)) return;
+    save(next);
+    const k = Keymap.keyFor(`page.${p}`);
+    toast(`${PAGE_META[p]?.label ?? p}${whole ? "'s section moved" : " moved"}${k ? `: key ${Keymap.display(k)}` : ""}`);
+  }
+  // Drag a page within its section, or a section by its heading.
+  let drag = null;
+  bar.addEventListener("dragstart", (e) => {
+    const a = e.target.closest?.("a[data-page]"), s = e.target.closest?.(".sbsec");
+    drag = a ? { page: a.dataset.page } : s ? { section: s.dataset.section } : null;
+    if (!drag) return;
+    e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", drag.page ?? drag.section);
+  });
+  bar.addEventListener("dragover", (e) => { if (drag && (e.target.closest?.("a[data-page]") || e.target.closest?.(".sbsec"))) e.preventDefault(); });
+  bar.addEventListener("drop", (e) => {
+    if (!drag) return;
+    e.preventDefault();
+    const l = lay(), a = e.target.closest?.("a[data-page]"), s = e.target.closest?.(".sbsec");
+    const below = (el) => e.clientY > el.getBoundingClientRect().top + el.offsetHeight / 2;
+    if (drag.page && a) {
+      const sec = l.find((x) => x.pages.includes(drag.page));
+      if (!sec || !sec.pages.includes(a.dataset.page) || a.dataset.page === drag.page) return;
+      const pages = sec.pages.filter((p) => p !== drag.page);
+      pages.splice(pages.indexOf(a.dataset.page) + (below(a) ? 1 : 0), 0, drag.page);
+      save(l.map((x) => (x.id === sec.id ? { ...x, pages } : x)));
+    } else if (s && (drag.section || drag.page)) {
+      const from = drag.section ?? l.find((x) => x.pages.includes(drag.page))?.id;
+      if (!from || from === s.dataset.section || (drag.page && !drag.section)) return;
+      const ids = l.map((x) => x.id).filter((x) => x !== from);
+      ids.splice(ids.indexOf(s.dataset.section) + (below(s) ? 1 : 0), 0, from);
+      save(ids.map((id) => l.find((x) => x.id === id)));
+    }
+  });
+  bar.addEventListener("dragend", () => { drag = null; });
+  bar.addEventListener("click", (e) => {
+    const a = e.target.closest("a[data-page]");
+    if (!a || e.metaKey || e.ctrlKey) return;
+    e.preventDefault();
+    document.body.classList.remove("sb-open");
+    showPage(a.dataset.page, true);
+  });
+  // Narrow windows: the ☰ in the header opens the sidebar over the page.
+  document.getElementById("nav-menu")?.addEventListener("click", () => document.body.classList.toggle("sb-open"));
+  document.addEventListener("settingschange", render);
+  return {
+    render, toggle, move,
+    mark(p) { for (const a of bar.querySelectorAll("a[data-page]")) { a.classList.toggle("on", a.dataset.page === p); if (a.dataset.page === p) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); } },
+    /** A page's badge: a count (risky: red), or a dot; title says why. Rendered at once and rolled up on a folded section. */
+    badge(p, b) { badges[p] = b; render(); },
+  };
+})();
 
 document.querySelector("header").addEventListener("click", (e) => {
   const a = e.target.closest("a[data-page]");
@@ -39,82 +161,24 @@ document.addEventListener("keydown", (e) => {
   if (document.querySelector("#palette.open, #help.open, #tagpick.open, #tagman.open")) return;
   if (typeof movePending !== "undefined" && movePending) return; // m then 1–9 moves an item
   const action = Keymap.action(e);
-  if (action === "nav.left" || action === "nav.right") { e.preventDefault(); e.stopImmediatePropagation(); NavOrder.moveTab(page, action === "nav.left" ? -1 : 1); return; }
+  const moves = { "nav.up": [-1, false], "nav.down": [1, false], "nav.section_up": [-1, true], "nav.section_down": [1, true] };
+  if (moves[action]) { e.preventDefault(); e.stopImmediatePropagation(); NavBar.move(page, ...moves[action]); return; }
+  if (action === "nav.toggle") { e.preventDefault(); e.stopImmediatePropagation(); NavBar.toggle(); return; }
   const n = action?.startsWith("page.") ? action.slice(5) : null;
-  if (n && Object.values(ROUTES).includes(n) && Pages[n]?.enabled?.() !== false) { e.preventDefault(); e.stopImmediatePropagation(); showPage(n, true); }
+  if (n && PAGE_META[n] && Pages[n]?.enabled?.() !== false) { e.preventDefault(); e.stopImmediatePropagation(); showPage(n, true); }
 }, true);
+NavBar.render();
 showPage(ROUTES[location.pathname] ?? (/^\/item\/\d+$/.test(location.pathname) ? "board" : "board"), false);
-
-// ---- the tab order (keymap.js pageOrder): drag a tab, or Alt+Shift+←/→ moves the current page's tab; the
-// order is the ui.nav_order setting, and the number keys 1–9 follow the shown tabs left to right ----
-const NavOrder = (() => {
-const navEl = document.getElementById("nav");
-const numbered = () => [...navEl.querySelectorAll("a[data-page]")].filter((a) => Keymap.NUMBERED.includes(a.dataset.page));
-function applyNavOrder() {
-  const order = Keymap.pageOrder(SETTINGS["ui.nav_order"]);
-  const links = numbered(), anchor = document.getElementById("map-link");
-  for (const p of order) { const a = links.find((x) => x.dataset.page === p); if (a) navEl.insertBefore(a, anchor); }
-  Keymap.order(order.filter((p) => !links.find((x) => x.dataset.page === p)?.hidden));
-  for (const a of links) {
-    const k = Keymap.keyFor(`page.${a.dataset.page}`), kbd = a.querySelector("kbd");
-    kbd.textContent = k ? Keymap.display(k) : "";
-    kbd.hidden = !k;
-    a.draggable = true;
-  }
-}
-async function saveNavOrder(order) {
-  SETTINGS["ui.nav_order"] = order;
-  applyNavOrder();
-  const r = await saveSetting("ui.nav_order", order);
-  if (!r.ok) toast(`couldn't save the tab order: ${r.error}`, "err");
-}
-function moveTab(name, by) {
-  if (!Keymap.NUMBERED.includes(name)) return;
-  const order = Keymap.pageOrder(SETTINGS["ui.nav_order"]);
-  const next = Keymap.movePage(order, name, by);
-  if (next !== order) { saveNavOrder(next); toast(`${name === "goals" ? "Focus" : name[0].toUpperCase() + name.slice(1)} is now key ${next.indexOf(name) + 1}`); }
-}
-let dragging = null;
-navEl.addEventListener("dragstart", (e) => {
-  const a = e.target.closest?.("a[data-page]");
-  if (!a || !Keymap.NUMBERED.includes(a.dataset.page)) return;
-  dragging = a.dataset.page;
-  e.dataTransfer.effectAllowed = "move";
-  e.dataTransfer.setData("text/plain", dragging);
-  a.classList.add("dragging");
-});
-navEl.addEventListener("dragover", (e) => {
-  const a = e.target.closest?.("a[data-page]");
-  if (!dragging || !a || !Keymap.NUMBERED.includes(a.dataset.page)) return;
-  e.preventDefault();
-  for (const x of numbered()) x.classList.toggle("dropbefore", x === a && a.dataset.page !== dragging);
-});
-navEl.addEventListener("drop", (e) => {
-  const a = e.target.closest?.("a[data-page]");
-  if (!dragging || !a) return;
-  e.preventDefault();
-  const order = Keymap.pageOrder(SETTINGS["ui.nav_order"]).filter((p) => p !== dragging);
-  order.splice(order.indexOf(a.dataset.page) + (e.offsetX > a.offsetWidth / 2 ? 1 : 0), 0, dragging);
-  saveNavOrder(order);
-});
-navEl.addEventListener("dragend", () => { dragging = null; for (const x of numbered()) x.classList.remove("dragging", "dropbefore"); });
-document.addEventListener("settingschange", applyNavOrder);
-applyNavOrder();
-return { moveTab, apply: applyNavOrder };
-})();
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** The Needs You link's badge: your choices plus new (unreviewed) denied calls; red when a denied one is high risk. */
+/** Permissions carries the new denied calls alone. */
 async function refreshNeedsBadge() {
-  const b = document.getElementById("needs-badge");
   try {
     const [c, n] = await Promise.all([(await fetch("/api/denials?count=1")).json(), (await fetch("/api/needs?since=")).json()]);
     const total = (c.new ?? 0) + (n.total ?? 0);
-    b.hidden = !total;
-    b.textContent = total > 99 ? "99+" : String(total);
-    b.classList.toggle("risky", !!c.new_risky);
-    b.title = `${n.total ?? 0} your choice · ${c.new ?? 0} new denied`;
-    document.getElementById("needs-link").setAttribute("aria-label", `Needs You${total ? `: ${plural(n.total ?? 0, "choice")}, ${plural(c.new ?? 0, "new denied call")}` : ""}`);
+    NavBar.badge("needs", { n: total, risky: !!c.new_risky, title: `${plural(n.total ?? 0, "choice")} · ${plural(c.new ?? 0, "new denied call")}` });
+    NavBar.badge("permissions", { n: c.new ?? 0, risky: !!c.new_risky, title: c.new ? plural(c.new, "new denied call") : undefined });
   } catch {}
 }
 refreshNeedsBadge();

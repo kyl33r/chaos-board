@@ -70,7 +70,7 @@ export function needsList(db: Database, o: { sort?: string; desc?: boolean } = {
   for (const r of pendingCleans(db)) rows.push({
     source: "clean", key: `clean:${r.id}`, id: null, title: cleanTitle(r),
     brief: `${r.by} asks: ${r.reason} · ${r.plan.length - r.remove} kept${r.expired ? " · expired: audit again" : ""}`,
-    pane: /^(?:cli|mcp):(.+)$/.exec(r.by)?.[1] ?? null, closed_owner: null, handoff: null, table: null, tags: [], link: `/compute?res=storage`,
+    pane: /^(?:cli|mcp):(.+)$/.exec(r.by)?.[1] ?? null, closed_owner: null, handoff: null, table: null, tags: [], link: `/fleet/machines?res=storage`,
     created_at: r.at, updated_at: r.at, status: "needs", pane_tags: [], pane_states: [],
     clean: { id: r.id, host: r.host, remove: r.remove, upper: r.upper, by: r.by, expired: r.expired },
   });

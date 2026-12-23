@@ -44,7 +44,7 @@
         if (x.ok) toast(x.result.compact.split("\n")[0]);
         load();
       } }, "Apply"),
-      h("a", { "data-op": "open", href: "/compute?res=storage" }, "Review"),
+      h("a", { "data-op": "open", href: "/fleet/machines?res=storage" }, "Review"),
     ],
   });
   // An agent's request to close a focus (focus-close.ts): one row; Apply defaults applies it as asked. A request
@@ -59,10 +59,10 @@
       h("button", { class: "primary", "data-op": "focus.close", onclick: async () => {
         const x = await op("focus.close", { tag: r.request.tag, request: r.request.id, apply: true });
         if (x.ok) toast(x.result.applied.summary);
-        else if (x.code === "conflict") location.href = `/focus?close=${encodeURIComponent(r.request.tag)}`;
+        else if (x.code === "conflict") location.href = `/work/goals?close=${encodeURIComponent(r.request.tag)}`;
         load();
       } }, "Apply defaults"),
-      h("a", { "data-op": "open", href: `/focus?close=${encodeURIComponent(r.request.tag)}&request=${r.request.id}` }, "Review"),
+      h("a", { "data-op": "open", href: `/work/goals?close=${encodeURIComponent(r.request.tag)}&request=${r.request.id}` }, "Review"),
     ],
   });
 

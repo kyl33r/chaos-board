@@ -124,16 +124,11 @@ kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--border)
 @media (max-width: 700px) { .hbody { grid-template-columns: 1fr; } }
 
 /* nav shell */
-#nav { display: flex; gap: 4px; }
-#nav a { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 1px solid transparent; border-radius: 8px; color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 500; white-space: nowrap; }
-#nav a:hover { color: var(--text); background: var(--bg); border-color: var(--border); }
-#nav a.on { color: var(--accent); background: var(--select); border-color: var(--accent); font-weight: 600; }
-#nav a:focus-visible, header button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-#nav kbd { font-size: 10px; padding: 0 4px; }
 header button.big { min-height: 36px; }
 header .spacer { flex: 1; }
 .page[hidden] { display: none; }
-@media (max-width: 700px) { #nav kbd { display: none; } header { flex-wrap: wrap; } }
+header button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 700px) { header { flex-wrap: wrap; } }
 
 /* tags */
 .tags { display: inline-flex; gap: 3px; flex: none; max-width: 30%; overflow: hidden; }
@@ -212,11 +207,6 @@ html { font-size: 100%; }
 body { font-size: 0.8125rem; overflow-x: hidden; }
 main { padding: 0 clamp(0.5rem, 2.5vw, 1rem) 2.5rem; }
 header { gap: clamp(0.25rem, 1vw, 0.75rem); padding: 0.5rem clamp(0.5rem, 2vw, 1rem); }
-#nav { flex: 1 1 auto; min-width: 0; gap: 0.25rem; }
-#nav a { flex: 1 1 0; min-width: 0; justify-content: center; min-height: 2.5rem; padding: 0 0.5rem; font-size: 1.0625rem; font-weight: 600; overflow: hidden; white-space: nowrap; }
-#nav a span { overflow: hidden; text-overflow: ellipsis; }
-#nav a .short { display: none; }
-#nav kbd { display: inline; font-size: 0.6875rem; }
 header button.big { flex: none; min-height: 2.5rem; padding: 0 0.625rem; }
 #clock { flex: none; }
 button.big { min-height: 1.75rem; padding: 0.1875rem 0.625rem; font-size: 0.75rem; }
@@ -252,14 +242,8 @@ button.big.open, .cta .slot { min-width: 9.5rem; }
 }
 @media (max-width: 640px) {
   #search-btn .lbl, #search-btn kbd { display: none; }
-  #nav a { font-size: 0.9375rem; padding: 0 0.25rem; gap: 0.25rem; }
 }
 @media (max-width: 480px) {
-  #nav a .long { display: none; }
-  #nav a .short { display: inline; }
-  #nav a { font-size: 0.875rem; padding: 0 0.125rem; }
-  #nav kbd { padding: 0 0.1875rem; }
-  #nav { gap: 0.125rem; }
   header { gap: 0.25rem; }
   header button.big { padding: 0 0.4375rem; }
 }
@@ -567,6 +551,48 @@ details.deleted .item { opacity: 0.8; }
 
 .perms-review { margin: 0 0 8px; padding: 4px 8px; border-left: 3px solid var(--warn); font-size: 13px; }
 #appfoot { padding: 1.5rem 1rem 1rem; text-align: center; }
-#nav a[draggable="true"] { cursor: grab; }
-#nav a.dragging { opacity: 0.5; }
-#nav a.dropbefore { box-shadow: -3px 0 0 var(--accent); }
+
+/* ---- the sidebar (public/nav.js): icons only by default, icons and names with b ---- */
+:root { --sb-w: 48px; }
+body.sb-wide { --sb-w: 200px; }
+#sidebar { position: fixed; inset: 0 auto 0 0; width: var(--sb-w); z-index: 5; background: var(--surface); border-right: 1px solid var(--border); overflow: visible; }
+body { padding-left: var(--sb-w); box-sizing: border-box; }
+#sidebar #nav { display: flex; flex-direction: column; gap: 2px; padding: 8px 4px; height: 100%; box-sizing: border-box; overflow: visible; }
+#sidebar .sbsec { display: flex; flex-direction: column; gap: 2px; }
+#sidebar .sbsec + .sbsec { border-top: 1px solid var(--border); padding-top: 4px; margin-top: 2px; }
+#sidebar .sbhead { display: flex; align-items: center; gap: 6px; background: none; border: 0; padding: 0 8px; min-height: 16px; color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer; text-align: left; }
+body:not(.sb-wide) #sidebar .sbheadtext { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+#sidebar a.sbitem, #sidebar .sbtoggle { position: relative; display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border-radius: 8px; color: var(--muted); text-decoration: none; border: 1px solid transparent; background: none; font: inherit; font-size: 14px; cursor: pointer; }
+#sidebar a.sbitem:hover, #sidebar .sbtoggle:hover { color: var(--text); background: var(--bg); border-color: var(--border); }
+#sidebar a.sbitem.on { color: var(--accent); background: var(--select); border-color: var(--accent); font-weight: 600; }
+#sidebar a.sbitem:focus-visible, #sidebar button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+#sidebar .sbicon { flex: none; width: 18px; text-align: center; font-size: 16px; line-height: 1; }
+#sidebar .sbtoggle { margin-top: auto; }
+#sidebar .sbbadge { position: absolute; top: 2px; left: 26px; min-width: 14px; padding: 0 3px; border-radius: 8px; background: var(--accent); color: var(--bg); font-size: 10px; font-weight: 700; line-height: 14px; text-align: center; }
+#sidebar .sbbadge.risky { background: var(--danger, #d33); }
+#sidebar .sbhead .sbbadge { position: static; }
+#sidebar .sbdot { position: absolute; top: 6px; left: 30px; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+#sidebar .sbhead .sbdot { position: static; }
+#sidebar .sblabel { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; white-space: nowrap; }
+#sidebar .sblabel .sbname { overflow: hidden; text-overflow: ellipsis; }
+#sidebar .sblabel kbd { margin-left: auto; font-size: 10px; padding: 0 4px; }
+#sidebar .sblabel .sbwhy { display: none; }
+/* Icons only: the name, key and badge reason show beside the icon on hover or keyboard focus. */
+body:not(.sb-wide) #sidebar .sblabel { display: none; }
+body:not(.sb-wide) #sidebar a.sbitem:hover .sblabel, body:not(.sb-wide) #sidebar a.sbitem:focus .sblabel, body:not(.sb-wide) #sidebar .sbtoggle:hover .sblabel, body:not(.sb-wide) #sidebar .sbtoggle:focus .sblabel {
+  display: flex; position: absolute; left: calc(100% + 6px); top: 50%; transform: translateY(-50%); z-index: 6; padding: 6px 10px; border-radius: 8px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); box-shadow: 0 4px 16px rgb(0 0 0 / 0.25); font-weight: 500; }
+body:not(.sb-wide) #sidebar a.sbitem:hover .sbwhy, body:not(.sb-wide) #sidebar a.sbitem:focus .sbwhy { display: inline; font-size: 12px; }
+#nav-menu { display: none; }
+/* Narrow windows: no sidebar until ☰ opens it over the page. */
+@media (max-width: 720px) {
+  :root, body.sb-wide { --sb-w: 0px; }
+  #sidebar { width: 200px; transform: translateX(-100%); transition: transform 0.15s; }
+  body.sb-open #sidebar { transform: none; box-shadow: 0 0 24px rgb(0 0 0 / 0.4); }
+  body.sb-open #sidebar .sblabel { display: flex; position: static; transform: none; box-shadow: none; border: 0; padding: 0; background: none; }
+  body.sb-open #sidebar .sbheadtext { position: static; width: auto; height: auto; clip: auto; }
+  #nav-menu { display: inline-flex; }
+}
+/* In the wide view the heading names the section, so the label drops it. */
+body.sb-wide #sidebar .sbpre, body.sb-open #sidebar .sbpre { display: none; }
+#sidebar .sbpre { color: var(--muted); }

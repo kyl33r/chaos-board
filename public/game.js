@@ -69,8 +69,7 @@
 
   function render(s) {
     hud.hidden = !s.on;
-    const link = document.getElementById("map-link");
-    if (link) link.hidden = !s.on;
+    if (document.body.classList.contains("no-game") === s.on) { document.body.classList.toggle("no-game", !s.on); if (typeof NavBar !== "undefined") NavBar.render(); }
     if (!s.on) return;
     const w = theme?.words ?? {};
     const pct = Math.round(((s.xp - s.level_from) / Math.max(1, s.level_to - s.level_from)) * 100);

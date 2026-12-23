@@ -181,7 +181,7 @@ try {
   await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/board` });
   await until(async () => (await ev(`!!document.querySelector('[data-id="${demo}"] .spill.procs')`)) || undefined, 10_000).catch(() => {});
   check("the Board row counts its running processes and links to them", String(await ev(`document.querySelector('[data-id="${demo}"] .spill.procs')?.textContent ?? ''`)) === "⚙ 3 running"
-    && String(await ev(`document.querySelector('[data-id="${demo}"] .spill.procs')?.getAttribute('href') ?? ''`)).includes(`/compute?item=${demo}`));
+    && String(await ev(`document.querySelector('[data-id="${demo}"] .spill.procs')?.getAttribute('href') ?? ''`)).includes(`/fleet/machines?item=${demo}`));
 
   const md = existsSync(`${dir}/PROCESSES.md`) ? readFileSync(`${dir}/PROCESSES.md`, "utf8") : "";
   check("PROCESSES.md: the matrix, by item (the primary bold), untracked heavy, then machines with fixture-b unreachable",

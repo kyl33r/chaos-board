@@ -15,9 +15,13 @@
     { id: "page.needs", op: "needs", group: "Pages", label: "Needs You", key: "6", global: true },
     { id: "page.schedules", op: "schedules", group: "Pages", label: "Schedules", key: "7", global: true },
     { id: "page.map", op: "game.map", group: "Pages", label: "Map: game mode's map, quests and character (game mode on)", key: "M", global: true },
+    { id: "page.permissions", op: "denials.list", group: "Pages", label: "Permissions: denied tool calls", key: "8", global: true },
     { id: "page.settings", op: "settings.list", group: "Pages", label: "Settings", key: ",", global: true },
-    { id: "nav.left", op: "settings.set", group: "Pages", label: "move this page's tab left (the number keys follow)", key: "Alt-Shift-ArrowLeft", global: true },
-    { id: "nav.right", op: "settings.set", group: "Pages", label: "move this page's tab right (the number keys follow)", key: "Alt-Shift-ArrowRight", global: true },
+    { id: "nav.up", op: "settings.set", group: "Pages", label: "move this page up in its section (the number keys follow)", key: "Alt-Shift-ArrowUp", global: true },
+    { id: "nav.down", op: "settings.set", group: "Pages", label: "move this page down in its section (the number keys follow)", key: "Alt-Shift-ArrowDown", global: true },
+    { id: "nav.section_up", op: "settings.set", group: "Pages", label: "move this page's section up", key: "Ctrl-Alt-Shift-ArrowUp", global: true },
+    { id: "nav.section_down", op: "settings.set", group: "Pages", label: "move this page's section down", key: "Ctrl-Alt-Shift-ArrowDown", global: true },
+    { id: "nav.toggle", op: "settings.set", group: "Pages", label: "sidebar: icons only, or icons and names", key: "b", global: true },
     { id: "theme.cycle", op: "settings.set", group: "Pages", label: "next theme", key: "T", global: true },
     { id: "game.toggle", op: "game.set", group: "Pages", label: "game mode on / off: XP, streaks and confetti for closing items", key: "G", global: true },
     { id: "help", op: "ui:help", group: "Pages", label: "this help", key: "?", global: true },
@@ -172,19 +176,46 @@
   const index = () => { reverse = new Map(Object.entries(current).filter(([, k]) => k).map(([id, k]) => [k, id])); };
   index();
 
-  // ---- the nav's page order: the number keys 1–9 follow the tabs as they are, left to right ----
-  /** The pages that carry a number key, in their built-in order (Map has M, Settings has ,). */
-  const NUMBERED = ["board", "goals", "compute", "stats", "secrets", "needs", "schedules"];
-  /**
-   * A stored order made safe: its known pages in its order, unknown ones ignored, duplicates dropped, and any
-   * page it doesn't name (a new one) appended in the built-in order.
-   */
+  // ---- the sidebar's sections and pages: the number keys 1–9 follow the shown pages, top to bottom ----
+  /** Sections in their built-in order, each with its pages. Settings (,) and Map (M) keep their own keys. */
+  const SECTIONS = [
+    { id: "needs", label: "Needs", pages: ["needs"] },
+    { id: "work", label: "Work", pages: ["goals", "board", "schedules"] },
+    { id: "fleet", label: "Fleet", pages: ["compute", "stats"] },
+    { id: "system", label: "System", pages: ["secrets", "permissions", "settings"] },
+    { id: "game", label: "Game", pages: ["map"] },
+  ];
+  const UNNUMBERED = ["settings", "map"];
+  const NUMBERED = SECTIONS.flatMap((x) => x.pages).filter((p) => !UNNUMBERED.includes(p));
+  /** A list made safe against a known set: its known ids in its order, unknown and repeated ones dropped, new ones appended. */
   function pageOrder(stored, available = NUMBERED) {
     const out = [];
     for (const p of Array.isArray(stored) ? stored : []) if (available.includes(p) && !out.includes(p)) out.push(p);
     for (const p of available) if (!out.includes(p)) out.push(p);
     return out;
   }
+  /**
+   * The stored layout ({ sections: [ids], pages: { section: [pages] } }) made safe: sections and pages the
+   * board no longer has are ignored, new ones are appended in their built-in place. An old flat list of pages
+   * orders the pages inside each section.
+   */
+  function layout(saved) {
+    const s = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+    const flat = Array.isArray(saved) ? saved : null;
+    return pageOrder(s.sections, SECTIONS.map((x) => x.id)).map((id) => {
+      const sec = SECTIONS.find((x) => x.id === id);
+      return { id, label: sec.label, pages: pageOrder(flat ? flat.filter((p) => sec.pages.includes(p)) : s.pages?.[id], sec.pages) };
+    });
+  }
+  /** The layout after moving a page within its section, or its whole section, by one place. */
+  function moveInLayout(lay, page, by, whole) {
+    const i = lay.findIndex((x) => x.pages.includes(page));
+    if (i < 0) return lay;
+    if (whole) { const j = i + by; if (j < 0 || j >= lay.length) return lay; const next = [...lay]; [next[i], next[j]] = [next[j], next[i]]; return next; }
+    return lay.map((x, n) => (n === i ? { ...x, pages: movePage(x.pages, page, by) } : x));
+  }
+  /** What is saved for a layout. */
+  const toSaved = (lay) => ({ sections: lay.map((x) => x.id), pages: Object.fromEntries(lay.map((x) => [x.id, x.pages])) });
   /** The order after moving one page by one place (left: -1, right: +1); unchanged at either end. */
   function movePage(order, page, by) {
     const i = order.indexOf(page), j = i + by;
@@ -203,7 +234,7 @@
   let lastOverrides = {};
 
   globalThis.Keymap = {
-    ACTIONS, DEFAULTS, PRESETS, NONE, NUMBERED, pageOrder, movePage,
+    ACTIONS, DEFAULTS, PRESETS, NONE, NUMBERED, SECTIONS, pageOrder, movePage, layout, moveInLayout, toSaved,
     /** Number the shown pages in this order, then re-apply the owner's overrides. */
     order(shown) { numberPages(shown); this.use(lastOverrides); },
     validKey, keyOf, resolve, conflicts, check, normalize, rebind, reset, label, display,

@@ -104,7 +104,7 @@ try {
   await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/board` });
   await until(async () => (await ev("document.querySelectorAll('.spill.runs').length")) || undefined).catch(() => {});
   const pills = (await ev("[...document.querySelectorAll('.spill.runs')].map(a => a.textContent + ' ' + a.getAttribute('href'))")) as string[];
-  check("Board rows show their open runs, linking to the Compute page", pills.includes(`▶ 1 run /compute?item=${demo}#runs`) && pills.includes(`▶ 1 run /compute?item=${train}#runs`), pills);
+  check("Board rows show their open runs, linking to the Compute page", pills.includes(`▶ 1 run /fleet/machines?item=${demo}#runs`) && pills.includes(`▶ 1 run /fleet/machines?item=${train}#runs`), pills);
 
   cli(["run", "end", String(paneRun), "--state", "done", "--note", "cost 0.40 USD"]);
   await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/compute` });

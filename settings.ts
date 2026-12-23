@@ -11,7 +11,7 @@ import "./public/keymap.js";
 
 const Keymap = (globalThis as any).Keymap as { check: (o: unknown) => string[] };
 
-type Kind = "string" | "string?" | "int" | "bool" | "string[]" | "record" | "lines" | "enum" | "command?" | "keymap";
+type Kind = "string" | "string?" | "int" | "bool" | "string[]" | "record" | "lines" | "enum" | "command?" | "keymap" | "navlayout";
 interface Spec {
   kind: Kind;
   default: unknown;
@@ -106,7 +106,7 @@ export const SCHEMA: Record<string, Spec> = {
   "ui.density": { kind: "enum", values: ["comfortable", "compact"], default: "comfortable", group: "appearance", help: "row density", display: true },
   "ui.font_scale": { kind: "int", default: 100, min: 80, max: 150, group: "appearance", help: "font size (% of browser default)", display: true },
   "ui.reduced_motion": { kind: "bool", default: false, group: "appearance", help: "turn off transitions", display: true },
-  "ui.nav_order": { kind: "string[]", default: [], group: "appearance", help: "the order of the page tabs in the nav (drag them; the number keys 1–9 follow); empty = the built-in order", display: true },
+  "ui.nav_order": { kind: "navlayout", default: {}, group: "appearance", help: "the sidebar's order: { sections: [ids], pages: { section: [pages] } } (drag them; the number keys 1–9 follow); empty = the built-in order", display: true },
   "ui.keymap": { kind: "keymap", default: {}, group: "appearance", help: "action → key overrides (empty = defaults)", display: true },
 };
 
@@ -135,6 +135,13 @@ function check(key: string, v: unknown): unknown {
       if (!Array.isArray(a) || a.some((x) => typeof x !== "string")) bad("must be a list of strings");
       return a;
     }
+    case "navlayout": {
+      // The sidebar's order (public/keymap.js layout): sections, and each section's pages; unknown ids are ignored when read.
+      const ok = v && typeof v === "object" && !Array.isArray(v) && (v.sections === undefined || (Array.isArray(v.sections) && v.sections.every((x: unknown) => typeof x === "string")))
+        && (v.pages === undefined || (typeof v.pages === "object" && !Array.isArray(v.pages) && Object.values(v.pages).every((x) => Array.isArray(x) && x.every((y) => typeof y === "string"))));
+      if (!ok) bad("must be { sections: [ids], pages: { section: [pages] } }");
+      return v;
+    }
     case "record": if (!v || typeof v !== "object" || Array.isArray(v) || Object.values(v).some((x) => typeof x !== "string")) bad("must be an object of strings"); return v;
     case "lines": {
       if (!Array.isArray(v) || v.some((x: any) => typeof x?.label !== "string" || typeof x?.pattern !== "string")) bad("must be a list of {label, pattern}");
@@ -161,7 +168,7 @@ export function parseValue(key: string, raw: unknown): unknown {
   const s = SCHEMA[key];
   // A plain string setting takes the text as is (a template like "{submit_text}: {what}" isn't JSON).
   if (s && (s.kind === "string" || (s.kind === "string?" && raw !== "null"))) return raw;
-  if (s && ["record", "lines", "keymap", "command?"].includes(s.kind) || /^[[{]/.test(raw) || raw === "null") {
+  if (s && ["record", "lines", "keymap", "command?", "navlayout"].includes(s.kind) || /^[[{]/.test(raw) || raw === "null") {
     try { return JSON.parse(raw); } catch { throw new BoardError(`${key}: not valid JSON`, "invalid", s?.help ?? ""); }
   }
   return raw;
