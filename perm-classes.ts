@@ -11,7 +11,7 @@ export const CLASSES: Klass[] = [
   {
     id: "P2", kind: "go", label: "board reads, item and goal updates, filing items, tags, runs, processes, game",
     commands: [
-      "focus", "table list", "search", "show", "history", "trash", "kinds", "mine", "brief", "needs", "about", "stats", "events",
+      "focus", "table list", "search", "show", "history", "trash", "kinds", "mine", "next", "brief", "needs", "about", "stats", "events",
       "actors list", "ops list", "view url", "open", "prompt", "ask-master", "approvals", "denials list", "denials show", "export",
       "item", "claim", "goal", "goals", "tag", "pane tag", "pane tags", "panes",
       "table new", "table rename", "table rank", "table park", "table unpark",

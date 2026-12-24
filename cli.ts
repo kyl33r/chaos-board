@@ -531,6 +531,7 @@ async function main(argv: string[]) {
   else if (!json && c.name === "game.theme" && out.ok) console.log(out.themes.map((x: any) => `${x.current ? "▸" : " "} ${x.id.padEnd(10)} ${x.label}`).join("\n"));
   else if (!json && c.name === "game.set" && out.ok) console.log(`Game mode ${out.on ? "on" : "off"}, sound ${out.sound ? "on" : "off"}, volume ${Math.round(out.volume * 100)}%, theme ${out.theme}, notifications ${out.notify ? "on" : "off"}.`);
   else if (!json && c.name === "procs" && out.ok && out.markdown) process.stdout.write(out.markdown);
+  else if (!json && c.name === "next" && out.ok) console.log((await import("./next")).nextText(out.focuses));
   else if (!json && out.ok && typeof out.compact === "string") { if (out.compact) console.log(out.compact); } // --short, --ids, brief (brief.ts)
   else if (json) console.log(JSON.stringify(out));
   else if (out.ok === false && out.error) console.error(`${B}: ${out.error.message}\n  fix: ${out.error.fix}${typeof out.error.data?.compact === "string" ? `\n\n${out.error.data.compact}` : ""}`);
