@@ -31,7 +31,46 @@ export function lineOf(kind: AskKind, r: { title: string; ask?: string }): strin
   return r.title;
 }
 
-export interface ViewFacts { ask_kind: AskKind; line: string; unblocks: string | null; unblocks_n: number; focus: boolean; live: boolean }
+/**
+ * A blocking alert pins its row above every rank (Next 3, docs/work-items.md): a red check (the owner's or an
+ * agent's red-check tag), a command an agent was refused (a perms ask item), a grant that runs out within a day
+ * (an ops grant ask whose live grant ends inside GRANT_SOON_S), or any row tagged blocking.
+ */
+export type Pin = "red check" | "denied" | "expiring grant" | "blocking";
+export const GRANT_SOON_S = 86_400;
+export function pinOf(r: { key?: string | null; tags?: string[] }, grantEnds: (op: string) => number | null, now: number): Pin | null {
+  const tags = r.tags ?? [], key = r.key ?? "";
+  if (tags.includes("red-check")) return "red check";
+  if (key.startsWith("perm-ask:")) return "denied";
+  const op = /^ops:grant:(.+)$/.exec(key)?.[1];
+  const ends = op ? grantEnds(op) : null;
+  if (ends != null && ends > now && ends - now <= GRANT_SOON_S) return "expiring grant";
+  if (tags.includes("blocking")) return "blocking";
+  return null;
+}
+
+/** Each op's latest live grant end (ops.ts writes ops_grants; a board that never granted has no table). */
+export function grantEnds(db: Database, now: number): (op: string) => number | null {
+  if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ops_grants'").get()) return () => null;
+  const m = new Map(db.query<{ op: string; until: number }, [number]>("SELECT op, max(until) AS until FROM ops_grants WHERE revoked_at IS NULL AND until > ? GROUP BY op").all(now).map((g) => [g.op, g.until]));
+  return (op) => m.get(op) ?? null;
+}
+
+/**
+ * The one ranking, for Next 3 (next.ts, board next), the Board page's needs view and Needs You. A pinned row
+ * first, whatever the order; then "next" puts what waits on it (unblocks_n) before the ask kind (a line only the
+ * owner types, a decision, an FYI), and "needs" the ask kind before what waits on it; then the oldest.
+ */
+export type RankOrder = "next" | "needs";
+export interface Rankable { pinned: Pin | null; ask_kind: AskKind; unblocks_n: number; created_at: number; id: number | null }
+export function compareNeeds(order: RankOrder) {
+  const kind = (r: Rankable) => KINDS.indexOf(r.ask_kind);
+  return (a: Rankable, b: Rankable) => (a.pinned ? 0 : 1) - (b.pinned ? 0 : 1)
+    || (order === "next" ? b.unblocks_n - a.unblocks_n || kind(a) - kind(b) : kind(a) - kind(b) || b.unblocks_n - a.unblocks_n)
+    || a.created_at - b.created_at || (a.id ?? 0) - (b.id ?? 0);
+}
+
+export interface ViewFacts { ask_kind: AskKind; line: string; unblocks: string | null; unblocks_n: number; focus: boolean; live: boolean; pinned: Pin | null; rank: number }
 export interface Focus { table: string | null; goals: { id: number; title: string }[] }
 
 /** The focus: the top-ranked table that isn't parked or the Inbox, and its open goals. */
@@ -45,8 +84,8 @@ export function focusOf(db: Database): Focus & { tableId: number | null } {
 /** Each row's facts, keyed like the page keys rows (key, item id, or pane:<name>). */
 export function viewFacts(db: Database, rows: (NeedRow & { ask?: string; owner_runs?: boolean })[], now = Math.floor(Date.now() / 1000)) {
   const focus = focusOf(db);
-  const items = new Map(db.query<{ id: number; table_id: number; tname: string; parked: number }, []>(
-    "SELECT i.id, i.table_id, t.name AS tname, t.parked FROM live_items i JOIN tables t ON t.id = i.table_id WHERE i.status = 'open' AND i.needs_you = 1").all().map((x) => [x.id, x]));
+  const items = new Map(db.query<{ id: number; table_id: number; tname: string; parked: number; key: string | null }, []>(
+    "SELECT i.id, i.table_id, t.name AS tname, t.parked, i.key FROM live_items i JOIN tables t ON t.id = i.table_id WHERE i.status = 'open' AND i.needs_you = 1").all().map((x) => [x.id, x]));
   const goalsOf = new Map<number, { table_id: number; title: string; contributes: string; open: boolean }[]>();
   for (const g of db.query<{ item_id: number; table_id: number; title: string; contributes: string; status: string }, []>(
     "SELECT l.item_id, g.table_id, g.title, l.contributes, g.status FROM goal_links l JOIN items g ON g.id = l.goal_id").all())
@@ -56,6 +95,7 @@ export function viewFacts(db: Database, rows: (NeedRow & { ask?: string; owner_r
   for (const o of db.query<{ id: number; meta: string }, []>("SELECT id, meta FROM live_items WHERE status = 'open' AND meta LIKE '%#%'").all())
     for (const b of blockedBy(db, o.meta, o.id)) (waitsOn.get(b) ?? waitsOn.set(b, []).get(b)!).push(o.id);
   const fresh = (r: NeedRow) => now - Math.max(r.updated_at, r.created_at) <= LIVE_DAYS * 86_400;
+  const ends = grantEnds(db, now);
   const out: Record<string, ViewFacts> = {};
   for (const r of rows) {
     const kind = askKind({ ...r, owner_runs: !!r.owner_runs }), key = String(r.key ?? r.id ?? `pane:${r.pane}`);
@@ -66,7 +106,12 @@ export function viewFacts(db: Database, rows: (NeedRow & { ask?: string; owner_r
     const goal = goals.find((g) => g.open);
     const unblocks = waiting.length ? waiting.map((x) => `#${x}`).join(", ") : goal ? (goal.contributes || goal.title) : r.source === "pane" ? null : r.pane;
     out[key] = { ask_kind: kind, line: lineOf(kind, r), unblocks: unblocks || null, unblocks_n: waiting.length, focus: inFocus,
-      live: fresh(r) && (r.id == null || inFocus || ranked || goals.some((g) => g.open)) };
+      live: fresh(r) && (r.id == null || inFocus || ranked || goals.some((g) => g.open)),
+      pinned: pinOf({ key: it?.key ?? r.key, tags: r.tags }, ends, now), rank: 0 };
   }
+  // Each row's place in the Needs You order (compareNeeds "needs"): the page sorts by it after focus.
+  const order = rows.map((r) => ({ k: String(r.key ?? r.id ?? `pane:${r.pane}`), r })).filter((x) => out[x.k])
+    .sort((x, y) => compareNeeds("needs")({ ...out[x.k], created_at: x.r.created_at, id: x.r.id }, { ...out[y.k], created_at: y.r.created_at, id: y.r.id }));
+  order.forEach((x, n) => { out[x.k].rank = n + 1; });
   return { focus: { table: focus.table, goals: focus.goals }, facts: out };
 }
