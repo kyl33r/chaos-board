@@ -98,7 +98,7 @@ The pages sit in sections:
 |---|---|---|
 | Needs | Needs You | `/needs` |
 | Work | Goals, Board, Schedules | `/work/goals`, `/work/board`, `/work/schedules` |
-| Fleet | Machines, Jobs, Spend | `/fleet/machines`, `/fleet/jobs`, `/fleet/spend` |
+| Fleet | Resources, Jobs, Spend | `/fleet/resources`, `/fleet/jobs`, `/fleet/spend` |
 | System | Secrets, Settings | `/system/secrets`, `/system/settings` |
 | Game | Map, while game mode is on | `/game/map` |
 

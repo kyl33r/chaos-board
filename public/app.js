@@ -291,8 +291,8 @@ function statePills(i) {
   if (i.priority != null) out.push(h("span", { class: `spill prio p${i.priority}`, title: "agent priority (urgency); manual order is the owner's" }, `P${i.priority}`));
   if (i.needs_you) out.push(h("span", { class: "spill needs" }, "needs you"));
   if (i.closed_owner) out.push(ownerClosed(i.closed_owner, i.handoff));
-  if (i.runs > 0) out.push(h("a", { "data-op": "run.list", class: "spill runs", href: `/fleet/machines?item=${i.id}#runs`, title: "runs open for this item (Compute page)", onclick: (e) => e.stopPropagation() }, `▶ ${i.runs} run${i.runs > 1 ? "s" : ""}`));
-  if (i.procs > 0) out.push(h("a", { "data-op": "procs", class: "spill procs", href: `/fleet/machines?item=${i.id}#procs`, title: "processes running for this item (Compute page)", onclick: (e) => e.stopPropagation() }, `⚙ ${i.procs} running`));
+  if (i.runs > 0) out.push(h("a", { "data-op": "run.list", class: "spill runs", href: `/fleet/resources?item=${i.id}#runs`, title: "runs open for this item (Compute page)", onclick: (e) => e.stopPropagation() }, `▶ ${i.runs} run${i.runs > 1 ? "s" : ""}`));
+  if (i.procs > 0) out.push(h("a", { "data-op": "procs", class: "spill procs", href: `/fleet/resources?item=${i.id}#procs`, title: "processes running for this item (Compute page)", onclick: (e) => e.stopPropagation() }, `⚙ ${i.procs} running`));
   if (i.kind === "pr" && i.meta) {
     const [state, pipe] = i.meta.split(" · ");
     if (state) out.push(h("span", { class: `spill pr-${state}` }, state));

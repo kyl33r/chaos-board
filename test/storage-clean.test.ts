@@ -87,7 +87,7 @@ describe("request and apply", () => {
     expect((await refusal(call(db, "storage.clean", { request: id, apply: true }, agent))).message).toBe("only the owner, at a terminal, applies a cleanup");
     expect((await refusal(call(db, "storage.clean", { request: id, apply: true }, { actor: "ui", role: "owner", browser: true }))).message).toBe("only the owner, at a terminal, applies a cleanup");
     const c = (await call(db, "cleanup", {}, agent)) as any; // Settings → Cleanup: the request with the owner's exact line
-    expect(c.pending).toEqual([expect.objectContaining({ kind: "storage-clean", id, apply: `board storage clean --request ${id} --apply`, review: "/fleet/machines?res=storage" })]);
+    expect(c.pending).toEqual([expect.objectContaining({ kind: "storage-clean", id, apply: `board storage clean --request ${id} --apply`, review: "/fleet/resources?res=storage" })]);
     expect(c.compact).toContain(`apply: board storage clean --request ${id} --apply`);
 
     writeFileSync(`${wt("c6")}/a.txt`, "changed after the plan\n");

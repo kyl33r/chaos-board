@@ -25,6 +25,7 @@ import { sendNotice, tables } from "./focus-close";
 import { paneOfPid } from "./procs";
 import { end as runEnd, paneItems, start as runStart } from "./runs";
 import * as fq from "./storage-fleetq";
+import { ensureRequests } from "./resource-requests";
 
 const here = () => hostname().split(".")[0];
 const GB = 1024 ** 3;
@@ -182,17 +183,12 @@ function fleetqLines(f: Awaited<ReturnType<typeof candidates>>["fleetq"]): strin
 
 // ---- the request ----
 
-const ready = new WeakSet<Database>();
-function ensure(db: Database) {
-  if (ready.has(db)) return;
-  db.exec(`CREATE TABLE IF NOT EXISTS storage_clean_requests (id INTEGER PRIMARY KEY, host TEXT NOT NULL, by TEXT NOT NULL, reason TEXT NOT NULL,
-    plan TEXT NOT NULL, at INTEGER NOT NULL, expires_at INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'pending', run_id INTEGER, result TEXT)`);
-  ready.add(db);
-}
+const ensure = ensureRequests; // storage's rows are kind 'storage' in the shared table
 export const REQUEST_TTL_S = 86_400;
 /** fleetq's part of a plan: the workspaces to clean (each as it was), the ones kept, and fleetq's own call. */
 export interface FqPlan { clean: fq.FqCandidate[]; keep: fq.FqCandidate[]; call: string }
 export interface CleanRequest { id: number; host: string; by: string; reason: string; at: number; expires_at: number; expired: boolean; plan: Candidate[]; fleetq: FqPlan | null; caches: CacheRow[]; remove: number; upper: number; fq_count: number; fq_bytes: number; cache_bytes: number }
+export const requestView = (r: any, now: number): CleanRequest => out(r, now);
 const out = (r: any, now: number): CleanRequest => {
   const raw = JSON.parse(r.plan);
   const plan = (Array.isArray(raw) ? raw : raw.worktrees) as Candidate[], fleetq = (Array.isArray(raw) ? null : raw.fleetq) as FqPlan | null;
@@ -203,13 +199,13 @@ const out = (r: any, now: number): CleanRequest => {
 };
 export function pendingCleans(db: Database, now = Math.floor(Date.now() / 1000)): CleanRequest[] {
   ensure(db);
-  return db.query<any, []>("SELECT * FROM storage_clean_requests WHERE state = 'pending' ORDER BY id").all().map((r) => out(r, now));
+  return db.query<any, []>("SELECT * FROM resource_requests WHERE kind = 'storage' AND state = 'pending' ORDER BY id").all().map((r) => out(r, now));
 }
 /** The newest clean request on each machine (any state), with what an apply measured: for the Compute page. */
 export interface LastClean { id: number; state: string; at: number; by: string; title: string; removed: number | null; freed: number | null; caches: number }
 export function lastCleans(db: Database, now = Math.floor(Date.now() / 1000)): Record<string, LastClean> {
   ensure(db);
-  const rows = db.query<any, []>("SELECT * FROM storage_clean_requests WHERE id IN (SELECT MAX(id) FROM storage_clean_requests GROUP BY host)").all();
+  const rows = db.query<any, []>("SELECT * FROM resource_requests WHERE id IN (SELECT MAX(id) FROM resource_requests WHERE kind = 'storage' GROUP BY host)").all();
   return Object.fromEntries(rows.map((row) => {
     const r = out(row, now), res = row.result ? JSON.parse(row.result) : null;
     return [r.host, { id: r.id, state: row.state === "pending" && r.expired ? "expired" : row.state, at: r.at, by: r.by, title: cleanTitle(r), removed: res?.removed ?? null, freed: res?.freed ?? null, caches: r.caches.length }];
@@ -246,10 +242,10 @@ export async function request(db: Database, ctx: Ctx, host: string, a: { candida
     fleetq = { clean: go, keep: a.workspaces?.length ? named.filter((c) => c.action === "keep") : [], call: `fleetq clean --json --host ${host} <${go.length} names>` };
   }
   for (const g of audit.gone) plan.push({ path: g, display: g, kind: "worktree", branch: "", dirty: 0, untracked: 0, unpushed: null, last_commit_at: null, common_dir: "", size: null, age_d: null, in_use: [], owner: null, action: "keep", why: ["not there (or not a repository)"], recreate: null });
-  db.run("UPDATE storage_clean_requests SET state = 'superseded' WHERE host = ? AND state = 'pending'", [host.toLowerCase()]);
-  const id = Number(db.run("INSERT INTO storage_clean_requests (host, by, reason, plan, at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+  db.run("UPDATE resource_requests SET state = 'superseded' WHERE kind = 'storage' AND host = ? AND state = 'pending'", [host.toLowerCase()]);
+  const id = Number(db.run("INSERT INTO resource_requests (kind, host, by, reason, plan, at, expires_at) VALUES ('storage', ?, ?, ?, ?, ?, ?)",
     [host.toLowerCase(), ctx.actor, reason, JSON.stringify({ worktrees: plan, fleetq, caches }), now, now + REQUEST_TTL_S]).lastInsertRowid);
-  const r = out(db.query<any, [number]>("SELECT * FROM storage_clean_requests WHERE id = ?").get(id), now);
+  const r = out(db.query<any, [number]>("SELECT * FROM resource_requests WHERE id = ?").get(id), now);
   return { request: r, apply: applyLine(id), compact: [`Request ${id}: ${cleanTitle(r)}. Waiting on the owner; nothing removed.`, ...planLines(r.plan), ...fqPlanLines(r.fleetq), ...cacheLines(r.caches), "", `the owner applies, at a terminal: ${applyLine(id)}`].join("\n") };
 }
 const cacheLines = (c: CacheRow[]) => c.map((x) => `  cache   ${x.path}  ${gb(x.bytes)}  ${x.what}: the owner runs ${x.cmd}`);
@@ -266,7 +262,7 @@ interface FqRow { c: fq.FqCandidate; action: string; freed: number | null }
 export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec, now = Math.floor(Date.now() / 1000), o: { fleetq?: FqRead; fleetqRun?: Exec } = {}) {
   if (!ownerAtTerminal(ctx)) throw new BoardError("only the owner, at a terminal, applies a cleanup", "forbidden", `the owner types: ${applyLine(id)}; agents and the page request only`);
   ensure(db);
-  const row = db.query<any, [number]>("SELECT * FROM storage_clean_requests WHERE id = ?").get(id);
+  const row = db.query<any, [number]>("SELECT * FROM resource_requests WHERE id = ? AND kind = 'storage'").get(id);
   if (!row) throw new BoardError(`no clean request ${id}`, "not_found", "board needs lists the pending ones");
   if (row.state !== "pending") throw new BoardError(`clean request ${id} is ${row.state}`, "conflict", "audit again: board storage candidates");
   const r = out(row, now);
@@ -340,7 +336,7 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
     caches: r.caches.map((c) => ({ path: c.path, what: c.what, cmd: c.cmd, bytes: c.bytes })),
     fleetq: r.fleetq ? { cleaned: fqRows.filter((x) => x.action === "deleted" || x.action.startsWith("archived")).length, refused: fqRows.filter((x) => x.action.startsWith("refused")).map((x) => ({ name: x.c.name, reason: x.action.replace(/^refused by fleetq: /, "") })), skipped: fqRows.filter((x) => x.action.startsWith("skipped")).length, df_freed: fqFreed } : null,
   };
-  db.run("UPDATE storage_clean_requests SET state = 'applied', run_id = ?, result = ? WHERE id = ?", [runRec.id, JSON.stringify(result), id]);
+  db.run("UPDATE resource_requests SET state = 'applied', run_id = ?, result = ? WHERE id = ?", [runRec.id, JSON.stringify(result), id]);
   const notices = notify(db, ctx, r, rows, fqRows);
   return { ...result, rows: rows.map((x) => ({ path: x.c.display, owner: x.c.owner, action: x.action, batch: x.batch, freed: x.freed, recreate: x.c.recreate })),
     fleetq_rows: fqRows.map((x) => ({ name: x.c.name, kind: x.c.kind, owner: x.c.pane, action: x.action, freed: x.freed, recreate: x.c.recreate })), notices,

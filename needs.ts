@@ -11,6 +11,7 @@ import { approvalOf } from "./approvals";
 import { handoffFor } from "./jump";
 import { pendingRequests } from "./focus-close";
 import { applyLine, cleanTitle, pendingCleans } from "./storage-clean";
+import { pendingRequests as pendingResourceRequests } from "./resource-kinds";
 import { viewFacts } from "./needs-view";
 
 export interface NeedRow {
@@ -67,13 +68,20 @@ export function needsList(db: Database, o: { sort?: string; desc?: boolean } = {
       request: { id: r.id, tag: r.tag, goal: r.goal, items: r.items, by: r.by, expired: r.expired },
     });
   }
-  // A request to remove worktrees: one row, applied by the owner (Needs You or the Compute page).
+  // A cleanup request: one row; the owner applies it by typing the line at a terminal.
   for (const r of pendingCleans(db)) rows.push({
     source: "clean", key: `clean:${r.id}`, id: null, title: cleanTitle(r),
     brief: `${r.by} asks: ${r.reason} · ${r.plan.length - r.remove} kept${r.expired ? " · expired: audit again" : ""}`,
-    pane: /^(?:cli|mcp):(.+)$/.exec(r.by)?.[1] ?? null, closed_owner: null, handoff: null, table: null, tags: [], link: `/fleet/machines?res=storage`,
+    pane: /^(?:cli|mcp):(.+)$/.exec(r.by)?.[1] ?? null, closed_owner: null, handoff: null, table: null, tags: [], link: `/fleet/resources?res=storage`,
     created_at: r.at, updated_at: r.at, status: "needs", pane_tags: [], pane_states: [],
     clean: { id: r.id, host: r.host, remove: r.remove, upper: r.upper, by: r.by, expired: r.expired, apply: applyLine(r.id) },
+  });
+  for (const r of pendingResourceRequests(db).filter((x) => x.kind !== "storage")) rows.push({
+    source: "clean", key: `clean:${r.id}`, id: null, title: r.title,
+    brief: `${r.by} asks: ${r.reason}${r.expired ? " · expired: ask again" : ""}`,
+    pane: /^(?:cli|mcp):(.+)$/.exec(r.by)?.[1] ?? null, closed_owner: null, handoff: null, table: null, tags: [], link: `/fleet/resources?res=${r.kind}`,
+    created_at: r.at, updated_at: r.at, status: "needs", pane_tags: [], pane_states: [],
+    clean: { id: r.id, host: r.host, remove: 0, upper: 0, by: r.by, expired: r.expired, apply: r.apply },
   });
   const key = o.sort === "updated" ? "updated_at" : "created_at";
   return rows.sort((a, b) => (o.desc === false ? a[key] - b[key] : b[key] - a[key]) || (b.id ?? 0) - (a.id ?? 0));

@@ -15,7 +15,7 @@ bottom (docs/layout.md, "Order"). The numbers below are the built-in order.
 | `2` | `page.goals` | Goals |
 | `3` | `page.board` | Board |
 | `4` | `page.schedules` | Schedules |
-| `5` | `page.compute` | Machines |
+| `5` | `page.compute` | Resources |
 | `6` | `page.jobs` | Jobs: fleetq jobs and runs across machines |
 | `7` | `page.stats` | Spend |
 | `8` | `page.secrets` | Secrets |

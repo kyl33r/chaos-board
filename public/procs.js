@@ -151,7 +151,7 @@
       h("div", { class: "pitemhead", "data-item": String(r.item) }, pick, " ",
         h("a", { "data-op": "show", class: "ptag primary", href: `/item/${r.item}`, onclick: (e) => { e.preventDefault(); openDetails({ kind: "item", id: r.item }); } }, `#${r.item}`),
         h("span", { class: "muted pitemstat" }, ` ${r.procs} process${r.procs === 1 ? "" : "es"} on ${on} machine${on === 1 ? "" : "s"} · ${r.cpu.toFixed(1)}% CPU · `),
-        h("a", { "data-op": "run.list", class: "pitemruns", href: `/fleet/machines?item=${r.item}#runs` }, `${r.runs} open run${r.runs === 1 ? "" : "s"}`)),
+        h("a", { "data-op": "run.list", class: "pitemruns", href: `/fleet/resources?item=${r.item}#runs` }, `${r.runs} open run${r.runs === 1 ? "" : "s"}`)),
       ...(groups.length ? groups.map(([x, ns]) => h("section", { class: "pcard pigroup", "data-host": x.host },
         h("h3", {}, x.host, " ", h("span", { class: "muted" }, `${ns.length} process${ns.length === 1 ? "" : "es"} · ${ns.reduce((s, n) => s + n.cpu, 0).toFixed(1)}% CPU`)),
         h("div", { class: "pwrap" }, h("table", { class: "ctable ptable" }, head(COLS), h("tbody", {}, ns.slice(0, MAX_ROWS).map((n) => row(x.host, n, 0, false, false)))))))
@@ -164,7 +164,7 @@
     const items = data.items;
     if (!items.length) return null;
     const hosts = data.machines;
-    const toItem = (r, cls, text) => h("a", { "data-op": "procs", class: cls, href: `/fleet/machines?item=${r.item}#procs`, onclick: (e) => { e.preventDefault(); showItem(r.item); } }, text);
+    const toItem = (r, cls, text) => h("a", { "data-op": "procs", class: cls, href: `/fleet/resources?item=${r.item}#procs`, onclick: (e) => { e.preventDefault(); showItem(r.item); } }, text);
     return h("div", { class: "pwrap pmatrixwrap" }, h("table", { class: "ctable pmatrix" },
       h("thead", {}, h("tr", {}, h("th", {}, "item"),
         ...hosts.map((m) => h("th", { class: "n" }, h("a", { "data-op": "procs", class: "pmhost", href: "#procs", "data-machine": m, onclick: (e) => { e.preventDefault(); showMachine(m); } }, m))),
@@ -174,7 +174,7 @@
         ...hosts.map((m) => { const c = r.machines[m]; return h("td", { class: "n", "data-machine": m, title: c ? `${c.procs} processes, ${c.primary} with it as primary, ${c.cpu.toFixed(1)}% CPU` : "" },
           c ? toItem(r, "pmcell", String(c.procs)) : h("span", { class: "muted" }, "·")); }),
         h("td", { class: "n" }, r.cpu.toFixed(1)),
-        h("td", { class: "n" }, r.runs ? h("a", { "data-op": "run.list", href: `/fleet/machines?item=${r.item}#runs` }, String(r.runs)) : h("span", { class: "muted" }, "·")))))));
+        h("td", { class: "n" }, r.runs ? h("a", { "data-op": "run.list", href: `/fleet/resources?item=${r.item}#runs` }, String(r.runs)) : h("span", { class: "muted" }, "·")))))));
   }
 
   const otherCount = () => data.hosts.reduce((s, x) => s + (ui.all ? x.count - (x.relevant ?? 0) : x.other ?? 0), 0);

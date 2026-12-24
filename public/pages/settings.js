@@ -302,7 +302,7 @@ function cleanupSection() {
     h("h3", {}, "Disk"),
     cleanup.disk.length ? h("ul", { class: "sdisk" }, cleanup.disk.map((d) => h("li", { class: d.level === "ok" ? "" : "cbad" },
       `${d.host}: ${gbs(d.free)} free of ${gbs(d.total)} (${d.free_pct == null ? "?" : Math.round(d.free_pct)}%)`, d.full_in_s ? h("span", { class: "muted small" }, ` · full in about ${Math.round(d.full_in_s / 3600)} h at the current rate`) : null))) : h("p", { class: "muted" }, "no disk reads yet"),
-    h("a", { "data-op": "open", href: "/fleet/machines?res=storage" }, "Machines → Storage: volumes, the biggest folders and what to remove →"),
+    h("a", { "data-op": "open", href: "/fleet/resources?res=storage" }, "Resources → Storage: volumes, the biggest folders and what to remove →"),
   ];
 }
 

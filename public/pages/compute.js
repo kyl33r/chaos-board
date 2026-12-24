@@ -174,11 +174,13 @@
     ];
   }
   const copyBtn = (line) => h("button", { "data-op": "ui:copy-text", type: "button", title: "copy the line", onclick: () => navigator.clipboard?.writeText(line).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, "Copy");
-  /** A pending clean request on this machine (storage-clean.ts): the owner applies it by typing the line at a terminal. */
+  /** A pending request on this machine, any kind (resource-kinds.ts): the owner applies it by typing the line at a terminal. */
   const cleanRows = (x) => (x.cleans ?? []).map((c) => h("div", { class: "cclean" },
     h("b", {}, c.title), h("span", { class: "muted" }, ` · ${c.by} asks: ${c.reason}${c.expired ? " · expired" : ""}`),
     h("div", { class: "capply" }, h("span", { class: "muted small" }, "the owner applies, at a terminal: "), h("code", { class: "ckill" }, c.apply), " ", copyBtn(c.apply)),
-    (c.caches ?? []).length ? h("div", { class: "muted small" }, "caches you clear yourself (the board never does): ", c.caches.map((k) => h("div", {}, h("code", { class: "ckill" }, k.cmd)))) : null));
+    (c.lines ?? []).length ? h("div", { class: "muted small" }, c.kind === "storage" ? "caches you clear yourself (the board never does): " : "lines you run yourself (the board stops nothing): ", c.lines.map((k) => h("div", {}, h("code", { class: "ckill" }, k)))) : null));
+  /** The machine's newest request of one kind and what came of it. */
+  const lastLine = (x, kind) => { const l = x.last?.[kind]; return l ? h("p", { class: "muted small" }, `Last ${kind} request #${l.id}: ${l.state} ${age(Math.floor(Date.now() / 1000) - l.at)} ago, by ${l.by}${l.note ? ` · ${l.note}` : ""}`) : null; };
 
   /**
    * Cleanup on one machine: Find cleanup audits it (storage.candidates, with the known caches measured
@@ -188,10 +190,10 @@
   const found = new Map(); // machine → { r, wt: Set, fq, older, caches: Set, reason, busy }
   const finding = new Set();
   function cleanupPanel(x) {
-    const f = found.get(x.name), last = x.last_clean;
-    const findBtn = h("button", { "data-op": "storage.candidates", disabled: finding.has(x.name) ? "" : null, onclick: async () => {
+    const f = found.get(x.name);
+    const findBtn = h("button", { "data-op": "resources.storage.candidates", disabled: finding.has(x.name) ? "" : null, onclick: async () => {
       finding.add(x.name); rerender();
-      const r = await op("storage.candidates", { machine: x.name, caches: true }, { refresh: false });
+      const r = await op("resources.storage.candidates", { machine: x.name, caches: true }, { refresh: false });
       finding.delete(x.name);
       if (r.ok) {
         const rm = r.result.candidates.filter((c) => c.action === "remove");
@@ -201,25 +203,23 @@
       }
       rerender();
     } }, finding.has(x.name) ? "Finding…" : f ? "Find again" : "Find cleanup");
-    const lastLine = last ? h("p", { class: "muted small" }, `Last request #${last.id}: ${last.state} ${age(Math.floor(Date.now() / 1000) - last.at)} ago, by ${last.by}`,
-      last.state === "applied" ? ` · ${last.removed ?? 0} removed, ${last.freed == null ? "freed not measured" : `${gb(last.freed)} freed (df before and after)`}` : "",
-      last.caches ? ` · ${last.caches} cache${last.caches === 1 ? "" : "s"} for the owner` : "") : null;
+    const last = lastLine(x, "storage");
     const head = h("div", { class: "cscanhead" }, h("h3", {}, "Cleanup ", h("span", { class: "muted" }, "buttons only ask; the owner applies at a terminal")), findBtn);
-    if (!f) return [head, lastLine];
+    if (!f) return [head, last];
     const r = f.r, rm = r.candidates.filter((c) => c.action === "remove"), keep = r.candidates.filter((c) => c.action === "keep");
     const tick = (set, key) => h("input", { type: "checkbox", "data-op": "ui:pick", checked: set.has(key), onchange: (e) => { e.target.checked ? set.add(key) : set.delete(key); rerender(); } });
     const fqm = r.fleetq?.managed ? r.fleetq : null, fqGo = fqm ? fqm.candidates.filter((c) => c.action === "clean") : [];
     const pickedWt = rm.filter((c) => f.wt.has(c.display)), pickedC = r.caches.filter((c) => f.caches.has(c.path));
     const total = pickedWt.reduce((a, c) => a + (c.size ?? 0), 0) + (f.fq ? fqm?.reclaim ?? 0 : 0) + pickedC.reduce((a, c) => a + c.bytes, 0);
     const n = pickedWt.length + (f.fq ? 1 : 0) + pickedC.length;
-    const request = h("button", { "data-op": "storage.clean.request", class: "primary", disabled: n && !f.busy ? null : "", onclick: async () => {
+    const request = h("button", { "data-op": "resources.storage.request", class: "primary", disabled: n && !f.busy ? null : "", onclick: async () => {
       f.busy = true; rerender();
-      const res = await op("storage.clean.request", { machine: x.name, candidates: pickedWt.map((c) => c.display), caches: pickedC.map((c) => c.path), ...(f.fq ? { older_than: f.older } : {}), reason: f.reason }, { refresh: false });
+      const res = await op("resources.storage.request", { machine: x.name, candidates: pickedWt.map((c) => c.display), caches: pickedC.map((c) => c.path), ...(f.fq ? { older_than: f.older } : {}), reason: f.reason }, { refresh: false });
       f.busy = false;
       if (res.ok) { toast(`request ${res.result.request.id} filed: the owner applies it at a terminal`); found.delete(x.name); }
       poll();
     } }, f.busy ? "Requesting…" : `Request cleanup (${n} picked, up to ${gb(total)})`);
-    return [head, lastLine,
+    return [head, last,
       h("h4", {}, `Removable worktrees (${rm.length}) `, h("span", { class: "muted small" }, "clean, pushed, unused, older than " + r.min_age_d + " d; du upper bounds")),
       rm.length ? h("table", { class: "ctable" }, h("tbody", {}, rm.map((c) => h("tr", {}, h("td", {}, tick(f.wt, c.display)), h("td", { class: "mono" }, c.display), h("td", { class: "muted" }, c.branch), h("td", { class: "n" }, gb(c.size)), h("td", { class: "muted" }, `last commit ${c.age_d} d ago`))))) : h("p", { class: "muted small" }, "none"),
       keep.length ? h("details", {}, h("summary", { "data-op": "ui:display" }, `Kept (${keep.length}), with why`),
@@ -231,12 +231,52 @@
       r.caches.length ? h("table", { class: "ctable" }, h("tbody", {}, r.caches.map((c) => h("tr", {}, h("td", {}, c.requestable ? tick(f.caches, c.path) : null), h("td", { class: "n" }, gb(c.bytes)), h("td", {}, c.what), h("td", {}, h("code", { class: "ckill" }, c.cmd)))))) : h("p", { class: "muted small" }, "none found"),
       h("div", { class: "creq" }, h("input", { type: "text", "data-op": "ui:pick", value: f.reason, class: "creason", "aria-label": "reason", onchange: (e) => { f.reason = e.target.value; } }), request)];
   }
+  /**
+   * Cleanup for memory, CPU or GPU on one machine (resource-kinds.ts): Find lists the processes that qualify,
+   * each ticked, with its kill line; Request files one request. The board never stops a process.
+   */
+  const PROC_OPS = {
+    memory: { find: "resources.memory.candidates", ask: "resources.memory.request" },
+    cpu: { find: "resources.cpu.candidates", ask: "resources.cpu.request" },
+    gpu: { find: "resources.gpu.candidates", ask: "resources.gpu.request" },
+  };
+  const procFound = new Map(); // `${kind}:${machine}` → { r, picks: Set, reason, busy }
+  function procPanel(kind, x) {
+    const key = `${kind}:${x.name}`, f = procFound.get(key), ops = PROC_OPS[kind];
+    const findBtn = h("button", { "data-op": ops.find, disabled: finding.has(key) ? "" : null, onclick: async () => {
+      finding.add(key); rerender();
+      const r = await op(ops.find, { machine: x.name }, { refresh: false });
+      finding.delete(key);
+      if (r.ok) procFound.set(key, { r: r.result, picks: new Set(r.result.candidates.filter((c) => c.action === "request").map((c) => c.pid)), reason: `free ${kind === "cpu" ? "CPU" : kind} on ${x.name}` });
+      rerender();
+    } }, finding.has(key) ? "Finding…" : f ? "Find again" : "Find cleanup");
+    const head = h("div", { class: "cscanhead" }, h("h3", {}, "Cleanup ", h("span", { class: "muted" }, "buttons only ask; the board never stops a process")), findBtn);
+    if (!f) return [head, lastLine(x, kind)];
+    const go = f.r.candidates.filter((c) => c.action === "request"), keep = f.r.candidates.filter((c) => c.action === "keep");
+    const size = (c) => (kind === "memory" ? gb(c.mem_bytes) : kind === "cpu" ? `${Math.round(c.cpu)}% CPU` : gb(c.gpu_mem));
+    const picked = go.filter((c) => f.picks.has(c.pid));
+    const request = h("button", { "data-op": ops.ask, class: "primary", disabled: picked.length && !f.busy ? null : "", onclick: async () => {
+      f.busy = true; rerender();
+      const res = await op(ops.ask, { machine: x.name, pids: picked.map((c) => String(c.pid)), reason: f.reason }, { refresh: false });
+      f.busy = false;
+      if (res.ok) { toast(`request ${res.result.request.id} filed: the owner checks it at a terminal`); procFound.delete(key); }
+      poll();
+    } }, f.busy ? "Requesting…" : `Request cleanup (${picked.length} picked)`);
+    return [head, lastLine(x, kind),
+      f.r.limit ? h("p", { class: "muted small" }, f.r.limit) : null,
+      go.length ? h("table", { class: "ctable" }, h("tbody", {}, go.map((c) => h("tr", {},
+        h("td", {}, h("input", { type: "checkbox", "data-op": "ui:pick", checked: f.picks.has(c.pid), onchange: (e) => { e.target.checked ? f.picks.add(c.pid) : f.picks.delete(c.pid); rerender(); } })),
+        h("td", { class: "mono" }, `pid ${c.pid}`), h("td", {}, c.exe, h("span", { class: "muted small" }, ` ${c.user}, up ${age(c.elapsed_s)}`)), h("td", { class: "n" }, size(c)), h("td", {}, h("code", { class: "ckill" }, c.line)))))) : f.r.limit ? null : h("p", { class: "muted small" }, "nothing qualifies: every heavy process is owned, active, young or a system one"),
+      keep.length ? h("details", {}, h("summary", { "data-op": "ui:display" }, `Kept (${keep.length}), with why`),
+        h("table", { class: "ctable" }, h("tbody", {}, keep.map((c) => h("tr", {}, h("td", { class: "mono" }, `pid ${c.pid}`), h("td", {}, c.exe), h("td", { class: "n" }, size(c)), h("td", {}, c.why.join("; "))))))) : null,
+      go.length ? h("div", { class: "creq" }, h("input", { type: "text", "data-op": "ui:pick", value: f.reason, class: "creason", "aria-label": "reason", onchange: (e) => { f.reason = e.target.value; } }), request) : null];
+  }
   /** The detail under each card for the chosen pill: All is the full view; each other pill one resource. */
   function detail(x, coord) {
     const v = viewNow();
-    if (v === "cpu") return h("div", { class: "cgrid one" }, h("div", {}, ...procTable(x.procs)));
-    if (v === "memory") return h("div", { class: "cgrid one" }, h("div", {}, memLine(x.mem), ...memTable(x.mem)));
-    if (v === "gpu") return h("div", { class: "cgrid one" }, h("div", {}, ...gpuBlock(x.gpu)));
+    if (v === "cpu") return h("div", { class: "cgrid one" }, h("div", {}, ...procTable(x.procs), ...procPanel("cpu", x)));
+    if (v === "memory") return h("div", { class: "cgrid one" }, h("div", {}, memLine(x.mem), ...memTable(x.mem), ...procPanel("memory", x)));
+    if (v === "gpu") return h("div", { class: "cgrid one" }, h("div", {}, ...gpuBlock(x.gpu), ...procPanel("gpu", x)));
     if (v === "storage") return h("div", { class: "cgrid one" }, h("div", {}, ...storageBlock(x)));
     return h("div", { class: "cgrid" },
       coord ? null : h("div", {}, h("h3", {}, `Running now (${x.jobs.length})`), jobTable(x.jobs, false)),
@@ -420,7 +460,7 @@
     const dev = devNow(), chosen = dev ? s.hosts.filter((x) => same(x.name, dev)) : s.hosts;
     root.replaceChildren(...[
       h("div", { class: "sect-head" },
-        h("h2", {}, "Machines ", h("span", { class: "muted" }, `updated ${new Date(s.at).toLocaleTimeString()}`)),
+        h("h2", {}, "Resources ", h("span", { class: "muted" }, `updated ${new Date(s.at).toLocaleTimeString()}`)),
         s.alerts.length ? h("span", { class: "chip hot" }, `⚠ ${s.alerts.length} alert${s.alerts.length > 1 ? "s" : ""}`) : h("span", { class: "chip" }, "no alerts")),
       s.ok ? null : h("p", { class: "cbad" }, `fleetq adapter: ${s.error ?? "fleetq did not answer"}`),
       overview(s, runs),

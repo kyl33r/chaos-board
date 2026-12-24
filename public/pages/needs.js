@@ -42,7 +42,7 @@
     cta: [
       h("code", { class: "nlinetext" }, r.clean.apply),
       h("button", { "data-op": "ui:copy-text", type: "button", title: "the owner types it at a terminal", onclick: () => navigator.clipboard?.writeText(r.clean.apply).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, "Copy"),
-      h("a", { "data-op": "open", href: "/fleet/machines?res=storage" }, "Review"),
+      h("a", { "data-op": "open", href: "/fleet/resources?res=storage" }, "Review"),
     ],
   });
   // An agent's request to close a focus (focus-close.ts): one row; Apply defaults applies it as asked. A request

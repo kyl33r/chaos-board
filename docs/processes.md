@@ -231,6 +231,39 @@ request` as P2. Apply:
    the line that recreates it, such as `git -C ~/code/app worktree add ~/wt/feature-x feature-x`. The caller
    and the master get the whole table.
 
+## Resources: one front door for cleanup
+
+`board resources` cleans up any kind of resource the same way. Each kind is a provider with the same
+verbs; requests of every kind share one table and one number sequence, so a request number names one
+request whatever its kind (storage's old requests keep theirs).
+
+```
+board resources [<machine>]                              # each machine's storage, memory, CPU and GPU, read now
+board resources <kind> candidates [<machine>]            # what could go, each with the owner's command, or kept with why
+board resources <kind> request [<machine>] … --reason "…" # freeze the picks as one request (Needs You, the Resources page)
+board resources <kind> apply --request N                  # the owner, typed at a terminal
+board resources <kind> history [<machine>]                # the last 20 requests and what came of them
+```
+
+| Kind | Candidates | Apply |
+|---|---|---|
+| `storage` | worktrees, fleetq workspaces, known caches (above) | removes worktrees and workspaces in measured batches; never clears a cache. Same as `board storage clean --apply`. |
+| `memory` | processes at or over `runs.heavy_mem_mb` that no item, run or pane owns, running at least `runs.heavy_min`, idle (under 1% CPU) | checks each pid again (same pid and start time) and prints `kill <pid>` for the owner. The board stops nothing. |
+| `cpu` | processes at or over `runs.heavy_cpu` %CPU that nothing owns, running at least `runs.heavy_min` | the same as memory |
+| `gpu` | processes holding GPU memory while every GPU reads 0% busy, where the OS shows per-process GPU use to an ordinary user (Linux with an NVIDIA card) | the same as memory. On macOS, per-process GPU use needs root, so there are no GPU candidates; `candidates` says so. |
+
+A process is a candidate only when every condition in its row holds, and never when it is a system process
+(root, a `_` service user, a system binary). Memory sizes are resident memory (RSS) from `ps`, an upper
+bound for shared pages. The `--pids` flag names the picks: `board resources memory request laptop --pids
+4412,9120 --reason "free memory"`.
+
+`board storage …` keeps working: those commands are the storage provider's own. Audit mode classes
+`resources` as P2 and `resources storage apply` as A7, like `storage clean`.
+
+On the Resources page, each kind's view (Storage, Memory, CPU, GPU) has a Cleanup section: Find cleanup,
+the candidates ticked by default, Request cleanup, the machine's last request of that kind, and any pending
+request with the owner's line to copy.
+
 ## fleetq workspaces
 
 fleetq, the job queue, keeps workspaces on each host it manages:
@@ -285,9 +318,11 @@ Each flagged row prints the line that resubmits it, such as `cd ~/code/app && fl
 pane=pane-a -- bun test`. The board never runs it. Agent sessions and apps (Claude, editors, browsers) are
 sessions, not jobs, and are not flagged. Neither are system processes.
 
-## Machines (the page that was Compute)
+## Resources (the page that was Machines, and before that Compute)
 
-The page opens on one overview of the whole fleet, then lets you pick a machine.
+The page is at `/fleet/resources`; `/fleet/machines` and `/compute` redirect there with their query. Its
+place in the tab order and its number key are unchanged: the page's key is still `compute`, and
+`ui.nav_order` stores keys. It opens on one overview of the whole fleet, then lets you pick a machine.
 
 **The overview** has five parts:
 
@@ -307,7 +342,7 @@ The page opens on one overview of the whole fleet, then lets you pick a machine.
 All shows one compact row per machine. A machine shows its full detail: gauges, probe times, the CPU,
 memory, GPU and storage tables, processes and fleetq workspaces. The resource pills (All, CPU, Memory, GPU,
 Storage) still pick the detail tables within the choice. With All and a resource chosen, each machine shows
-that resource. Both choices are in the URL, for example `/fleet/machines?dev=mini&res=storage`, so any view
+that resource. Both choices are in the URL, for example `/fleet/resources?dev=mini&res=storage`, so any view
 can be linked. The run record stays at the bottom.
 
 ## The Compute page at a glance

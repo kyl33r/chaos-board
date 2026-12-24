@@ -47,7 +47,7 @@ const board = (o: { code?: string; brokenPage?: string } = {}): typeof fetch => 
 test("the smoke passes on a board running the expected code, and names what fails otherwise", async () => {
   const ok = await smoke("http://board/", "abc", board());
   expect(ok.filter((c) => !c.ok)).toEqual([]);
-  expect(ok.map((c) => c.name)).toEqual(expect.arrayContaining(["health", "page /fleet/machines", "script /nav.js", "page scripts load together"]));
+  expect(ok.map((c) => c.name)).toEqual(expect.arrayContaining(["health", "page /fleet/resources", "script /nav.js", "page scripts load together"]));
   const old = await smoke("http://board/", "abc", board({ code: "old" }));
   expect(old.find((c) => c.name === "health")).toMatchObject({ ok: false, detail: "code old, expected abc" });
   const broken = await smoke("http://board/", "abc", board({ brokenPage: "/needs" }));

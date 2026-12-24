@@ -12,7 +12,7 @@ const PAGE_META = {
   goals: { path: "/work/goals", label: "Goals", icon: "◎", op: "goals" },
   board: { path: "/work/board", label: "Board", icon: "▤", op: "focus" },
   schedules: { path: "/work/schedules", label: "Schedules", icon: "⏲", op: "schedules" },
-  compute: { path: "/fleet/machines", label: "Machines", icon: "▣", op: "compute" },
+  compute: { path: "/fleet/resources", label: "Resources", icon: "▣", op: "compute" },
   jobs: { path: "/fleet/jobs", label: "Jobs", icon: "⇶", op: "jobs" },
   stats: { path: "/fleet/spend", label: "Spend", icon: "∑", op: "stats" },
   secrets: { path: "/system/secrets", label: "Secrets", icon: "⚿", op: "secret.list" },
