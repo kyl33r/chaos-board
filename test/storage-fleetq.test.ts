@@ -76,7 +76,7 @@ describe("a request, and the owner's apply", () => {
     const r = (await request(db, agent, here, { candidates: [], olderThanD: 7, reason: "disk low", fleetq: async () => READ }));
     expect(r.request.fleetq!.clean.map((c) => c.name).sort()).toEqual(["cache/old", "lane/idle"]);
     expect(r.request.fq_count).toBe(2);
-    await expect(apply(db, agent, r.request.id)).rejects.toThrow("only the owner applies a cleanup");
+    await expect(apply(db, agent, r.request.id)).rejects.toThrow("only the owner, at a terminal, applies a cleanup");
     const fresh = { ...READ, workspaces: READ.workspaces.map((w) => (w.name === "lane/idle" ? { ...w, last_used_ms: NOW } : w)) };
     const out = await apply(db, OWNER, r.request.id, undefined, undefined, {
       fleetq: async () => fresh,

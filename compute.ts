@@ -11,7 +11,7 @@ import { cpus, freemem, homedir, hostname, loadavg, totalmem } from "node:os";
 import type { Command } from "./api";
 import { gpuByHost, memoryByHost, TOP_K } from "./procs";
 import { storageByHost, type StorageView } from "./storage";
-import { cleanTitle, pendingCleans } from "./storage-clean";
+import { applyLine, cleanTitle, lastCleans, pendingCleans } from "./storage-clean";
 import * as fleetqDisk from "./storage-fleetq";
 import { getSetting } from "./settings";
 import type { GpuRead } from "./gpu";
@@ -449,16 +449,16 @@ export async function handle(db: Database, url: URL, _req: Request): Promise<Res
 
 /** Each host with its storage and GPU reads (the process poller's), and a storage alert when its main disk is low. */
 function withResources(db: Database, s: ComputeOut): ComputeOut {
-  const st = storageByHost(db), gp = gpuByHost(), cleans = pendingCleans(db);
+  const st = storageByHost(db), gp = gpuByHost(), cleans = pendingCleans(db), last = lastCleans(db);
   const fqOn = getSetting(db, "storage.fleetq") !== false;
   if (fqOn) fleetqDisk.refreshIfDue(db); // a page is looking: fleetq's workspaces at most every storage.probe_s
   const fqRead = fqOn ? fleetqDisk.lastRead() : null, fqDays = Number(getSetting(db, "storage.candidate_min_age_d") ?? 7);
   const hosts = s.hosts.map((h) => {
     const storage = st[h.name.toLowerCase()] ?? null;
     const extra: Alert[] = storage?.level === "low" ? ["storage-low"] : storage?.level === "warn" ? ["storage-warn"] : [];
-    const clean = cleans.filter((c) => c.host === h.name.toLowerCase()).map((c) => ({ id: c.id, title: cleanTitle(c), by: c.by, reason: c.reason, expired: c.expired }));
+    const clean = cleans.filter((c) => c.host === h.name.toLowerCase()).map((c) => ({ id: c.id, title: cleanTitle(c), by: c.by, reason: c.reason, expired: c.expired, apply: applyLine(c.id), caches: c.caches }));
     const fleetq = fqOn ? fleetqDisk.summary(fqRead, h.name, fqDays) : null;
-    return { ...h, storage: storage ? { ...storage, fleetq } : null, gpu: gp[h.name.toLowerCase()] ?? null, cleans: clean, alerts: [...h.alerts, ...extra] };
+    return { ...h, storage: storage ? { ...storage, fleetq } : null, gpu: gp[h.name.toLowerCase()] ?? null, cleans: clean, last_clean: last[h.name.toLowerCase()] ?? null, alerts: [...h.alerts, ...extra] };
   });
   return { ...s, hosts, alerts: hosts.flatMap((h) => h.alerts.map((alert) => ({ host: h.name, alert }))) };
 }

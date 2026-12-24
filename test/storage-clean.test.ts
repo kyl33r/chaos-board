@@ -3,13 +3,15 @@
 // removal with git worktree remove in batches of 5 (branches kept), the stop when a batch frees too little,
 // the run record, and the notices.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { closeDb, open, type Ctx } from "../store";
 import { call, errorOut } from "../api";
 import { classify as permClass } from "../perm-classes";
 import { needsList } from "../needs";
-import { classify, parseAudit } from "../storage-clean";
+import { candidates, classify, lastCleans, parseAudit, request } from "../storage-clean";
+import { exec } from "../compute";
+import { record } from "../storage";
 
 const root = realpathSync(mkdtempSync(`${tmpdir()}/chaos-clean-`));
 const db = open(`${root}/t.db`);
@@ -82,7 +84,8 @@ describe("request and apply", () => {
     const rows = needsList(db).filter((x) => x.source === "clean");
     expect(rows).toHaveLength(1);
     expect(rows[0].title).toMatch(new RegExp(`^Clean ${here.toLowerCase()}: 6 worktrees, up to .+ \\(du upper bound; df measures each batch\\)$`));
-    expect((await refusal(call(db, "storage.clean", { request: id, apply: true }, agent))).message).toBe("only the owner applies a cleanup");
+    expect((await refusal(call(db, "storage.clean", { request: id, apply: true }, agent))).message).toBe("only the owner, at a terminal, applies a cleanup");
+    expect((await refusal(call(db, "storage.clean", { request: id, apply: true }, { actor: "ui", role: "owner", browser: true }))).message).toBe("only the owner, at a terminal, applies a cleanup");
     const c = (await call(db, "cleanup", {}, agent)) as any; // Settings → Cleanup: the request with the owner's exact line
     expect(c.pending).toEqual([expect.objectContaining({ kind: "storage-clean", id, apply: `board storage clean --request ${id} --apply`, review: "/fleet/machines?res=storage" })]);
     expect(c.compact).toContain(`apply: board storage clean --request ${id} --apply`);
@@ -119,5 +122,41 @@ describe("request and apply", () => {
     expect(out.removed).toBe(5);
     expect(out.stopped).toMatch(/^batch 1 freed .+, under storage.clean_min_batch_mb/);
     expect(out.rows.filter((x: any) => x.action.startsWith("not attempted"))).toHaveLength(1);
+  });
+});
+
+describe("caches and the page", () => {
+  test("known caches are measured now, ticked into a request, shown with the owner's command, and never cleared by apply", async () => {
+    const home = `${root}/home`;
+    const run = (argv: string[], t: number) => exec(["env", `HOME=${home}`, ...argv], t); // the machine's home, for this test
+    mkdirSync(`${home}/.npm/_npx/pkg`, { recursive: true });
+    writeFileSync(`${home}/.npm/_npx/pkg/big.bin`, Buffer.alloc(200_000));
+    {
+      const c = (await candidates(db, here, { roots: [`${root}/wt`], sizeCaches: true }, run)) as any;
+      expect(c.caches_measured).toBe(true);
+      const npx = c.caches.find((x: any) => x.path === ".npm/_npx");
+      expect(npx).toMatchObject({ requestable: true, what: "npx downloads", cmd: "rm -rf ~/.npm/_npx" });
+      expect(npx.bytes).toBeGreaterThan(100_000);
+      expect(c.caches.find((x: any) => x.path === ".cache/uv")).toBeUndefined(); // not there, not listed
+      expect((await refusal(call(db, "storage.clean.request", { machine: here, caches: ["Documents"], reason: "x" }, agent))).message).toBe("not a known cache: Documents");
+
+      const r = (await request(db, agent, here, { candidates: [], caches: [".npm/_npx", ".cache/uv"], reason: "disk low" }, run)) as any;
+      expect(r.request.caches.map((x: any) => x.path)).toEqual([".npm/_npx"]);
+      expect(r.request.remove).toBe(0);
+      expect(r.apply).toBe(`board storage clean --request ${r.request.id} --apply`);
+      expect(needsList(db).find((x) => x.source === "clean")?.title).toMatch(/^Clean .+: 1 cache for the owner to clear, up to /);
+      expect(r.compact).toContain("cache   .npm/_npx");
+
+      const out = (await call(db, "storage.clean", { request: r.request.id, apply: true }, OWNER)) as any;
+      expect(out.caches).toEqual([expect.objectContaining({ path: ".npm/_npx", cmd: "rm -rf ~/.npm/_npx" })]);
+      expect(out.compact).toContain("caches: you run these; the board never does");
+      expect(existsSync(`${home}/.npm/_npx/pkg/big.bin`)).toBe(true);
+      expect(lastCleans(db)[here.toLowerCase()]).toMatchObject({ id: r.request.id, state: "applied", removed: 0, caches: 1 });
+    }
+  }, 60_000);
+
+  test("a disk sample keeps swap next to free space", () => {
+    record(db, "swapper", { at: 1_000_000_000, platform: "darwin", volumes: [], containers: [], swap: { used: 8 * 1024 ** 3, total: 9 * 1024 ** 3 }, main: { label: "/", kind: "volume", total: 100, free: 40, free_pct: 40 } });
+    expect(db.query<{ swap_used: number }, []>("SELECT swap_used FROM storage_samples WHERE host = 'swapper'").get()?.swap_used).toBe(8 * 1024 ** 3);
   });
 });

@@ -33,18 +33,15 @@
 
   const ago = (t) => { const s = Math.floor(Date.now() / 1000) - t; return s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : s < 129600 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
   const SRC = { item: "item", prompt: "prompt", pane: "pane waiting", close: "close request", clean: "clean request" };
-  // An agent's request to remove worktrees (storage-clean.ts): Apply runs it (the owner only), in measured batches.
+  // An agent's clean request (storage-clean.ts): the owner applies it by typing the line at a terminal.
   const cleanRow = (r) => Row({
     ref: null, cls: "nrow needs ncleanrow", attrs: { "data-key": r.key, "data-n": shown.indexOf(r) },
     title: [h("span", { class: "nsrc src-clean" }, SRC.clean), " ", r.title],
     brief: r.brief,
     pills: [h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)), r.pane ? h("span", { class: "muted small" }, `from ${r.pane}`) : null],
     cta: [
-      h("button", { "data-op": "storage.clean", class: "primary", onclick: async () => {
-        const x = await op("storage.clean", { request: r.clean.id, apply: true });
-        if (x.ok) toast(x.result.compact.split("\n")[0]);
-        load();
-      } }, "Apply"),
+      h("code", { class: "nlinetext" }, r.clean.apply),
+      h("button", { "data-op": "ui:copy-text", type: "button", title: "the owner types it at a terminal", onclick: () => navigator.clipboard?.writeText(r.clean.apply).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, "Copy"),
       h("a", { "data-op": "open", href: "/fleet/machines?res=storage" }, "Review"),
     ],
   });
@@ -156,7 +153,7 @@
     const isOpen = opened.has(key);
     const toggle = () => { isOpen ? opened.delete(key) : opened.add(key); renderChoice(); };
     const cta = r.source === "close" ? h("button", { class: "primary", "data-op": "focus.close", onclick: async () => { const x = await op("focus.close", { tag: r.request.tag, request: r.request.id, apply: true }); if (x.ok) toast(x.result.applied.summary); else if (x.code === "conflict") location.href = `/work/goals?close=${encodeURIComponent(r.request.tag)}`; load(); } }, "Apply defaults")
-      : r.source === "clean" ? h("button", { "data-op": "storage.clean", class: "primary", onclick: async () => { const x = await op("storage.clean", { request: r.clean.id, apply: true }); if (x.ok) toast(x.result.compact.split("\n")[0]); load(); } }, "Apply")
+      : r.source === "clean" ? h("button", { "data-op": "ui:copy-text", type: "button", title: "the owner types it at a terminal", onclick: () => navigator.clipboard?.writeText(r.clean.apply).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, "Copy")
       : v.ask_kind === "type" ? h("button", { "data-op": "ui:copy-text", type: "button", title: "copy the line", onclick: () => navigator.clipboard?.writeText(v.line).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, "Copy")
       : null;
     return [h("div", { class: `nline k-${v.ask_kind}${v.focus ? " infocus" : ""}${isOpen ? " open" : ""}`, "data-key": key, "data-n": n },

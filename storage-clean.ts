@@ -6,7 +6,9 @@
 //     kept, with why. Sizes come from du and are upper bounds (APFS clones count in full).
 //   storage clean request: freezes that plan for chosen worktrees as one pending request: one row on Needs
 //     You and the Compute page. An agent can never apply it.
-//   storage clean --request N --apply: the owner only. Each worktree is checked again; one that changed since
+//     A request can also name known caches (storage.ts CACHES): those the owner clears with the printed
+//     command; the board never runs it.
+//   storage clean --request N --apply: the owner only, at a terminal. Each worktree is checked again; one that changed since
 //     the plan is skipped and named. The rest go in batches of 5 with `git worktree remove` (no --force; the
 //     branch stays), with df before and after each batch in a run record. A batch that frees under
 //     storage.clean_min_batch_mb stops it. Each owning pane then gets one notice with its table and the line
@@ -18,7 +20,7 @@ import { CONFIG } from "./config";
 import { exec, hostArgv, reach, type Exec } from "./compute";
 import { getSetting } from "./settings";
 import { BoardError, cachePut, type Ctx } from "./store";
-import { DISK_SCRIPT, forHost, parseDisk, record, storageByHost } from "./storage";
+import { CACHES, DISK_SCRIPT, cacheSizeScript, forHost, parseDisk, parseScan, record, storageByHost } from "./storage";
 import { sendNotice, tables } from "./focus-close";
 import { paneOfPid } from "./procs";
 import { end as runEnd, paneItems, start as runStart } from "./runs";
@@ -122,15 +124,27 @@ export function classify(a: Audit, host: string, minAgeD: number, nowS = Math.fl
 
 /** How tests (and nothing else) swap fleetq's read. */
 type FqRead = () => Promise<fq.Read>;
-export async function candidates(db: Database, host: string, o: { roots?: string[]; minAgeD?: number; only?: string[]; fleetq?: FqRead | false } = {}, run: Exec = exec) {
+/** A known cache on the machine, measured now: what it is, its du size, and the owner's command. */
+export interface CacheRow { path: string; bytes: number; what: string; cmd: string }
+/** du of the known caches on the machine (all, or only these paths); null when the read didn't finish. */
+export async function sizeCaches(db: Database, host: string, only?: string[], run: Exec = exec): Promise<CacheRow[] | null> {
+  const { out } = await reach(argvFor(host, cacheSizeScript(only)).argv, Number(getSetting(db, "storage.scan_timeout_s") ?? 180) * 1000, run);
+  if (out == null || !/^#end$/m.test(out)) return null;
+  return parseScan(out).caches.map((c) => ({ path: c.path, bytes: c.bytes, what: c.hint!.what, cmd: forHost(c.hint!.cmd, host) }));
+}
+export async function candidates(db: Database, host: string, o: { roots?: string[]; minAgeD?: number; only?: string[]; fleetq?: FqRead | false; sizeCaches?: boolean } = {}, run: Exec = exec) {
   const roots = o.roots?.length ? o.roots : (getSetting(db, "storage.candidate_roots") as string[]) ?? ["~"];
   const minAgeD = o.minAgeD ?? Number(getSetting(db, "storage.candidate_min_age_d") ?? 7);
   const { argv } = argvFor(host, auditScript({ roots, depth: Number(getSetting(db, "storage.candidate_depth") ?? 4), only: o.only }));
+  const sized = o.sizeCaches ? sizeCaches(db, host, undefined, run) : Promise.resolve(null); // alongside the audit
   const { out } = await reach(argv, Number(getSetting(db, "storage.scan_timeout_s") ?? 180) * 1000, run);
   if (out == null || !/^#end$/m.test(out)) throw new BoardError(`the audit of ${host} didn't finish`, "conflict", "try fewer --roots, or raise storage.scan_timeout_s");
   const a = parseAudit(out);
   const list = classify(a, host, minAgeD);
-  const caches = storageByHost(db)[host.toLowerCase()]?.suggestions ?? [];
+  // Known caches (requestable: the owner clears them) measured now when asked, else from the last folder scan.
+  const live = await sized;
+  const known = new Set(CACHES.map((c) => c.path));
+  const caches = (live ?? storageByHost(db)[host.toLowerCase()]?.suggestions ?? []).map((c) => ({ ...c, requestable: known.has(c.path) }));
   // fleetq's workspaces on this machine (a provider of its own: no fleetq here, and the worktrees still work).
   const off = getSetting(db, "storage.fleetq") === false;
   const fr = o.fleetq === false ? null : off ? { installed: true, ok: false, error: "the fleetq provider is off (storage.fleetq)", at: Date.now(), hosts: [], workspaces: [] } : await (o.fleetq ?? (() => fq.read()))();
@@ -139,7 +153,7 @@ export async function candidates(db: Database, host: string, o: { roots?: string
   if (fr?.ok) cachePut("storage:fleetq", fr);
   const fleetq = { ...fsum, candidates: fc, reclaim: fc.filter((c) => c.action === "clean").reduce((s, c) => s + (c.size_bytes ?? 0), 0),
     refs_note: "fleetq checks refs at clean time: it refuses a cache whose refs or stash hold unpushed work, and anything pinned or in use" };
-  return { host, roots, min_age_d: minAgeD, candidates: list, gone: a.repos.filter((r) => r.gone).map((r) => r.path), caches, reclaim_upper: list.filter((c) => c.action === "remove").reduce((s, c) => s + (c.size ?? 0), 0), fleetq };
+  return { host, roots, min_age_d: minAgeD, candidates: list, gone: a.repos.filter((r) => r.gone).map((r) => r.path), caches, caches_measured: live != null, reclaim_upper: list.filter((c) => c.action === "remove").reduce((s, c) => s + (c.size ?? 0), 0), fleetq };
 }
 
 function candidatesText(r: Awaited<ReturnType<typeof candidates>>): string {
@@ -148,9 +162,10 @@ function candidatesText(r: Awaited<ReturnType<typeof candidates>>): string {
     `${r.host}: ${r.candidates.length} repositories under ${r.roots.join(", ")}: ${rm.length} removable worktrees, up to ${gb(r.reclaim_upper)} (${UPPER})`,
     ...(rm.length ? ["", "REMOVABLE", ...rm.map((c) => `  ${c.display}  ${c.branch}  ${gb(c.size)}  last commit ${c.age_d} d ago`)] : []),
     ...(keep.length ? ["", "KEPT", ...keep.map((c) => `  ${c.display}  ${c.kind}${c.size != null ? `  ${gb(c.size)}` : ""}: ${c.why.join("; ")}`)] : []),
-    ...(r.caches.length ? ["", "REGENERABLE CACHES (you run these; the board never does)", ...r.caches.map((x) => `  ${gb(x.bytes)} ${x.what}: ${x.cmd}`)] : []),
+    ...(r.caches.length ? ["", `REGENERABLE CACHES (${r.caches_measured ? "measured now" : "from the last scan"}; you run these, the board never does)`, ...r.caches.map((x) => `  ${gb(x.bytes)} ${x.what}${x.requestable ? ` [${x.path}]` : ""}: ${x.cmd}`)] : []),
     "", ...fleetqLines(r.fleetq),
-    "", rm.length ? `ask the owner: board storage clean request ${r.host} --candidates ${rm.map((c) => c.display).join(",")} --reason "…"` : "nothing to remove",
+    "", rm.length ? `ask the owner: board storage clean request ${r.host} --candidates ${rm.map((c) => c.display).join(",")} --reason "…"` : "no worktrees to remove",
+    ...(r.caches.some((c) => c.requestable) ? [`caches: add --caches <path>,<path> (the bracketed paths) to the request`] : []),
   ].join("\n");
 }
 
@@ -177,27 +192,45 @@ function ensure(db: Database) {
 export const REQUEST_TTL_S = 86_400;
 /** fleetq's part of a plan: the workspaces to clean (each as it was), the ones kept, and fleetq's own call. */
 export interface FqPlan { clean: fq.FqCandidate[]; keep: fq.FqCandidate[]; call: string }
-export interface CleanRequest { id: number; host: string; by: string; reason: string; at: number; expires_at: number; expired: boolean; plan: Candidate[]; fleetq: FqPlan | null; remove: number; upper: number; fq_count: number; fq_bytes: number }
+export interface CleanRequest { id: number; host: string; by: string; reason: string; at: number; expires_at: number; expired: boolean; plan: Candidate[]; fleetq: FqPlan | null; caches: CacheRow[]; remove: number; upper: number; fq_count: number; fq_bytes: number; cache_bytes: number }
 const out = (r: any, now: number): CleanRequest => {
   const raw = JSON.parse(r.plan);
   const plan = (Array.isArray(raw) ? raw : raw.worktrees) as Candidate[], fleetq = (Array.isArray(raw) ? null : raw.fleetq) as FqPlan | null;
+  const caches = (Array.isArray(raw) ? [] : raw.caches ?? []) as CacheRow[];
   const rm = plan.filter((c) => c.action === "remove");
-  return { id: r.id, host: r.host, by: r.by, reason: r.reason, at: r.at, expires_at: r.expires_at, expired: now > r.expires_at, plan, fleetq, remove: rm.length, upper: rm.reduce((s, c) => s + (c.size ?? 0), 0),
-    fq_count: fleetq?.clean.length ?? 0, fq_bytes: (fleetq?.clean ?? []).reduce((s, c) => s + (c.size_bytes ?? 0), 0) };
+  return { id: r.id, host: r.host, by: r.by, reason: r.reason, at: r.at, expires_at: r.expires_at, expired: now > r.expires_at, plan, fleetq, caches, remove: rm.length, upper: rm.reduce((s, c) => s + (c.size ?? 0), 0),
+    fq_count: fleetq?.clean.length ?? 0, fq_bytes: (fleetq?.clean ?? []).reduce((s, c) => s + (c.size_bytes ?? 0), 0), cache_bytes: caches.reduce((s, c) => s + c.bytes, 0) };
 };
 export function pendingCleans(db: Database, now = Math.floor(Date.now() / 1000)): CleanRequest[] {
   ensure(db);
   return db.query<any, []>("SELECT * FROM storage_clean_requests WHERE state = 'pending' ORDER BY id").all().map((r) => out(r, now));
 }
-export const cleanTitle = (r: CleanRequest) => `Clean ${r.host}: ${[r.remove ? `${r.remove} worktree${r.remove === 1 ? "" : "s"}, up to ${gb(r.upper)} (du upper bound; df measures each batch)` : null, r.fq_count ? `${r.fq_count} fleetq workspace${r.fq_count === 1 ? "" : "s"}, about ${gb(r.fq_bytes)} (fleetq's measure)` : null].filter(Boolean).join("; ") || "nothing to remove"}`;
+/** The newest clean request on each machine (any state), with what an apply measured: for the Compute page. */
+export interface LastClean { id: number; state: string; at: number; by: string; title: string; removed: number | null; freed: number | null; caches: number }
+export function lastCleans(db: Database, now = Math.floor(Date.now() / 1000)): Record<string, LastClean> {
+  ensure(db);
+  const rows = db.query<any, []>("SELECT * FROM storage_clean_requests WHERE id IN (SELECT MAX(id) FROM storage_clean_requests GROUP BY host)").all();
+  return Object.fromEntries(rows.map((row) => {
+    const r = out(row, now), res = row.result ? JSON.parse(row.result) : null;
+    return [r.host, { id: r.id, state: row.state === "pending" && r.expired ? "expired" : row.state, at: r.at, by: r.by, title: cleanTitle(r), removed: res?.removed ?? null, freed: res?.freed ?? null, caches: r.caches.length }];
+  }));
+}
+export const applyLine = (id: number) => `board storage clean --request ${id} --apply`;
+export const cleanTitle = (r: CleanRequest) => `Clean ${r.host}: ${[r.remove ? `${r.remove} worktree${r.remove === 1 ? "" : "s"}, up to ${gb(r.upper)} (du upper bound; df measures each batch)` : null, r.fq_count ? `${r.fq_count} fleetq workspace${r.fq_count === 1 ? "" : "s"}, about ${gb(r.fq_bytes)} (fleetq's measure)` : null, r.caches.length ? `${r.caches.length} cache${r.caches.length === 1 ? "" : "s"} for the owner to clear, up to ${gb(r.cache_bytes)}` : null].filter(Boolean).join("; ") || "nothing to remove"}`;
 
 /** An agent (or anyone) asks: the chosen worktrees, audited now, frozen as one pending plan. */
-export async function request(db: Database, ctx: Ctx, host: string, a: { candidates: string[]; reason: string; minAgeD?: number; workspaces?: string[]; olderThanD?: number; fleetq?: FqRead }, run: Exec = exec, now = Math.floor(Date.now() / 1000)) {
+export async function request(db: Database, ctx: Ctx, host: string, a: { candidates: string[]; reason: string; minAgeD?: number; workspaces?: string[]; olderThanD?: number; caches?: string[]; fleetq?: FqRead }, run: Exec = exec, now = Math.floor(Date.now() / 1000)) {
   ensure(db);
   const reason = a.reason.trim();
   if (!reason) throw new BoardError("a clean request needs a reason", "invalid", 'board storage clean request <machine> --candidates … --reason "why"');
   const wantFq = !!a.workspaces?.length || a.olderThanD != null;
-  if (!a.candidates.length && !wantFq) throw new BoardError("name what to remove", "invalid", "worktrees: --candidates ~/a,~/b; fleetq workspaces: --workspaces <names> or --older-than <days> (board storage candidates lists both)");
+  const wantCaches = a.caches ?? [];
+  if (!a.candidates.length && !wantFq && !wantCaches.length) throw new BoardError("name what to remove", "invalid", "worktrees: --candidates ~/a,~/b; fleetq workspaces: --workspaces <names> or --older-than <days>; caches: --caches <paths> (board storage candidates lists all three)");
+  const unknown = wantCaches.filter((p) => !CACHES.some((c) => c.path === p));
+  if (unknown.length) throw new BoardError(`not a known cache: ${unknown.slice(0, 3).join(", ")}`, "invalid", "board storage candidates --caches lists the known caches with their paths");
+  // Measured now, on the machine; one that isn't there is left out.
+  const caches = wantCaches.length ? await sizeCaches(db, host, wantCaches, run) : [];
+  if (caches == null) throw new BoardError(`couldn't measure the caches on ${host}`, "conflict", "try again, or raise storage.scan_timeout_s");
   const audit = a.candidates.length ? await candidates(db, host, { only: a.candidates, minAgeD: a.minAgeD, fleetq: false }, run) : { candidates: [] as Candidate[], gone: [] as string[] }; // ~/… expands on the machine
   const plan = audit.candidates;
   let fleetq: FqPlan | null = null;
@@ -215,21 +248,23 @@ export async function request(db: Database, ctx: Ctx, host: string, a: { candida
   for (const g of audit.gone) plan.push({ path: g, display: g, kind: "worktree", branch: "", dirty: 0, untracked: 0, unpushed: null, last_commit_at: null, common_dir: "", size: null, age_d: null, in_use: [], owner: null, action: "keep", why: ["not there (or not a repository)"], recreate: null });
   db.run("UPDATE storage_clean_requests SET state = 'superseded' WHERE host = ? AND state = 'pending'", [host.toLowerCase()]);
   const id = Number(db.run("INSERT INTO storage_clean_requests (host, by, reason, plan, at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
-    [host.toLowerCase(), ctx.actor, reason, JSON.stringify({ worktrees: plan, fleetq }), now, now + REQUEST_TTL_S]).lastInsertRowid);
+    [host.toLowerCase(), ctx.actor, reason, JSON.stringify({ worktrees: plan, fleetq, caches }), now, now + REQUEST_TTL_S]).lastInsertRowid);
   const r = out(db.query<any, [number]>("SELECT * FROM storage_clean_requests WHERE id = ?").get(id), now);
-  return { request: r, compact: [`Request ${id}: ${cleanTitle(r)}. Waiting on the owner; nothing removed.`, ...planLines(r.plan), ...fqPlanLines(r.fleetq), "", `the owner applies: board storage clean --request ${id} --apply (or Apply on Needs You or the Compute page)`].join("\n") };
+  return { request: r, apply: applyLine(id), compact: [`Request ${id}: ${cleanTitle(r)}. Waiting on the owner; nothing removed.`, ...planLines(r.plan), ...fqPlanLines(r.fleetq), ...cacheLines(r.caches), "", `the owner applies, at a terminal: ${applyLine(id)}`].join("\n") };
 }
+const cacheLines = (c: CacheRow[]) => c.map((x) => `  cache   ${x.path}  ${gb(x.bytes)}  ${x.what}: the owner runs ${x.cmd}`);
 const fqPlanLines = (f: FqPlan | null) => (!f ? [] : [`  fleetq: ${f.call}`, ...f.clean.slice(0, 20).map((c) => `  clean   ${c.name}  ${c.kind}  ${gb(c.size_bytes)}  ${c.owner}: ${c.does}`), ...(f.clean.length > 20 ? [`  … ${f.clean.length - 20} more`] : []), ...f.keep.map((c) => `  keep    ${c.name}: ${c.why}`)]);
 const planLines = (plan: Candidate[]) => plan.map((c) => `  ${c.action === "remove" ? "remove" : "keep  "}  ${c.display}  ${c.branch || "-"}  ${gb(c.size)}${c.owner ? `  (${c.owner})` : ""}: ${c.why.join("; ")}`);
 
 // ---- apply ----
 
-const isOwner = (ctx: Ctx) => ctx.role === "owner" && !ctx.granted;
+/** The owner typing in their own terminal (actorFor gives cli:owner only to a CLI call from a tty): not the page, not an agent. */
+const ownerAtTerminal = (ctx: Ctx) => ctx.role === "owner" && !ctx.granted && !ctx.browser && ctx.actor === "cli:owner";
 const BATCH = 5;
 
 interface FqRow { c: fq.FqCandidate; action: string; freed: number | null }
 export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec, now = Math.floor(Date.now() / 1000), o: { fleetq?: FqRead; fleetqRun?: Exec } = {}) {
-  if (!isOwner(ctx)) throw new BoardError("only the owner applies a cleanup", "forbidden", "the owner runs it in a terminal or with Apply on Needs You or the Compute page; agents request only");
+  if (!ownerAtTerminal(ctx)) throw new BoardError("only the owner, at a terminal, applies a cleanup", "forbidden", `the owner types: ${applyLine(id)}; agents and the page request only`);
   ensure(db);
   const row = db.query<any, [number]>("SELECT * FROM storage_clean_requests WHERE id = ?").get(id);
   if (!row) throw new BoardError(`no clean request ${id}`, "not_found", "board needs lists the pending ones");
@@ -302,13 +337,14 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
   const freedTotal = [...total.values()].reduce((s, v) => s + v, 0) + (fqFreed ?? 0);
   const result = {
     removed: rows.filter((x) => x.action.startsWith("removed")).length, skipped: rows.filter((x) => !x.action.startsWith("removed")).length, freed: freedTotal, batches: notes, stopped, run: runRec.id,
+    caches: r.caches.map((c) => ({ path: c.path, what: c.what, cmd: c.cmd, bytes: c.bytes })),
     fleetq: r.fleetq ? { cleaned: fqRows.filter((x) => x.action === "deleted" || x.action.startsWith("archived")).length, refused: fqRows.filter((x) => x.action.startsWith("refused")).map((x) => ({ name: x.c.name, reason: x.action.replace(/^refused by fleetq: /, "") })), skipped: fqRows.filter((x) => x.action.startsWith("skipped")).length, df_freed: fqFreed } : null,
   };
   db.run("UPDATE storage_clean_requests SET state = 'applied', run_id = ?, result = ? WHERE id = ?", [runRec.id, JSON.stringify(result), id]);
   const notices = notify(db, ctx, r, rows, fqRows);
   return { ...result, rows: rows.map((x) => ({ path: x.c.display, owner: x.c.owner, action: x.action, batch: x.batch, freed: x.freed, recreate: x.c.recreate })),
     fleetq_rows: fqRows.map((x) => ({ name: x.c.name, kind: x.c.kind, owner: x.c.pane, action: x.action, freed: x.freed, recreate: x.c.recreate })), notices,
-    compact: [`Cleaned ${r.host}: ${result.removed} removed, ${result.skipped} kept or skipped, ${gb(freedTotal)} freed (measured by df), run ${runRec.id}`, ...notes.map((n) => `  ${n}`), ...(stopped ? [`  stopped: ${stopped}`] : [])].join("\n") };
+    compact: [`Cleaned ${r.host}: ${result.removed} removed, ${result.skipped} kept or skipped, ${gb(freedTotal)} freed (measured by df), run ${runRec.id}`, ...notes.map((n) => `  ${n}`), ...(stopped ? [`  stopped: ${stopped}`] : []), ...(r.caches.length ? ["  caches: you run these; the board never does", ...r.caches.map((c) => `    ${gb(c.bytes)} ${c.what}: ${c.cmd}`)] : [])].join("\n") };
 }
 const shq = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
 
@@ -343,38 +379,40 @@ export const COMMANDS: Command[] = [
   {
     name: "storage.candidates", tool: "storage_candidates",
     summary: `Audit a machine's git worktrees and clones under --roots (default storage.candidate_roots): tracked changes, untracked files, commits on no remote, last commit age, any process working in it (and its pane). A clean, pushed, unused worktree older than --min-age days is removable; the rest are kept with why. Plus regenerable caches with the command to run (never run by the board). Read-only. Sizes: ${UPPER}.`,
-    props: { machine: { type: "string", description: "the machine (default: this one)" }, roots: { type: "array", items: { type: "string" }, description: "folders to search, comma-separated (~/code,~/work)" }, min_age: { type: "integer", description: "days since the last commit before a worktree can go (default storage.candidate_min_age_d)" } },
+    props: { machine: { type: "string", description: "the machine (default: this one)" }, roots: { type: "array", items: { type: "string" }, description: "folders to search, comma-separated (~/code,~/work)" }, min_age: { type: "integer", description: "days since the last commit before a worktree can go (default storage.candidate_min_age_d)" },
+      caches: { type: "boolean", description: "also measure the known caches now (du), instead of showing the last folder scan's" } },
     positional: ["machine"],
     run: async (db, a) => {
       const host = String(a.machine ?? here());
-      const r = await candidates(db, host, { roots: a.roots ? list(a.roots) : undefined, minAgeD: a.min_age as number | undefined });
+      const r = await candidates(db, host, { roots: a.roots ? list(a.roots) : undefined, minAgeD: a.min_age as number | undefined, sizeCaches: a.caches === true });
       return { ...r, compact: candidatesText(r) };
     },
   },
   {
     name: "storage.clean.request", tool: "storage_clean_request", write: true, noTx: true,
-    summary: "Ask the owner to remove worktrees: audits the chosen ones now and freezes the plan (what goes, what stays and why, the pane working in each) as one row on Needs You and the Compute page. Only the owner applies it; it expires in 24 h.",
+    summary: "Ask the owner to remove worktrees, clean fleetq workspaces or clear known caches: audits the chosen ones now and freezes the plan (what goes, what stays and why, the pane working in each) as one row on Needs You and the Compute page. Only the owner applies it; it expires in 24 h.",
     props: {
       machine: { type: "string", description: "the machine (default: this one)" },
       candidates: { type: "array", items: { type: "string" }, description: "the worktree folders, comma-separated (from storage candidates)" },
       workspaces: { type: "array", items: { type: "string" }, description: "fleetq workspaces by name, comma-separated (from storage candidates)" },
       older_than: { type: "integer", description: "every fleetq workspace idle at least this many days that fleetq would clean (not pinned, not in use)" },
+      caches: { type: "array", items: { type: "string" }, description: "known caches by path, comma-separated (from storage candidates --caches); the owner clears them with the printed command, the board never does" },
       reason: { type: "string", description: "why (shown to the owner)" },
       min_age: { type: "integer", description: "days since the last commit (default storage.candidate_min_age_d)" },
     },
     required: ["reason"], positional: ["machine"],
-    run: (db, a, ctx) => request(db, ctx, String(a.machine ?? here()), { candidates: list(a.candidates), workspaces: list(a.workspaces), olderThanD: a.older_than as number | undefined, reason: String(a.reason ?? ""), minAgeD: a.min_age as number | undefined }),
+    run: (db, a, ctx) => request(db, ctx, String(a.machine ?? here()), { candidates: list(a.candidates), workspaces: list(a.workspaces), olderThanD: a.older_than as number | undefined, caches: list(a.caches), reason: String(a.reason ?? ""), minAgeD: a.min_age as number | undefined }),
   },
   {
     name: "storage.clean", tool: "storage_clean", write: true, noTx: true,
-    summary: "Apply a clean request (the owner only): each worktree checked again, the unchanged ones removed with git worktree remove in batches of 5 (branches kept), df before and after each batch in a run record, stopping when a batch frees under storage.clean_min_batch_mb; each owning pane gets a table with the line that recreates its worktree. Without --apply: the plan.",
+    summary: "Apply a clean request (the owner only, typed at a terminal; never from the page or an agent): each worktree checked again, the unchanged ones removed with git worktree remove in batches of 5 (branches kept), df before and after each batch in a run record, stopping when a batch frees under storage.clean_min_batch_mb; each owning pane gets a table with the line that recreates its worktree. Without --apply: the plan.",
     props: { request: { type: "integer", description: "the clean request's number" }, apply: { type: "boolean", description: "do it (the owner only)" } },
     required: ["request"],
     run: async (db, a, ctx) => {
       if (a.apply) return apply(db, ctx, Number(a.request));
       const r = pendingCleans(db).find((x) => x.id === a.request);
       if (!r) throw new BoardError(`no pending clean request ${a.request}`, "not_found", "board needs lists the pending ones");
-      return { request: r, compact: [`${cleanTitle(r)}: asked by ${r.by}: ${r.reason}`, ...planLines(r.plan), ...fqPlanLines(r.fleetq), "", `apply: board storage clean --request ${r.id} --apply (the owner only)`].join("\n") };
+      return { request: r, compact: [`${cleanTitle(r)}: asked by ${r.by}: ${r.reason}`, ...planLines(r.plan), ...fqPlanLines(r.fleetq), ...cacheLines(r.caches), "", `apply: ${applyLine(r.id)} (the owner, at a terminal)`].join("\n") };
     },
   },
 ];

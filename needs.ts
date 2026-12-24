@@ -10,14 +10,14 @@ import { askFor } from "./ask";
 import { approvalOf } from "./approvals";
 import { handoffFor } from "./jump";
 import { pendingRequests } from "./focus-close";
-import { cleanTitle, pendingCleans } from "./storage-clean";
+import { applyLine, cleanTitle, pendingCleans } from "./storage-clean";
 import { viewFacts } from "./needs-view";
 
 export interface NeedRow {
   source: "item" | "prompt" | "pane" | "close" | "clean"; // close: a request to close a focus (focus-close.ts); clean: a request to remove worktrees (storage-clean.ts)
   key?: string; // the row's key when it has no item id: close:<request>
   request?: { id: number; tag: string; goal: number | null; items: number; by: string; expired: boolean };
-  clean?: { id: number; host: string; remove: number; upper: number; by: string; expired: boolean };
+  clean?: { id: number; host: string; remove: number; upper: number; by: string; expired: boolean; apply: string };
   id: number | null; // item id (items and prompts)
   title: string;
   brief: string;
@@ -73,7 +73,7 @@ export function needsList(db: Database, o: { sort?: string; desc?: boolean } = {
     brief: `${r.by} asks: ${r.reason} · ${r.plan.length - r.remove} kept${r.expired ? " · expired: audit again" : ""}`,
     pane: /^(?:cli|mcp):(.+)$/.exec(r.by)?.[1] ?? null, closed_owner: null, handoff: null, table: null, tags: [], link: `/fleet/machines?res=storage`,
     created_at: r.at, updated_at: r.at, status: "needs", pane_tags: [], pane_states: [],
-    clean: { id: r.id, host: r.host, remove: r.remove, upper: r.upper, by: r.by, expired: r.expired },
+    clean: { id: r.id, host: r.host, remove: r.remove, upper: r.upper, by: r.by, expired: r.expired, apply: applyLine(r.id) },
   });
   const key = o.sort === "updated" ? "updated_at" : "created_at";
   return rows.sort((a, b) => (o.desc === false ? a[key] - b[key] : b[key] - a[key]) || (b.id ?? 0) - (a.id ?? 0));

@@ -48,7 +48,7 @@ export function mineList(db: Database, a: Record<string, unknown> = {}, ctx?: Ct
     // A waiting pane: what it waits on (the board never reads a pane's screen, so: answer it there).
     const ask = r.source === "pane" ? `answer ${r.pane}'s question in its pane (Open ${r.pane})`
       : r.request ? `Apply defaults on Needs You or the Focus page, or: board focus close ${r.request.tag} --request ${r.request.id} --apply`
-      : r.clean ? `Apply on Needs You or the Compute page, or: board storage clean --request ${r.clean.id} --apply` : (p?.ask ?? null) || askOf(r.brief) || askOf(r.title) || r.title;
+      : r.clean ? `the owner types, at a terminal: board storage clean --request ${r.clean.id} --apply` : (p?.ask ?? null) || askOf(r.brief) || askOf(r.title) || r.title;
     return { key, e: { id: r.id, kind: r.source === "pane" ? "pane" : r.source === "prompt" ? "prompt" : r.source === "close" ? "close" : r.source === "clean" ? "clean" : "item", title: r.title, ask, link: r.link || null, pane: r.pane, age_s: now - r.created_at, why } as Omit<MineEntry, "rank"> };
   });
   scored.sort((x, y) => { for (let i = 0; i < x.key.length; i++) if (x.key[i] !== y.key[i]) return (x.key[i] as number) - (y.key[i] as number); return 0; });

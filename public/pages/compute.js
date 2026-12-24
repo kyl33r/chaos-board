@@ -168,15 +168,69 @@
       h("div", { class: "cscanhead" }, h("h3", {}, "Biggest folders ", h("span", { class: "muted" }, !sc ? "no scan yet" : sc.ok ? `scan ${age(sc.age_s)} ago, took ${Math.round(sc.took_ms / 1000)} s; du sizes are upper bounds (APFS clones count in full)` : `last scan failed: ${sc.error}`)), scanBtn),
       sc?.ok ? h("table", { class: "ctable" }, h("thead", {}, h("tr", {}, h("th", {}, "folder"), h("th", { class: "n" }, "size"))),
         h("tbody", {}, sc.rows.slice(0, 10).map((r) => h("tr", {}, h("td", { class: "mono" }, `~/${r.path}`), h("td", { class: "n" }, gb(r.bytes)))))) : null,
+      ...cleanupPanel(x),
       s.suggestions.length ? h("div", {}, h("h3", {}, "To free space ", h("span", { class: "muted" }, "regenerable; you run these, the board never does")),
         h("table", { class: "ctable" }, h("tbody", {}, s.suggestions.map((g) => h("tr", {}, h("td", { class: "n" }, gb(g.bytes)), h("td", {}, g.what), h("td", {}, h("code", { class: "ckill" }, g.cmd))))))) : null,
     ];
   }
-  /** A pending request to remove worktrees on this machine (storage-clean.ts): one row, applied by the owner. */
+  const copyBtn = (line) => h("button", { "data-op": "ui:copy-text", type: "button", title: "copy the line", onclick: () => navigator.clipboard?.writeText(line).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, "Copy");
+  /** A pending clean request on this machine (storage-clean.ts): the owner applies it by typing the line at a terminal. */
   const cleanRows = (x) => (x.cleans ?? []).map((c) => h("div", { class: "cclean" },
-    h("b", {}, c.title), h("span", { class: "muted" }, ` · ${c.by} asks: ${c.reason}${c.expired ? " · expired" : ""}`), " ",
-    h("button", { "data-op": "storage.clean", class: "primary", onclick: async () => { const r = await op("storage.clean", { request: c.id, apply: true }, { refresh: false }); if (r.ok) toast(r.result.compact.split("\n")[0]); poll(); } }, "Apply"),
-    h("span", { class: "muted small" }, ` or: board storage clean --request ${c.id} --apply`)));
+    h("b", {}, c.title), h("span", { class: "muted" }, ` · ${c.by} asks: ${c.reason}${c.expired ? " · expired" : ""}`),
+    h("div", { class: "capply" }, h("span", { class: "muted small" }, "the owner applies, at a terminal: "), h("code", { class: "ckill" }, c.apply), " ", copyBtn(c.apply)),
+    (c.caches ?? []).length ? h("div", { class: "muted small" }, "caches you clear yourself (the board never does): ", c.caches.map((k) => h("div", {}, h("code", { class: "ckill" }, k.cmd)))) : null));
+
+  /**
+   * Cleanup on one machine: Find cleanup audits it (storage.candidates, with the known caches measured
+   * now); every removable worktree, the idle fleetq workspaces and every known cache start ticked; Request
+   * cleanup files one storage.clean.request with what stays ticked. Nothing here removes anything.
+   */
+  const found = new Map(); // machine → { r, wt: Set, fq, older, caches: Set, reason, busy }
+  const finding = new Set();
+  function cleanupPanel(x) {
+    const f = found.get(x.name), last = x.last_clean;
+    const findBtn = h("button", { "data-op": "storage.candidates", disabled: finding.has(x.name) ? "" : null, onclick: async () => {
+      finding.add(x.name); rerender();
+      const r = await op("storage.candidates", { machine: x.name, caches: true }, { refresh: false });
+      finding.delete(x.name);
+      if (r.ok) {
+        const rm = r.result.candidates.filter((c) => c.action === "remove");
+        const fqGo = r.result.fleetq?.managed ? r.result.fleetq.candidates.filter((c) => c.action === "clean") : [];
+        found.set(x.name, { r: r.result, wt: new Set(rm.map((c) => c.display)), fq: fqGo.length > 0, older: r.result.fleetq?.older?.days ?? 7,
+          caches: new Set(r.result.caches.filter((c) => c.requestable).map((c) => c.path)), reason: `free disk on ${x.name}` });
+      }
+      rerender();
+    } }, finding.has(x.name) ? "Finding…" : f ? "Find again" : "Find cleanup");
+    const lastLine = last ? h("p", { class: "muted small" }, `Last request #${last.id}: ${last.state} ${age(Math.floor(Date.now() / 1000) - last.at)} ago, by ${last.by}`,
+      last.state === "applied" ? ` · ${last.removed ?? 0} removed, ${last.freed == null ? "freed not measured" : `${gb(last.freed)} freed (df before and after)`}` : "",
+      last.caches ? ` · ${last.caches} cache${last.caches === 1 ? "" : "s"} for the owner` : "") : null;
+    const head = h("div", { class: "cscanhead" }, h("h3", {}, "Cleanup ", h("span", { class: "muted" }, "buttons only ask; the owner applies at a terminal")), findBtn);
+    if (!f) return [head, lastLine];
+    const r = f.r, rm = r.candidates.filter((c) => c.action === "remove"), keep = r.candidates.filter((c) => c.action === "keep");
+    const tick = (set, key) => h("input", { type: "checkbox", "data-op": "ui:pick", checked: set.has(key), onchange: (e) => { e.target.checked ? set.add(key) : set.delete(key); rerender(); } });
+    const fqm = r.fleetq?.managed ? r.fleetq : null, fqGo = fqm ? fqm.candidates.filter((c) => c.action === "clean") : [];
+    const pickedWt = rm.filter((c) => f.wt.has(c.display)), pickedC = r.caches.filter((c) => f.caches.has(c.path));
+    const total = pickedWt.reduce((a, c) => a + (c.size ?? 0), 0) + (f.fq ? fqm?.reclaim ?? 0 : 0) + pickedC.reduce((a, c) => a + c.bytes, 0);
+    const n = pickedWt.length + (f.fq ? 1 : 0) + pickedC.length;
+    const request = h("button", { "data-op": "storage.clean.request", class: "primary", disabled: n && !f.busy ? null : "", onclick: async () => {
+      f.busy = true; rerender();
+      const res = await op("storage.clean.request", { machine: x.name, candidates: pickedWt.map((c) => c.display), caches: pickedC.map((c) => c.path), ...(f.fq ? { older_than: f.older } : {}), reason: f.reason }, { refresh: false });
+      f.busy = false;
+      if (res.ok) { toast(`request ${res.result.request.id} filed: the owner applies it at a terminal`); found.delete(x.name); }
+      poll();
+    } }, f.busy ? "Requesting…" : `Request cleanup (${n} picked, up to ${gb(total)})`);
+    return [head, lastLine,
+      h("h4", {}, `Removable worktrees (${rm.length}) `, h("span", { class: "muted small" }, "clean, pushed, unused, older than " + r.min_age_d + " d; du upper bounds")),
+      rm.length ? h("table", { class: "ctable" }, h("tbody", {}, rm.map((c) => h("tr", {}, h("td", {}, tick(f.wt, c.display)), h("td", { class: "mono" }, c.display), h("td", { class: "muted" }, c.branch), h("td", { class: "n" }, gb(c.size)), h("td", { class: "muted" }, `last commit ${c.age_d} d ago`))))) : h("p", { class: "muted small" }, "none"),
+      keep.length ? h("details", {}, h("summary", { "data-op": "ui:display" }, `Kept (${keep.length}), with why`),
+        h("table", { class: "ctable" }, h("tbody", {}, keep.map((c) => h("tr", {}, h("td", { class: "mono" }, c.display), h("td", { class: "muted" }, c.kind), h("td", { class: "n" }, c.size == null ? "–" : gb(c.size)), h("td", {}, c.why.join("; "))))))) : null,
+      fqm ? h("p", { class: "cfqpick" }, h("label", {}, h("input", { type: "checkbox", "data-op": "ui:pick", checked: f.fq, onchange: (e) => { f.fq = e.target.checked; rerender(); } }), ` fleetq workspaces idle at least `),
+        h("input", { type: "number", "data-op": "ui:pick", min: "1", value: String(f.older), class: "cnum", onchange: (e) => { f.older = Math.max(1, Number(e.target.value) || 7); } }),
+        ` days: ${fqGo.length} now at ${fqm.older.days} d, about ${gb(fqm.reclaim)} (fleetq's measure; it refuses anything pinned, in use or holding unpushed work)`) : null,
+      h("h4", {}, `Caches (${r.caches.length}) `, h("span", { class: "muted small" }, `${r.caches_measured ? "measured now" : "from the last scan"}; you clear them with the command, the board never does; rows can overlap`)),
+      r.caches.length ? h("table", { class: "ctable" }, h("tbody", {}, r.caches.map((c) => h("tr", {}, h("td", {}, c.requestable ? tick(f.caches, c.path) : null), h("td", { class: "n" }, gb(c.bytes)), h("td", {}, c.what), h("td", {}, h("code", { class: "ckill" }, c.cmd)))))) : h("p", { class: "muted small" }, "none found"),
+      h("div", { class: "creq" }, h("input", { type: "text", "data-op": "ui:pick", value: f.reason, class: "creason", "aria-label": "reason", onchange: (e) => { f.reason = e.target.value; } }), request)];
+  }
   /** The detail under each card for the chosen pill: All is the full view; each other pill one resource. */
   function detail(x, coord) {
     const v = viewNow();

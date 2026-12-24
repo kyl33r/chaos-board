@@ -201,11 +201,23 @@ each batch.
 **The request** names the worktrees and a reason. The board audits them again and freezes the plan: what
 goes, what stays and why, and the pane working in each. The plan shows as one row on Needs You, in `chaos
 mine`, and on the machine's Compute card: "Clean <machine>: N worktrees, up to X GB (du upper bound; df
-measures each batch)", with **Apply**. A new request for the same machine replaces the old one, and a request
-expires after 24 hours.
+measures each batch)", with the exact line the owner types to apply it and a Copy button. A new request for
+the same machine replaces the old one, and a request expires after 24 hours.
 
-**Apply** is the owner's alone: an agent, the master and a command that audit mode lets through are all
-refused ("only the owner applies a cleanup"). Audit mode classes `storage clean` as A7, and `storage clean
+**Caches.** A request can also name known caches (`--caches <path>,<path>`, the paths `chaos storage
+candidates --caches` shows; the list is `CACHES` in `storage.ts`, an allowlist). Each is measured with `du`
+when the request is made. The board never clears a cache: the request, Needs You and the apply output show
+the owner's command for each ("npm cache clean --force", "docker image prune -a").
+
+**On the Compute page.** Each machine's Storage view has a Cleanup section. **Find cleanup** runs
+`storage candidates --caches`: removable worktrees, kept ones with why, idle fleetq workspaces (`--older-than`,
+default 7 days), and the known caches measured now. Every removable worktree, the fleetq workspaces and
+every known cache start ticked; untick what should stay. **Request cleanup** files one `storage clean
+request` with what is ticked. The section also shows the machine's last request: its state, and for an
+applied one, what it removed and the space `df` measured as freed. No button on any page applies a cleanup.
+
+**Apply** is the owner's alone, typed at a terminal: an agent, the master, the board page and a command that
+audit mode lets through are all refused ("only the owner, at a terminal, applies a cleanup"). Audit mode classes `storage clean` as A7, and `storage clean
 request` as P2. Apply:
 
 1. audits each worktree in the plan again, and skips one that changed since the plan (new changes, untracked

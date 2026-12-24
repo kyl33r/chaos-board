@@ -107,3 +107,8 @@
 #page-compute .ocompact td { white-space: nowrap; }
 #page-compute .ocompact td:last-child { white-space: normal; }
 #page-compute .ccard { min-width: 0; overflow-x: auto; } /* a wide table (the run record) scrolls inside its card on a narrow window */
+#page-compute .capply { margin-top: 4px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+#page-compute .cfqpick { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+#page-compute .cnum { width: 4.5em; }
+#page-compute .creq { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0 4px; }
+#page-compute .creason { flex: 1 1 220px; min-width: 0; }

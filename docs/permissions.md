@@ -332,7 +332,7 @@ desktop notification. The table lists each event, where it shows, and what else 
 | An agent's tool call is denied | Needs → Denied calls; the badge, red when high risk | none | Send to the pane, Copy, Dismiss, or approve in bulk |
 | A secret use is refused or blocked (docs/secret-guardrails.md) | the secret's history and the board's history | yes, a macOS notification "Chaos Board: secret refused" | none needed; the agent was told why |
 | A machine's main disk falls below `storage.alert_pct` (10%) | an Inbox needs-you item; Machines → Storage; Settings → Cleanup | none | Clears itself above `storage.clear_pct` (12%) |
-| An agent asks to clean worktrees or close a focus | Waiting on you with Apply; Settings → Cleanup with the exact line | none | On apply, each affected pane gets one notice: a report on its item and in `board mine` |
+| An agent asks to clean worktrees or close a focus | Waiting on you with the exact line (a cleanup is applied only by typing it at a terminal; a focus close has Apply); Settings → Cleanup | none | On apply, each affected pane gets one notice: a report on its item and in `board mine` |
 | Game mode: a level-up or a milestone (`board game notify on`) | the game bar | yes, a cmux notification | none |
 
 A pane is told about a close, a reopen or a clean once per event (`focus_close_notices`), so applying twice
