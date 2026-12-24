@@ -38,6 +38,7 @@ export const SCHEMA: Record<string, Spec> = {
   "data.status_file": { kind: "string?", default: null, group: "data", help: "optional status file (relative to data.dir)", legacy: "statusFile" },
   "data.status_lines": { kind: "lines", default: [], group: "data", help: "status-file lines to read: [{label, pattern}]", legacy: "statusLines" },
   "data.autocompact_log": { kind: "string?", default: null, group: "data", help: "auto-compaction log (relative to data.dir)", legacy: "autocompactLog" },
+  "ops.dir": { kind: "string", default: DEFAULTS.opsDir, group: "data", help: "folder of op files for chaos ops (docs/ops.md); kept outside the repo" },
   "data.backup_dir": { kind: "string?", default: null, group: "data", help: `folder for backups (null = a ${DEFAULTS.backupDir}/ folder next to the database)` },
   "import.repo_aliases": { kind: "record", default: {}, group: "data", help: "repo name → short label in PR titles", legacy: "repoAliases" },
   "board.import_table": { kind: "string", default: "Inbox", group: "board", help: "table where imported items land" },

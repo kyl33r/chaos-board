@@ -227,6 +227,49 @@ async function runCommand(argv: string[]) {
   } catch (e) { failPlain(e); }
 }
 
+/** chaos ops … (docs/ops.md): CLI only. grant, resume and clear need the owner at a terminal. */
+async function opsCommand(argv: string[]) {
+  if (argv.length === 1 || argv.includes("--help") || argv.includes("-h")) return console.log(groupHelp(["ops"]));
+  const o = await import("./ops");
+  const { words, flags } = parse(argv);
+  const db = open();
+  try {
+    const ctx = await actorFor(db, "cli", { tty: TTY });
+    const verb = words[1], name = words[2];
+    const need = (what: string) => { if (!name) throw new BoardError(`${what} which op?`, "invalid", `${B} ops list`); return name; };
+    const json = flags.json !== undefined && flags.json !== false;
+    const show = (lines: string[], data?: unknown) => console.log(json ? JSON.stringify({ ok: true, ...(data as object) }) : lines.join("\n"));
+    if (verb === "list") return show(o.listLines(db), o.listView(db));
+    if (verb === "describe") return show(o.describeLines(db, need("describe")));
+    if (verb === "status") return show(o.statusLines(db));
+    if (verb === "log") {
+      const since = flags.since ? (await import("./perm-journal")).parseSince(String(flags.since)) / 1000 : undefined;
+      return show(o.logLines(db, { op: flags.op ? String(flags.op) : undefined, since }));
+    }
+    if (verb === "run" || verb === "dry-run" || verb === "request") {
+      const op = need(verb);
+      const given: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(flags)) if (!["dry-run", "json", "reason"].includes(k)) given[k] = v;
+      const ctl = new AbortController();
+      process.on("SIGTERM", () => ctl.abort());
+      process.on("SIGINT", () => ctl.abort());
+      const r = await o.runOp(db, ctx, op, given, { dryRun: verb !== "run" || !!flags["dry-run"], signal: ctl.signal, tty: TTY, requestGrant: verb === "request" });
+      show(o.resultLines(r), { result: r });
+      process.exitCode = r.outcome === "ok" || r.outcome === "dry-run" || r.outcome === "prepared" ? 0 : 1;
+      return;
+    }
+    if (verb === "grant") {
+      const g = o.grant(db, ctx, { tty: TTY, op: need("grant"), until: String(flags.until ?? ""), cap: flags.cap === undefined ? undefined : Number(flags.cap) });
+      return console.log(`granted ${g.op} until ${new Date(g.until * 1000).toLocaleString()}${g.cap_usd != null ? `, cap $${g.cap_usd}` : ""}, bound to digest ${g.digest.slice(0, 12)}\nan edit to the op file voids it · journal #${g.journal}`);
+    }
+    if (verb === "revoke") { const n = o.revoke(db, ctx, need("revoke")); return console.log(n ? `revoked ${name}` : `${name} had no live grant`); }
+    if (verb === "halt") { const h = o.halt(db, ctx); return console.log(`halted: stopped ${h.stopped.length ? h.stopped.join(", ") : "nothing running"}; revoked ${h.revoked.length ? h.revoked.join(", ") : "no grants"}\nops stay halted until the owner types: ${B} ops resume`); }
+    if (verb === "resume") { o.resume(db, ctx, TTY); return console.log("resumed: ops run again under fresh grants (halt revoked the old ones)"); }
+    if (verb === "clear") { const n = o.clear(db, ctx, TTY, need("clear")); return console.log(n ? `cleared ${name}: it can run again` : `${name} had no failed rollback to clear`); }
+    throw new BoardError(`no command "ops ${verb}"`, "invalid", `${B} ops list|describe|dry-run|run|request|grant|revoke|halt|resume|clear|status|log`);
+  } catch (e) { failPlain(e); }
+}
+
 /** chaos perms … (docs/permissions.md): CLI only. Raw words: a pattern or command keeps its --flags. */
 async function permsCommand(argv: string[]) {
   if (argv.includes("--help") || argv.includes("-h")) return console.log(groupHelp(["perms"]));
@@ -282,6 +325,19 @@ const CLI_ONLY: Record<string, string[]> = {
     `${B} run start [--item N] [--also N,M] [--machine M] [--pid P] [--note T] -- <label>\n      Record a run you started; prints its id. --item is its primary item, --also the others. The label is stored redacted. docs/runs.md`,
     `${B} run exec [--item N] [--also N,M] [--note T] -- <command>\n      Record, run, heartbeat and end a command (its exit code decides done or failed). bin/board-run is this.`,
   ],
+  ops: [
+    `${B} ops list\n      Every op in the ops folder (setting ops.dir): class, grant, last run; refused files with why. docs/ops.md`,
+    `${B} ops describe <op>\n      Its arguments, checks, steps, undo, digest and grant.`,
+    `${B} ops dry-run <op> [--arg value…]\n      The checks and the dry-run step only. Nothing changes; no grant needed.`,
+    `${B} ops run <op> [--arg value…]\n      Run it: checks, dry run, then apply, verify, and the rollback when verify fails. An agent needs a live grant; destructive, merge, release and publish ops only prepare and print the owner's line.`,
+    `${B} ops request <op> [--arg value…]\n      A dry run that also asks the owner for a grant on Needs You, with the exact line to type.`,
+    `${B} ops grant <op> --until YYYY-MM-DD [--cap USD]\n      The owner, at a terminal: a grant of at most 14 days, bound to the op's digest (an edit voids it). --cap for spend ops.`,
+    `${B} ops revoke <op>\n      Anyone: end its grant.`,
+    `${B} ops halt\n      Anyone: stop running ops (they roll back), revoke every grant, refuse runs until resume.`,
+    `${B} ops resume\n      The owner, at a terminal: lift a halt.`,
+    `${B} ops clear <op>\n      The owner, at a terminal: after checking the machine, let an op whose rollback failed run again.`,
+    `${B} ops status · ${B} ops log [--op NAME] [--since 1d]\n      Running ops, live grants, the last day; every run with why.`,
+  ],
   perms: [
     `${B} perms list\n      The rules: allow, ask and deny command patterns, and the file they live in.`,
     `${B} perms check <command…>\n      Which rule decides that command for an agent, and why.`,
@@ -321,6 +377,7 @@ async function main(argv: string[]) {
   }
   if (argv[0] === "secrets" && ["run", "allow", "disallow"].includes(argv[1] ?? "")) return secretsCommand(argv);
   if (argv[0] === "perms") return permsCommand(argv);
+  if (argv[0] === "ops") return opsCommand(argv);
   if (argv[0] === "run" && (argv[1] === "start" || argv[1] === "exec") && argv.includes("--")) return runCommand(argv);
   const { words, flags } = parse(argv);
   const json = flags.json !== undefined && flags.json !== false;

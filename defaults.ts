@@ -17,6 +17,8 @@ export const DEFAULTS = {
   /** Valid range for the web UI port setting. */
   portMin: 1024,
   portMax: 65535,
+  /** Op files for chaos ops (docs/ops.md), kept outside the repo (setting ops.dir, or CHAOS_OPS_DIR). */
+  opsDir: `${xdgData}/chaos-board/ops`,
   /** Backups folder name, next to the database (setting data.backup_dir overrides). */
   backupDir: "backups",
   /** Legacy JSON config files, migrated into settings once. */
