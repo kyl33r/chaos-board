@@ -1,0 +1,58 @@
+// chaos perms migrate (docs/permissions.md, "Moving Claude Code rules into [external]"): reads the Bash
+// rules in the owner's Claude Code settings and prints the `chaos perms … --external` line for each one
+// that isn't a board command. It changes nothing: the owner types the lines, at a terminal, and edits
+// their settings by hand. A settings deny stays (it holds even when the hook fails); an allow goes once
+// its rule is in.
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { env, PRODUCT } from "./config";
+import { MAX_DAYS } from "./perms-external";
+import { normalizeGit, readPush } from "./perms-shell";
+
+const READS = new Set(["status", "log", "diff", "show", "fetch", "rev-parse", "remote", "branch", "ls-files", "blame"]);
+const q = (s: string) => (/^[\w./:@~=+-]+$/.test(s) ? s : `"${s.replace(/(["\\$`])/g, "\\$1")}"`);
+
+/** A Claude Code Bash rule's text as an argv pattern: `:*` and a lone `*` mean any words. */
+export function settingsToPattern(text: string): string[] {
+  return text.replace(/:\*$/, " *").trim().split(/\s+/).map((w) => (w === "*" ? "**" : w));
+}
+
+/** The owner line for one Claude Code Bash rule, or why it stays in settings.json. */
+export function migrateOne(list: "allow" | "ask" | "deny", text: string): { line: string | null; note: string } {
+  const B = PRODUCT.cli;
+  const argv = settingsToPattern(text);
+  if ([B, "board", "chaos"].includes(argv[0])) return { line: null, note: "a board command: its [board] rules already cover it" };
+  if (list !== "allow") return { line: `${B} perms ${list} --external ${q(argv.join(" "))}`, note: list === "deny" ? "keep the settings deny too: it holds when the hook can't" : "then remove the settings ask" };
+  const g = normalizeGit(argv);
+  if (g.other.length) return { line: null, note: `git ${g.other.join(" ")}: a rule never allows git with -c and the like; it stays in settings.json` };
+  const dir = g.dirs[0];
+  if (dir !== undefined && (dir.includes("*") || g.dirs.length > 1)) return { line: null, note: "its folder is a wildcard: no repository to scope it to; it stays in settings.json" };
+  const push = readPush(g.argv);
+  if (push?.never) return { line: null, note: `${push.never}: never approved by a rule; it stays in settings.json` };
+  const read = (argv[0] === "ssh" && argv[1] === "-T") || (g.argv[0] === "git" && READS.has(g.argv[1] ?? "") && !push);
+  const flags = [`--until ${MAX_DAYS}d`];
+  if (read) flags.unshift("--class read");
+  if (!read) flags.push(`--repo ${dir ?? "<checkout>"}`);
+  if (push) {
+    const dst = push.refspecs.length === 1 ? push.refspecs[0].split(":").pop()! : "<branch>";
+    flags.push(`--remote ${push.remote ?? "<remote>"}`, `--branch ${dst === "HEAD" || dst.includes("*") ? "<branch>" : dst}`);
+  }
+  if (g.argv.includes("**") && !read) flags.push("--wide");
+  const placeholder = flags.some((f) => f.includes("<"));
+  return { line: `${B} perms allow --external ${q(g.argv.join(" "))} ${flags.join(" ")}`, note: `${placeholder ? "fill in the <…> first; " : ""}then remove the settings allow` };
+}
+
+export function migrateLines(path = env("CLAUDE_SETTINGS") ?? `${process.env.HOME || homedir()}/.claude/settings.json`): string[] {
+  let perms: Record<string, unknown> = {};
+  try { perms = JSON.parse(readFileSync(path, "utf8"))?.permissions ?? {}; } catch (e) { return [`Can't read ${path}: ${(e as Error).message}`]; }
+  const out: string[] = [];
+  for (const list of ["deny", "ask", "allow"] as const) {
+    for (const r of Array.isArray(perms[list]) ? (perms[list] as unknown[]) : []) {
+      const m = typeof r === "string" ? /^Bash\((.+)\)$/.exec(r.trim()) : null;
+      if (!m) continue;
+      const x = migrateOne(list, m[1]);
+      out.push(`${list} ${r}`, x.line ? `  type: ${x.line}` : "  stays in settings.json", `  ${x.note}`);
+    }
+  }
+  return [`From ${path} (nothing is changed; type each line at a terminal):`, ...(out.length ? out : ["No Bash rules there."])];
+}

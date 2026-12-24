@@ -294,16 +294,52 @@ async function permsCommand(argv: string[]) {
   const p = await import("./perms");
   const db = open();
   try {
-    const ctx = await actorFor(db, "cli", { tty: TTY });
     const verb = words[1] ?? "list", rest = words.slice(2).join(" ").trim();
+    if (verb === "hook") return await permsHook(db, words.slice(2));
+    if (verb === "migrate") return console.log((await import("./perms-migrate")).migrateLines().join("\n"));
+    const ctx = await actorFor(db, "cli", { tty: TTY });
+    if (words.includes("--external")) return await permsExternal(db, ctx, verb, words.slice(2));
     if (verb === "list") return console.log(p.listLines(db).join("\n"));
     if (verb === "check") { if (!rest) throw new BoardError("check which command?", "invalid", `${B} perms check secrets push DEMO_KEY --host alpha`); return console.log(p.checkLines(db, ctx, rest).join("\n")); }
     if (verb === "mode" && !rest) return console.log(p.loadRules(db).mode);
     if (verb === "review") return await permsReview(db, ctx, words.slice(2));
-    if (!["allow", "ask", "deny", "rm", "accept", "mode"].includes(verb)) throw new BoardError(`no command "perms ${verb}"`, "invalid", `${B} perms list|check|allow|ask|deny|rm|accept|mode|review`);
+    if (!["allow", "ask", "deny", "rm", "accept", "mode"].includes(verb)) throw new BoardError(`no command "perms ${verb}"`, "invalid", `${B} perms list|check|allow|ask|deny|rm|accept|mode|review|hook|migrate`);
     await p.editRules(db, ctx, { tty: TTY }, verb as "allow", rest);
     console.log(verb === "accept" ? "Trusted the file as it is." : verb === "rm" ? `Removed: ${rest}` : verb === "mode" ? `Mode: ${rest}` : `${verb}: ${rest}`);
   } catch (e) { failPlain(e); }
+}
+
+/** chaos perms allow|ask|deny --external "<pattern>" [--class C] [--repo DIR] [--remote R] [--branch B] [--until 14d] [--capability NAME] [--wide] · perms rm --external <id> */
+async function permsExternal(db: Database, ctx: Ctx, verb: string, args: string[]) {
+  if (!["allow", "ask", "deny", "rm"].includes(verb)) throw new BoardError(`--external goes with allow, ask, deny or rm; not ${verb}`, "invalid", `${B} perms allow --external "<command>" …`);
+  const spec: Record<string, string | boolean> = {}, pos: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const m = /^--(external|wide|class|repo|remote|branch|until|capability)(?:=(.*))?$/.exec(args[i]);
+    if (!m) { if (args[i].startsWith("--") && !pos.length) throw new BoardError(`perms ${verb} --external takes --class, --repo, --remote, --branch, --until, --capability, --wide; not ${args[i]}`, "invalid", `${B} perms --help`); pos.push(args[i]); continue; }
+    if (m[1] === "external" || m[1] === "wide") { spec[m[1]] = true; continue; }
+    spec[m[1]] = m[2] ?? args[++i] ?? "";
+  }
+  const p = await import("./perms");
+  const pattern = pos.join(" ");
+  const rule = await p.editExternalRules(db, ctx, { tty: TTY }, verb as "allow", { ...(spec as Record<string, string>), wide: !!spec.wide, pattern, id: verb === "rm" ? pattern : undefined });
+  console.log(rule ? `${rule.decision} ${rule.id}: ${rule.argv.join(" ")}${rule.until ? ` · until ${rule.until}` : ""}${rule.repo ? ` · repo ${rule.repo}` : ""}${rule.remote_url ? ` · remote ${rule.remote_url}` : ""}${rule.branch ? ` · branch ${rule.branch}` : ""}` : `Removed external rule ${pattern}`);
+  if (rule?.decision === "deny") console.log(`Also add to your Claude Code settings (a settings deny holds even when the hook fails): "${(await import("./perms-external")).settingsLine(rule.argv)}"`);
+}
+
+/** chaos perms hook: a Claude Code PreToolUse hook (JSON on stdin). --dry "<command>" [--cwd DIR]: what it would decide, unjournaled. */
+async function permsHook(db: Database, args: string[]) {
+  const x = await import("./perms-external");
+  if (args[0] === "--dry") {
+    const c = args.indexOf("--cwd");
+    const cmd = args.slice(1, c < 0 ? undefined : c).join(" ");
+    if (!cmd) throw new BoardError("which command?", "invalid", `${B} perms hook --dry "git push origin HEAD:main" --cwd ~/code/app`);
+    const cwd = c < 0 ? process.cwd() : (await import("node:path")).resolve(args[c + 1] ?? ".");
+    const o = x.decideExternal(x.policyOf(db), cmd, cwd);
+    return console.log([`Decision: ${o.decision === "none" ? "no opinion (Claude Code's own rules decide)" : o.decision}`, ...(o.rule ? [`Rule: ${o.rule}`] : []), `Why: ${o.reason}`].join("\n"));
+  }
+  if (args.length) throw new BoardError(`perms hook takes its input on stdin, or --dry; not ${args[0]}`, "invalid", `${B} perms hook --dry "<command>" --cwd DIR`);
+  const r = x.hook(db, JSON.parse((await Bun.stdin.text()) || "{}"));
+  if (r.out) console.log(r.out);
 }
 
 /** chaos perms review [--since T] [--by P] [--denied] [--needs] [--short] [--json] · review accept|revoke|seen <id…> */
@@ -363,6 +399,11 @@ const CLI_ONLY: Record<string, string[]> = {
     `${B} perms accept\n      The owner, at a terminal: trust the file after editing it by hand.`,
     `${B} perms mode [explicit|audit]\n      Show or set the mode (the owner, at a terminal). explicit: an agent's command with no rule gets its own checks. audit: it goes by class (perm-classes.ts): board work runs, A-gate classes are refused, secrets, perms, settings and backups need an exact rule.`,
     `${B} perms review [--since 2h|1d|DATE] [--by PANE] [--denied] [--needs] [--short] [--json]\n      The review journal: every decision about an agent's command, either mode, hash-chained. Never a value.`,
+    `${B} perms allow --external "<command>" --until 14d [--class read|write] [--repo DIR] [--remote R --branch B] [--capability NAME] [--wide]\n      The owner, at a terminal: allow a command outside the board, for the Claude Code hook. Words match words: * one word, ** any words, --flag* a prefix. At most 14 days; a write needs --repo (the repository itself, by identity, not the folder name); a push also --remote and --branch. A force push is never allowed.`,
+    `${B} perms ask|deny --external "<pattern>"\n      The owner, at a terminal: ask first, or refuse, everywhere. Deny is checked on every part of a command line (pipes, &&, sh -c).`,
+    `${B} perms rm --external <id>\n      The owner, at a terminal: remove an external rule (ids in perms list).`,
+    `${B} perms hook\n      A Claude Code PreToolUse hook (Bash): reads its JSON on stdin; allows only an owner-added, scoped, unexpired rule's exact command; journals each allow, ask and deny; prints nothing (no opinion) otherwise. --dry "<command>" [--cwd DIR] shows the decision without journaling.`,
+    `${B} perms migrate\n      The lines to type to move Claude Code's Bash rules for other commands into [external] (prints them; changes nothing).`,
     `${B} perms review accept|revoke|seen <id…>\n      The owner, at a terminal. accept: the entry's command becomes an exact allow rule. revoke: that rule goes. seen: reviewed, no rule.`,
   ],
 };
