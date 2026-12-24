@@ -14,7 +14,7 @@ export function cleanupView(db: Database, now = Math.floor(Date.now() / 1000)) {
   const pending: Pending[] = [
     ...pendingCleans(db, now).map((r) => ({ kind: "storage-clean" as const, id: r.id, title: cleanTitle(r), by: r.by, reason: r.reason, at: r.at, expired: r.expired,
       apply: `board storage clean --request ${r.id} --apply`, review: "/fleet/resources?res=storage" })),
-    ...pendingResourceRequests(db, now).filter((r) => r.kind !== "storage").map((r) => ({ kind: "resource" as const, id: r.id, title: r.title, by: r.by, reason: r.reason, at: r.at, expired: r.expired,
+    ...pendingResourceRequests(db, now).filter((r) => r.verb === "allocate").map((r) => ({ kind: "resource" as const, id: r.id, title: r.title, by: r.by, reason: r.reason, at: r.at, expired: r.expired,
       apply: r.apply, review: `/fleet/resources?res=${r.kind}` })),
     ...pendingRequests(db, now).map((r) => ({ kind: "focus-close" as const, id: r.id, title: `Close ${r.title}: ${r.items} items`, by: r.by, reason: r.reason, at: r.at, expired: r.expired,
       apply: `board focus close ${r.tag} --request ${r.id} --apply`, review: `/work/goals?close=${encodeURIComponent(r.tag)}&request=${r.id}` })),

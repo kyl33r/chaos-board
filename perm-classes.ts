@@ -19,12 +19,12 @@ export const CLASSES: Klass[] = [
       "game", "focus close preview", "focus close request", "focus close notices", "focus close notify", "storage", "storage clean request", "resources", "version next", "jobs", "cleanup",
     ],
   },
-  { id: "A4", kind: "gate", label: "config of shared systems: schedules (crontab, launchd), onboarding", commands: ["schedule add", "schedule rm", "schedule source add", "schedule source rm", "onboarding"] },
+  { id: "A4", kind: "gate", label: "config of shared systems: schedules (crontab, launchd), onboarding", commands: ["schedule add", "schedule rm", "schedule source add", "schedule source rm", "onboarding", "resources memory apply", "resources cpu apply", "resources gpu apply"] },
   { id: "A5", kind: "gate", label: "acting on sessions and panes that aren't the caller's", commands: ["act"] },
   { id: "A7", kind: "gate", label: "deleting data or replacing it in bulk", commands: ["item purge", "table delete", "tag delete", "import json", "focus close", "focus reopen", "storage clean", "resources storage apply"] },
   {
     id: "secret", kind: "secret", label: "secrets, permissions, settings, backups: always an exact allow rule",
-    commands: ["secrets", "secret", "perms", "settings", "backup"],
+    commands: ["secrets", "secret", "perms", "settings", "backup", "resources storage grant", "resources memory grant", "resources cpu grant", "resources gpu grant"],
   },
 ];
 

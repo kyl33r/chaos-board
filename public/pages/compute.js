@@ -175,10 +175,10 @@
   }
   const copyBtn = (line) => h("button", { "data-op": "ui:copy-text", type: "button", title: "copy the line", onclick: () => navigator.clipboard?.writeText(line).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, "Copy");
   /** A pending request on this machine, any kind (resource-kinds.ts): the owner applies it by typing the line at a terminal. */
-  const cleanRows = (x) => (x.cleans ?? []).map((c) => h("div", { class: "cclean" },
+  const cleanRows = (x) => (x.cleans ?? []).filter((c) => c.verb !== "allocate").map((c) => h("div", { class: "cclean" },
     h("b", {}, c.title), h("span", { class: "muted" }, ` · ${c.by} asks: ${c.reason}${c.expired ? " · expired" : ""}`),
     h("div", { class: "capply" }, h("span", { class: "muted small" }, "the owner applies, at a terminal: "), h("code", { class: "ckill" }, c.apply), " ", copyBtn(c.apply)),
-    (c.lines ?? []).length ? h("div", { class: "muted small" }, c.kind === "storage" ? "caches you clear yourself (the board never does): " : "lines you run yourself (the board stops nothing): ", c.lines.map((k) => h("div", {}, h("code", { class: "ckill" }, k)))) : null));
+    (c.lines ?? []).length ? h("div", { class: "muted small" }, "caches you clear yourself (the board never does): ", c.lines.map((k) => h("div", {}, h("code", { class: "ckill" }, k)))) : null));
   /** The machine's newest request of one kind and what came of it. */
   const lastLine = (x, kind) => { const l = x.last?.[kind]; return l ? h("p", { class: "muted small" }, `Last ${kind} request #${l.id}: ${l.state} ${age(Math.floor(Date.now() / 1000) - l.at)} ago, by ${l.by}${l.note ? ` · ${l.note}` : ""}`) : null; };
 
@@ -232,52 +232,37 @@
       h("div", { class: "creq" }, h("input", { type: "text", "data-op": "ui:pick", value: f.reason, class: "creason", "aria-label": "reason", onchange: (e) => { f.reason = e.target.value; } }), request)];
   }
   /**
-   * Cleanup for memory, CPU or GPU on one machine (resource-kinds.ts): Find lists the processes that qualify,
-   * each ticked, with its kill line; Request files one request. The board never stops a process.
+   * One kind's allocation on one machine (resource-alloc.ts): capacity, the host's reserve, the ceiling, who
+   * holds what until when, what is free, and who is waiting with the owner's line to grant it. Agents ask
+   * with board resources <kind> allocate; the owner grants at a terminal. Release frees one at once.
    */
-  const PROC_OPS = {
-    memory: { find: "resources.memory.candidates", ask: "resources.memory.request" },
-    cpu: { find: "resources.cpu.candidates", ask: "resources.cpu.request" },
-    gpu: { find: "resources.gpu.candidates", ask: "resources.gpu.request" },
-  };
-  const procFound = new Map(); // `${kind}:${machine}` → { r, picks: Set, reason, busy }
-  function procPanel(kind, x) {
-    const key = `${kind}:${x.name}`, f = procFound.get(key), ops = PROC_OPS[kind];
-    const findBtn = h("button", { "data-op": ops.find, disabled: finding.has(key) ? "" : null, onclick: async () => {
-      finding.add(key); rerender();
-      const r = await op(ops.find, { machine: x.name }, { refresh: false });
-      finding.delete(key);
-      if (r.ok) procFound.set(key, { r: r.result, picks: new Set(r.result.candidates.filter((c) => c.action === "request").map((c) => c.pid)), reason: `free ${kind === "cpu" ? "CPU" : kind} on ${x.name}` });
-      rerender();
-    } }, finding.has(key) ? "Finding…" : f ? "Find again" : "Find cleanup");
-    const head = h("div", { class: "cscanhead" }, h("h3", {}, "Cleanup ", h("span", { class: "muted" }, "buttons only ask; the board never stops a process")), findBtn);
-    if (!f) return [head, lastLine(x, kind)];
-    const go = f.r.candidates.filter((c) => c.action === "request"), keep = f.r.candidates.filter((c) => c.action === "keep");
-    const size = (c) => (kind === "memory" ? gb(c.mem_bytes) : kind === "cpu" ? `${Math.round(c.cpu)}% CPU` : gb(c.gpu_mem));
-    const picked = go.filter((c) => f.picks.has(c.pid));
-    const request = h("button", { "data-op": ops.ask, class: "primary", disabled: picked.length && !f.busy ? null : "", onclick: async () => {
-      f.busy = true; rerender();
-      const res = await op(ops.ask, { machine: x.name, pids: picked.map((c) => String(c.pid)), reason: f.reason }, { refresh: false });
-      f.busy = false;
-      if (res.ok) { toast(`request ${res.result.request.id} filed: the owner checks it at a terminal`); procFound.delete(key); }
-      poll();
-    } }, f.busy ? "Requesting…" : `Request cleanup (${picked.length} picked)`);
-    return [head, lastLine(x, kind),
-      f.r.limit ? h("p", { class: "muted small" }, f.r.limit) : null,
-      go.length ? h("table", { class: "ctable" }, h("tbody", {}, go.map((c) => h("tr", {},
-        h("td", {}, h("input", { type: "checkbox", "data-op": "ui:pick", checked: f.picks.has(c.pid), onchange: (e) => { e.target.checked ? f.picks.add(c.pid) : f.picks.delete(c.pid); rerender(); } })),
-        h("td", { class: "mono" }, `pid ${c.pid}`), h("td", {}, c.exe, h("span", { class: "muted small" }, ` ${c.user}, up ${age(c.elapsed_s)}`)), h("td", { class: "n" }, size(c)), h("td", {}, h("code", { class: "ckill" }, c.line)))))) : f.r.limit ? null : h("p", { class: "muted small" }, "nothing qualifies: every heavy process is owned, active, young or a system one"),
-      keep.length ? h("details", {}, h("summary", { "data-op": "ui:display" }, `Kept (${keep.length}), with why`),
-        h("table", { class: "ctable" }, h("tbody", {}, keep.map((c) => h("tr", {}, h("td", { class: "mono" }, `pid ${c.pid}`), h("td", {}, c.exe), h("td", { class: "n" }, size(c)), h("td", {}, c.why.join("; "))))))) : null,
-      go.length ? h("div", { class: "creq" }, h("input", { type: "text", "data-op": "ui:pick", value: f.reason, class: "creason", "aria-label": "reason", onchange: (e) => { f.reason = e.target.value; } }), request) : null];
+  const RELEASE_OP = { storage: "resources.storage.release", memory: "resources.memory.release", cpu: "resources.cpu.release", gpu: "resources.gpu.release" };
+  function allocPanel(kind, x) {
+    const c = x.alloc?.[kind];
+    if (!c) return [];
+    const f = (v) => (v == null ? "?" : c.unit === "bytes" ? gb(v) : c.unit === "cores" ? `${Math.round(v * 10) / 10} cores` : `${v} GPU${v === 1 ? "" : "s"}`);
+    const until = (t) => new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    const waiting = (x.cleans ?? []).filter((r) => r.verb === "allocate" && r.kind === kind);
+    return [
+      h("div", { class: "cscanhead" }, h("h3", {}, "Allocation ", h("span", { class: "muted" }, "agents ask; the owner grants at a terminal"))),
+      c.capacity == null ? h("p", { class: "muted small" }, c.note) : h("p", { class: "calloc" },
+        h("b", {}, `${f(c.headroom)} free`), ` of a ${f(c.ceiling)} ceiling · capacity ${f(c.capacity)}, reserve ${f(c.reserve)} for the host, ${f(c.allocated)} allocated`,
+        c.measured ? h("span", { class: "muted small" }, ` · now: ${c.measured}`) : null),
+      c.holders.length ? h("table", { class: "ctable" }, h("thead", {}, h("tr", {}, h("th", {}, "holder"), h("th", { class: "n" }, "amount"), h("th", {}, "until"), h("th", {}, "granted by"), h("th", {}, ""))),
+        h("tbody", {}, c.holders.map((a) => h("tr", {}, h("td", {}, a.holder), h("td", { class: "n" }, f(a.amount)), h("td", { class: "muted" }, until(a.expires_at)), h("td", { class: "muted" }, a.granted_by),
+          h("td", {}, h("button", { "data-op": RELEASE_OP[kind], onclick: async () => { const r = await op(RELEASE_OP[kind], { allocation: a.id }, { refresh: false }); if (r.ok) toast(r.result.compact); poll(); } }, "Release")))))) : h("p", { class: "muted small" }, "nothing allocated"),
+      ...waiting.map((w) => h("div", { class: "cclean" }, h("b", {}, w.title), h("span", { class: "muted" }, ` · ${w.by} asks: ${w.reason}${w.expired ? " · expired" : ""}`),
+        h("div", { class: "capply" }, h("span", { class: "muted small" }, "the owner grants, at a terminal: "), h("code", { class: "ckill" }, w.apply), " ", copyBtn(w.apply)))),
+      h("p", { class: "muted small" }, [c.enforced, c.note].filter(Boolean).join("; ")),
+    ];
   }
   /** The detail under each card for the chosen pill: All is the full view; each other pill one resource. */
   function detail(x, coord) {
     const v = viewNow();
-    if (v === "cpu") return h("div", { class: "cgrid one" }, h("div", {}, ...procTable(x.procs), ...procPanel("cpu", x)));
-    if (v === "memory") return h("div", { class: "cgrid one" }, h("div", {}, memLine(x.mem), ...memTable(x.mem), ...procPanel("memory", x)));
-    if (v === "gpu") return h("div", { class: "cgrid one" }, h("div", {}, ...gpuBlock(x.gpu), ...procPanel("gpu", x)));
-    if (v === "storage") return h("div", { class: "cgrid one" }, h("div", {}, ...storageBlock(x)));
+    if (v === "cpu") return h("div", { class: "cgrid one" }, h("div", {}, ...allocPanel("cpu", x), ...procTable(x.procs)));
+    if (v === "memory") return h("div", { class: "cgrid one" }, h("div", {}, ...allocPanel("memory", x), memLine(x.mem), ...memTable(x.mem)));
+    if (v === "gpu") return h("div", { class: "cgrid one" }, h("div", {}, ...allocPanel("gpu", x), ...gpuBlock(x.gpu)));
+    if (v === "storage") return h("div", { class: "cgrid one" }, h("div", {}, ...allocPanel("storage", x), ...storageBlock(x)));
     return h("div", { class: "cgrid" },
       coord ? null : h("div", {}, h("h3", {}, `Running now (${x.jobs.length})`), jobTable(x.jobs, false)),
       h("div", {}, h("h3", {}, `${coord ? "Queue, not pinned to a host" : "Queue"} (${x.queue.length})`), jobTable(x.queue, true)),

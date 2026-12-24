@@ -199,13 +199,13 @@ const out = (r: any, now: number): CleanRequest => {
 };
 export function pendingCleans(db: Database, now = Math.floor(Date.now() / 1000)): CleanRequest[] {
   ensure(db);
-  return db.query<any, []>("SELECT * FROM resource_requests WHERE kind = 'storage' AND state = 'pending' ORDER BY id").all().map((r) => out(r, now));
+  return db.query<any, []>("SELECT * FROM resource_requests WHERE kind = 'storage' AND verb = 'clean' AND state = 'pending' ORDER BY id").all().map((r) => out(r, now));
 }
 /** The newest clean request on each machine (any state), with what an apply measured: for the Compute page. */
 export interface LastClean { id: number; state: string; at: number; by: string; title: string; removed: number | null; freed: number | null; caches: number }
 export function lastCleans(db: Database, now = Math.floor(Date.now() / 1000)): Record<string, LastClean> {
   ensure(db);
-  const rows = db.query<any, []>("SELECT * FROM resource_requests WHERE id IN (SELECT MAX(id) FROM resource_requests WHERE kind = 'storage' GROUP BY host)").all();
+  const rows = db.query<any, []>("SELECT * FROM resource_requests WHERE id IN (SELECT MAX(id) FROM resource_requests WHERE kind = 'storage' AND verb = 'clean' GROUP BY host)").all();
   return Object.fromEntries(rows.map((row) => {
     const r = out(row, now), res = row.result ? JSON.parse(row.result) : null;
     return [r.host, { id: r.id, state: row.state === "pending" && r.expired ? "expired" : row.state, at: r.at, by: r.by, title: cleanTitle(r), removed: res?.removed ?? null, freed: res?.freed ?? null, caches: r.caches.length }];
@@ -242,7 +242,7 @@ export async function request(db: Database, ctx: Ctx, host: string, a: { candida
     fleetq = { clean: go, keep: a.workspaces?.length ? named.filter((c) => c.action === "keep") : [], call: `fleetq clean --json --host ${host} <${go.length} names>` };
   }
   for (const g of audit.gone) plan.push({ path: g, display: g, kind: "worktree", branch: "", dirty: 0, untracked: 0, unpushed: null, last_commit_at: null, common_dir: "", size: null, age_d: null, in_use: [], owner: null, action: "keep", why: ["not there (or not a repository)"], recreate: null });
-  db.run("UPDATE resource_requests SET state = 'superseded' WHERE kind = 'storage' AND host = ? AND state = 'pending'", [host.toLowerCase()]);
+  db.run("UPDATE resource_requests SET state = 'superseded' WHERE kind = 'storage' AND verb = 'clean' AND host = ? AND state = 'pending'", [host.toLowerCase()]);
   const id = Number(db.run("INSERT INTO resource_requests (kind, host, by, reason, plan, at, expires_at) VALUES ('storage', ?, ?, ?, ?, ?, ?)",
     [host.toLowerCase(), ctx.actor, reason, JSON.stringify({ worktrees: plan, fleetq, caches }), now, now + REQUEST_TTL_S]).lastInsertRowid);
   const r = out(db.query<any, [number]>("SELECT * FROM resource_requests WHERE id = ?").get(id), now);
@@ -262,7 +262,7 @@ interface FqRow { c: fq.FqCandidate; action: string; freed: number | null }
 export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec, now = Math.floor(Date.now() / 1000), o: { fleetq?: FqRead; fleetqRun?: Exec } = {}) {
   if (!ownerAtTerminal(ctx)) throw new BoardError("only the owner, at a terminal, applies a cleanup", "forbidden", `the owner types: ${applyLine(id)}; agents and the page request only`);
   ensure(db);
-  const row = db.query<any, [number]>("SELECT * FROM resource_requests WHERE id = ? AND kind = 'storage'").get(id);
+  const row = db.query<any, [number]>("SELECT * FROM resource_requests WHERE id = ? AND kind = 'storage' AND verb = 'clean'").get(id);
   if (!row) throw new BoardError(`no clean request ${id}`, "not_found", "board needs lists the pending ones");
   if (row.state !== "pending") throw new BoardError(`clean request ${id} is ${row.state}`, "conflict", "audit again: board storage candidates");
   const r = out(row, now);

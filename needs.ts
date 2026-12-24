@@ -76,7 +76,7 @@ export function needsList(db: Database, o: { sort?: string; desc?: boolean } = {
     created_at: r.at, updated_at: r.at, status: "needs", pane_tags: [], pane_states: [],
     clean: { id: r.id, host: r.host, remove: r.remove, upper: r.upper, by: r.by, expired: r.expired, apply: applyLine(r.id) },
   });
-  for (const r of pendingResourceRequests(db).filter((x) => x.kind !== "storage")) rows.push({
+  for (const r of pendingResourceRequests(db).filter((x) => x.verb === "allocate")) rows.push({
     source: "clean", key: `clean:${r.id}`, id: null, title: r.title,
     brief: `${r.by} asks: ${r.reason}${r.expired ? " · expired: ask again" : ""}`,
     pane: /^(?:cli|mcp):(.+)$/.exec(r.by)?.[1] ?? null, closed_owner: null, handoff: null, table: null, tags: [], link: `/fleet/resources?res=${r.kind}`,

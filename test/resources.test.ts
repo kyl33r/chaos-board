@@ -1,116 +1,119 @@
-// board resources (docs/processes.md, "Resources: one front door for cleanup"): providers behind one
-// interface, one request table with shared ids, request-only process kinds that never stop anything.
+// board resources (docs/processes.md, "Resources: allocation"): capacity, reserve and ceiling per kind;
+// allocations as leases that agents ask for and the owner grants; standing grants; release and expiry;
+// no over-commit; one request numbering with storage cleanup.
 import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { closeDb, open, type Ctx } from "../store";
 import { call, errorOut } from "../api";
 import { classify as permClass } from "../perm-classes";
 import { needsList } from "../needs";
-import { lastRequests, setReader, type Read } from "../resource-kinds";
+import { parseAmount, type Facts } from "../resource-alloc";
+import { setFactsReader } from "../resource-kinds";
 import { ensureRequests } from "../resource-requests";
 
 const root = realpathSync(mkdtempSync(`${tmpdir()}/chaos-res-`));
 const db = open(`${root}/t.db`);
-afterAll(() => { setReader(null); closeDb(db); rmSync(root, { recursive: true, force: true }); });
+afterAll(() => { setFactsReader(null); closeDb(db); rmSync(root, { recursive: true, force: true }); });
 const OWNER: Ctx = { actor: "cli:owner", role: "owner" };
+const PAGE: Ctx = { actor: "ui", role: "owner", browser: true };
 const agent: Ctx = { actor: "mcp:pane-z", role: "agent" };
-const here = hostname().split(".")[0];
+const other: Ctx = { actor: "mcp:pane-y", role: "agent" };
 const refusal = async (p: Promise<unknown>) => { try { await p; } catch (e) { return errorOut(e).error as { code: string; message: string }; } throw new Error("not refused"); };
-const GB = 1024 ** 3, NOW = Math.floor(Date.now() / 1000);
-
-const node = (pid: number, o: Partial<{ user: string; cmd: string; mem: number; cpu: number; up: number; pane: string; item: number; started: number }>) => {
-  const tags = o.pane || o.item ? [{ item: o.item ?? null, title: null, pane: o.pane ?? null, source: "pane", via: "pane", primary: true }] : [];
-  return { pid, ppid: 1, user: o.user ?? "dev", started: o.started ?? NOW - (o.up ?? 7200), elapsed_s: o.up ?? 7200, cpu: o.cpu ?? 0, mem_bytes: o.mem ?? 3 * GB, state: "S",
-    exe: `proc${pid}`, cmd: o.cmd ?? `/opt/tools/proc${pid} --serve`, cwd: null, tags, tag: tags[0] ?? null, noise: false, children: [], total: { count: 1, cpu: 0, mem_bytes: 0 } };
-};
-let nodes: any[] = [];
-let gpu: any = { source: "none", devices: [], procs: null, note: "macOS shows GPU use per device only" };
-const fake = async (): Promise<Read> => ({ hp: { host: here, local: true, reachable: true, error: null, at: Date.now(), procs: [], gpu } as any, nodes });
-setReader(fake);
+const GB = 1024 ** 3;
+const box: Facts = { memory_total: 32 * GB, memory_available: 10 * GB, cores: 10, disk_total: 1000 * GB, disk_free: 200 * GB, gpus: 1, swap_used: GB, swap_total: 4 * GB, pressure: "normal", fleetq_cap: null, fleetq_reserved: null };
+setFactsReader(async () => ({ facts: { box }, machines: ["box"] }));
 
 describe("the request table", () => {
-  test("storage's old table becomes the shared one: every id kept, kind storage, the next id after them, the old name still reads", () => {
+  test("storage's old table becomes the shared one: every id kept, kind storage, verb clean, the next id after them, the old name still reads", () => {
     const old = new Database(":memory:");
     old.exec(`CREATE TABLE storage_clean_requests (id INTEGER PRIMARY KEY, host TEXT NOT NULL, by TEXT NOT NULL, reason TEXT NOT NULL,
       plan TEXT NOT NULL, at INTEGER NOT NULL, expires_at INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'pending', run_id INTEGER, result TEXT)`);
     old.run("INSERT INTO storage_clean_requests (id, host, by, reason, plan, at, expires_at) VALUES (1, 'a', 'x', 'r', '[]', 1, 2), (2, 'b', 'x', 'r', '[]', 1, 2)");
     ensureRequests(old);
-    expect(old.query("SELECT id, kind FROM resource_requests ORDER BY id").all()).toEqual([{ id: 1, kind: "storage" }, { id: 2, kind: "storage" }]);
-    expect(Number(old.run("INSERT INTO resource_requests (kind, host, by, reason, plan, at, expires_at) VALUES ('memory', 'a', 'x', 'r', '{}', 1, 2)").lastInsertRowid)).toBe(3);
-    expect(old.query("SELECT id FROM storage_clean_requests ORDER BY id").all()).toEqual([{ id: 1 }, { id: 2 }]);
+    expect(old.query("SELECT id, kind, verb FROM resource_requests ORDER BY id").all()).toEqual([{ id: 1, kind: "storage", verb: "clean" }, { id: 2, kind: "storage", verb: "clean" }]);
+    expect(Number(old.run("INSERT INTO resource_requests (kind, verb, host, by, reason, plan, at, expires_at) VALUES ('memory', 'allocate', 'a', 'x', 'r', '{}', 1, 2)").lastInsertRowid)).toBe(3);
+    expect(old.query("SELECT id FROM storage_clean_requests ORDER BY id").all()).toEqual([{ id: 1 }, { id: 2 }]); // allocate rows don't leak into the old view
     old.close();
   });
 });
 
-describe("memory", () => {
-  test("only an idle, heavy, owned-by-nothing, non-system process that has run long enough qualifies; the rest say why", async () => {
-    nodes = [node(101, {}), node(102, { pane: "pane-a", item: 5 }), node(103, { user: "root" }), node(104, { cpu: 30 }), node(105, { mem: 100 * 1024 ** 2 }), node(106, { up: 600 })];
-    const r = (await call(db, "resources.memory.candidates", { machine: here }, agent)) as any;
-    const by = Object.fromEntries(r.candidates.map((c: any) => [c.pid, c]));
-    expect(Object.keys(by).map(Number).sort()).toEqual([101, 102, 103, 104, 106]); // 105 is under runs.heavy_mem_mb: not listed
-    expect(by[101]).toMatchObject({ action: "request", line: "kill 101", why: [] });
-    expect(by[102].why).toEqual(["works for #5 pane-a"]);
-    expect(by[103].why).toEqual(["a system process"]);
-    expect(by[104].why).toEqual(["active: 30% CPU"]);
-    expect(by[106].why[0]).toMatch(/^running 10 min \(under runs\.heavy_min/);
-    for (const p of [102, 103, 104, 106]) expect(by[p]).toMatchObject({ action: "keep", line: null });
+describe("capacity", () => {
+  test("amounts: sizes, counts and percents", () => {
+    expect(parseAmount("memory", "8GiB")).toBe(8 * GB);
+    expect(parseAmount("memory", "512M")).toBe(512 * 1024 ** 2);
+    expect(parseAmount("memory", "25%", 32 * GB)).toBe(8 * GB);
+    expect(parseAmount("cpu", "4")).toBe(4);
+    expect(() => parseAmount("memory", "lots")).toThrow('"lots" isn\'t a size');
   });
 
-  test("a request freezes the picks that still qualify, shares the id sequence, shows on Needs You, and apply only prints lines for the owner at a terminal", async () => {
-    nodes = [node(101, {}), node(102, { pane: "pane-a" }), node(107, {})];
-    const r = (await call(db, "resources.memory.request", { machine: here, pids: "101,102,107", reason: "memory low" }, agent)) as any;
-    const id = r.request.id;
-    expect(r.request.lines).toEqual(["kill 101", "kill 107"]);
-    expect(r.refused).toEqual([{ pid: 102, why: "works for pane-a" }]);
-    expect(r.apply).toBe(`board resources memory apply --request ${id}`);
-    expect(r.request.title).toBe(`Memory on ${here.toLowerCase()}: 2 processes, 6.0 GB (you stop them; the board never does)`);
-    const row = needsList(db).find((x) => x.source === "clean" && x.key === `clean:${id}`)!;
-    expect(row.clean?.apply).toBe(r.apply);
-    expect(row.link).toBe("/fleet/resources?res=memory");
-
-    const cpu = (await call(db, "resources.cpu.request", { machine: here, pids: "201", reason: "x" }, agent).catch(() => null)); // nothing to pick: refused below
-    expect(cpu).toBeNull();
-    nodes = [node(201, { cpu: 150 })];
-    const c = (await call(db, "resources.cpu.request", { machine: here, pids: "201", reason: "hot" }, agent)) as any;
-    expect(c.request.id).toBe(id + 1); // one numbering across kinds
-
-    for (const ctx of [agent, { actor: "ui", role: "owner", browser: true } as Ctx])
-      expect((await refusal(call(db, "resources.memory.apply", { request: id }, ctx))).message).toBe("only the owner, at a terminal, applies a request");
-    nodes = [node(101, {}), node(107, { started: NOW - 30 })]; // 107's pid now names a newer process
-    const out = (await call(db, "resources.memory.apply", { request: id }, OWNER)) as any;
-    expect(out).toMatchObject({ still: 1, gone: 1, lines: ["kill 101"] });
-    expect(out.compact).toContain("The board stops nothing");
-    expect(lastRequests(db)[here.toLowerCase()].memory).toMatchObject({ id, state: "handed", note: "1 still running when the owner looked, 1 gone" });
-    expect((await refusal(call(db, "resources.memory.apply", { request: id }, OWNER))).message).toBe(`request ${id} is handed`);
-    const h = (await call(db, "resources.memory.history", { machine: here }, agent)) as any;
-    expect(h.requests[0]).toMatchObject({ id, state: "handed" });
+  test("ceiling = capacity less the host's reserve; storage's is bounded by free disk; the owner can set either", async () => {
+    const r = (await call(db, "resources", {}, agent)) as any;
+    const k = Object.fromEntries(r.machines[0].kinds.map((c: any) => [c.kind, c]));
+    expect(k.memory).toMatchObject({ capacity: 32 * GB, reserve: 8 * GB, ceiling: 24 * GB, headroom: 24 * GB });
+    expect(k.cpu).toMatchObject({ capacity: 10, reserve: 2, ceiling: 8 });
+    expect(k.storage).toMatchObject({ capacity: 1000 * GB, reserve: 150 * GB, ceiling: 50 * GB }); // 200 GB free less the 150 GB reserve
+    expect(k.gpu).toMatchObject({ capacity: 1, reserve: 0, ceiling: 1 });
+    expect(k.memory.measured).toContain("swap or pagefile 1.0 GB of 4.0 GB");
+    await call(db, "settings.set", { key: "resources.ceiling", value: JSON.stringify({ "box.cpu": "6" }) }, OWNER);
+    expect(((await call(db, "resources.cpu.headroom", { machine: "box" }, agent)) as any).headroom[0]).toMatchObject({ free: 6, ceiling: 6 });
   });
 });
 
-describe("gpu and the registry", () => {
-  test("where per-process GPU use isn't readable, candidates list nothing and say why", async () => {
-    nodes = [node(301, {})];
-    const r = (await call(db, "resources.gpu.candidates", { machine: here }, agent)) as any;
-    expect(r.candidates).toEqual([]);
-    expect(r.limit).toBe("macOS shows GPU use per device only: no per-process GPU use to list");
+describe("allocation", () => {
+  test("an agent's allocate is a request on Needs You; over the headroom it's refused; only the owner at a terminal grants it; release is the holder's or the owner's", async () => {
+    expect((await refusal(call(db, "resources.memory.allocate", { machine: "box", amount: "30GiB", reason: "big job" }, agent))).message).toBe("only 24.0 GB of memory is free on box (ceiling 24.0 GB, 0.0 GB allocated): no over-commit");
+    const r = (await call(db, "resources.memory.allocate", { machine: "box", amount: "8GiB", hours: 6, reason: "eval run" }, agent)) as any;
+    const id = r.request.id;
+    expect(r.request).toMatchObject({ holder: "pane-z", amount: 8 * GB, hours: 6, title: "Allocate 8.0 GB of memory on box to pane-z for 6 h" });
+    expect(r.apply).toBe(`board resources memory apply --request ${id}`);
+    const row = needsList(db).find((x) => x.key === `clean:${id}`)!;
+    expect(row).toMatchObject({ title: r.request.title, link: "/fleet/resources?res=memory" });
+    for (const ctx of [agent, PAGE]) expect((await refusal(call(db, "resources.memory.apply", { request: id }, ctx))).message).toBe("only the owner, at a terminal, grants an allocation");
+    const g = (await call(db, "resources.memory.apply", { request: id }, OWNER)) as any;
+    const cap = (await call(db, "resources.memory.capacity", { machine: "box" }, agent)) as any;
+    expect(cap.capacity[0]).toMatchObject({ allocated: 8 * GB, headroom: 16 * GB, holders: [expect.objectContaining({ id: g.allocated, holder: "pane-z", granted_by: "cli:owner" })] });
+    expect((await refusal(call(db, "resources.memory.release", { allocation: g.allocated }, other))).message).toBe(`allocation ${g.allocated} is pane-z's: only its holder or the owner releases it`);
+    expect(((await call(db, "resources.memory.release", { allocation: g.allocated }, agent)) as any).compact).toBe(`allocation ${g.allocated} released: 8.0 GB of memory on box is free again`);
+    expect(((await call(db, "resources.memory.headroom", { machine: "box" }, agent)) as any).headroom[0].free).toBe(24 * GB);
   });
 
-  test("with per-process GPU memory and an idle GPU, the holder qualifies; a busy GPU keeps it", async () => {
-    nodes = [node(401, { mem: 10 })];
-    gpu = { source: "nvidia-smi", devices: [{ name: "card", util_pct: 0, mem_used: GB, mem_total: 8 * GB }], procs: [{ pid: 401, mem: GB }], note: "" };
-    expect(((await call(db, "resources.gpu.candidates", { machine: here }, agent)) as any).candidates[0]).toMatchObject({ pid: 401, action: "request", gpu_mem: GB });
-    gpu.devices[0].util_pct = 40;
-    expect(((await call(db, "resources.gpu.candidates", { machine: here }, agent)) as any).candidates[0].why).toEqual(["the GPU is busy (40%)"]);
+  test("a standing grant: owner-only, exact holder, capped, expiring, bound to its journal row; over it is a request again", async () => {
+    const until = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    expect((await refusal(call(db, "resources.cpu.grant", { machine: "box", holder: "pane-z", max: "4", until }, agent))).message).toBe("only the owner, at a terminal, makes a standing grant");
+    const g = (await call(db, "resources.cpu.grant", { machine: "box", holder: "pane-z", max: "4", until }, OWNER)) as any;
+    const a = (await call(db, "resources.cpu.allocate", { machine: "box", amount: "3", reason: "build" }, agent)) as any;
+    expect(a.compact).toContain(`(under standing grant ${g.grant.id}`);
+    const b = (await call(db, "resources.cpu.allocate", { machine: "box", amount: "2", reason: "more" }, agent)) as any;
+    expect(b.request).toBeDefined(); // 3 + 2 is over the grant's 4
+    const y = (await call(db, "resources.cpu.allocate", { machine: "box", amount: "1", reason: "mine", for: "pane-y" }, other)) as any;
+    expect(y.request).toBeDefined(); // the grant covers pane-z only
+    db.run("UPDATE resource_grants SET max_amount = 100 WHERE id = ?", [g.grant.id]); // a row edited outside the board stops counting
+    const c = (await call(db, "resources.cpu.allocate", { machine: "box", amount: "1", reason: "again" }, agent)) as any;
+    expect(c.request).toBeDefined();
+    await call(db, "resources.cpu.revoke", { grant: g.grant.id }, agent);
+    await call(db, "resources.cpu.release", { allocation: a.allocated }, OWNER);
   });
 
-  test("audit mode: resources reads and requests are P2, applying a storage request is A7; board storage keeps its names", async () => {
-    expect(permClass("resources memory candidates")?.id).toBe("P2");
-    expect(permClass("resources cpu request --pids 1")?.id).toBe("P2");
+  test("a lease ends on its own at expiry and its amount is free again", async () => {
+    const r = (await call(db, "resources.gpu.allocate", { machine: "box", amount: "1", hours: 1, reason: "train" }, agent)) as any;
+    await call(db, "resources.gpu.apply", { request: r.request.id }, OWNER);
+    expect((await refusal(call(db, "resources.gpu.allocate", { machine: "box", amount: "1", reason: "second" }, other))).code).toBe("conflict");
+    db.run("UPDATE resource_allocations SET expires_at = unixepoch() - 1 WHERE kind = 'gpu'");
+    const list = (await call(db, "resources.gpu.allocations", { machine: "box" }, agent)) as any;
+    expect(list.allocations[0]).toMatchObject({ state: "expired" });
+    expect(((await call(db, "resources.gpu.headroom", { machine: "box" }, agent)) as any).headroom[0].free).toBe(1);
+  });
+
+  test("audit mode: reads and asks are P2; granting a lease is A4; a standing grant is a secret-class exact rule; board storage keeps its names", async () => {
+    expect(permClass("resources memory allocate box --amount 8GiB")?.id).toBe("P2");
+    expect(permClass("resources memory apply --request 1")?.id).toBe("A4");
     expect(permClass("resources storage apply --request 1")?.id).toBe("A7");
+    expect(permClass("resources cpu grant box --holder p --max 2 --until 2027-01-01")?.id).toBe("secret");
     const { COMMANDS } = await import("../api");
-    for (const n of ["storage.candidates", "storage.clean.request", "storage.clean", "resources.storage.candidates", "resources.storage.request", "resources.storage.apply"])
+    for (const n of ["storage.candidates", "storage.clean.request", "storage.clean", "resources.storage.candidates", "resources.storage.request", "resources.storage.apply", "resources.memory.allocate"])
       expect(COMMANDS.some((c) => c.name === n)).toBe(true);
+    expect(COMMANDS.some((c) => c.name === "resources.memory.candidates")).toBe(false);
   });
 });

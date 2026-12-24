@@ -231,38 +231,60 @@ request` as P2. Apply:
    the line that recreates it, such as `git -C ~/code/app worktree add ~/wt/feature-x feature-x`. The caller
    and the master get the whole table.
 
-## Resources: one front door for cleanup
+## Resources: allocation
 
-`board resources` cleans up any kind of resource the same way. Each kind is a provider with the same
-verbs; requests of every kind share one table and one number sequence, so a request number names one
-request whatever its kind (storage's old requests keep theirs).
+`board resources` is how the owner allocates a machine's memory, storage, CPU and GPU to fleet agents,
+and gets it back. Each kind is a provider behind one interface.
+
+| Per machine and kind | What it is |
+|---|---|
+| capacity | memory total, main-disk total, cores, or whole GPUs (an integrated GPU counts as one, shared), from the probes the board already runs |
+| reserve | what the host keeps for itself: setting `resources.reserve` (defaults: memory 25%, storage 15%, cpu 2 cores, gpu 0) |
+| ceiling | capacity less the reserve, or the owner's own (`resources.ceiling`, `"<machine>.<kind>": amount`). Storage's is also bounded by free disk now, less the reserve |
+| allocated | the sum of live leases |
+| free (headroom) | ceiling less allocated; never negative |
+
+An **allocation** is a lease: a holder (an agent pane, or `#item`), a machine, a kind, an amount and an
+expiry, with who granted it.
 
 ```
-board resources [<machine>]                              # each machine's storage, memory, CPU and GPU, read now
-board resources <kind> candidates [<machine>]            # what could go, each with the owner's command, or kept with why
-board resources <kind> request [<machine>] … --reason "…" # freeze the picks as one request (Needs You, the Resources page)
-board resources <kind> apply --request N                  # the owner, typed at a terminal
-board resources <kind> history [<machine>]                # the last 20 requests and what came of them
+board resources [<machine>]                                         # every kind: free of ceiling, capacity, reserve, allocated
+board resources <kind> capacity|headroom [<machine>]                 # one kind, with holders and who is waiting
+board resources <kind> allocations [<machine>] [--holder H]          # who holds what, and the standing grants
+board resources <kind> allocate <machine> --amount 8GiB [--for H] [--hours 24] --reason "…"
+board resources <kind> apply --request N                              # the owner, at a terminal: grants the lease
+board resources <kind> grant <machine> --holder H --max 8GiB --until YYYY-MM-DD   # the owner, at a terminal
+board resources <kind> revoke <grant>                                 # anyone
+board resources <kind> release <allocation>                           # the holder or the owner
 ```
 
-| Kind | Candidates | Apply |
-|---|---|---|
-| `storage` | worktrees, fleetq workspaces, known caches (above) | removes worktrees and workspaces in measured batches; never clears a cache. Same as `board storage clean --apply`. |
-| `memory` | processes at or over `runs.heavy_mem_mb` that no item, run or pane owns, running at least `runs.heavy_min`, idle (under 1% CPU) | checks each pid again (same pid and start time) and prints `kill <pid>` for the owner. The board stops nothing. |
-| `cpu` | processes at or over `runs.heavy_cpu` %CPU that nothing owns, running at least `runs.heavy_min` | the same as memory |
-| `gpu` | processes holding GPU memory while every GPU reads 0% busy, where the OS shows per-process GPU use to an ordinary user (Linux with an NVIDIA card) | the same as memory. On macOS, per-process GPU use needs root, so there are no GPU candidates; `candidates` says so. |
+- **Asking.** An agent's `allocate` is a request, numbered with every other request, and it shows on Needs
+  You and the Resources page with the owner's line. A request over the headroom is refused, so nothing
+  over-commits.
+- **Granting.** The owner grants at a terminal. A **standing grant** lets one holder allocate up to a cap of
+  one kind on one machine without asking, until a date at most 14 days away. It is bound to its journal row
+  as ops grants are: a row edited outside the board stops counting. A lease under a grant ends by the
+  grant's date.
+- **Ending.** Leases end on their own at expiry (`resources.default_lease_h`, 24; at most
+  `resources.max_lease_h`, 336). `release` frees one at once.
 
-A process is a candidate only when every condition in its row holds, and never when it is a system process
-(root, a `_` service user, a system binary). Memory sizes are resident memory (RSS) from `ps`, an upper
-bound for shared pages. The `--pids` flag names the picks: `board resources memory request laptop --pids
-4412,9120 --reason "free memory"`.
+**Enforcement.** The allocations are a ledger: they bound what the board grants, not what a process uses.
+fleetq enforces per-job memory and slots for the jobs it runs:
 
-`board storage …` keeps working: those commands are the storage provider's own. Audit mode classes
-`resources` as P2 and `resources storage apply` as A7, like `storage clean`.
+- **Memory:** in `reserved` mode a job reserves its declared `--max-memory` against the host's `memory_cap`,
+  and the watchdog stops it over that size, measured as RSS on Linux or physical footprint on macOS.
+- **What's left out:** an allocation isn't passed to fleetq yet; that comes with the fleetq plugin. Memory
+  outside fleetq jobs isn't counted against `memory_cap`, so a machine can still swap.
+- **On the page:** memory shows swap or pagefile used and the OS's pressure next to the ledger, as a
+  reading.
 
-On the Resources page, each kind's view (Storage, Memory, CPU, GPU) has a Cleanup section: Find cleanup,
-the candidates ticked by default, Request cleanup, the machine's last request of that kind, and any pending
-request with the owner's line to copy.
+**Freeing storage** stays: `board resources storage candidates|request|apply|history` (and `board storage …`)
+work as described in "Cleaning up". Audit mode classes reads and `allocate` as P2, granting a lease
+(`apply`) as A4, `resources storage apply` as A7, and a standing grant (`grant`) with secrets and
+permissions: always an exact allow rule.
+
+On the Resources page each kind's view starts with its allocation: free of the ceiling, the reserve, each
+holder with its lease and a Release button, and the requests waiting with the owner's line to copy.
 
 ## fleetq workspaces
 

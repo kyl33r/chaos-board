@@ -12,6 +12,8 @@ import type { Command } from "./api";
 import { gpuByHost, memoryByHost, TOP_K } from "./procs";
 import { storageByHost, type StorageView } from "./storage";
 import { lastRequests, pendingRequests as pendingResourceRequests } from "./resource-kinds";
+import { capacity, factsFrom } from "./resource-alloc";
+import { KINDS } from "./resource-requests";
 import * as fleetqDisk from "./storage-fleetq";
 import { getSetting } from "./settings";
 import type { GpuRead } from "./gpu";
@@ -453,12 +455,13 @@ function withResources(db: Database, s: ComputeOut): ComputeOut {
   const fqOn = getSetting(db, "storage.fleetq") !== false;
   if (fqOn) fleetqDisk.refreshIfDue(db); // a page is looking: fleetq's workspaces at most every storage.probe_s
   const fqRead = fqOn ? fleetqDisk.lastRead() : null, fqDays = Number(getSetting(db, "storage.candidate_min_age_d") ?? 7);
+  const facts = factsFrom(db, s.hosts);
   const hosts = s.hosts.map((h) => {
     const storage = st[h.name.toLowerCase()] ?? null;
     const extra: Alert[] = storage?.level === "low" ? ["storage-low"] : storage?.level === "warn" ? ["storage-warn"] : [];
-    const clean = cleans.filter((c) => c.host === h.name.toLowerCase()).map((c) => ({ id: c.id, kind: c.kind, title: c.title, by: c.by, reason: c.reason, expired: c.expired, apply: c.apply, lines: c.lines }));
+    const clean = cleans.filter((c) => c.host === h.name.toLowerCase()).map((c) => ({ id: c.id, kind: c.kind, verb: c.verb, title: c.title, by: c.by, reason: c.reason, expired: c.expired, apply: c.apply, lines: c.lines }));
     const fleetq = fqOn ? fleetqDisk.summary(fqRead, h.name, fqDays) : null;
-    return { ...h, storage: storage ? { ...storage, fleetq } : null, gpu: gp[h.name.toLowerCase()] ?? null, cleans: clean, last: last[h.name.toLowerCase()] ?? {}, alerts: [...h.alerts, ...extra] };
+    return { ...h, storage: storage ? { ...storage, fleetq } : null, gpu: gp[h.name.toLowerCase()] ?? null, cleans: clean, last: last[h.name.toLowerCase()] ?? {}, alloc: Object.fromEntries(KINDS.map((k) => [k, capacity(db, facts, h.name, k)])), alerts: [...h.alerts, ...extra] };
   });
   return { ...s, hosts, alerts: hosts.flatMap((h) => h.alerts.map((alert) => ({ host: h.name, alert }))) };
 }

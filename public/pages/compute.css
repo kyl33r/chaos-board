@@ -112,3 +112,4 @@
 #page-compute .cnum { width: 4.5em; }
 #page-compute .creq { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0 4px; }
 #page-compute .creason { flex: 1 1 220px; min-width: 0; }
+#page-compute .calloc { margin: 4px 0 6px; }

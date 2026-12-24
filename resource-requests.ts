@@ -16,7 +16,10 @@ export function ensureRequests(db: Database) {
     kind TEXT NOT NULL DEFAULT 'storage')`);
   if (!db.query<{ name: string }, []>("PRAGMA table_info(resource_requests)").all().some((c) => c.name === "kind"))
     db.exec("ALTER TABLE resource_requests ADD COLUMN kind TEXT NOT NULL DEFAULT 'storage'");
-  // A board server started before the rename still reads the old name until it restarts; give it storage's rows.
-  if (!has("storage_clean_requests")) db.exec("CREATE VIEW IF NOT EXISTS storage_clean_requests AS SELECT id, host, by, reason, plan, at, expires_at, state, run_id, result FROM resource_requests WHERE kind = 'storage'");
+  // verb: clean (free storage) or allocate (a lease request, resource-alloc.ts)
+  if (!db.query<{ name: string }, []>("PRAGMA table_info(resource_requests)").all().some((c) => c.name === "verb"))
+    db.exec("ALTER TABLE resource_requests ADD COLUMN verb TEXT NOT NULL DEFAULT 'clean'");
+  // A board server started before the rename still reads the old name until it restarts; give it storage's clean rows.
+  if (!has("storage_clean_requests")) db.exec("DROP VIEW IF EXISTS storage_clean_requests; CREATE VIEW storage_clean_requests AS SELECT id, host, by, reason, plan, at, expires_at, state, run_id, result FROM resource_requests WHERE kind = 'storage' AND verb = 'clean'");
   ready.add(db);
 }
