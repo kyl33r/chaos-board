@@ -175,6 +175,37 @@ settings lets agents call ops: `Bash(chaos ops run:*)` (use the binary name your
 adds no power by itself. Every gate after it is the board's: the grant, its digest and expiry, the checks,
 the halt switch. Only the owner adds the rule.
 
+## Standing capabilities
+
+Some things the owner sets up for agents live outside the board: a push through an ssh key bound to one
+account, for example. A standing capability is a read-only record of one, so agents find it instead of
+guessing (or switching accounts). It sits in the ops folder as `<name>.cap.toml`, and `chaos ops list`,
+`chaos ops describe <name>` and `chaos perms list` show it.
+
+```toml
+name        = "app-push"
+summary     = "Push the app checkout to main as alpha"
+how         = "push URL on the ssh alias github-alpha; git config chaos.account alpha"
+use         = ["git -C ~/app push origin HEAD:main"]
+requires    = ["the pre-push guard passes (it runs on every push)"]
+never       = ["gh auth switch", "git push --no-verify", "pushing a tag"]
+owner_only  = ["tags and releases", "changing the push URL, chaos.account or the key"]
+owner_rules = ["Bash(git -C ~/app push origin HEAD:main)", "Bash(ssh -T git@github-alpha)"]
+granted_by  = "the owner"
+granted_at  = "2026-12-24"
+recorded_by = "agent alpha, on the owner's word"
+```
+
+A record grants nothing. Agents run as the owner's OS user, so anyone can write one; `recorded_by` says
+who did, on whose word. What enforces the capability is elsewhere: the key, the hook, and the owner's
+Claude Code rules in `owner_rules`, which only the owner adds.
+
+`chaos perms` rules cover the board's own commands, not `git` or `ssh`, so a push rule belongs in Claude
+Code's settings. A Claude Code `Bash(...)` rule matches the command's text and knows nothing of the
+working directory: `Bash(git push origin HEAD:main)` would allow that push in every repository on the
+machine. Scope it by writing the checkout into the command, `git -C <checkout> push origin HEAD:main`, and
+allow exactly that line.
+
 ## One account per repo
 
 `gh auth switch` changes the active GitHub account for the whole machine. Two sessions working for

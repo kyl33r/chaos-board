@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { CONFIG } from "./config";
 import { hostArgv } from "./compute";
-import { bindArgs, fill, loadOps, type Check, type Op } from "./ops-file";
+import { bindArgs, capabilityLines, fill, loadCapabilities, loadOps, type Check, type Op } from "./ops-file";
 import { append, verify as verifyJournal } from "./perm-journal";
 import { here, start as runStart, end as runEnd } from "./runs";
 import { getSetting } from "./settings";
@@ -460,6 +460,7 @@ export function listView(db: Database, now = nowS()) {
         last: last ? { state: last.state, at: last.ended_at ?? last.started_at } : null };
     }),
     refused,
+    capabilities: loadCapabilities(opsDir(db)).caps,
   };
 }
 
@@ -474,10 +475,20 @@ export function listLines(db: Database, now = nowS()): string[] {
     ...(v.halted ? ["HALTED: no op runs until the owner types chaos ops resume"] : []),
     ...(rows.length ? [pad(["op", "class", "grant", "last run"]), ...rows.map(pad)] : [`no op files in ${v.dir}`]),
     ...v.refused.map((x) => `refused file ${x.file}: ${x.why}`),
+    ...capabilitiesLines(db),
   ];
 }
 
+/** Standing capabilities (records in the ops folder): shown by ops list and perms list, so agents find them. */
+export function capabilitiesLines(db: Database): string[] {
+  const { caps, refused } = loadCapabilities(opsDir(db));
+  if (!caps.length && !refused.length) return [];
+  return ["", "Standing capabilities (records of what the owner set up; they grant nothing by themselves):", ...caps.flatMap(capabilityLines), ...refused.map((x) => `refused file ${x.file}: ${x.why}`)];
+}
+
 export function describeLines(db: Database, name: string, now = nowS()): string[] {
+  const cap = loadCapabilities(opsDir(db)).caps.find((c) => c.name === name);
+  if (cap) return [...capabilityLines(cap), `  file      ${cap.path}`];
   const op = findOp(db, name);
   const g = op.approval === "grant" ? grantFor(db, op, now) : null;
   return [

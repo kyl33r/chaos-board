@@ -1,0 +1,1 @@
+Standing capabilities: read-only records (`<name>.cap.toml` in the ops folder) of what the owner set up for agents outside the board, such as a push through one account's ssh key, with how to use it, what never to do, and the owner's Claude Code rules. `chaos ops list`, `chaos ops describe` and `chaos perms list` show them; a record grants nothing (docs/ops.md).

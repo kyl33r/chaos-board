@@ -72,6 +72,13 @@ chaos perms accept                    # trust the file after editing it by hand
 writes the database directly gets past this. So it deters and audits; it is not a security boundary. A
 separate OS user for agents would be.
 
+### Standing capabilities
+
+`chaos perms list` also shows the standing capability records from the ops folder: what the owner set up
+outside the board for agents (a push through one account's ssh key, say), how to use it, what never to
+do, and the Claude Code rules the owner adds. A record grants nothing. docs/ops.md, "Standing
+capabilities".
+
 ### No `--as` flag
 
 There is no flag that makes a caller the owner. A leftover `--as` is refused with a pointer to

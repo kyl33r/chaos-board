@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { closeDb, open, type Ctx } from "../store";
 import * as ops from "../ops";
 import { verify } from "../perm-journal";
+import { listLines as permsList } from "../perms";
 import { CLEAN, PIN } from "./ops-fixtures";
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-ops-`);
@@ -199,4 +200,28 @@ test("every outcome is one row in the hash-chained journal, and the chain holds"
   ]);
   expect(rows.every((r) => r.class === "ops")).toBe(true);
   expect(verify(db).ok).toBe(true);
+});
+
+test("a standing capability record shows in ops list, ops describe and perms list, and grants nothing", () => {
+  const cap = `name = "app-push"
+summary = "Push the app checkout to main as alpha"
+how = "push URL on the ssh alias github-alpha; git config chaos.account alpha"
+use = ["git -C ~/app push origin HEAD:main"]
+requires = ["the pre-push guard passes"]
+never = ["gh auth switch"]
+owner_only = ["tags and releases"]
+owner_rules = ["Bash(git -C ~/app push origin HEAD:main)"]
+granted_by = "the owner"
+granted_at = "2026-12-24"
+recorded_by = "agent alpha, on the owner's word"
+`;
+  writeFileSync(`${opsDir}/app-push.cap.toml`, cap);
+  try {
+    expect(ops.listLines(db).join("\n")).toContain("Standing capabilities");
+    expect(permsList(db).join("\n")).toContain("use       git -C ~/app push origin HEAD:main");
+    expect(ops.describeLines(db, "app-push")[0]).toBe("app-push: Push the app checkout to main as alpha");
+    expect(permsList(db).join("\n")).toContain("rule      Bash(git -C ~/app push origin HEAD:main)  (the owner adds it; a record grants nothing)");
+    writeFileSync(`${opsDir}/app-push.cap.toml`, cap.replace('granted_at = "2026-12-24"', 'granted_at = "soon"'));
+    expect(ops.listLines(db).join("\n")).toContain("refused file app-push.cap.toml: app-push.cap.toml: granted_at is a date");
+  } finally { rmSync(`${opsDir}/app-push.cap.toml`, { force: true }); }
 });

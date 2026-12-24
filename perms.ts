@@ -11,6 +11,7 @@
 // the file it wrote; a file changed any other way isn't trusted: its allow and ask rules are ignored and
 // deny still holds, until the owner runs chaos perms accept. Every decision about an agent's command, in
 // either mode, goes to the review journal (perm-journal.ts); the owner reviews it with chaos perms review.
+import { capabilitiesLines } from "./ops";
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -204,7 +205,7 @@ export function checkLines(db: Database, ctx: Ctx, cmd: string) {
 export function listLines(db: Database) {
   const l = loadRules(db);
   const rows = LISTS.flatMap((d) => l.file[d].map((p) => `${d.padEnd(5)}  ${p}`));
-  return [`File: ${l.path}${l.exists ? "" : " (none yet)"}`, `Mode: ${l.mode}${l.mode === "audit" ? " (agents' commands with no rule go by class; chaos perms review)" : ""}`, ...(l.trusted ? [] : [`Changed outside the board: only deny counts until ${PRODUCT.cli} perms accept`]), ...(rows.length ? rows : ["No rules: agents get what each command allows them"])];
+  return [`File: ${l.path}${l.exists ? "" : " (none yet)"}`, `Mode: ${l.mode}${l.mode === "audit" ? " (agents' commands with no rule go by class; chaos perms review)" : ""}`, ...(l.trusted ? [] : [`Changed outside the board: only deny counts until ${PRODUCT.cli} perms accept`]), ...(rows.length ? rows : ["No rules: agents get what each command allows them"]), ...capabilitiesLines(db)];
 }
 
 // --- the review journal ---------------------------------------------------------------------------

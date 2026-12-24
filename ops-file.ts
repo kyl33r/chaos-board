@@ -199,3 +199,48 @@ export function bindArgs(op: Op, given: Record<string, unknown>): Record<string,
 }
 
 export const fill = (a: string[], vals: Record<string, string>) => a.map((x) => x.replace(PLACEHOLDER, (_, k) => vals[k] ?? `{${k}}`));
+
+/**
+ * A standing capability (docs/ops.md): a read-only record, kept in the ops folder as <name>.cap.toml, of
+ * something the owner has set up for agents outside the board, such as a push that goes through an ssh key
+ * bound to one account. It tells agents what they may use and how; it grants nothing. What enforces it
+ * is elsewhere: the owner's Claude Code rules, a hook, a key.
+ */
+export interface Capability { name: string; summary: string; how: string; use: string[]; requires: string[]; never: string[]; owner_rules: string[]; owner_only: string[]; granted_by: string; granted_at: string; recorded_by: string; path: string }
+export function parseCapability(path: string, text = readFileSync(path, "utf8")): Capability {
+  let t: any;
+  try { t = Bun.TOML.parse(text); } catch (e) { throw bad(path, `not valid TOML: ${(e as Error).message}`); }
+  const name = str(path, t.name, "name");
+  if (!NAME.test(name)) throw bad(path, "name is 2 to 41 lowercase letters, digits and dashes");
+  if (basename(path) !== `${name}.cap.toml`) throw bad(path, `the file must be named ${name}.cap.toml`);
+  const list = (v: unknown, field: string, need = false): string[] => {
+    if (v === undefined && !need) return [];
+    if (!Array.isArray(v) || (need && !v.length) || v.some((x) => typeof x !== "string" || !x.trim())) throw bad(path, `${field} must be a list of strings${need ? " (at least one)" : ""}`);
+    return (v as string[]).map((x) => x.trim());
+  };
+  const granted_at = str(path, t.granted_at, "granted_at");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(granted_at)) throw bad(path, "granted_at is a date like 2026-12-24");
+  return { name, summary: str(path, t.summary, "summary"), how: str(path, t.how, "how"), use: list(t.use, "use", true), requires: list(t.requires, "requires"),
+    never: list(t.never, "never"), owner_rules: list(t.owner_rules, "owner_rules"), owner_only: list(t.owner_only, "owner_only"),
+    granted_by: str(path, t.granted_by, "granted_by"), granted_at, recorded_by: str(path, t.recorded_by, "recorded_by"), path };
+}
+export function loadCapabilities(dir: string): { caps: Capability[]; refused: { file: string; why: string }[] } {
+  const caps: Capability[] = [], refused: { file: string; why: string }[] = [];
+  if (!existsSync(dir)) return { caps, refused };
+  for (const f of readdirSync(dir).filter((f) => f.endsWith(".cap.toml")).sort()) {
+    try { caps.push(parseCapability(join(dir, f))); } catch (e) { refused.push({ file: f, why: (e as Error).message }); }
+  }
+  return { caps, refused };
+}
+export function capabilityLines(c: Capability): string[] {
+  return [
+    `${c.name}: ${c.summary}`,
+    `  how       ${c.how}`,
+    ...c.use.map((u) => `  use       ${u}`),
+    ...c.requires.map((u) => `  requires  ${u}`),
+    ...c.never.map((u) => `  never     ${u}`),
+    ...c.owner_only.map((u) => `  owner     ${u}`),
+    ...c.owner_rules.map((u) => `  rule      ${u}  (the owner adds it; a record grants nothing)`),
+    `  granted   by ${c.granted_by} on ${c.granted_at} · recorded by ${c.recorded_by}`,
+  ];
+}
