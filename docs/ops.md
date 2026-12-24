@@ -173,6 +173,35 @@ settings lets agents call ops: `Bash(chaos ops run:*)` (use the binary name your
 adds no power by itself. Every gate after it is the board's: the grant, its digest and expiry, the checks,
 the halt switch. Only the owner adds the rule.
 
+## One account per repo
+
+`gh auth switch` changes the active GitHub account for the whole machine. Two sessions working for
+different accounts flip it under each other, and a push goes out as whoever switched last. Taking more
+care in each session doesn't fix that race. Never switching does:
+
+1. Give each account its own SSH key and a host alias in `~/.ssh/config`:
+
+   ```
+   Host github-alpha
+     HostName github.com
+     User git
+     IdentityFile ~/.ssh/id_ed25519_alpha
+     IdentitiesOnly yes
+   ```
+
+2. Point each repo's remote at its account's alias: `git remote set-url origin git@github-alpha:org/app.git`.
+   A push then uses that key, whatever gh's active account is.
+3. Name the account the repo pushes as: `git config chaos.account alpha`. The pre-push guard runs
+   `scripts/hooks/account-check`, which asks GitHub who the push authenticates as (`ssh -T`, or
+   `gh api user` for an HTTPS remote; neither reads a token) and refuses a mismatch. Another repo can use
+   the script as its own pre-push hook.
+4. For `gh` commands (which have no per-repo account), pin one active account and stop switching it. An
+   op that calls gh adds the check `gh-account-is <login>`. A deny rule for `Bash(gh auth switch:*)` in
+   agents' Claude Code settings stops the flips at the source; only the owner adds it.
+
+Putting `gh auth token` into `GH_TOKEN` per command would also avoid the race, but it moves a token
+through the environment; the SSH aliases make it unnecessary.
+
 ## What ops will not do
 
 - Handle a credential. An op never reads, passes or stores a key; a step that needs one calls

@@ -1,0 +1,28 @@
+#!/bin/sh
+# Refuse a push that would authenticate as the wrong GitHub account (docs/ops.md, "One account per repo").
+# Sessions that run `gh auth switch` change the account for the whole machine, so a push can go out as
+# whoever switched last. Set the account each repo must push as, and this checks it before every push:
+#   git config chaos.account <login>
+# An SSH remote is checked with `ssh -T git@<host>` (GitHub answers "Hi <login>!"); an HTTPS remote with
+# `gh api user`. Neither reads a token. Unset chaos.account: nothing to check.
+# Usage: account-check [remote-url]   (pre-push passes the URL as its second argument)
+set -eu
+want=$(git config --get chaos.account || true)
+[ -n "$want" ] || exit 0
+url=${1:-$(git remote get-url origin 2>/dev/null || true)}
+case "$url" in
+  git@*:*|ssh://*)
+    rest=${url#ssh://}; user_host=${rest%%[:/]*}; host=${user_host#*@}; user=${user_host%@*}
+    [ "$user" = "$user_host" ] && user=git
+    got=$(ssh -T -o BatchMode=yes -o ConnectTimeout=10 "$user@$host" 2>&1 | sed -n 's/^Hi \([^!]*\)!.*/\1/p' | head -1) ;;
+  https://*)
+    got=$(gh api user --jq .login 2>/dev/null || true) ;;
+  *)
+    echo "account-check: can't tell which account $url pushes as" >&2; exit 1 ;;
+esac
+if [ "$got" != "$want" ]; then
+  echo "account-check: this push would go out as '${got:-unknown}', and this repo pushes as '$want' (git config chaos.account)" >&2
+  case "$url" in https://*) echo "  fix: an SSH remote bound to $want's key (a host alias in ~/.ssh/config), so gh's active account doesn't matter" >&2 ;;
+    *) echo "  fix: point the remote at the host alias whose key belongs to $want" >&2 ;; esac
+  exit 1
+fi

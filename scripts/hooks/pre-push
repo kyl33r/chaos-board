@@ -10,9 +10,11 @@
 #      private work).
 #   6. a release tag vX.Y.Z points at a commit whose package.json version is X.Y.Z (docs/releasing.md),
 #      and its annotation passes check 4.
+#   7. the push authenticates as the repo's account (git config chaos.account; scripts/hooks/account-check).
 # Enable once per clone: git config core.hooksPath scripts/hooks
 set -eu
 root=$(git rev-parse --show-toplevel)
+sh "$root/scripts/hooks/account-check" "${2:-}"
 private=$(git config chaos.privateBranch || echo pre-public)
 allowed=$(git config chaos.allowedEmail || true)
 denylist=$(git config chaos.denylist || true)
