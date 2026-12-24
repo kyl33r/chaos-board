@@ -287,6 +287,52 @@ Each notice is kept as plain text and as markdown in `focus_close_notices`, one 
 be backfilled. A reopen sends the mirror notice: each row reads "restored to <table>" or "left as it is:
 changed since the close", and its last column is the line that closes the focus again.
 
+## Next 3 per focus (the owner, 2026-12-24)
+
+Each focus shows the three things that most need the owner, one row each: the item, a one-line ask, and the
+exact line to type or the button to press. Everything else in the focus folds under "N more (k blocking)",
+which opens in place. `next.ts` owns it; the Needs page's cards, the Board page's needs view and `board next`
+all read the same `nextList`, so they agree.
+
+**Focuses.** A focus is an open goal on a ranked table, named by its focus tag (the first tag that is not a
+phase tag, as in "Closing a focus"), in board order: table rank, pinned, position. Goals that share a tag are
+one focus. A needs row belongs to a focus when its item carries the tag (or a phase of it) or is a step of one
+of its goals, when its pane is tagged with it (a pane waiting on the owner), or when it asks to close it. A row
+in no focus goes under "No focus", last.
+
+**Ranking** (`compareNeeds` in `needs-view.ts`, first wins):
+
+1. A blocking alert, pinned whatever its rank: a red check (the `red-check` tag), a command an agent was refused
+   (a `perm-ask:` item), an ops grant ask whose live grant ends within 24 h, or any row tagged `blocking`.
+   A blocking row always takes a top-3 slot; with more than three, the top 3 is all alerts and the fold counts
+   the blocking rest.
+2. The most items waiting on it (open items whose note says "blocked by #id").
+3. A line only the owner types (ask kind "type", or an owner-runs item), then a decision, then an FYI.
+4. The oldest first.
+
+Needs You uses the same function with steps 2 and 3 swapped: the ask kind before what waits on it. Nobody fills
+in anything: an item with no priority ranks by what waits on it and its age.
+
+**Full list.** "Full list →" opens the Board page's needs view, `/work/board?view=needs&focus=<tag>`, with the
+filters in the URL: `state` (open, blocking, live, older), `kind` (any, type, decide, fyi), `owner` (any; me: a
+line only the owner types; agents: the rest) and `sort` (rank; needs: the ask kind first; waits; age).
+
+**Fold state** is this browser's: one localStorage key per focus (`chaos.next.open.<tag>`). The server keeps
+none.
+
+**Agents.** `board next [--focus F] [--n 3]` prints the same rows; `--n 0` prints every row, `--focus none` the
+rows in no focus, and `--json` returns `{focuses: [{focus, title, goal, total, blocking, next: [{id, ask, line,
+kind, owner_only, unblocks_n, pinned, age_s, why, …}], more, more_blocking}]}`.
+
+```
+$ board next --focus checkout
+Checkout redesign: 6 need you, 1 blocking
+  ! #12    Nightly build is red                                 decide on the board
+  2 #3     Merge the payment form (3 wait)                      git merge --ff-only pay-form
+  3 #4     Pick: one page or two steps? (1 wait)                decide on the board
+  + 3 more (0 blocking): board next --focus checkout --n 0
+```
+
 ## Row buttons (the owner, 2026-12-11)
 
 Every work-item row has ✓, ✗ and the reply box:

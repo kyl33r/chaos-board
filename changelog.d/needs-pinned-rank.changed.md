@@ -1,0 +1,1 @@
+**Waiting on you puts blocking alerts first and ranks with the same code as Next 3.** A red check, a refused command or a grant ending within a day now leads the list; after focus, rows go by the ask kind, then what waits on them, then age.

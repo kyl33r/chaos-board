@@ -267,11 +267,12 @@ for a risk confirmation; high risk is a label.
 
 ## The Needs page (the owner, 2026-12-23)
 
-Needs (key 1) is one page with three sections that scroll in one view. Each has an anchor, and pills at the
+Needs (key 1) is one page with four sections that scroll in one view. Each has an anchor, and pills at the
 top jump to it:
 
 | Section | Anchor | What it holds |
 |---|---|---|
+| Next 3 per focus | `#next` | Per focus, the three asks that most need you, blocking alerts pinned, the rest folded (docs/work-items.md, "Next 3 per focus"). |
 | Waiting on you | `#waiting` | The needs-you queue, including an agent's close-focus or storage-clean request. |
 | Denied calls | `#denied` | Agents' denied tool calls, with Send to pane, Copy, Dismiss and the bulk approve. |
 | Allow rules | `#rules` | The allowlist (allow, ask, deny), the mode (explicit or audit), and the review journal: how many entries to review, and whether the hash chain is intact. |
