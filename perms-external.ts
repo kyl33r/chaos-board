@@ -1,0 +1,346 @@
+// The [external] section of the allowlist (docs/permissions.md, "External commands"): rules for every
+// command that isn't the board's own (git, ssh, gh …), enforced by `chaos perms hook`, a Claude Code
+// PreToolUse hook that sees the command and its working directory.
+//
+// Allow rules are the control: exact argv patterns, added by the owner at a terminal, each with an expiry
+// at most 14 days after it was added; a write is scoped to one repository by its identity (git's common
+// directory and its root commit, never the folder's text), and a push also to one remote URL and one
+// branch. Deny rules are a tripwire, checked on every segment of a line, even one the hook can't parse.
+// A line the hook can't read as one plain command gets no opinion: Claude Code's own rules decide; the
+// hook never allows it. Deny beats ask beats allow, across both sections: a `chaos …` segment meets the
+// [board] rules, every other segment the [external] rules, and the strongest decision wins.
+import type { Database } from "bun:sqlite";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, resolve } from "node:path";
+import { env, PRODUCT } from "./config";
+import { BoardError, type Ctx } from "./store";
+import { denySegments, matchArgv, normalizeGit, patternWords, plainWords, readPush } from "./perms-shell";
+import * as journal from "./perm-journal";
+
+export type ExtDecision = "allow" | "ask" | "deny";
+export interface ExtRule {
+  id: string; decision: ExtDecision; argv: string[];
+  class?: "read" | "write";
+  repo?: string; repo_id?: string; repo_root?: string; // shown path; git common dir; root commit
+  remote?: string; remote_url?: string; branch?: string;
+  until?: string; added_at?: string; // YYYY-MM-DD
+  capability?: string; wide?: boolean;
+}
+
+export const MAX_DAYS = 14;
+const DECISIONS = ["deny", "ask", "allow"] as const;
+const BOARD_NAMES = new Set([PRODUCT.cli, "board", "chaos"]);
+const RUNS_ANOTHER = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "env", "xargs", "sudo", "doas", "exec", "command", "builtin", "nohup", "time", "nice", "source", "."]);
+const DAY = 86_400_000;
+const today = () => new Date().toISOString().slice(0, 10);
+const days = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / DAY);
+
+/** The external rules in a parsed permissions file: malformed entries are dropped, never guessed at. */
+export function parseExternal(v: unknown): ExtRule[] {
+  if (!Array.isArray(v)) return [];
+  const str = (x: unknown) => (typeof x === "string" && x.trim() ? x : undefined);
+  const out: ExtRule[] = [];
+  for (const r of v) {
+    if (!r || typeof r !== "object") continue;
+    const o = r as Record<string, unknown>;
+    if (!str(o.id) || !DECISIONS.includes(o.decision as ExtDecision)) continue;
+    if (!Array.isArray(o.argv) || !o.argv.length || !o.argv.every((w) => typeof w === "string" && w)) continue;
+    const rule: ExtRule = { id: o.id as string, decision: o.decision as ExtDecision, argv: o.argv as string[] };
+    if (o.class === "read" || o.class === "write") rule.class = o.class;
+    for (const k of ["repo", "repo_id", "repo_root", "remote", "remote_url", "branch", "until", "added_at", "capability"] as const) if (str(o[k])) rule[k] = o[k] as string;
+    if (o.wide === true) rule.wide = true;
+    out.push(rule);
+  }
+  return out;
+}
+
+// --- git, as the hook asks it ------------------------------------------------------------------------
+
+export interface Git {
+  /** The repository a folder is in, by identity: git's common directory (worktrees share it) and root commit. */
+  identity(dir: string): { top: string; common: string; root: string } | null;
+  pushUrl(dir: string, remote: string): string | null;
+  branch(dir: string): string | null;
+}
+const git1 = (dir: string, args: string[]) => {
+  try {
+    const p = Bun.spawnSync(["git", "-C", dir, ...args], { stderr: "ignore", env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } });
+    return p.exitCode === 0 ? p.stdout.toString().trim() : null;
+  } catch { return null; }
+};
+export const realGit: Git = {
+  identity(dir) {
+    const out = git1(dir, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"]);
+    const roots = git1(dir, ["rev-list", "--max-parents=0", "HEAD"]);
+    if (!out || !roots) return null;
+    const [top, common] = out.split("\n");
+    try { return { top: realpathSync(top), common: realpathSync(common), root: roots.split("\n").sort()[0] }; } catch { return null; }
+  },
+  pushUrl: (dir, remote) => git1(dir, ["remote", "get-url", "--push", remote]),
+  branch: (dir) => git1(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"]),
+};
+
+// --- deciding ----------------------------------------------------------------------------------------
+
+export type Outcome = { decision: ExtDecision | "none"; rule: string | null; reason: string };
+const none = (reason: string, rule: string | null = null): Outcome => ({ decision: "none", rule, reason });
+const tilde = (p: string) => { const h = process.env.HOME || homedir(); return p === h || p.startsWith(`${h}/`) ? `~${p.slice(h.length)}` : p; };
+const branchMatch = (pat: string, b: string) => (pat.endsWith("*") ? b.startsWith(pat.slice(0, -1)) : pat === b);
+
+export interface Policy {
+  external: ExtRule[];
+  /** [board] deny/ask, for a `chaos …` segment of the line: the matching rule's decision, or null. */
+  board: (line: string) => "deny" | "ask" | null;
+}
+
+/** What the [external] rules (and [board] deny/ask, for a `chaos …` segment) say about a Bash line run in cwd. */
+export function decideExternal(p: Policy, cmd: string, cwd: string, o: { today?: string; git?: Git } = {}): Outcome {
+  const day = o.today ?? today(), git = o.git ?? realGit;
+  // 1. deny, then ask, on every segment, even of a line that isn't one plain command
+  let asked: Outcome | null = null;
+  for (const seg of denySegments(cmd)) {
+    if (BOARD_NAMES.has(seg[0].slice(seg[0].lastIndexOf("/") + 1))) {
+      const d = p.board(seg.slice(1).join(" "));
+      if (d === "deny") return { decision: "deny", rule: "board", reason: `the owner's [board] deny rule covers: ${seg.join(" ")}` };
+      if (d === "ask") asked ??= { decision: "ask", rule: "board", reason: `the owner's [board] ask rule covers: ${seg.join(" ")}` };
+      continue;
+    }
+    const d = p.external.find((r) => r.decision === "deny" && matchArgv(r.argv, seg));
+    if (d) return { decision: "deny", rule: d.id, reason: `denied by the owner's rule ${d.id} (${d.argv.join(" ")})` };
+    const a = p.external.find((r) => r.decision === "ask" && matchArgv(r.argv, seg));
+    if (a) asked ??= { decision: "ask", rule: a.id, reason: `the owner's rule ${a.id} asks first (${a.argv.join(" ")})` };
+  }
+  if (asked) return asked;
+  // 2. an allow needs one plain command
+  const words = plainWords(cmd);
+  if (!words) return none("not one plain command (operators, expansions, globs or $ in quotes): never allowed by a rule");
+  const allows = p.external.filter((r) => r.decision === "allow");
+  const envWord = (w: string) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(w);
+  if (envWord(words[0])) {
+    const at = words.findIndex((w) => !envWord(w));
+    const hit = at < 0 ? undefined : allows.find((r) => matchArgv(r.argv, normalizeGit(words.slice(at)).argv));
+    return hit ? { decision: "ask", rule: hit.id, reason: `rule ${hit.id} matches, but an environment prefix can change what the command does: the owner decides` } : none("an environment prefix");
+  }
+  if (RUNS_ANOTHER.has(words[0])) return none(`${words[0]} runs another command: never allowed by a rule`);
+  if (BOARD_NAMES.has(words[0])) return none("a board command: its own [board] rules decide inside it");
+  const g = normalizeGit(words);
+  if (g.other.length) return none(`git ${g.other.join(" ")} changes what git runs: never allowed by a rule`);
+  const dir = g.dirs.reduce((d, x) => (isAbsolute(x) ? x : resolve(d, x)), cwd);
+  const hits = allows.filter((r) => matchArgv(r.argv, g.argv));
+  if (!hits.length) return none("no external rule matches");
+  // 3. a matching allow decides only when it's live and its scope holds
+  const push = readPush(g.argv);
+  if (push?.never) return { decision: "ask", rule: hits[0].id, reason: `${push.never}: never approved by a rule; the owner decides` };
+  const failed: Outcome[] = [];
+  for (const r of hits) {
+    const f = scopeFails(r, g.argv, dir, day, git, push);
+    if (!f) return { decision: "allow", rule: r.id, reason: `the owner's rule ${r.id}${r.capability ? ` (capability ${r.capability})` : ""}, until ${r.until}` };
+    failed.push(f);
+  }
+  return failed.find((f) => f.decision === "ask") ?? failed[0];
+}
+
+function scopeFails(r: ExtRule, argv: string[], dir: string, day: string, git: Git, push: ReturnType<typeof readPush>): Outcome | null {
+  const ask = (why: string): Outcome => ({ decision: "ask", rule: r.id, reason: `rule ${r.id} matches, but ${why}: the owner decides` });
+  if (!r.until || !r.added_at) return ask("it has no expiry");
+  if (r.until < day) return ask(`it expired on ${r.until}`);
+  if (days(r.added_at, r.until) > MAX_DAYS) return ask(`its expiry is more than ${MAX_DAYS} days after it was added`);
+  const write = r.class !== "read" || !!push;
+  if (write && !r.repo_id) return ask("a write needs a repository scope");
+  if (write && r.argv.includes("**") && !r.wide) return ask("a write with ** needs the owner's --wide");
+  if (r.repo_id) {
+    const id = git.identity(dir);
+    if (!id || id.common !== r.repo_id || id.root !== r.repo_root) return none(`outside ${r.repo ?? "its repository"} (here: ${id ? tilde(id.top) : `${tilde(dir)}, no repository`})`, r.id);
+  }
+  if (push) {
+    if (!r.remote_url || !r.branch) return ask("a push needs a remote and a branch scope");
+    if (!push.remote) return ask("the push names no remote");
+    const url = /[:/]/.test(push.remote) ? push.remote : git.pushUrl(dir, push.remote);
+    if (url !== r.remote_url) return ask(`${push.remote} pushes to ${url ?? "nothing"}, not ${r.remote_url}`);
+    if (!push.refspecs.length) return ask("the push names no branch (where it lands depends on git config)");
+    for (const spec of push.refspecs) {
+      const dst = spec.includes(":") ? spec.slice(spec.indexOf(":") + 1) : spec === "HEAD" ? git.branch(dir) : spec;
+      const b = dst?.replace(/^refs\/heads\//, "") ?? null;
+      if (!b || b.startsWith("refs/") || !branchMatch(r.branch, b)) return ask(`it lands on ${b ?? "no branch"}, not ${r.branch}`);
+    }
+  }
+  return null;
+}
+
+// --- the hook ----------------------------------------------------------------------------------------
+
+export interface HookInput { tool_name?: string; tool_input?: { command?: unknown }; cwd?: string; session_id?: string }
+
+/** The policy in force: the file's rules when the board wrote it; only deny when it changed outside. */
+export function policyOf(db: Database): Policy & { trusted: boolean } {
+  const { loadRules, decide } = require("./perms") as typeof import("./perms");
+  const l = loadRules(db);
+  const external = l.trusted ? l.file.external : l.file.external.filter((r) => r.decision === "deny");
+  return { external, trusted: l.trusted, board: (line) => { const d = decide(l.rules, line).decision; return d === "deny" || d === "ask" ? d : null; } };
+}
+
+const JOURNALED = { allow: "allowed", deny: "refused", ask: "asked" } as const;
+
+/**
+ * chaos perms hook: one PreToolUse input in, Claude Code's hook output out ("" for no opinion). Every
+ * allow, ask and deny is journaled; an allow whose journal row can't be written is withdrawn (no opinion).
+ */
+export function hook(db: Database, input: HookInput, o: { today?: string; git?: Git; pane?: string } = {}): { out: string; outcome: Outcome; journal: number | null } {
+  if (input.tool_name !== "Bash" || typeof input.tool_input?.command !== "string") return { out: "", outcome: none("not a Bash call"), journal: null };
+  const cmd = input.tool_input.command, cwd = input.cwd && isAbsolute(input.cwd) ? input.cwd : process.cwd();
+  let outcome = decideExternal(policyOf(db), cmd, cwd, o);
+  let id: number | null = null;
+  if (outcome.decision !== "none") {
+    const session = input.session_id ?? null;
+    try {
+      id = journal.append(db, { actor: `hook:${session?.slice(0, 8) ?? "?"}`, session, pane: o.pane ?? env("PANE") ?? process.env.OM_PANE ?? "", mode: "external", command: `${cmd}  [cwd ${tilde(cwd)}]`, class: "external", decision: JOURNALED[outcome.decision], by: `${outcome.rule ? `external ${outcome.decision} ${outcome.rule}: ` : ""}${outcome.reason}`, exit: null });
+    } catch (e) {
+      if (outcome.decision === "allow") outcome = none(`the journal couldn't record the allow (${(e as Error).message}): withdrawn`, outcome.rule);
+    }
+  }
+  const out = outcome.decision === "none" ? "" : JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: outcome.decision, permissionDecisionReason: `${PRODUCT.cli} perms: ${outcome.reason}` } });
+  return { out, outcome, journal: id };
+}
+
+// --- the owner's edits -------------------------------------------------------------------------------
+
+export interface ExtSpec { pattern?: string; id?: string; class?: string; repo?: string; remote?: string; branch?: string; until?: string; capability?: string; wide?: boolean }
+
+/** "7d" or a date: the YYYY-MM-DD an expiry means; at most MAX_DAYS from today. */
+export function parseUntil(s: string, now = today()): string {
+  const m = /^(\d+)d$/.exec(s.trim());
+  const d = m ? new Date(Date.parse(now) + Number(m[1]) * DAY).toISOString().slice(0, 10) : /^\d{4}-\d{2}-\d{2}$/.test(s.trim()) && !Number.isNaN(Date.parse(s)) ? s.trim() : null;
+  if (!d) throw new BoardError(`--until takes 7d or a date (YYYY-MM-DD); got "${s}"`, "invalid", `--until ${MAX_DAYS}d`);
+  if (d < now) throw new BoardError(`--until ${d} is already past`, "invalid", `--until ${MAX_DAYS}d`);
+  if (days(now, d) > MAX_DAYS) throw new BoardError(`an external allow lasts at most ${MAX_DAYS} days; ${d} is ${days(now, d)} days away`, "invalid", `--until ${MAX_DAYS}d`);
+  return d;
+}
+
+const expand = (p: string) => (p.startsWith("~/") || p === "~" ? `${process.env.HOME || homedir()}${p.slice(1)}` : p);
+const bad = (msg: string, hint: string) => new BoardError(msg, "invalid", hint);
+
+/** A new rule from the owner's words, validated; scope facts (repo identity, push URL) read now, from git. */
+export function buildRule(rules: ExtRule[], decision: ExtDecision, s: ExtSpec, o: { today?: string; git?: Git } = {}): ExtRule {
+  const git = o.git ?? realGit, day = o.today ?? today();
+  const B = PRODUCT.cli;
+  const argv = patternWords(s.pattern ?? "");
+  if (!argv.length || argv.length > 40 || (s.pattern ?? "").length > 300) throw bad("a pattern is 1 to 40 words", `${B} perms ${decision} --external "git push origin HEAD:main" …`);
+  if (argv[0].includes("*")) throw bad("a pattern starts with the command's name, not a wildcard", `${B} perms ${decision} --external "gh auth switch **"`);
+  if (BOARD_NAMES.has(argv[0])) throw bad(`board commands have their own rules: ${B} perms ${decision} "<pattern>" (no --external)`, `${B} perms ${decision} "${argv.slice(1).join(" ")}"`);
+  const id = `x${rules.reduce((n, r) => Math.max(n, Number(r.id.replace(/^x/, "")) || 0), 0) + 1}`;
+  const rule: ExtRule = { id, decision, argv };
+  if (s.capability !== undefined) {
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(s.capability)) throw bad(`--capability is a record's name; got "${s.capability}"`, `${B} ops list shows the records`);
+    rule.capability = s.capability;
+  }
+  if (decision !== "allow") {
+    if (s.repo || s.remote || s.branch || s.until || s.class || s.wide) throw bad(`a ${decision} rule takes no scope or expiry: it holds everywhere`, `${B} perms ${decision} --external "${argv.join(" ")}"`);
+    return rule;
+  }
+  if (RUNS_ANOTHER.has(argv[0])) throw bad(`${argv[0]} runs another command, so no rule can allow it`, "allow the command it runs instead");
+  if (plainWords(argv.map((w) => w.replace(/\*/g, "x")).join(" ")) === null) throw bad("an allow pattern is plain words: no operators, $, quotes or ~", `${B} perms allow --external "git push origin HEAD:main" …`);
+  const g = normalizeGit(argv);
+  if (g.dirs.length || g.other.length) throw bad("write the git command without -C or -c: --repo scopes where it runs", `${B} perms allow --external "${g.argv.join(" ")}" --repo <checkout> …`);
+  const push = readPush(argv);
+  if (push?.never) throw bad(`${push.never}: never approved by a rule`, "allow the exact push you mean, without it");
+  if (s.class !== undefined && s.class !== "read" && s.class !== "write") throw bad("--class is read or write", "--class read");
+  if (push && s.class === "read") throw bad("a push is a write", "drop --class read");
+  rule.class = (s.class as "read" | "write" | undefined) ?? "write";
+  if (!s.until) throw bad(`an allow needs --until (at most ${MAX_DAYS} days)`, `--until ${MAX_DAYS}d`);
+  rule.until = parseUntil(s.until, day);
+  rule.added_at = day;
+  if (argv.includes("**") && rule.class === "write") {
+    if (!s.wide) throw bad("** in a write allow covers more than you can see: type --wide to mean it", "write the exact command instead");
+    rule.wide = true;
+  }
+  if (rule.class === "write" && !s.repo) throw bad("a write allow needs --repo <checkout>", `${B} perms allow --external "${argv.join(" ")}" --repo ~/code/app --until 7d`);
+  if (s.repo) {
+    const dir = resolve(expand(s.repo));
+    const idn = existsSync(dir) ? git.identity(dir) : null;
+    if (!idn) throw bad(`--repo ${s.repo} is not a git checkout with a commit`, "--repo <a checkout>");
+    Object.assign(rule, { repo: tilde(idn.top), repo_id: idn.common, repo_root: idn.root });
+  }
+  if (push) {
+    if (!s.remote || !s.branch) throw bad("a push allow needs --remote and --branch", `--remote origin --branch main`);
+    const url = /[:/]/.test(s.remote) ? s.remote : git.pushUrl(expand(s.repo!), s.remote);
+    if (!url) throw bad(`--remote ${s.remote}: no such remote in ${s.repo}`, `git -C ${s.repo} remote -v`);
+    Object.assign(rule, { remote: s.remote, remote_url: url, branch: s.branch.replace(/^refs\/heads\//, "") });
+  } else if (s.remote || s.branch) throw bad("--remote and --branch scope a git push only", `drop them, or allow a "git push …" pattern`);
+  return rule;
+}
+
+/** The rules after one edit: allow|ask|deny adds (replacing the same pattern and decision); rm removes by id. */
+export function editExternal(rules: ExtRule[], verb: ExtDecision | "rm", s: ExtSpec, o: { today?: string; git?: Git } = {}): { rules: ExtRule[]; rule: ExtRule | null } {
+  if (verb === "rm") {
+    const id = s.id ?? s.pattern ?? "";
+    if (!rules.some((r) => r.id === id)) throw new BoardError(`no external rule ${id}`, "not_found", `${PRODUCT.cli} perms list shows each rule's id`);
+    return { rules: rules.filter((r) => r.id !== id), rule: null };
+  }
+  const rule = buildRule(rules, verb, s, o);
+  const same = (r: ExtRule) => r.decision === verb && r.argv.join(" ") === rule.argv.join(" ");
+  const old = rules.find(same);
+  if (old) rule.id = old.id;
+  return { rules: [...rules.filter((r) => !same(r)), rule], rule };
+}
+
+// --- the view ----------------------------------------------------------------------------------------
+
+function settings(): { deny: string[]; hook: string | null } {
+  const path = env("CLAUDE_SETTINGS") ?? `${process.env.HOME || homedir()}/.claude/settings.json`;
+  try {
+    const j = JSON.parse(readFileSync(path, "utf8"));
+    const deny = Array.isArray(j?.permissions?.deny) ? j.permissions.deny.filter((x: unknown): x is string => typeof x === "string") : [];
+    const entries = (Array.isArray(j?.hooks?.PreToolUse) ? j.hooks.PreToolUse : []).flatMap((m: any) => (Array.isArray(m?.hooks) ? m.hooks : []));
+    const h = entries.find((x: any) => typeof x?.command === "string" && /\bperms hook\b/.test(x.command));
+    return { deny, hook: h ? (h.onFailure === "block" ? `installed, onFailure block${h.timeout ? `, timeout ${h.timeout}s` : ""}` : "installed, but fails open (add \"onFailure\": \"block\")") : null };
+  } catch { return { deny: [], hook: null }; }
+}
+
+/** The Claude Code deny line that holds a deny rule where the hook can't (it fails open; settings never do). */
+export function settingsLine(argv: string[]) {
+  const words = argv.map((w) => (w === "**" ? "*" : w)).join(" ").replace(/( \*)+/g, " *");
+  return `Bash(${words})`;
+}
+
+/** Whether some settings.json deny already covers the rule's plainest command (its words, wildcards dropped). */
+function coveredBySettings(argv: string[], deny: string[]) {
+  const plain = argv.filter((w) => w !== "**" && w !== "*").map((w) => (w.endsWith("*") ? w.slice(0, -1) : w)).join(" ");
+  return deny.some((d) => {
+    const m = /^Bash\((.*)\)$/.exec(d.trim());
+    if (!m) return false;
+    const p = m[1].replace(/:\*$/, " *");
+    const re = new RegExp(`^${p.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
+    return re.test(plain) || (p.endsWith(" *") && plain === p.slice(0, -2));
+  });
+}
+
+export function externalLines(db: Database, rules: ExtRule[], trusted: boolean, day = today()): string[] {
+  const { loadCapabilities } = require("./ops-file") as typeof import("./ops-file");
+  const { opsDir } = require("./ops") as typeof import("./ops");
+  let caps: string[] = [];
+  try { caps = loadCapabilities(opsDir(db)).caps.map((c) => c.name); } catch {}
+  const s = settings();
+  const rows = DECISIONS.flatMap((d) => rules.filter((r) => r.decision === d)).map((r) => {
+    const facts: string[] = [];
+    if (r.decision === "allow") {
+      facts.push(r.class ?? "write");
+      if (r.repo) facts.push(`repo ${r.repo}`);
+      if (r.remote) facts.push(`remote ${r.remote} (${r.remote_url})`);
+      if (r.branch) facts.push(`branch ${r.branch}`);
+      facts.push(!r.until ? "NO EXPIRY: never allows" : r.until < day ? `EXPIRED ${r.until}` : `until ${r.until}`);
+      if (r.argv.includes("**")) facts.push(r.wide ? "WIDE (**, typed --wide)" : "** (wide)");
+      if (!trusted) facts.push("ignored: the file changed outside the board");
+    }
+    if (r.decision === "ask" && !trusted) facts.push("ignored: the file changed outside the board");
+    if (r.decision === "deny") facts.push(coveredBySettings(r.argv, s.deny) ? "also in settings.json: yes" : `also in settings.json: no → add "${settingsLine(r.argv)}"`);
+    if (r.capability) facts.push(`capability ${r.capability}${caps.includes(r.capability) ? "" : " (no such record)"}`);
+    return `${r.decision.padEnd(5)}  ${r.id.padEnd(3)}  ${r.argv.join(" ")}   ${facts.join(" · ")}`;
+  });
+  return [
+    "",
+    `[external] rules for every other command (the Claude Code hook: ${s.hook ?? `not installed (${PRODUCT.cli} perms hook --help)`})`,
+    ...(rows.length ? rows : ["No external rules."]),
+    "Anything else: no opinion; Claude Code's own rules and prompts decide.",
+  ];
+}

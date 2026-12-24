@@ -7,7 +7,7 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { redact } from "./prompt";
 
-export type Verdict = "allowed" | "refused" | "passed"; // passed: no rule, explicit mode: the command's own checks decide
+export type Verdict = "allowed" | "refused" | "passed" | "asked"; // passed: no rule, explicit mode: the command's own checks decide; asked: the external hook asked the owner
 export type Review = "accept" | "revoke" | "seen";
 export interface Entry {
   actor: string; session: string | null; pane: string; mode: string;

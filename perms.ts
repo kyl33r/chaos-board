@@ -22,10 +22,11 @@ import { logUse, parseRun } from "./secret-guard";
 import { deps } from "./central";
 import { classify } from "./perm-classes";
 import * as journal from "./perm-journal";
+import { editExternal, externalLines, parseExternal, type ExtRule, type ExtSpec } from "./perms-external";
 
 export interface Rules { allow: string[]; ask: string[]; deny: string[] }
 export type Mode = "explicit" | "audit";
-interface File extends Rules { mode: Mode }
+interface File extends Rules { mode: Mode; external: ExtRule[] }
 const LISTS = ["deny", "ask", "allow"] as const; // precedence order
 type Decision = (typeof LISTS)[number];
 
@@ -61,12 +62,12 @@ export function canonical(name: string, a: Record<string, unknown>): string {
 
 function ensure(db: Database) { db.exec("CREATE TABLE IF NOT EXISTS perm_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"); }
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
-const empty = (): File => ({ mode: "explicit", allow: [], ask: [], deny: [] });
+const empty = (): File => ({ mode: "explicit", allow: [], ask: [], deny: [], external: [] });
 
 function parse(text: string): File {
   const j = JSON.parse(text);
   const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x.trim()) : []);
-  return { mode: j.mode === "audit" ? "audit" : "explicit", allow: list(j.allow), ask: list(j.ask), deny: list(j.deny) };
+  return { mode: j.mode === "audit" ? "audit" : "explicit", allow: list(j.allow), ask: list(j.ask), deny: list(j.deny), external: parseExternal(j.external) };
 }
 
 /**
@@ -86,7 +87,7 @@ export function loadRules(db: Database): { rules: Rules; file: File; mode: Mode;
 
 function save(db: Database, r: File) {
   const path = permsFile(db);
-  const text = `${JSON.stringify({ mode: r.mode, allow: r.allow, ask: r.ask, deny: r.deny }, null, 2)}\n`;
+  const text = `${JSON.stringify({ mode: r.mode, allow: r.allow, ask: r.ask, deny: r.deny, ...(r.external.length ? { external: r.external } : {}) }, null, 2)}\n`;
   writeFileSync(`${path}.tmp`, text, { mode: 0o600 });
   renameSync(`${path}.tmp`, path);
   ensure(db);
@@ -118,6 +119,19 @@ export async function editRules(db: Database, ctx: Ctx, o: { tty: boolean }, ver
   if (verb !== "rm") r[verb].push(p);
   save(db, r);
   return r;
+}
+
+/**
+ * chaos perms allow|ask|deny --external <pattern> [scope], perms rm --external <id>: the owner, at a real
+ * terminal, only; the file must be trusted, as for [board] edits (perms-external.ts holds the rules).
+ */
+export async function editExternalRules(db: Database, ctx: Ctx, o: { tty: boolean }, verb: "allow" | "ask" | "deny" | "rm", spec: ExtSpec) {
+  ownerAtTty(ctx, o, `${verb} --external`);
+  const cur = loadRules(db);
+  if (!cur.trusted) throw new BoardError(`${cur.path} changed outside the board`, "conflict", `check it: ${PRODUCT.cli} perms list; then trust it: ${PRODUCT.cli} perms accept`);
+  const r = editExternal(cur.file.external, verb, spec);
+  save(db, { ...cur.file, external: r.rules });
+  return r.rule;
 }
 
 /** A `secrets run` line as the CLI matches it (a --cwd under the home folder written ~/…); anything else trimmed. */
@@ -205,7 +219,15 @@ export function checkLines(db: Database, ctx: Ctx, cmd: string) {
 export function listLines(db: Database) {
   const l = loadRules(db);
   const rows = LISTS.flatMap((d) => l.file[d].map((p) => `${d.padEnd(5)}  ${p}`));
-  return [`File: ${l.path}${l.exists ? "" : " (none yet)"}`, `Mode: ${l.mode}${l.mode === "audit" ? " (agents' commands with no rule go by class; chaos perms review)" : ""}`, ...(l.trusted ? [] : [`Changed outside the board: only deny counts until ${PRODUCT.cli} perms accept`]), ...(rows.length ? rows : ["No rules: agents get what each command allows them"]), ...capabilitiesLines(db)];
+  return [
+    `File: ${l.path}${l.exists ? "" : " (none yet)"}`,
+    `Mode: ${l.mode}${l.mode === "audit" ? " (agents' commands with no rule go by class; chaos perms review)" : ""}`,
+    ...(l.trusted ? [] : [`Changed outside the board: only deny counts until ${PRODUCT.cli} perms accept`]),
+    "", `[board] rules for ${PRODUCT.cli} commands`,
+    ...(rows.length ? rows : ["No rules: agents get what each command allows them"]),
+    ...externalLines(db, l.file.external, l.trusted),
+    ...capabilitiesLines(db),
+  ];
 }
 
 // --- the review journal ---------------------------------------------------------------------------
