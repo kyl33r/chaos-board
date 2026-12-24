@@ -24,6 +24,7 @@ export const CHECKS = {
   "no-process": { args: 1, help: "no-process <pattern>: pgrep -f finds nothing" },
   "path-exists": { args: 1, help: "path-exists <path>" },
   "host-reachable": { args: 0, help: "host-reachable: the machine answers" },
+  "git-files-unchanged": { args: 3, help: "git-files-unchanged <dir> <ref> <path,path…>: those files are the same at HEAD and at ref (and ref exists)" },
   "gh-account-is": { args: 1, help: "gh-account-is <login>: gh's active account (read with gh api user, never a token)" },
 } as const;
 export type CheckKind = keyof typeof CHECKS;
@@ -43,7 +44,8 @@ export interface Op {
   verify: (Step & { expect: string }) | null;
   rollback: Step | { none: string } | null;
   /** Owner-line classes: the step that prepares, and the pattern that finds the owner's line in its output. */
-  prepare: (Step & { line: RegExp }) | null;
+  /** The owner's line: found in the prepare output (`line`, a pattern) or fixed text (`print`, with the slots filled). */
+  prepare: (Step & ({ line: RegExp; print?: undefined } | { print: string; line?: undefined })) | null;
   spend: { cap_usd: number; estimate_usd: number; log: string } | null;
   path: string; digest: string; scripts: string[];
 }
@@ -129,9 +131,16 @@ export function parseOp(path: string, text = readFileSync(path, "utf8")): Op {
     if (t.apply !== undefined) throw bad(path, `a ${cls} op never applies anything itself: it has a [prepare] step and prints the owner's line`);
     if (!t.prepare) throw bad(path, `a ${cls} op needs a [prepare] step and its line pattern`);
     const p = step(t.prepare, "prepare")!;
-    let line: RegExp;
-    try { line = new RegExp(str(path, t.prepare.line, "prepare.line")); } catch { throw bad(path, "prepare.line isn't a valid pattern"); }
-    prepare = { ...p, line };
+    if ((t.prepare.line === undefined) === (t.prepare.print === undefined)) throw bad(path, "[prepare] takes line (a pattern that finds the owner's line in its output) or print (the owner's line as text), one of them");
+    if (t.prepare.print !== undefined) {
+      const print = str(path, t.prepare.print, "prepare.print");
+      for (const m of print.matchAll(PLACEHOLDER)) if (!known.has(m[1])) throw bad(path, `prepare.print uses {${m[1]}}, which isn't an argument slot`);
+      prepare = { ...p, print };
+    } else {
+      let line: RegExp;
+      try { line = new RegExp(str(path, t.prepare.line, "prepare.line")); } catch { throw bad(path, "prepare.line isn't a valid pattern"); }
+      prepare = { ...p, line };
+    }
   } else if (approval === "grant") {
     if (!t.apply) throw bad(path, `a ${cls} op needs an [apply] step`);
     if (t.prepare !== undefined) throw bad(path, "[prepare] is only for destructive, merge, release and publish ops");

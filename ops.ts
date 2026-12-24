@@ -243,6 +243,10 @@ async function runCheck(ex: Executor, machine: string, c: Check, vals: Record<st
     case "no-process": { const r = await on(["pgrep", "-f", a[0]]); return res(r.code === 1, r.code === 1 ? "none" : r.code === 0 ? `pid ${r.out.trim().split("\n").join(", ")}` : `pgrep exited ${r.code}`); }
     case "path-exists": { const r = await on(["test", "-e", a[0]]); return res(r.code === 0, r.code === 0 ? "there" : "missing"); }
     case "host-reachable": { const r = await on(["true"]); return res(r.code === 0, r.code === 0 ? "answers" : r.out.slice(0, 160) || `exit ${r.code}`); }
+    case "git-files-unchanged": {
+      const r = await on(["git", "-C", a[0], "diff", "--quiet", "HEAD", a[1], "--", ...a[2].split(",").filter(Boolean)]);
+      return res(r.code === 0, r.code === 0 ? "the same" : r.code === 1 ? `${a[2]} differ between HEAD and ${a[1].slice(0, 12)}` : `git exited ${r.code}: ${r.out.slice(0, 120)}`);
+    }
     case "gh-account-is": { const l = await ex.ghLogin(); return res(l === a[0], l ? `gh is ${l}` : "couldn't read gh's account"); }
   }
 }
@@ -349,7 +353,7 @@ export async function runOp(db: Database, ctx: Ctx, name: string, given: Record<
 
     if (op.prepare) {
       const s = await step("prepare", op.prepare.argv, !!op.fleetq);
-      const m = s.code === 0 ? op.prepare.line.exec(s.out) : null;
+      const m = s.code !== 0 ? null : op.prepare.line ? op.prepare.line.exec(s.out) : [fill([op.prepare.print!], vals)[0]];
       if (!m) { r.outcome = "failed"; r.why = s.code ? `prepare exited ${s.code}` : "prepare gave no line for the owner"; return await finish(); }
       r.line = m[0]; r.outcome = "prepared"; r.why = `${op.class}: never runs without the owner's typed line`;
       return await finish();
@@ -486,7 +490,7 @@ export function describeLines(db: Database, name: string, now = nowS()): string[
     ...(op.apply ? [`apply  ${op.apply.argv.join(" ")}`] : []),
     ...(op.verify ? [`verify ${op.verify.argv.join(" ")}  →  ${op.verify.expect}`] : []),
     ...(op.rollback ? ["none" in op.rollback ? `undo   none: ${op.rollback.none}` : `undo   ${op.rollback.argv.join(" ")}`] : []),
-    ...(op.prepare ? [`prepare ${op.prepare.argv.join(" ")}`, `then   your line, matching ${op.prepare.line.source}`] : []),
+    ...(op.prepare ? [`prepare ${op.prepare.argv.join(" ")}`, op.prepare.line ? `then   your line, matching ${op.prepare.line.source}` : `then   your line: ${op.prepare.print}`] : []),
     ...(op.spend ? [`spend  about $${op.spend.estimate_usd}, op cap $${op.spend.cap_usd}, watched in ${op.spend.log}`] : []),
     `digest ${op.digest.slice(0, 12)} · ${op.approval === "free" ? "free: a read" : op.approval === "owner-line" ? "never runs without your typed line" : g && "grant" in g ? `grant until ${day(g.grant.until)} (bound to ${g.grant.digest.slice(0, 12)})` : (g as { why: string }).why}`,
     `file   ${op.path}`,
@@ -497,7 +501,7 @@ export function resultLines(r: RunResult): string[] {
   const head = `${r.op}${Object.values(r.args).filter((_, i) => Object.keys(r.args)[i] !== "recorded").map((v) => ` ${v}`).join("")}${r.grant ? ` (grant until ${day(r.grant.until)})` : ""}`;
   const out = [head];
   for (const c of r.checks) out.push(`  ${c.ok ? "✓" : "✗"} ${c.message}  (${c.saw})`);
-  for (const s of r.steps) out.push(`  ${s.step.padEnd(8)} ${s.argv.join(" ")}  ${s.code === 0 ? "✓" : `✗ exit ${s.code}`}${s.job ? `  fleetq ${s.job.slice(0, 8)}` : ""}  ${(s.ms / 1000).toFixed(1)}s`, ...(s.step === "dry run" && s.out ? s.out.split("\n").slice(0, 8).map((l) => `      ${l}`) : []));
+  for (const s of r.steps) out.push(`  ${s.step.padEnd(8)} ${s.argv.join(" ")}  ${s.code === 0 ? "✓" : `✗ exit ${s.code}`}${s.job ? `  fleetq ${s.job.slice(0, 8)}` : ""}  ${(s.ms / 1000).toFixed(1)}s`, ...((s.step === "dry run" || s.step === "prepare") && s.out ? s.out.split("\n").slice(0, 8).map((l) => `      ${l}`) : []));
   if (r.line) out.push(`  type this to apply: ${r.line}`);
   const df = r.before && r.after ? ` · df ${r.before.free != null ? (r.before.free / GIB).toFixed(0) : "?"}→${r.after.free != null ? (r.after.free / GIB).toFixed(0) : "?"} GiB · load ${r.before.load ?? "?"}→${r.after.load ?? "?"}` : "";
   out.push(`${r.outcome}: ${r.why}${r.id ? ` · op run ${r.id}` : ""}${r.run_record ? ` · run #${r.run_record}` : ""}${df}${r.needs ? ` · Needs You #${r.needs}` : ""}${r.journal ? ` · journal #${r.journal}` : ""}`);

@@ -29,6 +29,8 @@ test("the parser refuses a shell, program text, a wide slot, an unknown check, a
   const destr = CLEAN.replace('name = "scratch-clean"', 'name = "bad-op"');
   expect(refusal(`${destr}[apply]\nargv = ["rm", "-r", "x"]\n`)).toContain("never applies anything itself");
   expect(refusal(destr.replace(/\[prepare\][\s\S]*$/, ""))).toContain("needs a [prepare]");
+  expect(refusal(destr.replace(/line = .*\n/, ""))).toContain("one of them");
+  expect(refusal(destr.replace(/line = .*\n/, "print = 'do {thing}'\n"))).toContain("{thing}");
   expect(refusal(base.replace(/\[apply\][\s\S]*$/, "").replace('class = "reversible-write"', 'class = "read"'))).toBeNull();
   expect(refusal(base.replace(/\[rollback\][\s\S]*$/, "").replace('timeout = "10m"', 'timeout = "10m"\nrollback = "none: nothing persists"'))).toBeNull(); // top level, before any [table]
 });

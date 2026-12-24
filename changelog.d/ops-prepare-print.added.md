@@ -1,0 +1,1 @@
+Ops: the check `git-files-unchanged` (refuse a checkout move that would need a dependency install) and `print` for prepare-only ops (the owner's line as fixed text, after a read such as a size report) (docs/ops.md).

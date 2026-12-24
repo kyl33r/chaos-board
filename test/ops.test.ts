@@ -162,6 +162,19 @@ test("a destructive op only prepares and prints the owner's line, with or withou
   expect(ops.resultLines(r).join("\n")).toContain("type this to apply: chaos storage clean --request 57 --apply");
 });
 
+test("an owner-line op can print fixed text; git-files-unchanged refuses when the lockfiles differ", async () => {
+  write("scratch-clean", CLEAN.replace(/line = .*\n/, "print = 'run on build-1: tidy --apply'\n"));
+  const r = await ops.runOp(db, agent, "scratch-clean", {}, { exec: fake().ex });
+  expect(r).toMatchObject({ outcome: "prepared", line: "run on build-1: tidy --apply" });
+  write("app-pin", PIN.replace('[[pre]]\ncheck = ["load-below", "6"]', '[[pre]]\ncheck = ["git-files-unchanged", "~/app", "{tag}", "bun.lock,package.json"]\nmessage = "the lockfiles are the same"\n[[pre]]\ncheck = ["load-below", "6"]'));
+  const differ = fake();
+  const run = differ.ex.run.bind(differ.ex);
+  differ.ex.run = async (m, argv, o) => (argv.includes("diff") ? (differ.calls.push(argv.join(" ")), { code: 1, out: "" }) : run(m, argv, o));
+  const d = await ops.runOp(db, agent, "app-pin", { tag: "v1.4.3" }, { exec: differ.ex, dryRun: true });
+  expect(d.checks[0]).toMatchObject({ ok: false, saw: "bun.lock,package.json differ between HEAD and v1.4.3" });
+  expect(differ.calls).toContain("git -C ~/app diff --quiet HEAD v1.4.3 -- bun.lock package.json");
+});
+
 test("no-fleetq-job sees a running job by label prefix; a dry run changes nothing and needs no grant", async () => {
   write("app-pin", PIN.replace('[[pre]]\ncheck = ["load-below", "6"]', '[[pre]]\ncheck = ["no-fleetq-job", "run=nightly"]\nmessage = "no nightly job running"\n[[pre]]\ncheck = ["load-below", "6"]'));
   const busy = fake({ jobs: [{ id: "j1", state: "running", labels: ["build-1", "run=nightly-a"] }, { id: "j0", state: "succeeded", labels: ["run=nightly-old"] }] });

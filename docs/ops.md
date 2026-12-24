@@ -93,8 +93,9 @@ of the digest. Scripts run only on this machine.
 the estimate exceeds what's left of the grant's cap. During apply the log is read every 30 seconds, and
 the op is stopped and rolled back at the cap. The tool's own spend guard stays the first stop.
 
-**Owner-line ops** have a `[prepare]` step and a `line` pattern. The op runs its checks and the prepare
-step, finds the owner's line in its output, and prints it:
+**Owner-line ops** have a `[prepare]` step and either a `line` pattern, which finds the owner's line in
+the prepare output, or `print`, the owner's line as text (argument slots filled in). The op runs its checks
+and the prepare step (a read, such as a size report, or a request the board keeps), then prints the line:
 
 ```toml
 name     = "scratch-clean"
@@ -118,6 +119,7 @@ line = 'chaos storage clean --request \d+ --apply'
 | `git-remote-tag DIR TAG` | The tag exists on origin |
 | `no-fleetq-job LABEL` | No queued or running fleetq job has that label, or a label starting with it |
 | `no-process PATTERN` | `pgrep -f` finds nothing |
+| `git-files-unchanged DIR REF PATHS` | Those files (comma-separated) are the same at HEAD and at REF, and REF exists |
 | `path-exists PATH` | The path exists |
 | `host-reachable` | The machine answers |
 | `gh-account-is LOGIN` | gh's active account is LOGIN (read with `gh api user`, never a token) |
