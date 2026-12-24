@@ -9,7 +9,7 @@ let GROUP = new URLSearchParams(location.search).get("group") === "tag" ? "tag" 
 let SORT = new URLSearchParams(location.search).get("sort"), DESC = new URLSearchParams(location.search).get("desc") === "1";
 const SORT_LABEL = { manual: "Manual", created: "Created", updated: "Updated", title: "Title", priority: "Priority", needs: "Needs-you first", tokens: "Tokens used" };
 let TOKENS = null, tokensAt = 0;
-// Board view (?view=list|columns|split, default board.view), one-table scope (?table=), item page (/item/N).
+// Board view (?view=list|columns|split|needs, default board.view; needs is the Next 3 Full list), one-table scope (?table=), item page (/item/N).
 const QS = new URLSearchParams(location.search);
 let VIEW = QS.get("view");
 const SCOPE = QS.get("table");
@@ -476,7 +476,9 @@ function render(s) {
   renderFilterBar();
   document.documentElement.dataset.scope = SCOPE ? "table" : "";
   const focusTables = SCOPE ? [...s.focus, ...s.parked, s.inbox].filter((t) => t.name === SCOPE) : s.focus;
-  if (viewKey() === "columns" && GROUP === "tag") document.getElementById("focus").replaceChildren(...tagColumns(focusTables));
+  // ?view=needs: the Full list of Next 3 (public/next.js), its filters in the URL; the tables stay hidden.
+  if (viewKey() === "needs") NextView.table(document.getElementById("focus"));
+  else if (viewKey() === "columns" && GROUP === "tag") document.getElementById("focus").replaceChildren(...tagColumns(focusTables));
   else document.getElementById("focus").replaceChildren(...focusTables.map((t) => tableCard(t, s.focus.indexOf(t) + 1, t === s.inbox)));
   document.getElementById("parked").replaceChildren(...s.parked.map((t) =>
     dropZone(h("div", { class: "ptable", "data-parked": t.name, title: t.items.map((i) => i.title).join("\n") },

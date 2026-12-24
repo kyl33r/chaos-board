@@ -1,7 +1,8 @@
 // Next 3 per focus (next.ts, docs/work-items.md): the one ranking, the focuses, the pins, the Full list's
 // filters, and `board next` as text and JSON.
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import vm from "node:vm";
 import { tmpdir } from "node:os";
 import { closeDb, open, UI, type Ctx } from "../store";
 import { call } from "../api";
@@ -132,3 +133,19 @@ test("Needs You gets the same pins and its own order: the ask kind before what w
   expect(v(ids.old).rank).toBeLessThan(v(ids.fyi).rank);
 });
 
+test("the page: cards on Needs with a per-viewer fold, a Full list link that carries its filters, the Board's needs view", () => {
+  const root = `${import.meta.dir}/..`, read = (f: string) => readFileSync(`${root}/${f}`, "utf8");
+  const ctx: any = vm.createContext({ URL, location: { origin: "http://x", search: "" }, globalThis: {} });
+  ctx.globalThis = ctx;
+  vm.runInContext(read("public/next.js"), ctx);
+  expect(ctx.NextView.fullUrl("checkout")).toBe("/work/board?view=needs&focus=checkout");
+  expect(ctx.NextView.fullUrl(null, { state: "blocking", kind: "any", owner: "me", sort: "waits" })).toBe("/work/board?view=needs&focus=none&state=blocking&owner=me&sort=waits");
+  const js = read("public/next.js");
+  expect(js).toContain("const FOLD = (f) => `chaos.next.open.${f ?? \"none\"}`;"); // one localStorage key per focus, nothing on the server
+  expect(js).toContain('fetch("/api/next")');
+  const html = read("public/index.html");
+  expect(html.indexOf('src="/next.js"')).toBeGreaterThan(-1);
+  expect(html.indexOf('src="/next.js"')).toBeLessThan(html.indexOf('src="/pages/needs.js"'));
+  expect(read("public/pages/needs.js")).toContain('sec("next", "Next 3 per focus", nextEl)');
+  expect(read("public/app.js")).toContain('if (viewKey() === "needs") NextView.table(document.getElementById("focus"));');
+});

@@ -27,6 +27,7 @@
     try { const j = await (await fetch(`/api/needs?${p}`)).json(); rows = j.needs ?? []; focusInfo = j.focus ?? null; } catch { rows = []; }
     renderChoice();
     renderTop();
+    if (nextEl) NextView.cards(nextEl);
     Actions.deleted(deletedEl, { needs: true, after: load });
     if (typeof refreshNeedsBadge === "function") refreshNeedsBadge();
   }
@@ -69,10 +70,11 @@
       h("h2", {}, "Needs ", h("span", { class: "muted" }, "what waits on you, denied tool calls, and the rules for agents")));
   }
 
-  // ---- one page, three sections (docs/permissions.md, "The Needs page"): Waiting on you, Denied calls,
-  // Allow rules. A summary line and pills at the top jump to each (#waiting, #denied, #rules). ----
-  let summaryEl = null, pillsEl = null, rulesEl = null, perms = null, deniedCount = 0;
-  const SECTIONS = [["waiting", "Waiting on you"], ["denied", "Denied calls"], ["rules", "Allow rules"]];
+  // ---- one page, four sections (docs/permissions.md, "The Needs page"): Next 3 per focus (public/next.js),
+  // Waiting on you, Denied calls, Allow rules. A summary line and pills at the top jump to each (#next, #waiting,
+  // #denied, #rules). ----
+  let summaryEl = null, pillsEl = null, rulesEl = null, nextEl = null, perms = null, deniedCount = 0;
+  const SECTIONS = [["next", "Next 3"], ["waiting", "Waiting on you"], ["denied", "Denied calls"], ["rules", "Allow rules"]];
   function jump(id) {
     document.getElementById(id)?.scrollIntoView({ block: "start" });
     history.replaceState(history.state, "", `${location.pathname}${location.search}#${id}`);
@@ -145,8 +147,10 @@
   let allLive = false, focusInfo = null;
   const opened = new Set(); // rows expanded to their full Row
   const clip = (t, n) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
-  const rank = (a, b) => (b.view?.focus ? 1 : 0) - (a.view?.focus ? 1 : 0) || ORDER.indexOf(a.view?.ask_kind) - ORDER.indexOf(b.view?.ask_kind)
-    || (b.view?.unblocks_n ?? 0) - (a.view?.unblocks_n ?? 0) || a.created_at - b.created_at;
+  // A blocking alert first, then focus, then the server's one ranking (needs-view.ts compareNeeds "needs": the
+  // ask kind before what waits on it, then the oldest), the same code Next 3 and board next rank with.
+  const rank = (a, b) => (b.view?.pinned ? 1 : 0) - (a.view?.pinned ? 1 : 0) || (b.view?.focus ? 1 : 0) - (a.view?.focus ? 1 : 0)
+    || (a.view?.rank ?? Infinity) - (b.view?.rank ?? Infinity) || a.created_at - b.created_at;
   function lineRow(r) {
     const v = r.view ?? { ask_kind: "decide", line: r.title }, key = keyOf(r), n = shown.indexOf(r);
     const ref = r.id !== null ? { kind: "item", id: r.id, rev: r.revision } : r.request?.goal != null ? { kind: "item", id: r.request.goal } : null;
@@ -295,9 +299,10 @@
       summaryEl = h("p", { class: "nsummary" });
       pillsEl = h("div", { class: "cviews njump", role: "navigation", "aria-label": "Sections" });
       rulesEl = h("div", { class: "nrules" });
+      nextEl = h("div", { class: "x3cards" });
       const sec = (id, label, body) => h("section", { id, class: "nsec", "aria-label": label }, h("h3", { class: "nsech" }, label), body);
       el.replaceChildren(h("section", { class: "needs" }, title(), summaryEl, pillsEl,
-        sec("waiting", "Waiting on you", choice), sec("denied", "Denied calls", denied), sec("rules", "Allow rules", rulesEl), deletedEl));
+        sec("next", "Next 3 per focus", nextEl), sec("waiting", "Waiting on you", choice), sec("denied", "Denied calls", denied), sec("rules", "Allow rules", rulesEl), deletedEl));
       Pages.denied?.mount(denied);
       load();
       loadRules();
@@ -312,7 +317,7 @@
       Pages.denied?.unmount();
       removeEventListener("keydown", onKey, true);
       unsubscribe?.();
-      root = choice = denied = deletedEl = summaryEl = pillsEl = rulesEl = null;
+      root = choice = denied = deletedEl = summaryEl = pillsEl = rulesEl = nextEl = null;
     },
     reload: () => load(),
   };
