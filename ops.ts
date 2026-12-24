@@ -32,7 +32,7 @@ export interface Executor {
 }
 
 const FINISHED = new Set(["succeeded", "failed", "interrupted", "cancelled", "timed_out", "spawn_failed", "monitoring_failed", "stalled"]);
-const shq = (s: string) => (s.startsWith("~/") ? `~/${shq(s.slice(2))}` : /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+const shq = (s: string): string => (s.startsWith("~/") ? `~/${shq(s.slice(2))}` : /^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 const tilde = (s: string) => (s === "~" ? homedir() : s.startsWith("~/") ? `${homedir()}/${s.slice(2)}` : s);
 
 async function spawn(argv: string[], timeout_s: number, signal: AbortSignal): Promise<ExecResult> {
