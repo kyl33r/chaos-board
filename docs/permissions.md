@@ -74,7 +74,7 @@ separate OS user for agents would be.
 
 ### Standing capabilities
 
-`chaos perms list` also shows the standing capability records from the ops folder: what the owner set up
+`chaos perms list` shows the `[board]` and `[external]` sections, then the standing capability records from the ops folder: what the owner set up
 outside the board for agents (a push through one account's ssh key, say), how to use it, what never to
 do, and the Claude Code rules the owner adds. A record grants nothing. docs/ops.md, "Standing
 capabilities".
@@ -83,6 +83,99 @@ capabilities".
 
 There is no flag that makes a caller the owner. A leftover `--as` is refused with a pointer to
 `chaos perms`. At a terminal you're the owner already; for an agent, the owner adds an allow rule.
+
+## External commands: the `[external]` section
+
+The board's own rules cover `chaos` commands. Rules for every other command (`git`, `ssh`, `gh`, `npm` …)
+go in the same file, under `external`, and a Claude Code PreToolUse hook enforces them. Unlike a Claude
+Code `Bash(...)` rule, the hook sees the working directory, so a rule can hold in one repository only.
+
+### The rules
+
+```json
+"external": [
+  { "id": "x1", "decision": "allow", "class": "write", "argv": ["git", "push", "origin", "HEAD:main"],
+    "repo": "~/code/app", "repo_id": "<home>/code/app/.git", "repo_root": "<root commit>",
+    "remote": "origin", "remote_url": "git@github-alpha:alpha/app.git", "branch": "main",
+    "until": "2027-01-07", "added_at": "2026-12-24", "capability": "app-push" },
+  { "id": "x2", "decision": "deny", "argv": ["gh", "auth", "switch", "**"] }
+]
+```
+
+- **Allow rules are the control.** Each one is an exact argv pattern, added by the owner at a terminal,
+  with an expiry at most 14 days after it was added. `*` matches one word, `**` any words, `--flag*` a
+  word with that start.
+- **A write needs a repository.** `--repo` records the repository's identity: git's common directory
+  (a worktree of the same repository counts) and its root commit. The folder's name is only shown. Another
+  repository at the same path doesn't match, and a symlinked path or a subfolder does.
+- **A push also needs a remote and a branch.** `--remote` records the remote's push URL, so the rule
+  stops matching if someone repoints `origin`. `--branch` is where every refspec must land (`feat/*`
+  allowed).
+- **Never approved, whatever the rule says:** a force push (`-f`, `-fu`, `--force*`, `+ref`), a delete
+  (`-d`, `--delete`, `:ref`), `--mirror`, `--all`, `--tags` and `--no-verify`. A rule naming one is
+  refused when it's added.
+- `**` in a write allow needs `--wide`, typed by the owner; `chaos perms list` flags it.
+- **Deny rules are a tripwire**, checked on every part of a line. A deny list by flag can't be complete
+  (`git -c alias.p='push -f' p`), so the safety rests on the exact allows.
+- `capability` links a rule to a standing capability record. `chaos perms list` says when the record is
+  missing.
+
+Deny beats ask beats allow, across both sections. A `chaos …` part of a line meets the `[board]` rules,
+every other part the `[external]` rules, and the strongest decision wins. A file changed outside the board
+keeps only its deny rules, in both sections, until `chaos perms accept`.
+
+### Commands
+
+```
+chaos perms allow --external "git push origin HEAD:main" --repo ~/code/app --remote origin --branch main --until 14d [--capability app-push]
+chaos perms allow --external "ssh -T git@github-alpha" --class read --until 14d
+chaos perms ask|deny --external "gh auth switch **"
+chaos perms rm --external x2
+chaos perms hook --dry "git push origin HEAD:main" --cwd ~/code/app   # what the hook would decide
+chaos perms migrate                                                   # owner lines for Claude Code's Bash rules
+```
+
+### The hook
+
+The owner installs it once, in `~/.claude/settings.json`:
+
+```json
+"hooks": { "PreToolUse": [ { "matcher": "Bash",
+  "hooks": [ { "type": "command", "command": "chaos perms hook", "timeout": 5, "onFailure": "block" } ] } ] }
+```
+
+`chaos perms hook` reads the hook's JSON (the command and `cwd`) and decides in this order:
+
+1. **Deny, then ask, on every part.** It splits the line on `;`, `&&`, `||`, `|`, `&`, `$(`, backticks and
+   parentheses, drops environment prefixes and wrappers (`sudo`, `env`, `xargs` …), normalizes `git -C`
+   and `git -c`, and reads inside `sh -c '…'` and `eval`. Splitting too much can only add a denial.
+2. **One plain command, or no opinion.** Words and quotes without `$`. Operators, expansions, globs, `~`
+   and escapes get no opinion. So do `sh`, `env`, `xargs` and other commands that run another, and `git`
+   with any global option but `-C`.
+3. **An environment prefix** on a command an allow rule matches gets ask.
+4. **Allow** only when a rule matches, is unexpired, was added within 14 days of its expiry, and its scope
+   holds. Outside its repository: no opinion. A remote, a branch or an expiry that doesn't hold: ask.
+5. **Nothing matched:** no opinion. Claude Code's own rules and prompts decide.
+
+It prints Claude Code's `hookSpecificOutput` for allow, ask and deny, and nothing for no opinion. Each
+allow, ask and deny is a row in the review journal (class `external`, the command with the value guard
+applied and its working directory). No opinion isn't journaled: it is every other Bash call. An allow
+whose row can't be written is withdrawn.
+
+**Keep denies in settings.json too.** A hook allow can't beat a settings deny or ask rule, and a hook can
+fail open; a settings deny holds in every mode. `chaos perms list` shows whether each external deny is also
+there and prints the line to add. With `"onFailure": "block"` and a 5 s timeout, a broken or slow hook
+blocks the call instead of letting it through.
+
+**Limits.** The hook sees only Claude Code's Bash tool: not another agent tool, not what a script runs.
+Agents run as the owner's OS user, so it deters and records; a separate OS user would be a boundary.
+
+### Moving Claude Code rules into `[external]`
+
+`chaos perms migrate` reads the Bash rules in `~/.claude/settings.json` (`CHAOS_CLAUDE_SETTINGS`
+overrides) and prints the line to type for each one. It changes nothing. A settings deny stays; a settings
+allow goes once its rule is in. A rule it can't scope (a wildcard folder, a force push) stays in
+settings.json.
 
 ## Audit mode
 

@@ -200,8 +200,9 @@ A record grants nothing. Agents run as the owner's OS user, so anyone can write 
 who did, on whose word. What enforces the capability is elsewhere: the key, the hook, and the owner's
 Claude Code rules in `owner_rules`, which only the owner adds.
 
-`chaos perms` rules cover the board's own commands, not `git` or `ssh`, so a push rule belongs in Claude
-Code's settings. A Claude Code `Bash(...)` rule matches the command's text and knows nothing of the
+A push rule belongs in `chaos perms`' `[external]` section (docs/permissions.md, "External commands"),
+scoped to the repository, the remote and the branch, with `capability` naming this record. Without the hook,
+it belongs in Claude Code's settings. A Claude Code `Bash(...)` rule matches the command's text and knows nothing of the
 working directory: `Bash(git push origin HEAD:main)` would allow that push in every repository on the
 machine. Scope it by writing the checkout into the command, `git -C <checkout> push origin HEAD:main`, and
 allow exactly that line.
