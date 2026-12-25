@@ -5,7 +5,8 @@
 //   pages also get  Filter.subscribe(page, fn) (re-render on change), Filter.query() (the serialized state,
 //                   for a server that aggregates by time) and Filter.link(patch) (an href that sets a filter)
 // Only this file and the shell (keys.js, nav.js) change or read the state: Filter.setFilter(patch | string).
-// The state is immutable; this module alone syncs it to the URL (?f=).
+// The state is immutable; this module alone syncs it to the URL (?f=) and remembers the viewer's last
+// choice in localStorage, so a cleared filter stays cleared after a reload (initialFilter in filter/core.js).
 (() => {
   const C = globalThis.ChaosFilterCore;
   const url0 = new URLSearchParams(location.search);
@@ -15,6 +16,16 @@
   const fromUrl = url0.has("f") || !!legacy;
   const subs = new Map(); // page → Set(fn)
   const last = new Map(); // source → latest FilterResult (the bar's status counts)
+  const SAVED = "chaos.filter.choice";
+  let def = null; // today's settings default, once fetched
+  let chosen = false; // the viewer changed the filter (before the default arrived, it stays theirs)
+  function readSaved() {
+    try { const v = JSON.parse(localStorage.getItem(SAVED) ?? "null"); return v && typeof v.filter === "string" && typeof v.forDefault === "string" ? v : null; } catch { return null; }
+  }
+  function remember() {
+    if (def == null) return; // written once the default is known
+    try { localStorage.setItem(SAVED, JSON.stringify({ forDefault: def, filter: C.serialize(state) })); } catch {}
+  }
 
   const page = () => (typeof currentPage === "function" ? currentPage() ?? "board" : "board");
 
@@ -27,14 +38,20 @@
     history.replaceState(history.state, "", u);
   }
 
-  /** The one way the state changes: a patch, or a whole filter string. */
+  /** The one way the viewer changes the state: a patch, or a whole filter string. The choice is remembered. */
   function setFilter(p) {
+    chosen = true;
+    if (replace(p)) remember();
+  }
+
+  function replace(p) {
     const next = typeof p === "string" ? C.parse(p) : C.patch(state, p);
-    if (C.serialize(next) === C.serialize(state)) return;
+    if (C.serialize(next) === C.serialize(state)) return false;
     state = next;
     syncUrl();
     renderBar();
     for (const [, fns] of subs) for (const fn of fns) try { fn(); } catch {}
+    return true;
   }
 
   /** Apply the filter to a page's rows through its adapter. */
@@ -145,13 +162,13 @@
     ].filter(Boolean));
   }
 
-  /** The settings default, once, when the URL didn't set a filter. */
+  /** The settings default, once. Without ?f= the page starts from the viewer's saved choice for it, else from it. */
   async function defaults() {
-    if (fromUrl) return;
     try {
-      const d = await (await fetch("/api/filter-defaults")).json();
-      if (d.filter && !C.serialize(state)) setFilter(d.filter);
-    } catch {}
+      def = String((await (await fetch("/api/filter-defaults")).json()).filter ?? "");
+    } catch { return; }
+    if (chosen) return remember();
+    if (!fromUrl) replace(C.initialFilter({ url: null, saved: readSaved(), def }));
   }
 
   globalThis.Filter = Object.freeze({ setFilter, view, subscribe, query, link, state: () => state, renderBar });

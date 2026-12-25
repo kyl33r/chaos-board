@@ -1,0 +1,1 @@
+**A filter you clear or change stays that way after a reload.** The board remembers your last filter choice in this browser, so dismissing the settings default filter (for example a tag chip) no longer brings it back on refresh. A link with `?f=` still sets the filter, and a new settings default applies again.
