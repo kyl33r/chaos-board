@@ -67,3 +67,10 @@ export interface FilterResult {
   counts: Counts;
   applies: Record<FilterField, boolean>;
 }
+
+/** What decides the starting filter (initialFilter): the URL's ?f= (null when absent), the viewer's saved choice, the settings default. */
+export interface InitialFilterInput {
+  url: string | null;
+  saved: { forDefault: string; filter: string } | null;
+  def: string;
+}

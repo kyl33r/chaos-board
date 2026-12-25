@@ -3,7 +3,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { ADAPTERS, apply, EMPTY, fromFlags, PAGES, parse, serialize, type FilterState } from "../filter";
+import { ADAPTERS, apply, EMPTY, fromFlags, initialFilter, PAGES, parse, serialize, type FilterState } from "../filter";
 import { closeDb, open, paneTagMap, UI } from "../store";
 import { call } from "../api";
 import { ensureSchema } from "../denials";
@@ -32,6 +32,25 @@ describe("model: parse ↔ serialize", () => {
     expect(fromFlags({ tag: ["a", "b"], tag_mode: "any", status: ["needs"], pane: "API", pane_state: ["waiting"], since: "24h", risk: "push", text: "deploy" }))
       .toEqual(parse("is:needs tag:a,b pane:api pstate:waiting since:24h risk:push deploy"));
     expect(fromFlags({ filter: "tag:x", tag: ["y"], any: true })).toMatchObject({ tags: ["x", "y"], tagMode: "any" });
+  });
+});
+
+describe("initialFilter: the filter a page starts with", () => {
+  const saved = (filter: string, forDefault = "tag:demo") => ({ forDefault, filter });
+  test("a ?f= in the URL wins over a saved choice and the default, even when empty", () => {
+    expect(initialFilter({ url: "is:needs", saved: saved(""), def: "tag:demo" })).toBe("is:needs");
+    expect(initialFilter({ url: "", saved: saved("tag:x"), def: "tag:demo" })).toBe("");
+  });
+  test("a cleared filter saved under today's default stays cleared", () => {
+    expect(initialFilter({ url: null, saved: saved(""), def: "tag:demo" })).toBe("");
+    expect(initialFilter({ url: null, saved: saved("is:running"), def: "tag:demo" })).toBe("is:running");
+  });
+  test("a changed settings default applies again over the old choice", () => {
+    expect(initialFilter({ url: null, saved: saved("", "tag:old"), def: "tag:demo" })).toBe("tag:demo");
+  });
+  test("nothing saved applies the default", () => {
+    expect(initialFilter({ url: null, saved: null, def: "tag:demo" })).toBe("tag:demo");
+    expect(initialFilter({ url: null, saved: null, def: "" })).toBe("");
   });
 });
 

@@ -2,15 +2,15 @@
 // Pages and ops import only from "./filter" (this file); filter/core.js is internal.
 import type { Database } from "bun:sqlite";
 import "./core.js";
-import type { Adapter, FilterResult, FilterState } from "./types";
+import type { Adapter, FilterResult, FilterState, InitialFilterInput } from "./types";
 import { paneTagMap } from "../store";
 
-export type { Adapter, FilterField, FilterResult, FilterState, RowFacts, Counts, Status } from "./types";
+export type { InitialFilterInput, Adapter, FilterField, FilterResult, FilterState, RowFacts, Counts, Status } from "./types";
 
 const C = (globalThis as any).ChaosFilterCore as {
   EMPTY: FilterState; FIELDS: string[]; PAGES: Record<string, string[]>; ADAPTERS: Record<string, Adapter<any>>;
   parse(s: string): FilterState; serialize(s: FilterState): string; patch(s: FilterState, p: Partial<FilterState>): FilterState;
-  fromFlags(a: Record<string, unknown>): FilterState; apply(a: Adapter<any>, rows: unknown[], s: FilterState, now?: number): FilterResult; windowSeconds(v: string): number;
+  fromFlags(a: Record<string, unknown>): FilterState; initialFilter(a: InitialFilterInput): string; apply(a: Adapter<any>, rows: unknown[], s: FilterState, now?: number): FilterResult; windowSeconds(v: string): number;
 };
 
 export type Source = "board" | "panes" | "needs" | "denials" | "stats" | "compute" | "schedules" | "steps";
@@ -31,6 +31,8 @@ export const FILTER_PROPS = {
 export const parse = (s: string) => C.parse(s);
 export const serialize = (s: FilterState) => C.serialize(s);
 export const fromFlags = (a: Record<string, unknown>) => C.fromFlags(a);
+/** The filter a page starts with: the URL, else the viewer's saved choice for today's default, else the default. */
+export const initialFilter = (a: InitialFilterInput) => C.initialFilter(a);
 export const windowSeconds = (v: string) => C.windowSeconds(v);
 export const EMPTY = C.EMPTY;
 export const PAGES = C.PAGES;

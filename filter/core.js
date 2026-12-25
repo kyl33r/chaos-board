@@ -57,6 +57,18 @@
     return freeze(next);
   }
 
+  /**
+   * The filter a page starts with. `url`: the ?f= value, or null when the URL has none (a shareable link
+   * wins). `saved`: the viewer's last choice, { forDefault, filter }, or null. `def`: today's settings
+   * default. A saved choice, even an empty one, beats the default it was made under; a changed default
+   * applies again.
+   */
+  function initialFilter({ url, saved, def }) {
+    if (url != null) return String(url);
+    if (saved && typeof saved.filter === "string" && saved.forDefault === def) return saved.filter;
+    return String(def ?? "");
+  }
+
   /** CLI flags → FilterState: --filter "<grammar>" plus the per-field flags, through the same parser. */
   function fromFlags(a = {}) {
     const arr = (v) => (Array.isArray(v) ? v : v == null || v === "" ? [] : [v]).flatMap((x) => String(x).split(",")).map((x) => x.trim()).filter(Boolean);
@@ -153,5 +165,5 @@
   const PAGES = { board: ["board", "panes"], needs: ["needs", "denials"], stats: ["stats"], compute: ["compute"], jobs: [], schedules: ["schedules"], goals: ["steps"], secrets: [], settings: [], map: [] }; // jobs: its own filters (state, class, machine, pane)
   const pageFields = (page) => FIELDS.filter((f) => (PAGES[page] ?? []).some((a) => ADAPTERS[a].fields.includes(f)));
 
-  globalThis.ChaosFilterCore = { FIELDS, STATUSES, EMPTY, parse, serialize, patch, fromFlags, apply, windowSeconds, ADAPTERS, PAGES, pageFields };
+  globalThis.ChaosFilterCore = { FIELDS, STATUSES, EMPTY, parse, serialize, patch, fromFlags, initialFilter, apply, windowSeconds, ADAPTERS, PAGES, pageFields };
 })();
