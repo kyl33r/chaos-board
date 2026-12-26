@@ -11,6 +11,8 @@ import { BoardError, deriveRunStates, item, lastReports, logEvent, ownsItem, tag
 import { availability, ROW_ACTIONS } from "./actions";
 import { goalSummary, waitingOn } from "./brief";
 import { activeCloses, pendingRequests } from "./focus-close";
+import { askKind } from "./needs-view";
+import { focusLimit, rankGroups } from "./focus-groups";
 
 export interface ViewPolicy {
   name: string;
@@ -29,7 +31,7 @@ export const VIEWS: Record<string, ViewPolicy> = {
 // done first (by when), then what's moving (running, queued), what's stuck (blocked, needs you), the rest.
 const ORDER: Record<string, number> = { done: 0, running: 1, queued: 2, blocked: 3, needs: 4, unowned: 5, parked: 6 };
 
-interface Row { id: number; title: string; kind: string; status: string; needs_you: number; owner_pane: string; claimed_by: string | null; run_state: string; link: string; meta: string; contributes: string; goal_id: number; pos: number; created_at: number; updated_at: number }
+interface Row { role?: string; key: string | null; priority: number | null; source: string; ask: string; owner_runs: number; pinned: number; id: number; title: string; kind: string; status: string; needs_you: number; owner_pane: string; claimed_by: string | null; run_state: string; link: string; meta: string; contributes: string; goal_id: number; pos: number; created_at: number; updated_at: number }
 
 export function goalsView(db: Database, a: Record<string, unknown> = {}) {
   const p = VIEWS.focus;
@@ -37,7 +39,7 @@ export function goalsView(db: Database, a: Record<string, unknown> = {}) {
   const inList = (xs: string[]) => xs.map((x) => `'${x.replace(/'/g, "")}'`).join(", ");
   const goals = db.query<Row, []>(`SELECT * FROM live_items WHERE kind IN (${inList(p.base.kinds)}) AND status IN (${inList(p.base.states)}) ORDER BY status = 'done', pinned DESC, pos, id`).all();
   // One item can be a step of several goals: one state everywhere, its own contributes line per goal.
-  const steps = db.query<Row, []>("SELECT i.*, l.goal_id, l.contributes FROM goal_links l JOIN live_items i ON i.id = l.item_id ORDER BY i.pos, i.id").all();
+  const steps = db.query<Row, []>("SELECT i.*, l.goal_id, l.contributes, l.role FROM goal_links l JOIN live_items i ON i.id = l.item_id ORDER BY i.pos, i.id").all();
   const doneAt = db.query<{ at: number; data: string }, [number]>("SELECT at, data FROM item_events WHERE item_id = ? AND (kind = 'done' OR (kind = 'auto' AND data LIKE '%\"to\":\"done\"%')) ORDER BY id DESC LIMIT 1");
   const legacy = db.query<{ at: number; what: string }, [number]>("SELECT at, what FROM events WHERE item_id = ? AND (what LIKE 'marked done%' OR what LIKE 'done in %') ORDER BY id DESC LIMIT 1");
   const legacyDone = (id: number) => {
@@ -57,7 +59,8 @@ export function goalsView(db: Database, a: Record<string, unknown> = {}) {
       return {
         id: s.id, title: s.title, kind: s.kind, state, run_state: state, needs_you: !!s.needs_you && s.status === "open", claimed_by: s.claimed_by, owner_pane: s.owner_pane, updated_at: s.updated_at,
         goal_id: g.id, goal_title: g.title, contributes: s.contributes, link: s.link || null, note: s.meta,
-        pane: s.claimed_by || s.owner_pane || null, tags: tagsOf(db, s.id), revision: (s as Row & { rev?: number }).rev ?? 1, last_report: reports.get(s.id) ?? null,
+        pane: s.claimed_by || s.owner_pane || null, tags: tagsOf(db, s.id), role: s.role ?? "", key: s.key, priority: s.priority, created_at: s.created_at,
+        ask_kind: s.needs_you && s.status === "open" ? askKind({ source: s.source, title: s.title, ask: s.ask, owner_runs: !!s.owner_runs, tags: tagsOf(db, s.id) }) : null, revision: (s as Row & { rev?: number }).rev ?? 1, last_report: reports.get(s.id) ?? null,
         actions: state === "done" ? {} : availability(db, { kind: "item", id: s.id }, ROW_ACTIONS.item),
         ...(state === "done" ? { evidence: data?.evidence ?? data?.rule ?? null, done_at: d?.at ?? s.updated_at } : {}),
         _k: [ORDER[state] ?? 9, state === "done" ? (d?.at ?? s.updated_at) : s.pos, s.id],
@@ -65,7 +68,7 @@ export function goalsView(db: Database, a: Record<string, unknown> = {}) {
     }).sort((x, y) => { for (let i = 0; i < 3; i++) if (x._k[i] !== y._k[i]) return x._k[i] - y._k[i]; return 0; })
       .map(({ _k, ...s }) => s);
     return {
-      id: g.id, title: g.title, status: g.status, note: g.meta, link: g.link || null, tags: tagsOf(db, g.id),
+      id: g.id, title: g.title, key: g.key, status: g.status, pinned: g.pinned, updated_at: g.updated_at, note: g.meta, link: g.link || null, tags: tagsOf(db, g.id),
       progress: { done: kept.filter((s) => s.state === "done").length, total: kept.length },
       summary: g.status === "open" ? goalSummary(db, g.id) : null,
       dropped: mine.length - kept.length, steps: kept,
@@ -79,9 +82,10 @@ export function goalsView(db: Database, a: Record<string, unknown> = {}) {
   const hidden = new Set(closes.flatMap((c) => c.plan.hide));
   const closed = closes.map((c) => ({ tag: c.tag, title: c.title, at: c.at, summary: c.summary }));
   const requests = pendingRequests(db).map((r) => ({ id: r.id, tag: r.tag, title: r.title, goal: r.goal, by: r.by, reason: r.reason, at: r.at, expired: r.expired, items: r.items, overrides: r.overrides, preview: r.preview }));
+  // Ranked into task groups (focus-groups.ts): the page shows the first `limit`, the rest fold under "N more groups".
   const shown = out.filter((g) => !hidden.has(g.id));
-  if (!serialize(st)) return { goals: shown, waiting, closed, requests };
-  return { goals: shown.map((g) => ({ ...g, steps: keep("steps", g.steps, st) })).filter((g) => g.steps.length), waiting, closed, requests };
+  const kept = serialize(st) ? shown.map((g) => ({ ...g, steps: keep("steps", g.steps, st) })).filter((g) => g.steps.length) : shown;
+  return { goals: rankGroups(db, kept), limit: focusLimit(db), waiting, closed, requests };
 }
 
 /** The goals an item moves forward, each with its line on what it adds. */

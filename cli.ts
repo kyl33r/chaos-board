@@ -136,6 +136,23 @@ function overview() {
   ].join("\n");
 }
 
+// `help agents`: the ten commands an agent needs, in 15 lines (the rules and every op: `help agents --all`).
+const AGENTS_SHORT = `${PRODUCT.name} for agents: ids or title words work anywhere; every command takes --json; writes take --reason.
+  ${B} next [--focus 228]                       the top 3 per focus that need the owner
+  ${B} goals                                    the Focus page: groups, landing, next 3 each
+  ${B} goal add "Launch" --gate "run done" --later "policy compare"   a goal and its steps, one line
+  ${B} step add 228 "write the audit" [--gate|--later]               one more step
+  ${B} step done 233 "run 41 green"             done with evidence; prints the landing and the next step
+  ${B} goal gate 228 233,234                    mark gate steps (goal later … / goal step … to change)
+  ${B} focus pin 228 · ${B} focus limit 5           a goal first; how many groups Focus shows
+  ${B} item add Work "Ship !123" --key pr:repo!123   file work (--key upserts: safe to re-run)
+  ${B} item report 233 "what I did or what blocks me"   log progress on your item
+  ${B} show 233 · ${B} search "words tag:x"            read one item; find one
+Rules: ranking tables and reordering others' work is the owner's call (quote the ask in --reason);
+needs-you items close only by the owner or the master; never put secrets on the board.
+Errors: {ok:false,error:{code,message,fix}}: run the fix line. Exit 1 board error, 2 bad input.
+More: ${B} help <command> · ${B} help agents --all (rules and every op) · AGENTS.md`;
+
 const AGENTS_BRIEF = `${PRODUCT.name}: work items in a few tables (kinds of work: Work, Backlog, Personal, Parked), grouped by tags; item order is priority. The CLI is your interface (no MCP); it logs your pane as the actor.
 Read: ${B} focus --json · ${B} focus --needs --json · ${B} search "<words> tag:a,b -tag:x is:needs" --json · ${B} show <id> · ${B} history <id>
 Write (pass --reason on every write):
@@ -465,7 +482,7 @@ async function main(argv: string[]) {
     }
     case "help":
     case undefined: {
-      if (words[1] === "agents") return console.log(`${AGENTS_BRIEF}\n${COMMANDS.map((c) => `  ${usage(c)}`).join("\n")}`);
+      if (words[1] === "agents") return console.log(flags.all ? `${AGENTS_BRIEF}\n${COMMANDS.map((c) => `  ${usage(c)}`).join("\n")}` : AGENTS_SHORT);
       if (words[1] === "mcp") return console.log(`${B} mcp: MCP server on stdio. Register it (user scope) with:\n  ${await registerLine()}`);
       const t = words.length > 1 ? findCommand(words.slice(1)) : null;
       if (words.length > 1 && !t) { const g = groupHelp(words.slice(1)); return g ? console.log(g) : fail(new BoardError(`no command "${words.slice(1).join(" ")}"`, "invalid", `${B} help`)); }

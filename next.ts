@@ -118,7 +118,7 @@ export function nextList(db: Database, o: NextOpts = {}): FocusNext[] {
   const placed = new Set(groups.flatMap((g) => g.rows.map((x) => x.row.key)));
   groups.push({ f: null, rows: all.filter((x) => !placed.has(x.row.key)) });
   const chosen = want
-    ? groups.filter((g) => (g.f ? [g.f.key, g.f.title].some((s) => s.toLowerCase() === want) : want === "none" || want === "no focus"))
+    ? groups.filter((g) => (g.f ? [g.f.key, g.f.title].some((s) => s.toLowerCase() === want) || g.f.goals.has(Number(want.replace(/^#/, ""))) : want === "none" || want === "no focus"))
     : groups.filter((g) => g.f || g.rows.length);
   if (want && !chosen.length) throw new BoardError(`no open focus named "${o.focus}"`, "not_found", "board next lists the focuses; a focus is an open goal's tag or title");
   return chosen.map(({ f, rows }) => {
@@ -156,7 +156,7 @@ export const COMMANDS: Command[] = [
     name: "next", tool: "next",
     summary: "Next 3 per focus: the items that need the owner, ranked (a blocking alert pinned first, then the most items waiting on it, then a line only the owner types, a decision, an FYI, then the oldest), each with its one-line ask and the exact line. Read-only; --focus picks one (its tag or title, or none), --n how many (default 3, 0 = all); --state, --kind, --owner and --sort are the Full list's filters.",
     props: {
-      focus: { type: "string", description: "one focus: its tag or its goal's title; none = rows in no focus" },
+      focus: { type: "string", description: "one focus: its tag, its goal's id or title; none = rows in no focus" },
       n: { type: "integer", description: "rows per focus (default 3; 0 = every row)" },
       state: { type: "string", description: "open (default, every row), blocking (pinned only), live or older", enum: [...STATES] },
       kind: { type: "string", description: "any (default), type, decide or fyi", enum: ["any", ...KINDS] },

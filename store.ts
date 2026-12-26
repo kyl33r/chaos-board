@@ -220,6 +220,8 @@ export function open(path = DB_PATH): Database {
   db.exec(`CREATE TABLE IF NOT EXISTS goal_links (goal_id INTEGER NOT NULL, item_id INTEGER NOT NULL, contributes TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL DEFAULT (unixepoch()), PRIMARY KEY (goal_id, item_id))`);
   db.exec("CREATE INDEX IF NOT EXISTS goal_links_item ON goal_links (item_id)");
+  // A step's role in its goal (focus-groups.ts): '' a step, 'gate' one the landing bar counts, 'later' a later-phase step it leaves out.
+  if (!db.query<{ name: string }, []>("PRAGMA table_info(goal_links)").all().some((c) => c.name === "role")) db.exec("ALTER TABLE goal_links ADD COLUMN role TEXT NOT NULL DEFAULT ''");
   db.exec(`CREATE TABLE IF NOT EXISTS item_events (id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL, at INTEGER NOT NULL DEFAULT (unixepoch()),
     actor TEXT NOT NULL, session TEXT, kind TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}')`);
   db.exec("CREATE INDEX IF NOT EXISTS item_events_item ON item_events (item_id, at)");

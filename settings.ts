@@ -48,6 +48,7 @@ export const SCHEMA: Record<string, Spec> = {
   "board.default_sort": { kind: "enum", values: ["manual", "created", "updated", "title", "priority", "needs", "tokens"], default: "manual", group: "board", help: "default item sort" },
   "board.click": { kind: "enum", values: ["drawer", "jump"], default: "drawer", group: "board", help: "what clicking a row does" },
   "board.confirm": { kind: "string[]", default: [], group: "board", help: "actions to confirm first: done, park, delete" },
+  "focus.limit": { kind: "int", default: 5, min: 1, max: 50, group: "board", help: "task groups (goals) the Focus page shows; the rest fold under \"N more groups\" (board focus limit N)" },
   "board.poll_ms": { kind: "int", default: 2000, min: 1000, max: 60000, group: "board", help: "UI refresh interval (ms)" },
   "cmux.master_session": { kind: "string?", default: null, group: "integrations", help: "the coordinating master pane: its Claude session id (survives cmux restarts and --resume), its pane name, or its surface UUID; resolved live" },
   "cmux.master_surface": { kind: "string?", default: null, group: "integrations", help: "legacy: a surface:N ref of the master pane (breaks when cmux restarts); use cmux.master_session. Migrated to it on the next pane sync", legacy: "masterSurface" },

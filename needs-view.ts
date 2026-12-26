@@ -70,6 +70,14 @@ export function compareNeeds(order: RankOrder) {
     || a.created_at - b.created_at || (a.id ?? 0) - (b.id ?? 0);
 }
 
+/** Who waits on whom: an open item whose note says "blocked by #id" (brief.ts blockedBy) is unblocked by #id. */
+export function waitsOnMap(db: Database): Map<number, number[]> {
+  const waitsOn = new Map<number, number[]>();
+  for (const o of db.query<{ id: number; meta: string }, []>("SELECT id, meta FROM live_items WHERE status = 'open' AND meta LIKE '%#%'").all())
+    for (const b of blockedBy(db, o.meta, o.id)) (waitsOn.get(b) ?? waitsOn.set(b, []).get(b)!).push(o.id);
+  return waitsOn;
+}
+
 export interface ViewFacts { ask_kind: AskKind; line: string; unblocks: string | null; unblocks_n: number; focus: boolean; live: boolean; pinned: Pin | null; rank: number }
 export interface Focus { table: string | null; goals: { id: number; title: string }[] }
 
@@ -90,10 +98,7 @@ export function viewFacts(db: Database, rows: (NeedRow & { ask?: string; owner_r
   for (const g of db.query<{ item_id: number; table_id: number; title: string; contributes: string; status: string }, []>(
     "SELECT l.item_id, g.table_id, g.title, l.contributes, g.status FROM goal_links l JOIN items g ON g.id = l.goal_id").all())
     (goalsOf.get(g.item_id) ?? goalsOf.set(g.item_id, []).get(g.item_id)!).push({ table_id: g.table_id, title: g.title, contributes: g.contributes, open: g.status === "open" });
-  // Who waits on whom: an open item whose note says "blocked by #id" (brief.ts blockedBy) is unblocked by #id.
-  const waitsOn = new Map<number, number[]>();
-  for (const o of db.query<{ id: number; meta: string }, []>("SELECT id, meta FROM live_items WHERE status = 'open' AND meta LIKE '%#%'").all())
-    for (const b of blockedBy(db, o.meta, o.id)) (waitsOn.get(b) ?? waitsOn.set(b, []).get(b)!).push(o.id);
+  const waitsOn = waitsOnMap(db);
   const fresh = (r: NeedRow) => now - Math.max(r.updated_at, r.created_at) <= LIVE_DAYS * 86_400;
   const ends = grantEnds(db, now);
   const out: Record<string, ViewFacts> = {};
