@@ -113,3 +113,8 @@
 #page-compute .creq { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0 4px; }
 #page-compute .creason { flex: 1 1 220px; min-width: 0; }
 #page-compute .calloc { margin: 4px 0 6px; }
+#page-compute .cident .chip.ok { border-color: var(--ok, #2e7d4f); color: var(--ok, #2e7d4f); }
+#page-compute .cidwrap { overflow-x: auto; }
+#page-compute .cident td code { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; max-width: none; }
+#page-compute .cident td { white-space: normal; max-width: 240px; overflow: visible; }
+#page-compute .cident td:last-child { white-space: nowrap; max-width: none; }

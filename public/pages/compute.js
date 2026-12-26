@@ -81,7 +81,7 @@
   }
 
   // ---- resources at a glance (docs/processes.md): four small gauges per machine, and pills that pick the detail ----
-  const VIEWS = [["all", "All"], ["cpu", "CPU"], ["memory", "Memory"], ["gpu", "GPU"], ["storage", "Storage"]];
+  const VIEWS = [["all", "All"], ["cpu", "CPU"], ["memory", "Memory"], ["gpu", "GPU"], ["storage", "Storage"], ["identities", "Identities"]];
   const viewNow = () => { const v = new URLSearchParams(location.search).get("res"); return VIEWS.some(([k]) => k === v) ? v : "all"; };
   function setView(v) {
     const u = new URL(location.href);
@@ -256,6 +256,35 @@
       h("p", { class: "muted small" }, [c.enforced, c.note].filter(Boolean).join("; ")),
     ];
   }
+  /**
+   * Identities on this machine (identities.ts): each login as a reference (a directory, alias, Keychain item or
+   * secret name, never a value), its billing route, health and age, grants and seats. Verify only reads; every
+   * change is a line the owner types at a terminal.
+   */
+  const HEALTH = { ok: "ok", unknown: "", unreachable: "warn", logged_out: "hot", expired: "hot", refresh_failed: "hot", mismatch: "hot" };
+  function identityPanel(x) {
+    const ids = x.identities ?? [];
+    const until = (t) => new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric" });
+    const verify = (id) => h("button", { "data-op": "identity.verify", onclick: async () => { const r = await op("identity.verify", { id }, { refresh: false }); if (r.ok) toast(r.result.compact.trim()); poll(); } }, "Verify");
+    const revoke = (g) => h("button", { "data-op": "identity.revoke", onclick: async () => { const r = await op("identity.revoke", { grant: g.id, reason: "revoked on the Resources page" }, { refresh: false }); if (r.ok) toast(r.result.compact); poll(); } }, "Revoke");
+    return [
+      h("div", { class: "cscanhead" }, h("h3", {}, "Identities ", h("span", { class: "muted" }, "references to logins; the board never holds a credential"))),
+      ids.length ? h("div", { class: "cidwrap" }, h("table", { class: "ctable cident" },
+        h("thead", {}, h("tr", {}, h("th", {}, "identity"), h("th", {}, "handle"), h("th", {}, "method · location"), h("th", {}, "route"), h("th", {}, "health"), h("th", {}, "grants · seats"), h("th", {}, ""))),
+        h("tbody", {}, ids.map((i) => h("tr", {},
+          h("td", {}, h("b", {}, i.id), i.pool ? h("div", { class: "muted small" }, `pool ${i.pool}`) : null),
+          h("td", {}, i.handle || h("span", { class: "muted" }, "–")),
+          h("td", {}, `${i.method} · `, h("code", {}, i.location.ref), i.transport_of ? h("div", { class: "muted small" }, `git transport of ${i.transport_of}`) : null,
+            i.shared_default && /github|gitlab/.test(i.provider) ? h("div", { class: "muted small" }, "shared default config") : null),
+          h("td", {}, i.route, i.cap_usd ? h("div", { class: "muted small" }, `cap $${i.cap_usd}/${i.cap_period}`) : null),
+          h("td", {}, h("span", { class: `chip ${HEALTH[i.state] ?? ""}`, title: i.detail || "" }, `${i.state.replace("_", " ")}${i.age_s != null ? ` · ${age(i.age_s)}` : ""}`)),
+          h("td", { class: "small" }, ...i.grants.map((g) => h("div", {}, `${g.holder} · ${g.scope.length ? g.scope.join(", ") : "any command"} · until ${until(g.until)} `, revoke(g))),
+            i.seats ? h("div", { class: "muted" }, `seats ${i.seats_used}/${i.seats}`) : null,
+            i.repos.length ? h("div", { class: "muted" }, `pushes ${i.repos.join(", ")}`) : null),
+          h("td", {}, verify(i.id), i.state !== "ok" && i.state !== "unknown" ? h("div", { class: "capply" }, h("code", { class: "ckill" }, i.login), " ", copyBtn(i.login)) : null)))))) : h("p", { class: "muted small" }, "no identities on this machine: board identity import proposes today's setup"),
+      h("p", { class: "muted small" }, "Agents run as an identity under a grant: board identity run <id> -- <command>. Same OS user: audit, isolation and consent, not a security boundary."),
+    ];
+  }
   /** The detail under each card for the chosen pill: All is the full view; each other pill one resource. */
   function detail(x, coord) {
     const v = viewNow();
@@ -263,6 +292,7 @@
     if (v === "memory") return h("div", { class: "cgrid one" }, h("div", {}, ...allocPanel("memory", x), memLine(x.mem), ...memTable(x.mem)));
     if (v === "gpu") return h("div", { class: "cgrid one" }, h("div", {}, ...allocPanel("gpu", x), ...gpuBlock(x.gpu)));
     if (v === "storage") return h("div", { class: "cgrid one" }, h("div", {}, ...allocPanel("storage", x), ...storageBlock(x)));
+    if (v === "identities") return h("div", { class: "cgrid one" }, h("div", {}, ...identityPanel(x)));
     return h("div", { class: "cgrid" },
       coord ? null : h("div", {}, h("h3", {}, `Running now (${x.jobs.length})`), jobTable(x.jobs, false)),
       h("div", {}, h("h3", {}, `${coord ? "Queue, not pinned to a host" : "Queue"} (${x.queue.length})`), jobTable(x.queue, true)),

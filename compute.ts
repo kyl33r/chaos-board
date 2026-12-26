@@ -13,6 +13,7 @@ import { gpuByHost, memoryByHost, TOP_K } from "./procs";
 import { storageByHost, type StorageView } from "./storage";
 import { lastRequests, pendingRequests as pendingResourceRequests } from "./resource-kinds";
 import { capacity, factsFrom } from "./resource-alloc";
+import { identityView, listIdentities } from "./identities";
 import { KINDS } from "./resource-requests";
 import * as fleetqDisk from "./storage-fleetq";
 import { getSetting } from "./settings";
@@ -461,7 +462,7 @@ function withResources(db: Database, s: ComputeOut): ComputeOut {
     const extra: Alert[] = storage?.level === "low" ? ["storage-low"] : storage?.level === "warn" ? ["storage-warn"] : [];
     const clean = cleans.filter((c) => c.host === h.name.toLowerCase()).map((c) => ({ id: c.id, kind: c.kind, verb: c.verb, title: c.title, by: c.by, reason: c.reason, expired: c.expired, apply: c.apply, lines: c.lines }));
     const fleetq = fqOn ? fleetqDisk.summary(fqRead, h.name, fqDays) : null;
-    return { ...h, storage: storage ? { ...storage, fleetq } : null, gpu: gp[h.name.toLowerCase()] ?? null, cleans: clean, last: last[h.name.toLowerCase()] ?? {}, alloc: Object.fromEntries(KINDS.map((k) => [k, capacity(db, facts, h.name, k)])), alerts: [...h.alerts, ...extra] };
+    return { ...h, storage: storage ? { ...storage, fleetq } : null, gpu: gp[h.name.toLowerCase()] ?? null, cleans: clean, last: last[h.name.toLowerCase()] ?? {}, alloc: Object.fromEntries(KINDS.map((k) => [k, capacity(db, facts, h.name, k)])), identities: listIdentities(db, { machine: h.name }).map((i) => identityView(db, i)), alerts: [...h.alerts, ...extra] };
   });
   return { ...s, hosts, alerts: hosts.flatMap((h) => h.alerts.map((alert) => ({ host: h.name, alert }))) };
 }
