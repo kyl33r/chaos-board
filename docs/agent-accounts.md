@@ -1,6 +1,6 @@
 # Agent harnesses and accounts (design)
 
-Status: proposal, not built. Nothing here runs until the owner has read it and answered
+Status: proposal, not built. Its accounts table is superseded by [identities.md](identities.md) (a harness account is a `claude/<name>` or `codex/<name>` identity). Nothing else here runs until the owner has read it and answered
 [Decisions for the owner](#decisions-for-the-owner).
 
 Scope:

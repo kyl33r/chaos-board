@@ -17,14 +17,15 @@ export const CLASSES: Klass[] = [
       "table new", "table rename", "table rank", "table park", "table unpark",
       "run", "compute", "procs", "proc tag", "proc untag", "schedules", "schedule sources",
       "game", "focus close preview", "focus close request", "focus close notices", "focus close notify", "storage", "storage clean request", "resources", "version next", "jobs", "cleanup",
+      "identity list", "identity status", "identity verify", "identity uses", "identity need", "identity lease", "identity release", "identity revoke", "identity env", "identity repo",
     ],
   },
-  { id: "A4", kind: "gate", label: "config of shared systems: schedules (crontab, launchd), onboarding", commands: ["schedule add", "schedule rm", "schedule source add", "schedule source rm", "onboarding", "resources memory apply", "resources cpu apply", "resources gpu apply"] },
+  { id: "A4", kind: "gate", label: "config of shared systems: schedules (crontab, launchd), onboarding", commands: ["schedule add", "schedule rm", "schedule source add", "schedule source rm", "onboarding", "resources memory apply", "resources cpu apply", "resources gpu apply", "identity run"] },
   { id: "A5", kind: "gate", label: "acting on sessions and panes that aren't the caller's", commands: ["act"] },
   { id: "A7", kind: "gate", label: "deleting data or replacing it in bulk", commands: ["item purge", "table delete", "tag delete", "import json", "focus close", "focus reopen", "storage clean", "resources storage apply"] },
   {
     id: "secret", kind: "secret", label: "secrets, permissions, settings, backups: always an exact allow rule",
-    commands: ["secrets", "secret", "perms", "settings", "backup", "resources storage grant", "resources memory grant", "resources cpu grant", "resources gpu grant"],
+    commands: ["secrets", "secret", "perms", "settings", "backup", "resources storage grant", "resources memory grant", "resources cpu grant", "resources gpu grant", "identity grant", "identity add", "identity login", "identity retire", "identity import"],
   },
 ];
 

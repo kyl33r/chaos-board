@@ -56,6 +56,10 @@ export function serve(port: number) {
   runImport(db).catch((e) => console.error("import", e));
   setInterval(() => runImport(db).catch((e) => console.error("import", e)), 60_000);
   setInterval(() => syncPanes(db).catch(() => {}), 10_000);
+  // Identity checks (docs/identities.md): read-only status per login, each at most every identity.check_h.
+  const checkIds = () => import("./identities").then((m) => m.verifyIdentities(db, { due: true })).catch((e) => console.error("identity checks", e));
+  setTimeout(checkIds, 60_000);
+  setInterval(checkIds, 15 * 60_000);
   ensureToken(); // launchers on this machine POST /api/runs/* with it (docs/runs.md)
   startPoller(db); // processes per machine, every procs.poll_s (docs/processes.md)
 

@@ -244,6 +244,71 @@ async function runCommand(argv: string[]) {
   } catch (e) { failPlain(e); }
 }
 
+/**
+ * board identity run <id> [--for H] -- <command>: run one command as one identity (its directory set, every
+ * other credential variable unset; refused when unhealthy, never a substitute). board identity login
+ * <provider> [--name x] [--machine M]: the owner, at a terminal, through the provider's own login flow into the
+ * identity's own directory; the board never sees the token. docs/identities.md
+ */
+async function identityCommand(argv: string[]) {
+  const dash = argv.indexOf("--");
+  const head = dash < 0 ? argv.slice(2) : argv.slice(2, dash), rest = dash < 0 ? [] : argv.slice(dash + 1);
+  const words: string[] = [], f: Record<string, string> = {};
+  for (let i = 0; i < head.length; i++) {
+    const m = /^--(for|name|machine)(?:=(.*))?$/.exec(head[i]);
+    if (m) { const v = m[2] ?? head[++i]; if (v === undefined) return failPlain(new BoardError(`--${m[1]} needs a value`, "invalid", `${B} identity --help`)); f[m[1]] = v; }
+    else if (head[i].startsWith("--")) return failPlain(new BoardError(`identity ${argv[1]} doesn't take ${head[i]}`, "invalid", `${B} identity --help`));
+    else words.push(head[i]);
+  }
+  const id = await import("./identities");
+  const db = open();
+  try {
+    if (argv[1] === "login") {
+      const provider = words[0];
+      if (!provider) throw new BoardError("which provider?", "invalid", `${B} identity login github --name alt`);
+      const name = f.name ?? "default";
+      const ident = `${provider}/${name}`;
+      const { ctx, done } = admit(db, await actorFor(db, "cli", { tty: TTY }), `identity login ${provider} --name ${name}`);
+      try {
+        if (!(ctx.role === "owner" && !ctx.granted && ctx.actor === "cli:owner" && process.stdin.isTTY)) throw new BoardError("only the owner, at a terminal, logs in", "forbidden", `the owner types: ${B} identity login ${provider} --name ${name}`);
+        id.parseId(ident);
+        let i: ReturnType<typeof id.getIdentity>;
+        try { i = id.getIdentity(db, ident); } catch { id.addIdentity(db, ctx, { provider, name, machine: f.machine }); i = id.getIdentity(db, ident); }
+        const r = id.loginArgv(db, i);
+        console.error(`${B}: ${ident}: the provider's own login, into ${i.location.ref}${i.machine !== id.hereName() ? ` on ${i.machine}` : ""}. The board doesn't see the token.`);
+        const child = Bun.spawn(r.argv, { env: r.env, stdio: ["inherit", "inherit", "inherit"] });
+        const code = await child.exited;
+        const h = await id.checkOne(db, id.getIdentity(db, ident));
+        console.log(`${ident}: ${h.state}${h.handle ? ` as ${h.handle}` : ""}${h.detail ? ` (${h.detail})` : ""}`);
+        done(code ?? 1);
+        process.exitCode = h.state === "ok" ? 0 : 1;
+      } catch (e) { done(exitOf(e)); throw e; }
+      return;
+    }
+    const name = words[0];
+    if (!name || !rest.length) throw new BoardError("board identity run <id> -- <command>", "invalid", `${B} identity run github/alt -- gh pr view 12`);
+    const { ctx, done } = admit(db, await actorFor(db, "cli", { tty: TTY }), `identity run ${name} -- ${rest.join(" ")}`);
+    try {
+      const r = await id.prepareRun(db, ctx, name, rest, { holder: f.for });
+      console.error(r.banner);
+      let code: number;
+      if (r.secret) {
+        const g = await import("./secret-guard");
+        for (const k of Object.keys(process.env)) if (!(k in r.env)) delete process.env[k];
+        Object.assign(process.env, r.env);
+        code = await g.runWithSecrets(db, ctx, [r.secret], r.argv, { out: (s) => { process.stdout.write(s); }, err: (s) => { process.stderr.write(s); } });
+      } else {
+        const child = Bun.spawn(r.argv, { env: r.env, stdio: ["inherit", "inherit", "inherit"] });
+        const fwd = (sig: NodeJS.Signals) => () => child.kill(sig);
+        process.on("SIGINT", fwd("SIGINT")); process.on("SIGTERM", fwd("SIGTERM"));
+        code = (await child.exited) ?? 1;
+      }
+      done(code);
+      process.exitCode = code;
+    } catch (e) { done(exitOf(e)); throw e; }
+  } catch (e) { failPlain(e); }
+}
+
 /** chaos ops … (docs/ops.md): CLI only. grant, resume and clear need the owner at a terminal. */
 async function opsCommand(argv: string[]) {
   if (argv.length === 1 || argv.includes("--help") || argv.includes("-h")) return console.log(groupHelp(["ops"]));
@@ -374,6 +439,10 @@ const CLI_ONLY: Record<string, string[]> = {
     `${B} secrets allow|disallow NAME -- <command words>\n      The owner: which commands may use a secret (resolved executable + argument prefix).`,
     `Who may run these: at a terminal you're the owner. Agents get what ${B} perms allows them (docs/permissions.md).`,
   ],
+  identity: [
+    `${B} identity run <id> [--for HOLDER] -- <command…>\n      Run one command as one identity: its directory set for that process, every other credential variable unset, a banner on stderr (identity · handle · route). The owner, or an agent with a live grant whose scope covers the command. Refused when the identity isn't ok; never a substitute account or an API key. Every attempt is logged. docs/identities.md`,
+    `${B} identity login <provider> [--name x] [--machine M]\n      The owner, at a terminal: the provider's own login flow into the identity's own directory (added first if new), then a check. The token goes from the provider to the tool's store; the board never sees it.`,
+  ],
   run: [
     `${B} run start [--item N] [--also N,M] [--machine M] [--pid P] [--note T] -- <label>\n      Record a run you started; prints its id. --item is its primary item, --also the others. The label is stored redacted. docs/runs.md`,
     `${B} run exec [--item N] [--also N,M] [--note T] -- <command>\n      Record, run, heartbeat and end a command (its exit code decides done or failed). bin/board-run is this.`,
@@ -434,6 +503,7 @@ async function main(argv: string[]) {
     return console.log(`${B} ${v.versionLine()}${file !== v.SCHEMA ? ` · the database is at schema ${file}` : ""}`);
   }
   if (argv[0] === "secrets" && ["run", "allow", "disallow"].includes(argv[1] ?? "")) return secretsCommand(argv);
+  if (argv[0] === "identity" && (argv[1] === "run" || argv[1] === "login") && !argv.slice(0, argv.indexOf("--") < 0 ? argv.length : argv.indexOf("--")).some((w) => w === "--help" || w === "-h")) return identityCommand(argv);
   if (argv[0] === "perms") return permsCommand(argv);
   if (argv[0] === "ops") return opsCommand(argv);
   if (argv[0] === "run" && (argv[1] === "start" || argv[1] === "exec") && argv.includes("--")) return runCommand(argv);
