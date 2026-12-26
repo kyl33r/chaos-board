@@ -28,7 +28,8 @@ const paneOf = (ctx: Ctx) => (/^(?:cli|mcp):(.+)$/.exec(ctx.actor)?.[1] ?? null)
 
 const ready = new WeakSet<Database>();
 export function ensureAlloc(db: Database) {
-  if (ready.has(db)) return;
+  // A refused first call rolls its transaction back, tables included: trust the schema, not a cache.
+  if (ready.has(db) && db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'resource_grants'").get()) return;
   ensureRequests(db);
   db.exec(`CREATE TABLE IF NOT EXISTS resource_allocations (id INTEGER PRIMARY KEY, request_id INTEGER, holder TEXT NOT NULL, machine TEXT NOT NULL, kind TEXT NOT NULL,
       amount REAL NOT NULL, unit TEXT NOT NULL, granted_by TEXT NOT NULL, granted_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,

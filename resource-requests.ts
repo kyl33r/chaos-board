@@ -8,7 +8,7 @@ export type Kind = (typeof KINDS)[number];
 
 const ready = new WeakSet<Database>();
 export function ensureRequests(db: Database) {
-  if (ready.has(db)) return;
+  if (ready.has(db) && db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'resource_requests'").get()) return;
   const has = (t: string) => !!db.query<{ n: string }, [string]>("SELECT name AS n FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
   if (!has("resource_requests") && has("storage_clean_requests")) db.exec("ALTER TABLE storage_clean_requests RENAME TO resource_requests");
   db.exec(`CREATE TABLE IF NOT EXISTS resource_requests (id INTEGER PRIMARY KEY, host TEXT NOT NULL, by TEXT NOT NULL, reason TEXT NOT NULL,
