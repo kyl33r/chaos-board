@@ -49,3 +49,29 @@
 .goals .freqs { margin: 0.5rem 0 1rem; }
 .goals .freq { border: 1px solid var(--warn, #c90); border-radius: 6px; padding: 0.4rem 0.6rem; margin-bottom: 0.5rem; }
 .goals .freq p { margin: 0; }
+
+/* Task groups (focus-groups.ts): the sticky group pills, the small step badges, "N more" folds. */
+.goals .gpills { position: sticky; top: var(--gp-top, 0px); z-index: 1; display: flex; gap: 6px; flex-wrap: wrap; padding: 6px 0; margin-bottom: 0.4rem; background: var(--bg); border-bottom: 1px solid var(--border); }
+.goals .gpill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px; color: var(--text); text-decoration: none; background: var(--surface); font-size: 0.9em; white-space: nowrap; }
+.goals .gpill kbd { font-size: 0.75em; opacity: 0.7; }
+.goals .gpill.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.goals .gpneeds { min-width: 1.3em; padding: 0 5px; border-radius: 999px; background: var(--warn, #c98a00); color: var(--bg); font-size: 0.8em; text-align: center; font-variant-numeric: tabular-nums; }
+.goals .gpprog { font-variant-numeric: tabular-nums; font-size: 0.85em; }
+.goals section.goal { scroll-margin-top: calc(var(--gp-top, 0px) + 3.2rem); }
+.goals .gbadge { display: inline-block; padding: 0 6px; margin-right: 4px; border: 1px solid var(--border); border-radius: 4px; font-size: 0.78em; line-height: 1.5; white-space: nowrap; }
+.goals .gbadge.g-gate { border-color: var(--accent); }
+.goals .gbadge.g-later { border-style: dashed; color: var(--muted); }
+.goals .gbadge.g-risk { border-color: var(--err); color: var(--err); }
+.goals .gbadge.g-why { margin-left: 6px; color: var(--muted); }
+.goals .gmore-steps > summary, .goals .gmore > summary { cursor: pointer; margin: 0.3rem 0; }
+.goals .gmore { margin-top: 0.8rem; padding: 6px 10px; border: 1px dashed var(--border); border-radius: 6px; }
+.goals .gmore-row { padding: 2px 0; }
+/* Narrow screens: the pills are tabs and only the chosen group shows. */
+@media (max-width: 640px) {
+  .goals.tabs .gpills { flex-wrap: nowrap; overflow-x: auto; gap: 0; padding: 0; }
+  .goals.tabs .gpill { border-radius: 0; border-width: 0 0 2px; background: none; }
+  .goals.tabs .gpill.on { box-shadow: none; border-bottom-color: var(--accent); }
+  .goals.tabs section.goal:not(.active) { display: none; }
+}
+/* Room below the last group, so a jump to any group (pill, key, palette, #g-<id>) brings it to the top. */
+.goals.view-cards:has(.gpills) { padding-bottom: 70vh; }

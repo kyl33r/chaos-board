@@ -218,6 +218,11 @@ function helpSections() {
     [[kd("item.details")], "open the selected choice's pane"],
     [["✓", "✗", "reply"], "✓ approve (its pane, else the master, hears \"Approved: …\"); ✗ delete (nothing sent; Undo, or Restore under Deleted); reply: your words, naming what they answer"],
   ]);
+  // The Focus page's group pills (pages/goals.js): the number keys jump between its groups there.
+  groups.set("Focus", [
+    [["1–5"], "on Focus: jump to task group N (its pill); the number keys switch pages everywhere else"],
+    [["pill"], "click a group's pill to jump to it; #g-<id> in the URL opens that group"],
+  ]);
   groups.set("Filter bar", [
     [["under the nav"], "one filter for every page: text, tags, status, pane state, pane, time and risk; greyed where it doesn't apply"],
     [["+ tag", "✕"], "tags; all of / any of with two or more"],
