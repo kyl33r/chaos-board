@@ -333,6 +333,38 @@ Checkout redesign: 6 need you, 1 blocking
   + 3 more (0 blocking): board next --focus checkout --n 0
 ```
 
+## Focus groups and the jump palette (the owner, 2026-12-26)
+
+The Focus page is readable at a glance: a few task groups (goals), each with the next things to do.
+
+- **At most `focus.limit` groups** (default 5; `board focus limit N`), ranked: domain goals (key `domain:*`) first,
+  then pinned goals (`board focus pin <goal>`), then goals with a blocking step, then the most items waiting on
+  their steps, then the most recent. The rest fold under "N more groups"; "Full list →" is `?groups=all`.
+- **Each group shows its next 3 steps**, ranked as Next 3 does (a blocking step pinned first, then what most
+  waits on it, then the ask kind, then the oldest), and the rest under "N more".
+- **One progress line**: "landing: 4 of 5 gate steps" when the goal has gate steps, else "4 of 5 done". A step's
+  role in a goal is `goal_links.role`: a gate step, a plain step, or a later-phase step. Later steps are marked
+  "later", never count toward the landing bar and never take a next-3 slot.
+- **Small badges per step**, each a word with a tooltip: state, owner pane (or "nobody"), risk (the blocking
+  reason, or an urgent P0/P1 priority) and age. They are badges, not filters.
+- **Group pills**: a sticky row, one pill per shown group with its key (1-5), short name, needs-you count and
+  progress ("1/3"), plus "+N more" for the folded ones. A click scrolls to the group, flashes it and sets
+  `#g-<id>` (shareable; a folded group opens). The current group's pill follows the scroll. Keys 1-5 jump on
+  this page (they shadow the page-switch keys there only). On a narrow screen the pills are tabs.
+- **The jump palette** (Ctrl+J, the `jump.palette` key, rebindable; Cmd+J is the browser's Downloads): a fuzzy
+  list of every target on the current page, then the other pages. A page declares its targets once:
+  `Jump.register(page, () => [{ label, anchor, group, badge }])`; a page that declares none gets its headed
+  sections. Focus registers its groups, their next steps and the folded groups.
+
+Short verbs (ids or a few words of a title; each prints the next line to type; all take `--json`):
+
+| Task | Before | After |
+| --- | --- | --- |
+| Goal with 2 gate steps and 1 later step | 7 commands (`item add --kind goal`, 3 × `item add`, 3 × `goal link`), no gate or later at all | `board goal add "Launch" --gate "run done" --gate "audit read" --later "policy compare"` |
+| Mark a step done with evidence | `board item done 233 "evidence"` (id only, no hint) | `board step done "run done" "evidence"` (prints the landing and the next step) |
+| Put a goal first | `board item pin 228` (its own table only) | `board focus pin "launch"` |
+| Reorder groups | `item move`/`item top` per table | none needed: the rank is computed; pin to override |
+
 ## Row buttons (the owner, 2026-12-11)
 
 Every work-item row has ✓, ✗ and the reply box:

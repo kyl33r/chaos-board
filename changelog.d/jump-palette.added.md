@@ -1,0 +1,1 @@
+**Ctrl+J opens a jump palette on every page.** Type to filter the places on the current page (on Focus: its groups and their next steps) and the other pages; arrows and Enter jump, Esc closes. The key is rebindable in Settings and listed in the ? help.
