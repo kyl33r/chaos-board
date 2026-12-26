@@ -3,48 +3,16 @@
 // board's own run record (runs that didn't go through fleetq: a pane's tests, a long process). Each row has its
 // state, queue, machine, owner pane, item, start, duration, CPU and peak memory, exit, disk delta, a reason in
 // plain words when it didn't succeed, and the commands that show its log and result. When fleetq is down or
-// slow, the last good read is shown with its age.
+// slow, the last good read is shown with its age. fleetq is read through its plugin (executor-fleetq.ts): until the
+// owner grants jobs.read, the page shows the board's runs only.
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
 import { list as runList, notViaFleetq, heavyNow, type Run } from "./runs";
-import { cacheGet, cachePut } from "./store";
 import type { Exec } from "./compute";
+import { gate, read, run } from "./executor-fleetq";
+import { strip as pluginStrip } from "./plugins";
 
-/** fleetq answers in JSON even when it exits non-zero, so stdout is kept either way. */
-export const run: Exec = async (argv, timeoutMs) => {
-  let t: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const p = Bun.spawn(argv, { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
-    t = setTimeout(() => p.kill(), timeoutMs);
-    const out = await new Response(p.stdout).text();
-    await p.exited;
-    return out.trim() ? out : null;
-  } catch { return null; } finally { clearTimeout(t); }
-};
-
-export interface Raw { at: number; jobs: any[]; queues: any | null }
-export interface Read { raw: Raw | null; ok: boolean; error: string | null; age_s: number | null }
-
-let reading: Promise<Read> | null = null, last: Raw | null = null, lastAt = 0, savedAt = 0;
-// The copy kept for a restart while fleetq is down: fleetq's full answer is ~3 MB, so it is written at most every
-// 5 minutes, not on every 15 s read (that rewrote the cache row, and the WAL, all day while a page was open).
-const SAVE_MS = 300_000;
-const FRESH_MS = 15_000;
-/** One read of fleetq (shared by callers within 15 s); on failure, the last good one and why. */
-export function read(call: Exec = run, now = Date.now()): Promise<Read> {
-  if (last && now - lastAt < FRESH_MS) return Promise.resolve({ raw: last, ok: true, error: null, age_s: Math.round((now - last.at) / 1000) });
-  return (reading ??= (async () => {
-    const [j, q] = await Promise.all([call(["fleetq", "jobs", "--all", "--json"], 30_000), call(["fleetq", "queues", "--json"], 30_000)]);
-    let jobs: any = null, queues: any = null;
-    try { jobs = j ? JSON.parse(j) : null; } catch {}
-    try { queues = q ? JSON.parse(q) : null; } catch {}
-    const good = jobs && jobs.ok !== false && Array.isArray(jobs.jobs);
-    if (good) { last = { at: now, jobs: jobs.jobs.map((x: any) => x.job ?? x), queues: queues && queues.ok !== false ? queues : null }; lastAt = now; if (now - savedAt >= SAVE_MS) { cachePut("jobs:last", last); savedAt = now; } return { raw: last, ok: true, error: null, age_s: 0 }; }
-    const prev = last ?? cacheGet<Raw>("jobs:last", 7 * 86_400);
-    const why = jobs?.error?.message ?? (j == null ? "fleetq didn't answer (not installed, down, or the daemon timed out)" : "fleetq's answer wasn't JSON");
-    return { raw: prev, ok: false, error: why, age_s: prev ? Math.round((now - prev.at) / 1000) : null };
-  })().finally(() => { reading = null; }));
-}
+export { run, read, type Raw, type Read } from "./executor-fleetq";
 
 // ---- rows ----
 
@@ -130,14 +98,14 @@ export function queueStrip(queues: any | null, jobs: any[], now = Date.now()) {
 const WINDOW_S = 86_400, CAP = 300;
 /** The page: rows (running, queued, then the last 24 h of finished, newest first), the queue strip, and the heavy work outside fleetq. */
 export async function jobsView(db: Database, call: Exec = run, now = Date.now()) {
-  const r = await read(call, now);
+  const r = await read(call, now, gate(db, now));
   const runs = runList(db, { state: "all" });
   const fq = r.raw ? fromFleetq(r.raw.jobs, runs, now) : [];
   const rows = [...fq, ...fromBoard(runs)].filter((x) => x.group === "running" || x.group === "queued" || (x.finished_at ?? 0) > now - WINDOW_S * 1000);
   const rank = (x: Row) => (x.group === "running" ? 0 : x.group === "queued" ? 1 : 2);
   rows.sort((a, b) => rank(a) - rank(b) || (b.finished_at ?? b.started_at ?? b.submitted_at ?? 0) - (a.finished_at ?? a.started_at ?? a.submitted_at ?? 0));
   return {
-    at: now, fleetq: { ok: r.ok, error: r.error, age_s: r.age_s }, rows: rows.slice(0, CAP), total: rows.length,
+    at: now, fleetq: { ok: r.ok, error: r.error, age_s: r.age_s, granted: r.granted }, plugin: pluginStrip(db, "fleetq"), rows: rows.slice(0, CAP), total: rows.length,
     strip: queueStrip(r.raw?.queues ?? null, r.raw?.jobs ?? [], now), not_via_fleetq: notViaFleetq(heavyNow()),
   };
 }
@@ -186,9 +154,9 @@ export function rollup(jobs: any[], windowS: number, now = Date.now()) {
 }
 
 /** The rollup from the same fleetq read as the Jobs page (shared within 15 s; the last good read when fleetq is down). */
-export async function rollupView(windowS: number, call: Exec = run, now = Date.now()) {
-  const r = await read(call, now);
-  return { at: now, fleetq: { ok: r.ok, error: r.error, age_s: r.age_s }, ...rollup(r.raw?.jobs ?? [], windowS, now) };
+export async function rollupView(db: Database, windowS: number, call: Exec = run, now = Date.now()) {
+  const r = await read(call, now, gate(db, now));
+  return { at: now, fleetq: { ok: r.ok, error: r.error, age_s: r.age_s, granted: r.granted }, ...rollup(r.raw?.jobs ?? [], windowS, now) };
 }
 
 export const COMMANDS: Command[] = [
@@ -196,7 +164,7 @@ export const COMMANDS: Command[] = [
     name: "jobs.rollup", tool: "jobs_rollup",
     summary: "fleetq's jobs summed per pane and per class (check:tests, check:run, …) over a window: jobs, failed, CPU seconds (the compute cost), wall time, queue wait, peak memory; and each pane's CPU per day for the last 7 days. The same read as `jobs`. Read-only.",
     props: { since: { type: "string", enum: ["24h", "7d"], description: "the window (default 24h)" } },
-    run: async (_db, a) => rollupView(a.since === "7d" ? 7 * 86_400 : 86_400),
+    run: async (db, a) => rollupView(db, a.since === "7d" ? 7 * 86_400 : 86_400),
   },
   {
     name: "jobs", tool: "jobs",
@@ -211,7 +179,7 @@ export const COMMANDS: Command[] = [
 ];
 
 export async function handle(db: Database, url: URL): Promise<Response | null> {
-  if (url.pathname === "/api/jobs/rollup") return Response.json(await rollupView(url.searchParams.get("since") === "7d" ? 7 * 86_400 : 86_400));
+  if (url.pathname === "/api/jobs/rollup") return Response.json(await rollupView(db, url.searchParams.get("since") === "7d" ? 7 * 86_400 : 86_400));
   if (url.pathname !== "/api/jobs") return null;
   return Response.json(await jobsView(db));
 }

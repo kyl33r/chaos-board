@@ -23,6 +23,7 @@ import { cacheGet, cachePut } from "./store";
 import { GPU_SCRIPT, parseGpu, type GpuRead } from "./gpu";
 import * as storage from "./storage";
 import { localStamp } from "./clock";
+import { runningJobs } from "./executor-fleetq";
 
 // ---- shapes ----
 
@@ -404,17 +405,7 @@ export function tagContext(db: Database, rules = loadRules()): TagContext {
   const panes = db.query<{ name: string; pid: number | null }, []>("SELECT name, pid FROM panes WHERE state != 'gone' AND pid IS NOT NULL").all();
   const title = db.query<{ title: string }, [number]>("SELECT title FROM live_items WHERE id = ?");
 
-  let jobs: TagContext["jobs"] = [], jobsOk = false;
-  try {
-    const r = Bun.spawnSync(["fleetq", "--json", "jobs"], { stdout: "pipe", stderr: "ignore" });
-    const q = JSON.parse(r.stdout.toString() || "{}");
-    jobsOk = r.exitCode === 0 && Array.isArray(q.jobs);
-    probes.record({ kind: "fleetq", host: probes.here(), at: Date.now(), ok: jobsOk, error: jobsOk ? null : "fleetq --json jobs failed", cadence_s: 5, why: "each Compute page poll", next_at: null }, db);
-    jobs = (q.jobs ?? []).map((x: any) => x.job ?? x).filter((j: any) => j.state === "running" && j.started_at_ms).map((j: any) => {
-      const labels: string[] = j.labels ?? [];
-      return { host: j.host, started_s: Math.floor(j.started_at_ms / 1000), id: String(j.id).slice(0, 8), pane: labels.find((l) => l.startsWith("pane="))?.slice(5) ?? null, label: labels.join(",") || null };
-    });
-  } catch {}
+  const { jobs, ok: jobsOk } = runningJobs(db, (ok) => probes.record({ kind: "fleetq", host: probes.here(), at: Date.now(), ok, error: ok ? null : "fleetq --json jobs failed", cadence_s: 5, why: "each Compute page poll", next_at: null }, db));
   return {
     rules,
     paths: Object.fromEntries(Object.entries((getSetting(db, "procs.path_items") as Record<string, string>) ?? {}).map(([k, v]) => [k, Number(v)]).filter(([, v]) => Number.isInteger(v))),

@@ -16,7 +16,7 @@ export const CLASSES: Klass[] = [
       "item", "step", "claim", "goal", "goals", "tag", "pane tag", "pane tags", "panes",
       "table new", "table rename", "table rank", "table park", "table unpark",
       "run", "compute", "procs", "proc tag", "proc untag", "schedules", "schedule sources", "schedule requests", "schedule drop",
-      "game", "focus close preview", "focus close request", "focus close notices", "focus close notify", "storage", "storage clean request", "storage clean grants", "storage clean revoke", "resources", "version next", "jobs", "cleanup",
+      "game", "focus close preview", "focus close request", "focus close notices", "focus close notify", "storage", "storage clean request", "storage clean grants", "storage clean revoke", "resources", "version next", "jobs", "cleanup", "fleet", "plugin list", "plugin grants", "plugin revoke",
       "decide", "decide supersede", "decide kind", "decisions", "decision", "grants",
       "attach", "shot", "media list", "media show", "media open", "media verify", "media clean request",
       "identity list", "identity status", "identity verify", "identity uses", "identity need", "identity lease", "identity release", "identity revoke", "identity env", "identity repo",
@@ -27,7 +27,7 @@ export const CLASSES: Klass[] = [
   { id: "A7", kind: "gate", label: "deleting data or replacing it in bulk", commands: ["item purge", "table delete", "tag delete", "import json", "focus close", "focus reopen", "storage clean", "resources storage apply", "decide import", "media rm", "media clean"] },
   {
     id: "secret", kind: "secret", label: "secrets, permissions, settings, backups: always an exact allow rule",
-    commands: ["secrets", "secret", "perms", "settings", "backup", "resources storage grant", "resources memory grant", "resources cpu grant", "resources gpu grant", "identity grant", "identity add", "identity login", "identity retire", "identity import", "decide grant", "approve", "approval decline", "approval enroll", "approval passkey"],
+    commands: ["secrets", "secret", "perms", "settings", "backup", "plugin grant", "resources storage grant", "resources memory grant", "resources cpu grant", "resources gpu grant", "identity grant", "identity add", "identity login", "identity retire", "identity import", "decide grant", "approve", "approval decline", "approval enroll", "approval passkey"],
   },
 ];
 

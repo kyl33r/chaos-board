@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "chaos-board/executor/v1",
+  "title": "executor/v1, read subset (docs/plugins.md)",
+  "description": "What an executor plugin answers the board. Phase 1 covers hello, jobs and queues; submit, cancel, events, hosts and workspaces come later. Fields not listed are kept and ignored.",
+  "$defs": {
+    "hello": {
+      "type": "object",
+      "required": ["executor", "version", "contracts"],
+      "properties": {
+        "executor": { "type": "string", "description": "the plugin id" },
+        "version": { "type": "string" },
+        "contracts": { "type": "array", "items": { "type": "string" }, "contains": { "const": "executor/v1" } }
+      }
+    },
+    "job": {
+      "type": "object",
+      "required": ["id", "state"],
+      "properties": {
+        "id": { "type": "string" },
+        "state": { "type": "string", "description": "running, queued, succeeded, failed, cancelled, timed_out, stalled, interrupted, spawn_failed, monitoring_failed" },
+        "host": { "type": ["string", "null"] },
+        "kind": { "type": ["string", "null"] },
+        "labels": { "type": "array", "items": { "type": "string" }, "description": "pane=<name> names the agent the job runs for" },
+        "queue_limit_ms": { "type": ["number", "null"] },
+        "submitted_at_ms": { "type": ["number", "null"] },
+        "started_at_ms": { "type": ["number", "null"] },
+        "outcome": { "type": "object", "properties": { "state": { "type": "string" }, "exit_code": { "type": ["number", "null"] }, "finished_at_ms": { "type": ["number", "null"] } } }
+      }
+    },
+    "jobs": {
+      "type": "object",
+      "required": ["jobs"],
+      "properties": { "jobs": { "type": "array", "items": { "$ref": "#/$defs/job" } } }
+    },
+    "queues": {
+      "type": "object",
+      "required": ["ordinary"],
+      "properties": {
+        "ordinary": { "type": "array", "items": { "type": "object", "required": ["limit_ms"], "properties": { "limit_ms": { "type": "number" }, "queued": { "type": "number" }, "running": { "type": "number" }, "accepting": { "type": "boolean" } } } },
+        "emergency": { "type": "object", "properties": { "queued": { "type": "number" }, "running": { "type": "number" } } },
+        "maintenance": { "type": "object", "properties": { "admission_open": { "type": "boolean" }, "dispatch_open": { "type": "boolean" } } }
+      }
+    }
+  }
+}

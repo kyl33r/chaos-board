@@ -1,0 +1,8 @@
+{
+  "ok": true,
+  "jobs": [
+    { "id": "a1b2c3d4", "state": "running", "host": "build-1", "kind": "check:tests", "labels": ["pane=release-notes"], "queue_limit_ms": 1800000, "submitted_at_ms": 1800000000000, "started_at_ms": 1800000060000 },
+    { "id": "b2c3d4e5", "state": "queued", "host": null, "kind": "command", "labels": ["pane=backtest"], "queue_limit_ms": 1800000, "submitted_at_ms": 1800000300000, "started_at_ms": null },
+    { "id": "c3d4e5f6", "state": "succeeded", "host": "build-2", "kind": "check:run", "labels": ["pane=release-notes"], "queue_limit_ms": 300000, "submitted_at_ms": 1799999000000, "started_at_ms": 1799999010000, "outcome": { "state": "succeeded", "exit_code": 0, "finished_at_ms": 1799999400000 } }
+  ]
+}

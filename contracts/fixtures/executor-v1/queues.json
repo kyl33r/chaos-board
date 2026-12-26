@@ -1,0 +1,6 @@
+{
+  "ok": true,
+  "ordinary": [ { "limit_ms": 1800000, "queued": 1, "running": 1, "accepting": true }, { "limit_ms": 300000, "queued": 0, "running": 0, "accepting": true } ],
+  "emergency": { "queued": 0, "running": 0 },
+  "maintenance": { "admission_open": true, "dispatch_open": true }
+}

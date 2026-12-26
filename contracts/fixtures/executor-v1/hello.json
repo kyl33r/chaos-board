@@ -1,0 +1,1 @@
+{ "executor": "fleetq", "version": "0.1.8", "contracts": ["executor/v1"] }

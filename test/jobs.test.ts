@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { closeDb, open } from "../store";
 import { fromBoard, fromFleetq, jobsView, queueStrip, read, reason, rollup } from "../jobs";
+import { deps as pluginDeps, grant } from "../plugins";
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-jobs-`);
 const db = open(`${dir}/t.db`);
@@ -64,6 +65,12 @@ describe("reading fleetq", () => {
       { job: job({ id: "q", state: "queued", started_at_ms: null }) },
       { job: job({ id: "r", state: "running" }) },
     ] }) : JSON.stringify({ ordinary: [] }));
+    pluginDeps.locate = () => ({ path: "/opt/fleetq", digest: "d1", version: "0.1.8" });
+    const before = await jobsView(db, call, NOW + 10 * MIN);
+    expect(before.rows.filter((x) => x.source === "fleetq")).toEqual([]);
+    expect(before.fleetq).toMatchObject({ granted: false, error: null });
+    expect(before.plugin.text).toBe("fleetq found, not granted · chaos plugin grant fleetq jobs.read queues.read");
+    grant(db, { actor: "cli:owner", role: "owner" }, "fleetq", ["jobs.read", "queues.read"]);
     const v = await jobsView(db, call, NOW + 10 * MIN);
     expect(v.rows.filter((x) => x.source === "fleetq").map((x) => x.id)).toEqual(["r", "q", "done"]);
   });

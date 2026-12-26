@@ -11,6 +11,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { CONFIG } from "./config";
 import { INBOX, IMPORT, ops, type Item } from "./store";
 import { lastStateEvent, transition } from "./lifecycle";
+import { needsRows as pluginNeeds } from "./plugins";
 
 /** One row as its source sees it now. `key` is unique per source (the external key). */
 export interface Upsert {
@@ -140,5 +141,7 @@ function autoDismissed(db: Database, id: number) {
 
 /** Every adapter, each in its own transaction. */
 export function syncSources(db: Database) {
-  return Object.fromEntries(ADAPTERS.map((a) => [a.source, db.transaction(() => upsertItems(db, a.source, a.rows()))()]));
+  const out = Object.fromEntries(ADAPTERS.map((a) => [a.source, db.transaction(() => upsertItems(db, a.source, a.rows()))()]));
+  // A plugin installed but not granted is one Needs You row with the line to type (docs/plugins.md); it closes on the grant.
+  return { ...out, plugin: db.transaction(() => upsertItems(db, "plugin", pluginNeeds(db)))() };
 }
