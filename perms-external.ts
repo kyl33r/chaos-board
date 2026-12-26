@@ -32,6 +32,12 @@ export const MAX_DAYS = 14;
 const DECISIONS = ["deny", "ask", "allow"] as const;
 const BOARD_NAMES = new Set([PRODUCT.cli, "board", "chaos"]);
 const RUNS_ANOTHER = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "env", "xargs", "sudo", "doas", "exec", "command", "builtin", "nohup", "time", "nice", "source", "."]);
+/**
+ * Built in, not a rule (docs/identities.md): an agent never switches, logs into or out of, refreshes or prints a
+ * tool's shared login. One switch changes the account for every pane; logins are the owner's (board identity login).
+ */
+export const LOGIN_DENY: string[][] = [["gh", "auth", "switch", "**"], ["gh", "auth", "login", "**"], ["gh", "auth", "logout", "**"], ["gh", "auth", "refresh", "**"], ["gh", "auth", "token", "**"],
+  ["glab", "auth", "login", "**"], ["glab", "auth", "logout", "**"]];
 const DAY = 86_400_000;
 const today = () => new Date().toISOString().slice(0, 10);
 const days = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / DAY);
@@ -108,6 +114,8 @@ export function decideExternal(p: Policy, cmd: string, cwd: string, o: { today?:
     }
     const d = p.external.find((r) => r.decision === "deny" && matchArgv(r.argv, seg));
     if (d) return { decision: "deny", rule: d.id, reason: `denied by the owner's rule ${d.id} (${d.argv.join(" ")})` };
+    const bare = [seg[0].slice(seg[0].lastIndexOf("/") + 1), ...seg.slice(1)];
+    if (LOGIN_DENY.some((pat) => matchArgv(pat, bare))) return { decision: "deny", rule: "identity", reason: `${bare.slice(0, 3).join(" ")} changes or reads a shared login: logins are the owner's (board identity login); agents run as an identity with board identity run` };
     const a = p.external.find((r) => r.decision === "ask" && matchArgv(r.argv, seg));
     if (a) asked ??= { decision: "ask", rule: a.id, reason: `the owner's rule ${a.id} asks first (${a.argv.join(" ")})` };
   }

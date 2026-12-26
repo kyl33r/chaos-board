@@ -45,6 +45,9 @@ It refuses, and logs the refusal, when:
 - the identity isn't `ok`. It never uses another account or an API key instead;
 - an agent has no live grant whose scope covers the command;
 - the command is `gh auth switch|login|logout|token|refresh` or the `glab` equivalent: logins are the owner's;
+
+The perms hook (`chaos perms hook`, docs/permissions.md) also denies those commands to agent panes outside
+`identity run`, in any segment of a line. The owner's own terminal isn't hooked.
 - an API-key identity has no spend cap.
 
 An API-key identity runs through `board secrets run`, so its value stays in the secrets store and its output is

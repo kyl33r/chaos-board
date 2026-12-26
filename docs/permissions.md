@@ -117,6 +117,9 @@ Code `Bash(...)` rule, the hook sees the working directory, so a rule can hold i
 - `**` in a write allow needs `--wide`, typed by the owner; `chaos perms list` flags it.
 - **Deny rules are a tripwire**, checked on every part of a line. A deny list by flag can't be complete
   (`git -c alias.p='push -f' p`), so the safety rests on the exact allows.
+- **Built in, whatever the rules say:** `gh auth switch|login|logout|refresh|token` and
+  `glab auth login|logout` are denied in any part of a line. One switch changes the account for every pane;
+  logins are the owner's (`board identity login`, [identities.md](identities.md)).
 - `capability` links a rule to a standing capability record. `chaos perms list` says when the record is
   missing.
 

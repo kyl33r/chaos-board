@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { closeDb, open, type Ctx } from "../store";
 import { call, errorOut } from "../api";
 import { classify as permClass } from "../perm-classes";
+import { decideExternal } from "../perms-external";
 import { envFor, getIdentity, importProposals, prepareRun, repoHandle, setExec, type Exec } from "../identities";
 import { hereName } from "../identities";
 
@@ -149,6 +150,14 @@ describe("repos, import, audit classes", () => {
     expect(p.map((x) => x.line)).toEqual(["board identity login github --name first", "board identity add ssh work-gl --location work-gl", "board identity add claude default --location default"]);
     expect(p[1].why).toContain("--transport-of gitlab/<name>");
     expect((db.query("SELECT count(*) AS n FROM identities").get() as any).n).toBe(before);
+  });
+
+  test("the perms hook denies an agent's shared-login commands, in any segment, by any path; other gh commands are untouched", () => {
+    const pol = { external: [], board: () => null };
+    for (const cmd of ["gh auth switch --user alt", "/opt/bin/gh auth token", "true && gh auth login --hostname github.com", "GH_CONFIG_DIR=/x glab auth logout"])
+      expect(decideExternal(pol, cmd, root)).toMatchObject({ decision: "deny", rule: "identity" });
+    expect(decideExternal(pol, "gh auth status", root).decision).not.toBe("deny");
+    expect(decideExternal(pol, "gh pr view 1", root).decision).not.toBe("deny");
   });
 
   test("audit mode: reads are P2, run is A4, grant/add/login are secret-class exact rules", () => {
