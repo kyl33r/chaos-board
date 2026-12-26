@@ -24,6 +24,7 @@
     { id: "nav.toggle", op: "settings.set", group: "Pages", label: "sidebar: icons only, or icons and names", key: "b", global: true },
     { id: "theme.cycle", op: "settings.set", group: "Pages", label: "next theme", key: "T", global: true },
     { id: "game.toggle", op: "game.set", group: "Pages", label: "game mode on / off: XP, streaks and confetti for closing items", key: "G", global: true },
+    { id: "jump.palette", op: "ui:jump", group: "Pages", label: "jump to: a group, item or section on this page, or another page (type, ↑ ↓, Enter)", key: "Ctrl-j", global: true },
     { id: "help", op: "ui:help", group: "Pages", label: "this help (also Settings → Help)", key: "?", global: true },
     { id: "view.popout", op: "view.url", group: "Pages", label: "open this view in a new window (also Settings → Window)", key: "W", global: true },
     { id: "close", op: "ui:close", group: "Move", label: "close the drawer or help; clear the filter", key: "Escape", global: true },

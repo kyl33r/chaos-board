@@ -28,6 +28,7 @@ bottom (docs/layout.md, "Order"). The numbers below are the built-in order.
 | `b` | `nav.toggle` | sidebar: icons only, or icons and names |
 | `T` | `theme.cycle` | next theme |
 | `G` | `game.toggle` | game mode on / off: XP, streaks and confetti for closing items |
+| `Ctrl-j` | `jump.palette` | jump to: a group, item or section on this page, or another page (type, ↑ ↓, Enter) |
 | `?` | `help` | this help (also Settings → Help) |
 | `W` | `view.popout` | open this view in a new window (also Settings → Window) |
 

@@ -5,6 +5,7 @@ export const UI_ONLY: Record<string, string> = {
   "ui:display": "expands or collapses a row's tag pills (display only)",
   "ui:close": "closes an overlay or the drawer",
   "ui:help": "opens the help overlay; the CLI equivalent is `chaos help`, a built-in",
+  "ui:jump": "the jump palette (Ctrl+J): scrolls this page or switches pages; changes nothing",
   "ui:tour": "steps through the start guide (Next/Back)",
   "ui:focus": "gives the page keyboard focus",
   "ui:select": "moves the keyboard selection; agents address items by id",

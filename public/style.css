@@ -660,3 +660,18 @@ body.sb-wide #sidebar .sblabel kbd { margin-top: 1px; }
 .needs .nrlist h4 { margin: 4px 0; font-size: 13px; }
 .needs .nrlist ul { margin: 0; padding-left: 18px; }
 .needs .nrules code { font-size: 12px; }
+
+/* The jump palette (jump.js): Ctrl+J. */
+#jump { position: fixed; inset: 0; z-index: 60; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; background: rgb(0 0 0 / 0.25); }
+#jump[hidden] { display: none; }
+#jump .jbox { width: min(560px, 92vw); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 40px rgb(0 0 0 / 0.25); overflow: hidden; }
+#jump input { width: 100%; box-sizing: border-box; padding: 12px 14px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text); font-size: 1.05em; outline: none; }
+#jump ul { list-style: none; margin: 0; padding: 4px 0; max-height: 50vh; overflow-y: auto; }
+#jump li { display: flex; gap: 10px; align-items: baseline; padding: 6px 14px; cursor: pointer; }
+#jump li.on { background: var(--select, rgb(127 127 127 / 0.15)); }
+#jump .jlabel { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#jump .jgroup, #jump .jbadge { font-size: 0.82em; white-space: nowrap; }
+#jump .jbadge { border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; }
+#jump .jhint { margin: 0; padding: 6px 14px; border-top: 1px solid var(--border); font-size: 0.8em; }
+.jump-flash { animation: jump-flash 1.4s ease-out; }
+@keyframes jump-flash { 0% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: 0 0 0 3px transparent; } }
