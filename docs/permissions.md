@@ -151,6 +151,11 @@ The owner installs it once, in `~/.claude/settings.json`:
 
 `chaos perms hook` reads the hook's JSON (the command and `cwd`) and decides in this order:
 
+0. **One exception, for two read-only board commands.** `chaos perms hook --dry "<line>" [--cwd DIR]` and
+   `chaos perms check "<line>"` only read the line they are given, so words in its quotes (a login switch, a
+   force push) are not denied. Only when the whole line is that one plain command: an operator outside the
+   quotes, a second command, or `$`, backticks or `\` inside double quotes, and step 1 reads it as usual.
+   No other command gets this, and quoted text is never skipped in general. Their own `[board]` rules still apply.
 1. **Deny, then ask, on every part.** It splits the line on `;`, `&&`, `||`, `|`, `&`, `$(`, backticks and
    parentheses, drops environment prefixes and wrappers (`sudo`, `env`, `xargs` …), normalizes `git -C`
    and `git -c`, and reads inside `sh -c '…'` and `eval`. Splitting too much can only add a denial.

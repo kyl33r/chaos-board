@@ -108,9 +108,32 @@ export interface Policy {
   board: (line: string) => "deny" | "ask" | null;
 }
 
+/**
+ * An explicit exception, for these two commands only: `board perms hook --dry "<line>" [--cwd DIR]` and
+ * `board perms check "<line>"` read the command line they are given and never run it, so words in it (a login
+ * switch, a force push) are data. Only when the whole line is that one plain command: no operator, expansion or
+ * substitution outside or inside the quotes (plainWords). Returns the board words, or null. Never a general rule
+ * that skips quoted text.
+ */
+function quotedCheck(cmd: string): string[] | null {
+  const w = plainWords(cmd);
+  if (!w || !BOARD_NAMES.has(w[0].slice(w[0].lastIndexOf("/") + 1))) return null;
+  const [, noun, verb, ...rest] = w;
+  if (noun !== "perms") return null;
+  if (verb === "check" && rest.length && !rest[0].startsWith("--")) return w.slice(1);
+  if (verb === "hook" && rest[0] === "--dry" && rest[1] !== undefined && (rest.length === 2 || (rest.length === 4 && rest[2] === "--cwd"))) return w.slice(1);
+  return null;
+}
+
 /** What the [external] rules (and [board] deny/ask, for a `chaos …` segment) say about a Bash line run in cwd. */
 export function decideExternal(p: Policy, cmd: string, cwd: string, o: { today?: string; git?: Git } = {}): Outcome {
   const day = o.today ?? today(), git = o.git ?? realGit;
+  // 0. the two read-only board commands that take a command line as their argument (docs/permissions.md)
+  const check = quotedCheck(cmd);
+  if (check) {
+    const d = p.board(check.join(" "));
+    return d ? { decision: d, rule: "board", reason: `the owner's [board] ${d} rule covers: ${check.join(" ")}` } : none("a board command that only reads its quoted command line (perms hook --dry, perms check): nothing in the quotes runs");
+  }
   // 1. deny, then ask, on every segment, even of a line that isn't one plain command
   let asked: Outcome | null = null;
   for (const seg of denySegments(cmd)) {
