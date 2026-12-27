@@ -12,6 +12,13 @@
 .schedules .ssrc-kind { font-size: 0.75rem; border: 1px solid var(--border); border-radius: 4px; padding: 0 0.3rem; color: var(--muted); }
 .schedules .sflag { margin-left: 0.4rem; font-size: 0.75rem; font-weight: 600; border-radius: 4px; padding: 0 0.35rem; }
 .schedules .sflag.f-never-ran, .schedules .sflag.f-inactive { background: var(--warn-bg, #fff4d6); color: var(--warn-fg, #7a5200); }
+.schedules .sflag.f-dormant, .schedules .sflag.f-not-running { background: var(--warn-bg, #fff4d6); color: var(--warn-fg, #7a5200); }
+.schedules .sflag.f-new { background: var(--accent, #3b6fd8); color: #fff; }
+.schedules .sorigin { margin-left: 0.3rem; font-size: 0.72rem; color: var(--muted); }
+.schedules .sorigin.o-ours { color: var(--ok, #2e7d32); font-weight: 600; }
+.schedules .ssrc-kind.k-service { margin-left: 0.3rem; }
+.schedules .sreqs { margin: 0 0 0.5rem; display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.schedules .sreq { border: 1px solid var(--border); border-radius: 6px; padding: 0.1rem 0.4rem; overflow-wrap: anywhere; }
 .schedules .sflag.f-failed { background: var(--danger, #c0392b); color: #fff; }
 .schedules .sres.r-ok { color: var(--ok, #2e7d32); }
 .schedules .sres.r-failed { color: var(--danger, #c0392b); font-weight: 600; }

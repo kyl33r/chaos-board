@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { closeDb, open, UI, type Ctx } from "../store";
 import { call } from "../api";
 import { setSetting } from "../settings";
-import { cronWords, deps, HOST_SCRIPT, inWords, listSchedules, nextRun, parseCron, parseHost } from "../schedules";
+import { cronWords, deps, flagsOf, HOST_SCRIPT, inWords, listSchedules, nextRun, originOf, parseCron, parseHost } from "../schedules";
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-sched-`);
 const db = open(`${dir}/t.db`);
@@ -59,6 +59,32 @@ describe("a host's output", () => {
     expect(by("com.x.broken")).toMatchObject({ last: "failed", note: expect.stringContaining("last exit 78") });
     expect(by("com.x.unloaded")).toMatchObject({ enabled: false, words: "cron * 5 * * *" }); // launchd: no Minute is every minute of that hour
     expect(by("sync.sh")).toMatchObject({ source: "cron", words: "every 15 min", last: "unknown", note: "env: MAILTO, API_TOKEN" });
+  });
+
+  test("always-on services: launchd KeepAlive agents and enabled systemd --user services, running or not", () => {
+    const mac = parseHost(["OS Darwin", "TZ +0800", `NOW ${T}`,
+      "SERVICE\tcom.x.relay\ttrue\trelay\t/tmp/relay.log\t\t" + (T - 60),
+      "SERVICE\tcom.x.crashy\tdict\tcrashy\t\t\t",
+      "SERVICE\thomebrew.mxcl.postgresql\ttrue\tpostgres\t\t\t",
+      "LOADED\t4242\t0\tcom.x.relay", "LOADED\t-\t1\tcom.x.crashy", "LOADED\t77\t0\thomebrew.mxcl.postgresql"].join("\n"), "this Mac", T, 480);
+    const by = (n: string) => mac.find((r) => r.name === n)!;
+    expect(by("com.x.relay")).toMatchObject({ type: "service", source: "launchd", words: "always on", next_at: null, last: "ok", enabled: true, note: "runs relay · running, pid 4242" });
+    expect(by("com.x.crashy")).toMatchObject({ type: "service", words: "kept alive on conditions", last: "failed", note: expect.stringContaining("last exit 1") });
+    expect(flagsOf(by("com.x.crashy"), T)).toEqual(["failed"]);
+    const linux = parseHost(["OS Linux", "TZ +0000", `NOW ${T}`, `UNIT\tagent.service\tactive\talways\t@${T - 7200}\tsuccess`, "UNIT\tidle.service\tinactive\tno\t\tsuccess"].join("\n"), "emu", T, 480);
+    expect(linux.find((r) => r.name === "agent")).toMatchObject({ type: "service", source: "systemd", words: "always on", last: "ok", last_at: T - 7200 });
+    expect(flagsOf(linux.find((r) => r.name === "idle")!, T)).toEqual(["not running"]);
+  });
+
+  test("origin by name, and dormant: on but no run in schedules.dormant_d days", () => {
+    expect(originOf("com.apple.Safari.History", [])).toBe("system");
+    expect(originOf("homebrew.mxcl.postgresql", [])).toBe("system");
+    expect(originOf("com.example.nightly", ["com.example."])).toBe("ours");
+    expect(originOf("com.x.nightly", [])).toBe("other");
+    const row = parseHost(["OS Darwin", "TZ +0800", 'LAUNCHD\tcom.x.n\t{"Hour":3}\t\tn\t/tmp/n.log\t\t' + (T - 20 * 86400), "LOADED\t-\t0\tcom.x.n"].join("\n"), "this Mac", T, 480)[0];
+    expect(flagsOf(row, T, 14)).toEqual(["dormant"]);
+    expect(flagsOf(row, T, 30)).toEqual([]);
+    expect(flagsOf({ ...row, enabled: false }, T, 14)).toEqual(["inactive"]); // paused isn't dormant
   });
 
   test("Linux: systemd timers, a never-run one flagged, in the host's time", () => {
@@ -162,8 +188,7 @@ describe("discovery, cached, and GitLab", () => {
     expect(r.schedules.some((s) => s.where === "this Mac")).toBe(true);
   });
 
-  test("manual entries: the owner adds and removes them; agents can't; a removed source stays off", async () => {
-    await expect(call(db, "schedule.add", { name: "cloud routine", cron: "0 6 * * *" }, agent)).rejects.toThrow(/owner's/);
+  test("manual entries: the owner adds and removes them; agents can't remove; a removed source stays off", async () => {
     const { id } = (await call(db, "schedule.add", { name: "cloud routine", where: "claude.ai", cron: "0 6 * * *", tz: "UTC", owner: "someone", note: "weekly digest" }, UI)) as any;
     let r = await listSchedules(db);
     expect(r.schedules.find((s) => s.id === id)).toMatchObject({ source: "manual", where: "claude.ai", owner: "someone", next_at: expect.any(Number) });
@@ -175,6 +200,46 @@ describe("discovery, cached, and GitLab", () => {
     expect(r.schedules.some((s) => s.id === id)).toBe(false);
     expect(r.sources.find((s) => s.target === "mini")).toMatchObject({ enabled: false });
     expect(r.schedules.some((s) => s.where === "mini")).toBe(false);
+  });
+
+  test("an agent's schedule is a request: Needs You with the line; the owner applies it, created by the agent", async () => {
+    const r = (await call(db, "schedule.add", { name: "digest", cron: "0 6 * * 1", tz: "UTC", note: "weekly" }, agent)) as any;
+    expect(r).toMatchObject({ requested: true, line: `chaos schedule apply ${r.request}` });
+    expect((await listSchedules(db)).schedules.some((s) => s.name === "digest")).toBe(false);
+    const item = db.query<{ needs_you: number; ask: string; status: string }, [number]>("SELECT needs_you, ask, status FROM items WHERE id = ?").get(r.item)!;
+    expect(item).toMatchObject({ needs_you: 1, ask: r.line, status: "open" });
+    expect(((await call(db, "schedule.requests", {}, agent)) as any).requests.map((q: any) => q.name)).toEqual(["digest"]);
+    await expect(call(db, "schedule.apply", { id: r.request }, agent)).rejects.toThrow(/owner's/);
+    await expect(call(db, "schedule.drop", { id: r.request }, { ...agent, actor: "cli:other" })).rejects.toThrow(/only they or the owner/);
+    const { id } = (await call(db, "schedule.apply", { id: r.request }, UI)) as any;
+    const row = (await listSchedules(db)).schedules.find((s) => s.id === id)!;
+    expect(row).toMatchObject({ name: "digest", origin: "ours", creator: "cli:worker", source: "manual" });
+    expect(db.query<{ status: string }, [number]>("SELECT status FROM items WHERE id = ?").get(r.item)!.status).toBe("done");
+    await expect(call(db, "schedule.apply", { id: r.request }, UI)).rejects.toThrow(/already applied/);
+    const d = (await call(db, "schedule.add", { name: "dropme", cron: "0 7 * * *" }, agent)) as any;
+    await call(db, "schedule.drop", { id: d.request }, agent);
+    expect(((await call(db, "schedule.requests", {}, agent)) as any).requests).toEqual([]);
+    await call(db, "schedule.rm", { id }, UI);
+  });
+
+  test("what a source shows when first read is the baseline; a later arrival is new until the owner labels it", async () => {
+    const base = deps.run;
+    let extra = "";
+    deps.run = async (argv, input, ms) => (argv[0] === "sh" ? ["OS Darwin", "TZ +0800", "CRON\t0 3 * * *\tbackup.sh", extra].join("\n") : base(argv, input, ms));
+    try {
+      const before = (await call(db, "schedules", { fresh: true }, agent)) as any;
+      expect(before.schedules.filter((s: any) => s.where === "this Mac").every((s: any) => !s.flags.includes("new"))).toBe(true);
+      extra = "CRON\t*/5 * * * *\tminer";
+      const after = (await call(db, "schedules", { fresh: true }, agent)) as any;
+      const miner = after.schedules.find((s: any) => s.name === "miner");
+      expect(miner).toMatchObject({ reviewed: false, origin: "other", first_seen: expect.any(Number) });
+      expect(miner.flags).toContain("new");
+      await expect(call(db, "schedule.label", { key: miner.key, origin: "ours" }, agent)).rejects.toThrow(/owner's/);
+      await call(db, "schedule.label", { key: miner.key, origin: "ours", creator: "cli:worker" }, UI);
+      const labelled = ((await call(db, "schedules", {}, agent)) as any).schedules.find((s: any) => s.name === "miner");
+      expect(labelled).toMatchObject({ origin: "ours", creator: "cli:worker", reviewed: true });
+      expect(labelled.flags).not.toContain("new");
+    } finally { deps.run = base; }
   });
 
   test("the shared filter applies: text", async () => {

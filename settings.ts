@@ -96,6 +96,8 @@ export const SCHEMA: Record<string, Spec> = {
   "panes.handoff_dir": { kind: "string", default: "", group: "integrations", help: "folder of handoff notes named <anything>-<pane>.md; an item whose owner pane closed links its note. Empty = none" },
   "panes.denied_minutes": { kind: "int", default: 60, min: 5, max: 1440, group: "integrations", help: "a pane counts as denied while it has new Denied rows from this many minutes" },
   "perms.edit_hook": { kind: "enum", values: ["off", "worktrees", "checkouts"], default: "off", group: "agents", help: "whether chaos perms hook decides Claude Code's Edit and Write calls by the owner's Edit rules: worktrees = only in a repo's linked worktrees, checkouts = any checkout of it (docs/permissions.md, \"File edits\"); the hook's matcher must include Edit|Write" },
+  "schedules.ours": { kind: "string[]", default: [], group: "integrations", help: "launchd labels and unit names that start with one of these are ours on the Schedules page (e.g. com.example.); the board's own and GitLab's always are" },
+  "schedules.dormant_d": { kind: "int", default: 14, min: 1, max: 365, group: "integrations", help: "a schedule that's on but hasn't run in this many days is flagged dormant" },
   "agents.require_reason": { kind: "bool", default: true, group: "agents", help: "agent panes must pass --reason for owner's calls (rank, park, cross-table moves)" },
   "denials.keep_days": { kind: "int", default: 14, min: 1, max: 90, group: "agents", help: "days a denied tool call stays on the Denied page" },
   "filter.tags": { kind: "string[]", default: [], group: "board", help: "the tag filter every page starts with (shared by Board, Needs You, Stats and Compute; the URL's ?tags= wins)" },

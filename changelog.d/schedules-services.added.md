@@ -1,0 +1,1 @@
+`chaos schedules` lists always-on services (launchd KeepAlive agents, enabled systemd `--user` services) beside timed jobs. Each row has an origin (system, ours, other) and a creator, and new flags: `dormant`, `not running` and `new`. An agent's `schedule add` is now a request on Needs You that the owner applies with `schedule apply <id>`. See docs/schedules.md.

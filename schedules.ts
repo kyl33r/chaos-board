@@ -5,13 +5,20 @@
 //           and crontab on macOS; systemd --user timers and crontab on Linux. One script, read on stdin.
 //   gitlab  one project's pipeline schedules through glab (host/group/project).
 //   manual  `chaos schedule add`, for what can't be discovered (a cloud routine).
+// Besides timed jobs, a host lists its always-on services (launchd KeepAlive agents, enabled systemd --user
+// services): type "service". Each row says whether it is the system's or ours (origin) and who made it
+// (creator), and flags what's dormant (no run in schedules.dormant_d days) or new since its source was
+// first read and not yet reviewed. An agent never adds a schedule: `schedule add` from an agent is a
+// request the owner applies (`schedule apply <id>`).
 // Secret values are never read: launchd plists are read key by key (never EnvironmentVariables), cron
 // lines are cut to their schedule, the program's name and env var names, and GitLab schedules come from
 // the list and pipelines endpoints, which don't carry variables.
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
 import { CONFIG } from "./config";
-import { BoardError, cacheGet, cachePut, logEvent, type Ctx } from "./store";
+import { BoardError, cacheGet, cachePut, INBOX, logEvent, ops, type Ctx } from "./store";
+import { transition } from "./lifecycle";
+import { getSetting } from "./settings";
 import { FILTER_PROPS, fromFlags, keep } from "./filter";
 import { hostArgv, reach, RECONNECTED } from "./compute";
 import * as probes from "./probes";
@@ -20,11 +27,18 @@ import * as probes from "./probes";
 
 export type Source = "launchd" | "cron" | "systemd" | "gitlab" | "manual";
 export type Result = "ok" | "failed" | "never" | "unknown";
+/** system: the OS's or an app vendor's; ours: added through the board, a source we configured, or a name in schedules.ours; other: neither. */
+export type Origin = "system" | "ours" | "other";
 
 export interface Schedule {
   key: string; // stable: source:where:name
   id: number | null; // manual entries only (chaos schedule rm <id>)
   source: Source;
+  type: "schedule" | "service"; // a service is always on (launchd KeepAlive, an enabled systemd --user service)
+  origin: Origin;
+  creator: string; // who made it, when the board knows: the owner or agent that added it, a GitLab owner
+  first_seen: number | null; // when the board first listed it
+  reviewed: boolean; // the owner labelled it, or it was there when its source was first read
   name: string;
   where: string; // "this Mac", a host name, or a GitLab project
   spec: string; // a cron expression, "every 300s", or "calendar …" (systemd)
@@ -168,6 +182,19 @@ export function intervalWords(s: number): string {
   return s % 86400 === 0 ? `every ${s / 86400} d` : s % 3600 === 0 ? `every ${s / 3600} h` : s % 60 === 0 ? `every ${s / 60} min` : `every ${s} s`;
 }
 
+// ---- origin: the system's or ours ----
+
+const UNLABELLED = { type: "schedule" as const, origin: "other" as Origin, creator: "", first_seen: null, reviewed: true };
+
+/** The OS's and well-known app vendors' launchd labels and unit names. */
+const SYSTEM_NAMES = /^(com\.apple|com\.google|com\.microsoft|com\.adobe|com\.oracle|com\.docker|com\.dropbox|com\.jetbrains|com\.spotify|com\.valvesoftware|com\.logi|com\.grammarly|com\.openssh|us\.zoom|org\.mozilla|homebrew\.mxcl|org\.gnupg|org\.freedesktop|com\.github\.githubdesktop)\.|^(dbus|pipewire|pipewire-pulse|wireplumber|pulseaudio|gpg-agent|ssh-agent|xdg-[a-z-]+|at-spi-dbus-bus|gnome-[a-z-]+|tracker-[a-z-]+|evolution-[a-z-]+|snap\.[a-z0-9.-]+)$/i;
+
+/** What a discovered row is, by name: ours when it starts with one of schedules.ours, the system's when a vendor's, else other. */
+export function originOf(name: string, ours: string[]): Origin {
+  if (ours.some((p) => p && name.startsWith(p))) return "ours";
+  return SYSTEM_NAMES.test(name) ? "system" : "other";
+}
+
 // ---- the host script: runs in sh on this Mac or over ssh, read on stdin ----
 
 export const HOST_SCRIPT = String.raw`
@@ -178,9 +205,13 @@ if [ "$(uname -s)" = Darwin ]; then
     x() { plutil -extract "$1" "$2" -o - "$f" 2>/dev/null; }
     l=$(x Label raw) || continue
     c=$(x StartCalendarInterval json); i=$(x StartInterval raw)
-    [ -z "$c" ] && [ -z "$i" ] && continue
+    k=$(x KeepAlive raw || { x KeepAlive json >/dev/null && echo dict; })
     p=$(x ProgramArguments.0 raw || x Program raw); o=$(x StandardOutPath raw); [ -z "$o" ] && o=$(x StandardErrorPath raw)
     m=""; [ -n "$o" ] && [ -f "$o" ] && m=$(stat -f %m "$o")
+    if [ -z "$c" ] && [ -z "$i" ]; then
+      [ -n "$k" ] && [ "$k" != false ] && printf 'SERVICE\t%s\t%s\t%s\t%s\t%s\t%s\n' "$l" "$k" "$(basename "$p" 2>/dev/null)" "$o" "$(x Disabled raw)" "$m"
+      continue
+    fi
     printf 'LAUNCHD\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$l" "$(printf %s "$c" | tr -d ' \n\t')" "$i" "$(basename "$p" 2>/dev/null)" "$o" "$(x Disabled raw)" "$m"
   done
   launchctl list 2>/dev/null | awk 'NR > 1 { print "LOADED\t" $1 "\t" $2 "\t" $3 }'
@@ -193,6 +224,11 @@ else
       "$(systemctl --user show -p Result --value "$s")" \
       "$(systemctl --user show -p TimersCalendar --value "$t" | sed -n 's/.*OnCalendar=\([^;]*\);.*/\1/p' | head -1)" \
       "$(systemctl --user is-active "$t")"
+  done
+  for u in $(systemctl --user list-unit-files --type=service --state=enabled --no-legend 2>/dev/null | awk '{ print $1 }'); do
+    case "$u" in *@.service) continue ;; esac
+    printf 'UNIT\t%s\t%s\t%s\t%s\t%s\n' "$u" "$(systemctl --user show -p ActiveState --value "$u")" "$(systemctl --user show -p Restart --value "$u")" \
+      "$(systemctl --user show -p ActiveEnterTimestamp --value --timestamp=unix "$u")" "$(systemctl --user show -p Result --value "$u")"
   done
 fi
 crontab -l 2>/dev/null | awk '
@@ -233,7 +269,7 @@ export function parseHost(text: string, where: string, now = Math.floor(Date.now
       const status = st?.status ?? "";
       const lastAt = mtime ? Number(mtime) : null;
       out.push({
-        key: `launchd:${where}:${name}`, id: null, source: "launchd", name, where,
+        key: `launchd:${where}:${name}`, id: null, ...UNLABELLED, source: "launchd", name, where,
         spec: crons.length ? crons.join(" | ") : `every ${interval}s`,
         words: crons.length ? crons.map((c) => inWords(c, label, offsetMin, next, localMin)).join("; ") : intervalWords(Number(interval)),
         next_at: next, last_at: lastAt,
@@ -249,17 +285,40 @@ export function parseHost(text: string, where: string, now = Math.floor(Date.now
       const cal = calendar.trim();
       const cron = systemdToCron(cal);
       out.push({
-        key: `systemd:${where}:${timer}`, id: null, source: "systemd", name: timer.replace(/\.timer$/, ""), where,
+        key: `systemd:${where}:${timer}`, id: null, ...UNLABELLED, source: "systemd", name: timer.replace(/\.timer$/, ""), where,
         spec: cal ? `calendar ${cal}` : "timer", words: cron ? inWords(cron, label, offsetMin, ts(nextUs), localMin) : cal ? `calendar ${cal}` : "timer",
         next_at: ts(nextUs), last_at: last,
         last: last == null ? "never" : result === "success" ? "ok" : result ? "failed" : "unknown",
         enabled: active === "active", owner: "", note: [`runs ${service}`, result && result !== "success" ? `result ${result}` : ""].filter(Boolean).join(" · "), log: "", link: "",
       });
+    } else if (f[0] === "SERVICE") {
+      const [, name, keep, prog, logPath, disabled, mtime] = f;
+      const st = loaded.get(name);
+      const running = !!st && st.pid !== "-", exit = st?.status ?? "";
+      out.push({
+        key: `launchd:${where}:${name}`, id: null, ...UNLABELLED, type: "service", source: "launchd", name, where,
+        spec: keep === "true" ? "KeepAlive" : `KeepAlive ${keep}`, words: keep === "true" ? "always on" : "kept alive on conditions",
+        next_at: null, last_at: mtime ? Number(mtime) : null,
+        last: running ? "ok" : st && exit !== "0" && exit !== "-" ? "failed" : "unknown",
+        enabled: disabled === "true" ? false : !!st,
+        owner: "", note: [prog && `runs ${prog}`, st ? (running ? `running, pid ${st.pid}` : "not running") : "not loaded", !running && st && exit !== "0" && exit !== "-" ? `last exit ${exit}` : ""].filter(Boolean).join(" · "),
+        log: logPath ?? "", link: "",
+      });
+    } else if (f[0] === "UNIT") {
+      const [, unit, active, restart, enteredUs, result] = f;
+      const at = /@(\d+)/.exec(enteredUs)?.[1];
+      out.push({
+        key: `systemd:${where}:${unit}`, id: null, ...UNLABELLED, type: "service", source: "systemd", name: unit.replace(/\.service$/, ""), where,
+        spec: `service${restart && restart !== "no" ? `, Restart=${restart}` : ""}`, words: restart === "always" ? "always on" : "on at login",
+        next_at: null, last_at: at ? Number(at) : null,
+        last: active === "active" ? "ok" : active === "failed" || (result && result !== "success") ? "failed" : "unknown",
+        enabled: true, owner: "", note: [active === "active" ? "running" : `${active || "unknown"}`, result && result !== "success" ? `result ${result}` : ""].filter(Boolean).join(" · "), log: "", link: "",
+      });
     } else if (f[0] === "CRON") {
       const [, expr, prog] = f;
       const next = expr === "@reboot" ? null : nextRun(expr, now, offsetMin);
       out.push({
-        key: `cron:${where}:${++cronN}:${prog}`, id: null, source: "cron", name: prog || "(command)", where,
+        key: `cron:${where}:${++cronN}:${prog}`, id: null, ...UNLABELLED, source: "cron", name: prog || "(command)", where,
         spec: expr, words: inWords(expr, label, offsetMin, next, localMin), next_at: next, last_at: null, last: "unknown", enabled: true,
         owner: "", note: env.length ? `env: ${env.join(", ")}` : "", log: "", link: "",
       });
@@ -279,7 +338,7 @@ export function parseGitlab(project: string, host: string, list: GlSchedule[], l
     const p = last.get(s.id);
     const off = zoneOffset(s.cron_timezone || "UTC");
     return {
-      key: `gitlab:${project}:${s.id}`, id: null, source: "gitlab", name: s.description || `schedule ${s.id}`, where: project,
+      key: `gitlab:${project}:${s.id}`, id: null, ...UNLABELLED, origin: "ours" as Origin, creator: s.owner?.username ?? "", source: "gitlab", name: s.description || `schedule ${s.id}`, where: project,
       spec: s.cron, words: inWords(s.cron, s.cron_timezone || "UTC", off, next, localMin), next_at: s.active ? next : null,
       last_at: p ? Math.floor(Date.parse(p.created_at) / 1000) : null,
       last: p === undefined ? "unknown" : p === null ? "never" : p.status === "success" ? "ok" : ["failed", "canceled"].includes(p.status) ? "failed" : "unknown",
@@ -346,7 +405,15 @@ export const SOURCE_KINDS: Record<SourceOut["kind"], { help: string; discover: (
 export function ensureSchema(db: Database) {
   db.exec(`CREATE TABLE IF NOT EXISTS schedule_sources (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, target TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, UNIQUE (kind, target));
     CREATE TABLE IF NOT EXISTS schedules_manual (id INTEGER PRIMARY KEY, name TEXT NOT NULL, where_ TEXT NOT NULL DEFAULT '', cron TEXT NOT NULL,
-      tz TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', link TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT (unixepoch()))`);
+      tz TEXT NOT NULL DEFAULT '', owner TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', link TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL DEFAULT (unixepoch()));
+    CREATE TABLE IF NOT EXISTS schedule_seen (key TEXT PRIMARY KEY, first_seen INTEGER NOT NULL, baseline INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS schedule_labels (key TEXT PRIMARY KEY, origin TEXT NOT NULL, creator TEXT NOT NULL DEFAULT '', by TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS schedule_requests (id INTEGER PRIMARY KEY, name TEXT NOT NULL, where_ TEXT NOT NULL DEFAULT '', cron TEXT NOT NULL, tz TEXT NOT NULL DEFAULT '',
+      owner TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', link TEXT NOT NULL DEFAULT '', by TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL,
+      state TEXT NOT NULL DEFAULT 'pending', done_at INTEGER, done_by TEXT, manual_id INTEGER, item INTEGER)`);
+  const cols = (t: string) => new Set(db.query<{ name: string }, []>(`SELECT name FROM pragma_table_info('${t}')`).all().map((c) => c.name));
+  if (!cols("schedules_manual").has("creator")) db.exec("ALTER TABLE schedules_manual ADD COLUMN creator TEXT NOT NULL DEFAULT ''");
+  if (!cols("schedule_sources").has("first_read_at")) db.exec("ALTER TABLE schedule_sources ADD COLUMN first_read_at INTEGER");
   // This Mac and each Compute host are sources from the start; a removed one stays off (enabled = 0).
   for (const t of ["local", ...Object.keys(CONFIG.hostSsh ?? {})]) db.run("INSERT OR IGNORE INTO schedule_sources (kind, target) VALUES ('host', ?)", [t]);
 }
@@ -354,10 +421,10 @@ export function ensureSchema(db: Database) {
 const sourcesOf = (db: Database) => db.query<{ id: number; kind: SourceOut["kind"]; target: string; enabled: number }, []>("SELECT id, kind, target, enabled FROM schedule_sources ORDER BY kind DESC, id").all();
 
 function manualRows(db: Database, now: number, localMin = localOffset()): Schedule[] {
-  return db.query<{ id: number; name: string; where_: string; cron: string; tz: string; owner: string; note: string; link: string }, []>("SELECT * FROM schedules_manual ORDER BY id").all().map((r) => {
+  return db.query<{ id: number; name: string; where_: string; cron: string; tz: string; owner: string; note: string; link: string; creator: string; created_at: number }, []>("SELECT * FROM schedules_manual ORDER BY id").all().map((r) => {
     const off = r.tz ? zoneOffset(r.tz) : localMin;
     const next = nextRun(r.cron, now, off);
-    return { key: `manual:${r.id}`, id: r.id, source: "manual", name: r.name, where: r.where_, spec: r.cron, words: inWords(r.cron, r.tz || null, off, next, localMin),
+    return { key: `manual:${r.id}`, id: r.id, ...UNLABELLED, origin: "ours" as Origin, creator: r.creator, first_seen: r.created_at, source: "manual", name: r.name, where: r.where_, spec: r.cron, words: inWords(r.cron, r.tz || null, off, next, localMin),
       next_at: next, last_at: null, last: "unknown", enabled: true, owner: r.owner, note: r.note, log: "", link: r.link };
   });
 }
@@ -368,6 +435,7 @@ export async function listSchedules(db: Database, o: { fresh?: boolean; now?: nu
   const now = o.now ?? Math.floor(Date.now() / 1000);
   const ttl = Math.max(10, Number(CONFIG.probeTtl) || 60);
   const sources = sourcesOf(db);
+  const ours = (getSetting(db, "schedules.ours") as string[] | null) ?? [];
   const found = await Promise.all(sources.map(async (s): Promise<Found | null> => {
     if (!s.enabled) return null;
     const key = `sched:${s.kind}:${s.target}`;
@@ -378,7 +446,22 @@ export async function listSchedules(db: Database, o: { fresh?: boolean; now?: nu
     if (s.kind === "host") probes.record({ kind: "schedule", host: s.target === "local" ? probes.here() : s.target, at: now * 1000, ok: f.ok, error: f.error, cadence_s: ttl, why: `on demand, cached ${ttl} s${f.reconnected ? `; ${RECONNECTED}` : ""}`, next_at: null });
     return f;
   }));
-  const schedules = [...found.flatMap((f) => f?.rows ?? []), ...manualRows(db, now)];
+  // first seen: what a source shows the first time it's read is the baseline (reviewed); later arrivals are new
+  sources.forEach((s, i) => {
+    const f = found[i];
+    if (!f?.ok) return;
+    const first = db.query<{ first_read_at: number | null }, [number]>("SELECT first_read_at FROM schedule_sources WHERE id = ?").get(s.id)?.first_read_at == null;
+    if (first) db.run("UPDATE schedule_sources SET first_read_at = ? WHERE id = ?", [now, s.id]);
+    for (const r of f.rows) db.run("INSERT OR IGNORE INTO schedule_seen (key, first_seen, baseline) VALUES (?, ?, ?)", [r.key, now, first ? 1 : 0]);
+  });
+  const seen = new Map(db.query<{ key: string; first_seen: number; baseline: number }, []>("SELECT * FROM schedule_seen").all().map((x) => [x.key, x]));
+  const labels = new Map(db.query<{ key: string; origin: Origin; creator: string }, []>("SELECT key, origin, creator FROM schedule_labels").all().map((x) => [x.key, x]));
+  const discovered = found.flatMap((f) => f?.rows ?? []).map((r): Schedule => {
+    const sn = seen.get(r.key), lb = labels.get(r.key);
+    const origin = lb?.origin ?? (r.source === "gitlab" ? r.origin : originOf(r.name, ours));
+    return { ...r, origin, creator: lb?.creator || r.creator, first_seen: sn?.first_seen ?? null, reviewed: !!lb || !sn || !!sn.baseline || origin === "system" };
+  });
+  const schedules = [...discovered, ...manualRows(db, now).map((r) => (labels.has(r.key) ? { ...r, origin: labels.get(r.key)!.origin } : r))];
   const rank: Record<Result, number> = { failed: 0, never: 1, unknown: 2, ok: 3 };
   schedules.sort((a, b) => (a.next_at ?? Infinity) - (b.next_at ?? Infinity) || rank[a.last] - rank[b.last] || a.name.localeCompare(b.name));
   return {
@@ -387,8 +470,40 @@ export async function listSchedules(db: Database, o: { fresh?: boolean; now?: nu
   };
 }
 
-/** What deserves a look: never ran, or paused. */
-export const flagsOf = (s: Schedule) => [...(s.last === "never" ? ["never ran"] : []), ...(s.last === "failed" ? ["failed"] : []), ...(s.enabled === false ? ["inactive"] : [])];
+/**
+ * What deserves a look: never ran, failed, paused; a service that isn't running; dormant (on, but no run in
+ * schedules.dormant_d days); new (it appeared after its source was first read and nobody has labelled it).
+ */
+export function flagsOf(s: Schedule, now = Math.floor(Date.now() / 1000), dormantD = 14): string[] {
+  const f: string[] = [];
+  if (s.last === "never") f.push("never ran");
+  if (s.last === "failed") f.push("failed");
+  if (s.enabled === false) f.push("inactive");
+  if (s.type === "service" && s.enabled !== false && s.last !== "ok" && s.last !== "failed") f.push("not running");
+  if (s.type === "schedule" && s.enabled !== false && s.last_at != null && now - s.last_at > dormantD * 86_400) f.push("dormant");
+  if (!s.reviewed) f.push("new");
+  return f;
+}
+const withFlags = (db: Database, rows: Schedule[], now = Math.floor(Date.now() / 1000)) => {
+  const d = Number(getSetting(db, "schedules.dormant_d") ?? 14);
+  return rows.map((s) => ({ ...s, flags: flagsOf(s, now, d) }));
+};
+
+// ---- requests: an agent's schedule, applied by the owner ----
+
+const SYSTEM: Ctx = { actor: "schedules", role: "owner" };
+export interface ScheduleRequest { id: number; name: string; where_: string; cron: string; tz: string; owner: string; note: string; link: string; by: string; reason: string; at: number; state: "pending" | "applied" | "dropped"; done_at: number | null; done_by: string | null; manual_id: number | null; item: number | null }
+export const pendingRequests = (db: Database) => { ensureSchema(db); return db.query<ScheduleRequest, []>("SELECT * FROM schedule_requests WHERE state = 'pending' ORDER BY id").all(); };
+const closeAsk = (db: Database, item: number | null, why: string) => {
+  const cur = item == null ? null : db.query<{ status: string }, [number]>("SELECT status FROM items WHERE id = ?").get(item);
+  if (cur?.status === "open") transition(db, SYSTEM, item!, "done", why);
+};
+
+function validCron(a: { cron: string; tz?: string }) {
+  if (!parseCron(a.cron) && a.cron !== "@reboot") throw new BoardError(`"${a.cron}" isn't a five-field cron expression`, "invalid", 'e.g. --cron "0 19 * * *"');
+  if (a.tz && zoneOffset(a.tz) === 0 && !/^(utc|gmt|etc\/utc)$/i.test(a.tz) && !(() => { try { new Intl.DateTimeFormat("en", { timeZone: a.tz }); return true; } catch { return false; } })())
+    throw new BoardError(`unknown time zone "${a.tz}"`, "invalid", "an IANA name, e.g. UTC or Asia/Singapore");
+}
 
 // ---- the registry ----
 
@@ -399,29 +514,90 @@ const ownerOnly = (ctx: Ctx, what: string) => {
 export const COMMANDS: Command[] = [
   {
     name: "schedules", tool: "schedules",
-    summary: "Every scheduled task the board can see, read-only: launchd and crontab on this Mac and the Compute hosts, systemd --user timers on Linux hosts, GitLab pipeline schedules of the configured projects, and manual entries. Each with the schedule in words, next and last run, last result (ok, failed, never, unknown), enabled, owner and note. --fresh skips the cache; the shared filter flags apply (text, owner as pane, time).",
+    summary: "Every scheduled task the board can see, read-only: launchd and crontab on this Mac and the Compute hosts, systemd --user timers on Linux hosts, GitLab pipeline schedules of the configured projects, and manual entries; plus always-on services (launchd KeepAlive, enabled systemd --user services). Each with the schedule in words, next and last run, last result (ok, failed, never, unknown), enabled, origin (system, ours, other), creator, owner, note and flags (never ran, failed, inactive, not running, dormant, new); and the schedules agents asked for. --fresh skips the cache; the shared filter flags apply (text, owner as pane, time).",
     props: { fresh: { type: "boolean", description: "discover again now instead of using the cache (compute.probe_ttl_s)" }, ...FILTER_PROPS },
     run: async (db, a) => {
       const r = await listSchedules(db, { fresh: !!a.fresh });
       const st = fromFlags(a);
-      return { ...r, schedules: keep("schedules", r.schedules.map((s) => ({ ...s, flags: flagsOf(s) })), st) };
+      return { ...r, schedules: keep("schedules", withFlags(db, r.schedules), st), requests: pendingRequests(db) };
     },
   },
   {
     name: "schedule.add", write: true,
-    summary: "Add a manual schedule, for one the board can't discover (a cloud routine). Owner only.",
+    summary: "Add a manual schedule, for one the board can't discover (a cloud routine). The owner's is added; an agent's is a request on Needs You that the owner applies (schedule apply <id>).",
     props: { name: { type: "string", description: "what it is" }, where: { type: "string", description: "where it runs" }, cron: { type: "string", description: 'a five-field cron expression, e.g. "0 19 * * *"' },
       tz: { type: "string", description: "the cron's time zone (IANA, e.g. UTC); default this Mac's" }, owner: { type: "string", description: "a pane or a person" }, note: { type: "string", description: "a note" }, link: { type: "string", description: "a page with its runs" } },
     required: ["name", "cron"],
     run: (db, a, ctx) => {
-      ownerOnly(ctx, "adding a schedule");
       ensureSchema(db);
-      if (!parseCron(a.cron) && a.cron !== "@reboot") throw new BoardError(`"${a.cron}" isn't a five-field cron expression`, "invalid", 'e.g. --cron "0 19 * * *"');
-      if (a.tz && zoneOffset(a.tz) === 0 && !/^(utc|gmt|etc\/utc)$/i.test(a.tz) && !(() => { try { new Intl.DateTimeFormat("en", { timeZone: a.tz }); return true; } catch { return false; } })())
-        throw new BoardError(`unknown time zone "${a.tz}"`, "invalid", "an IANA name, e.g. UTC or Asia/Singapore");
-      const r = db.run("INSERT INTO schedules_manual (name, where_, cron, tz, owner, note, link) VALUES (?, ?, ?, ?, ?, ?, ?)", [a.name, a.where ?? "", a.cron, a.tz ?? "", a.owner ?? "", a.note ?? "", a.link ?? ""]);
+      validCron(a);
+      const vals = [a.name, a.where ?? "", a.cron, a.tz ?? "", a.owner ?? "", a.note ?? "", a.link ?? ""];
+      if (ctx.role !== "owner") {
+        const at = Math.floor(Date.now() / 1000);
+        const id = Number(db.run("INSERT INTO schedule_requests (name, where_, cron, tz, owner, note, link, by, reason, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [...vals, ctx.actor, ctx.reason ?? "", at]).lastInsertRowid);
+        const line = `chaos schedule apply ${id}`;
+        const t = db.query("SELECT 1 FROM tables WHERE name = ?").get(CONFIG.importTable) ? CONFIG.importTable : INBOX;
+        const item = ops.itemAdd(db, SYSTEM, t, `Schedule asked: ${a.name} (${cronWords(a.cron)})`, { needs_you: 1, owner_runs: 1, source: "auto:schedule", key: `schedule:req:${id}`, ask: line,
+          meta: `asked by ${ctx.actor}${ctx.reason ? `: ${ctx.reason}` : ""}\n${a.cron}${a.tz ? ` ${a.tz}` : ""}${a.where ? ` · ${a.where}` : ""}${a.note ? ` · ${a.note}` : ""}\nYou type: ${line} (or chaos schedule drop ${id})` });
+        db.run("UPDATE schedule_requests SET item = ? WHERE id = ?", [item, id]);
+        logEvent(db, ctx, {}, `schedule requested: ${a.name} (${a.cron}), request ${id}`);
+        return { ok: true, requested: true, request: id, item, line };
+      }
+      const r = db.run("INSERT INTO schedules_manual (name, where_, cron, tz, owner, note, link, creator) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [...vals, ctx.actor]);
       logEvent(db, ctx, {}, `schedule added: ${a.name} (${a.cron})`);
       return { ok: true, id: Number(r.lastInsertRowid) };
+    },
+  },
+  {
+    name: "schedule.requests", summary: "Schedules agents asked for, waiting for the owner: each with the line to apply it.",
+    props: {},
+    run: (db) => ({ requests: pendingRequests(db).map((r) => ({ ...r, line: `chaos schedule apply ${r.id}` })) }),
+  },
+  {
+    name: "schedule.apply", write: true, positional: ["id"],
+    summary: "Apply an agent's schedule request: it becomes a manual schedule, created by that agent. Owner only.",
+    props: { id: { type: "integer", description: "the request's id (schedule requests)" } },
+    required: ["id"],
+    run: (db, a, ctx) => {
+      ownerOnly(ctx, "applying a schedule request");
+      ensureSchema(db);
+      const q = db.query<ScheduleRequest, [number]>("SELECT * FROM schedule_requests WHERE id = ?").get(Number(a.id));
+      if (!q) throw new BoardError(`no schedule request ${a.id}`, "not_found", "chaos schedule requests");
+      if (q.state !== "pending") throw new BoardError(`request ${a.id} is already ${q.state}`, "conflict", "chaos schedule requests");
+      const id = Number(db.run("INSERT INTO schedules_manual (name, where_, cron, tz, owner, note, link, creator) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [q.name, q.where_, q.cron, q.tz, q.owner, q.note, q.link, q.by]).lastInsertRowid);
+      db.run("UPDATE schedule_requests SET state = 'applied', done_at = unixepoch(), done_by = ?, manual_id = ? WHERE id = ?", [ctx.actor, id, q.id]);
+      closeAsk(db, q.item, `applied as schedule ${id}`);
+      logEvent(db, ctx, {}, `schedule request ${q.id} applied: ${q.name} (${q.cron}), asked by ${q.by}`);
+      return { ok: true, id };
+    },
+  },
+  {
+    name: "schedule.drop", write: true, positional: ["id"],
+    summary: "Drop a schedule request: the owner, or the agent that asked.",
+    props: { id: { type: "integer", description: "the request's id" } },
+    required: ["id"],
+    run: (db, a, ctx) => {
+      ensureSchema(db);
+      const q = db.query<ScheduleRequest, [number]>("SELECT * FROM schedule_requests WHERE id = ? AND state = 'pending'").get(Number(a.id));
+      if (!q) throw new BoardError(`no pending schedule request ${a.id}`, "not_found", "chaos schedule requests");
+      if (ctx.role !== "owner" && ctx.actor !== q.by) throw new BoardError(`request ${a.id} is ${q.by}'s: only they or the owner drop it`, "forbidden", "chaos schedule requests");
+      db.run("UPDATE schedule_requests SET state = 'dropped', done_at = unixepoch(), done_by = ? WHERE id = ?", [ctx.actor, q.id]);
+      closeAsk(db, q.item, `dropped by ${ctx.actor}`);
+      logEvent(db, ctx, {}, `schedule request ${q.id} dropped`);
+      return { ok: true };
+    },
+  },
+  {
+    name: "schedule.label", write: true, positional: ["key", "origin"],
+    summary: "Say what a schedule is: ours or system (clears its new flag), optionally who made it. Owner only.",
+    props: { key: { type: "string", description: "the schedule's key (schedules --json shows it)" }, origin: { type: "string", enum: ["ours", "system", "other"], description: "ours, system or other" }, creator: { type: "string", description: "who made it" } },
+    required: ["key", "origin"],
+    run: (db, a, ctx) => {
+      ownerOnly(ctx, "labelling a schedule");
+      ensureSchema(db);
+      db.run("INSERT INTO schedule_labels (key, origin, creator, by, at) VALUES (?, ?, ?, ?, unixepoch()) ON CONFLICT (key) DO UPDATE SET origin = excluded.origin, creator = excluded.creator, by = excluded.by, at = excluded.at", [a.key, a.origin, a.creator ?? "", ctx.actor]);
+      logEvent(db, ctx, {}, `schedule ${a.key} labelled ${a.origin}`);
+      return { ok: true };
     },
   },
   {
@@ -476,5 +652,5 @@ export const COMMANDS: Command[] = [
 export async function handle(db: Database, url: URL): Promise<Response | null> {
   if (url.pathname !== "/api/schedules") return null;
   const r = await listSchedules(db, { fresh: url.searchParams.get("fresh") === "1" });
-  return Response.json({ ...r, schedules: r.schedules.map((s) => ({ ...s, flags: flagsOf(s) })), local_offset: localOffset() });
+  return Response.json({ ...r, schedules: withFlags(db, r.schedules), requests: pendingRequests(db), local_offset: localOffset() });
 }
