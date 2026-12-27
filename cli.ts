@@ -10,6 +10,12 @@ import { admit, exitOf } from "./perms";
 const B = PRODUCT.cli;
 /** A person at a terminal: any of the three is a tty. Agents' shells have none. */
 const TTY = !!(process.stdin.isTTY || process.stdout.isTTY || process.stderr.isTTY);
+/**
+ * Every stdout line goes through the stream. Once process.stdout exists (the TTY check above makes it),
+ * Bun's console.log loses whatever a pipe hasn't taken yet when the process ends (`board goals --json | jq`
+ * got the first 64 KB); a stream write keeps the process alive until the reader has it all.
+ */
+const say = (...parts: unknown[]) => { process.stdout.write(`${parts.join(" ")}\n`); };
 
 /** CLI shorthands: fixed inputs plus their own positional order, run as the target command. */
 interface Alias { words: string; command: string; set?: Record<string, unknown>; positional: string[]; summary: string }
@@ -196,7 +202,7 @@ async function secretsCommand(argv: string[]) {
     const { ctx, done } = admit(db, await actorFor(db, "cli", { tty: TTY }), `secrets ${argv[1]} ${names.join(" ")}${cmd.length ? ` -- ${cmd.join(" ")}` : ""}`.replace(/\s+/g, " ").trim(), names);
     try {
       if (names.length !== 1 || !cmd.length) throw new BoardError(`board secrets ${argv[1]} NAME -- <command words>`, "invalid", `e.g. ${B} secrets ${argv[1]} DEMO_KEY -- glab api`);
-      console.log(JSON.stringify({ ok: true, ...((await call(db, `secrets.${argv[1]}`, { name: names[0], command: JSON.stringify(cmd) }, ctx)) as object) }, null, 2));
+      say(JSON.stringify({ ok: true, ...((await call(db, `secrets.${argv[1]}`, { name: names[0], command: JSON.stringify(cmd) }, ctx)) as object) }, null, 2));
       done(0);
     } catch (e) { done(exitOf(e)); throw e; }
   } catch (e) { failPlain(e); }
@@ -225,7 +231,7 @@ async function runCommand(argv: string[]) {
     const opts = { item: f.item ? Number(f.item) : null, also: runs.itemIds(f.also), machine: f.machine ?? null, pane: f.pane ?? null, note: f.note ?? null };
     if (argv[1] === "start") {
       const r = runs.start(db, ctx, { ...opts, label: rest.join(" "), pid: f.pid ? Number(f.pid) : null });
-      return console.log(argv.includes("--json") && argv.indexOf("--json") < dash ? JSON.stringify({ ok: true, run: r }) : String(r.id));
+      return say(argv.includes("--json") && argv.indexOf("--json") < dash ? JSON.stringify({ ok: true, run: r }) : String(r.id));
     }
     let child: ReturnType<typeof Bun.spawn>;
     try { child = Bun.spawn(rest, { stdio: ["inherit", "inherit", "inherit"] }); }
@@ -279,7 +285,7 @@ async function identityCommand(argv: string[]) {
         const child = Bun.spawn(r.argv, { env: r.env, stdio: ["inherit", "inherit", "inherit"] });
         const code = await child.exited;
         const h = await id.checkOne(db, id.getIdentity(db, ident));
-        console.log(`${ident}: ${h.state}${h.handle ? ` as ${h.handle}` : ""}${h.detail ? ` (${h.detail})` : ""}`);
+        say(`${ident}: ${h.state}${h.handle ? ` as ${h.handle}` : ""}${h.detail ? ` (${h.detail})` : ""}`);
         done(code ?? 1);
         process.exitCode = h.state === "ok" ? 0 : 1;
       } catch (e) { done(exitOf(e)); throw e; }
@@ -311,7 +317,7 @@ async function identityCommand(argv: string[]) {
 
 /** chaos ops … (docs/ops.md): CLI only. grant, resume and clear need the owner at a terminal. */
 async function opsCommand(argv: string[]) {
-  if (argv.length === 1 || argv.includes("--help") || argv.includes("-h")) return console.log(groupHelp(["ops"]));
+  if (argv.length === 1 || argv.includes("--help") || argv.includes("-h")) return say(groupHelp(["ops"]));
   const o = await import("./ops");
   const { words, flags } = parse(argv);
   const db = open();
@@ -320,7 +326,7 @@ async function opsCommand(argv: string[]) {
     const verb = words[1], name = words[2];
     const need = (what: string) => { if (!name) throw new BoardError(`${what} which op?`, "invalid", `${B} ops list`); return name; };
     const json = flags.json !== undefined && flags.json !== false;
-    const show = (lines: string[], data?: unknown) => console.log(json ? JSON.stringify({ ok: true, ...(data as object) }) : lines.join("\n"));
+    const show = (lines: string[], data?: unknown) => say(json ? JSON.stringify({ ok: true, ...(data as object) }) : lines.join("\n"));
     if (verb === "list") return show(o.listLines(db), o.listView(db));
     if (verb === "describe") return show(o.describeLines(db, need("describe")));
     if (verb === "status") return show(o.statusLines(db));
@@ -342,35 +348,35 @@ async function opsCommand(argv: string[]) {
     }
     if (verb === "grant") {
       const g = o.grant(db, ctx, { tty: TTY, op: need("grant"), until: String(flags.until ?? ""), cap: flags.cap === undefined ? undefined : Number(flags.cap) });
-      return console.log(`granted ${g.op} until ${new Date(g.until * 1000).toLocaleString()}${g.cap_usd != null ? `, cap $${g.cap_usd}` : ""}, bound to digest ${g.digest.slice(0, 12)}\nan edit to the op file voids it · journal #${g.journal}`);
+      return say(`granted ${g.op} until ${new Date(g.until * 1000).toLocaleString()}${g.cap_usd != null ? `, cap $${g.cap_usd}` : ""}, bound to digest ${g.digest.slice(0, 12)}\nan edit to the op file voids it · journal #${g.journal}`);
     }
-    if (verb === "revoke") { const n = o.revoke(db, ctx, need("revoke")); return console.log(n ? `revoked ${name}` : `${name} had no live grant`); }
-    if (verb === "halt") { const h = o.halt(db, ctx); return console.log(`halted: stopped ${h.stopped.length ? h.stopped.join(", ") : "nothing running"}; revoked ${h.revoked.length ? h.revoked.join(", ") : "no grants"}\nops stay halted until the owner types: ${B} ops resume`); }
-    if (verb === "resume") { o.resume(db, ctx, TTY); return console.log("resumed: ops run again under fresh grants (halt revoked the old ones)"); }
-    if (verb === "clear") { const n = o.clear(db, ctx, TTY, need("clear")); return console.log(n ? `cleared ${name}: it can run again` : `${name} had no failed rollback to clear`); }
+    if (verb === "revoke") { const n = o.revoke(db, ctx, need("revoke")); return say(n ? `revoked ${name}` : `${name} had no live grant`); }
+    if (verb === "halt") { const h = o.halt(db, ctx); return say(`halted: stopped ${h.stopped.length ? h.stopped.join(", ") : "nothing running"}; revoked ${h.revoked.length ? h.revoked.join(", ") : "no grants"}\nops stay halted until the owner types: ${B} ops resume`); }
+    if (verb === "resume") { o.resume(db, ctx, TTY); return say("resumed: ops run again under fresh grants (halt revoked the old ones)"); }
+    if (verb === "clear") { const n = o.clear(db, ctx, TTY, need("clear")); return say(n ? `cleared ${name}: it can run again` : `${name} had no failed rollback to clear`); }
     throw new BoardError(`no command "ops ${verb}"`, "invalid", `${B} ops list|describe|dry-run|run|request|grant|revoke|halt|resume|clear|status|log`);
   } catch (e) { failPlain(e); }
 }
 
 /** chaos perms … (docs/permissions.md): CLI only. Raw words: a pattern or command keeps its --flags. */
 async function permsCommand(argv: string[]) {
-  if (argv.includes("--help") || argv.includes("-h")) return console.log(groupHelp(["perms"]));
+  if (argv.includes("--help") || argv.includes("-h")) return say(groupHelp(["perms"]));
   const words = argv;
   const p = await import("./perms");
   const db = open();
   try {
     const verb = words[1] ?? "list", rest = words.slice(2).join(" ").trim();
     if (verb === "hook") return await permsHook(db, words.slice(2));
-    if (verb === "migrate") return console.log((await import("./perms-migrate")).migrateLines().join("\n"));
+    if (verb === "migrate") return say((await import("./perms-migrate")).migrateLines().join("\n"));
     const ctx = await actorFor(db, "cli", { tty: TTY });
     if (words.includes("--external")) return await permsExternal(db, ctx, verb, words.slice(2));
-    if (verb === "list") return console.log(p.listLines(db).join("\n"));
-    if (verb === "check") { if (!rest) throw new BoardError("check which command?", "invalid", `${B} perms check secrets push DEMO_KEY --host alpha`); return console.log(p.checkLines(db, ctx, rest).join("\n")); }
-    if (verb === "mode" && !rest) return console.log(p.loadRules(db).mode);
+    if (verb === "list") return say(p.listLines(db).join("\n"));
+    if (verb === "check") { if (!rest) throw new BoardError("check which command?", "invalid", `${B} perms check secrets push DEMO_KEY --host alpha`); return say(p.checkLines(db, ctx, rest).join("\n")); }
+    if (verb === "mode" && !rest) return say(p.loadRules(db).mode);
     if (verb === "review") return await permsReview(db, ctx, words.slice(2));
     if (!["allow", "ask", "deny", "rm", "accept", "mode"].includes(verb)) throw new BoardError(`no command "perms ${verb}"`, "invalid", `${B} perms list|check|allow|ask|deny|rm|accept|mode|review|hook|migrate`);
     await p.editRules(db, ctx, { tty: TTY }, verb as "allow", rest);
-    console.log(verb === "accept" ? "Trusted the file as it is." : verb === "rm" ? `Removed: ${rest}` : verb === "mode" ? `Mode: ${rest}` : `${verb}: ${rest}`);
+    say(verb === "accept" ? "Trusted the file as it is." : verb === "rm" ? `Removed: ${rest}` : verb === "mode" ? `Mode: ${rest}` : `${verb}: ${rest}`);
   } catch (e) { failPlain(e); }
 }
 
@@ -387,8 +393,8 @@ async function permsExternal(db: Database, ctx: Ctx, verb: string, args: string[
   const p = await import("./perms");
   const pattern = pos.join(" ");
   const rule = await p.editExternalRules(db, ctx, { tty: TTY }, verb as "allow", { ...(spec as Record<string, string>), wide: !!spec.wide, pattern, id: verb === "rm" ? pattern : undefined });
-  console.log(rule ? `${rule.decision} ${rule.id}: ${rule.argv.join(" ")}${rule.until ? ` · until ${rule.until}` : ""}${rule.repo ? ` · repo ${rule.repo}` : ""}${rule.remote_url ? ` · remote ${rule.remote_url}` : ""}${rule.branch ? ` · branch ${rule.branch}` : ""}` : `Removed external rule ${pattern}`);
-  if (rule?.decision === "deny") console.log(`Also add to your Claude Code settings (a settings deny holds even when the hook fails): "${(await import("./perms-external")).settingsLine(rule.argv)}"`);
+  say(rule ? `${rule.decision} ${rule.id}: ${rule.argv.join(" ")}${rule.until ? ` · until ${rule.until}` : ""}${rule.repo ? ` · repo ${rule.repo}` : ""}${rule.remote_url ? ` · remote ${rule.remote_url}` : ""}${rule.branch ? ` · branch ${rule.branch}` : ""}` : `Removed external rule ${pattern}`);
+  if (rule?.decision === "deny") say(`Also add to your Claude Code settings (a settings deny holds even when the hook fails): "${(await import("./perms-external")).settingsLine(rule.argv)}"`);
 }
 
 /** chaos perms hook: a Claude Code PreToolUse hook (JSON on stdin). --dry "<command>" [--cwd DIR]: what it would decide, unjournaled. */
@@ -400,11 +406,11 @@ async function permsHook(db: Database, args: string[]) {
     if (!cmd) throw new BoardError("which command?", "invalid", `${B} perms hook --dry "git push origin HEAD:main" --cwd ~/code/app`);
     const cwd = c < 0 ? process.cwd() : (await import("node:path")).resolve(args[c + 1] ?? ".");
     const o = x.decideExternal(x.policyOf(db), cmd, cwd);
-    return console.log([`Decision: ${o.decision === "none" ? "no opinion (Claude Code's own rules decide)" : o.decision}`, ...(o.rule ? [`Rule: ${o.rule}`] : []), `Why: ${o.reason}`].join("\n"));
+    return say([`Decision: ${o.decision === "none" ? "no opinion (Claude Code's own rules decide)" : o.decision}`, ...(o.rule ? [`Rule: ${o.rule}`] : []), `Why: ${o.reason}`].join("\n"));
   }
   if (args.length) throw new BoardError(`perms hook takes its input on stdin, or --dry; not ${args[0]}`, "invalid", `${B} perms hook --dry "<command>" --cwd DIR`);
   const r = x.hook(db, JSON.parse((await Bun.stdin.text()) || "{}"));
-  if (r.out) console.log(r.out);
+  if (r.out) say(r.out);
 }
 
 /** chaos perms review [--since T] [--by P] [--denied] [--needs] [--short] [--json] · review accept|revoke|seen <id…> */
@@ -414,7 +420,7 @@ async function permsReview(db: Database, ctx: Ctx, args: string[]) {
   if (["accept", "revoke", "seen"].includes(args[0])) {
     const ids = args.slice(1).map(Number);
     if (!ids.length || ids.some((n) => !Number.isInteger(n) || n < 1)) throw new BoardError(`which entries? ${B} perms review ${args[0]} <id…>`, "invalid", `${B} perms review --needs`);
-    for (const id of ids) { const r = await p.review(db, ctx, { tty: TTY }, args[0] as "accept", id); console.log(`#${id} ${args[0]}${r.note ? `: ${r.note}` : ""}`); }
+    for (const id of ids) { const r = await p.review(db, ctx, { tty: TTY }, args[0] as "accept", id); say(`#${id} ${args[0]}${r.note ? `: ${r.note}` : ""}`); }
     return;
   }
   const f: Record<string, string | boolean> = {};
@@ -426,7 +432,7 @@ async function permsReview(db: Database, ctx: Ctx, args: string[]) {
   let since: number | undefined;
   try { since = f.since ? j.parseSince(String(f.since)) : undefined; } catch (e) { throw new BoardError((e as Error).message, "invalid", `${B} perms review --since 2h`); }
   const r = p.reviewLines(db, { since, by: f.by ? String(f.by) : undefined, denied: !!f.denied, needs: !!f.needs, short: !!f.short, limit: f.limit ? Number(f.limit) : undefined });
-  console.log(f.json ? JSON.stringify({ ok: true, head: r.head, needs_review: j.needsReview(db), chain: j.verify(db), entries: r.rows }, null, 2) : r.text);
+  say(f.json ? JSON.stringify({ ok: true, head: r.head, needs_review: j.needsReview(db), chain: j.verify(db), entries: r.rows }, null, 2) : r.text);
 }
 
 // Commands that are CLI-only (they take a value, move one, or run a child with one): never registry ops.
@@ -527,15 +533,15 @@ async function main(argv: string[]) {
     return failPlain(new BoardError("--as is gone: at a terminal you're the owner already; an agent runs what the owner's rules allow", "invalid", `drop --as; the owner grants an agent a command with ${B} perms allow "<command>" (${B} perms --help)`));
   if (own.some((w) => w === "--help" || w === "-h")) {
     const h = helpFor(parse(own).words);
-    return "text" in h ? console.log(h.text) : failPlain(h.error);
+    return "text" in h ? say(h.text) : failPlain(h.error);
   }
   if (["--version", "-V"].includes(argv[0] ?? "") || (argv[0] === "version" && (argv.length === 1 || argv[1] === "--json"))) {
     // The release (package.json), the store schema, and the code hash (docs/releasing.md).
     const v = await import("./version");
     const db = open();
     const file = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
-    if (argv.includes("--json")) return console.log(JSON.stringify({ ok: true, release: v.RELEASE, schema: v.SCHEMA, db_schema: file, code: v.codeVersion() }));
-    return console.log(`${B} ${v.versionLine()}${file !== v.SCHEMA ? ` · the database is at schema ${file}` : ""}`);
+    if (argv.includes("--json")) return say(JSON.stringify({ ok: true, release: v.RELEASE, schema: v.SCHEMA, db_schema: file, code: v.codeVersion() }));
+    return say(`${B} ${v.versionLine()}${file !== v.SCHEMA ? ` · the database is at schema ${file}` : ""}`);
   }
   if (argv[0] === "secrets" && ["run", "allow", "disallow"].includes(argv[1] ?? "")) return secretsCommand(argv);
   if (argv[0] === "identity" && (argv[1] === "run" || argv[1] === "login")) return identityCommand(argv);
@@ -546,7 +552,7 @@ async function main(argv: string[]) {
   const json = flags.json !== undefined && flags.json !== false;
   const payload = typeof flags.json === "string" ? flags.json : null;
   const fail = (e: BoardError) => {
-    if (json) console.log(JSON.stringify(errorOut(e)));
+    if (json) say(JSON.stringify(errorOut(e)));
     else console.error(`${B}: ${e.message}\n  fix: ${e.fix}`);
     process.exitCode = e.code === "invalid" ? 2 : 1;
   };
@@ -561,8 +567,8 @@ async function main(argv: string[]) {
       const db = open();
       const port = Number(flags.port ?? CONFIG.port);
       void db;
-      const r = await (await import("./update")).update(port, (s) => console.log(s));
-      if (flags.json) console.log(JSON.stringify({ ok: r.ok, before: r.before, after: r.after, checks: r.checks }));
+      const r = await (await import("./update")).update(port, (s) => say(s));
+      if (flags.json) say(JSON.stringify({ ok: r.ok, before: r.before, after: r.after, checks: r.checks }));
       process.exitCode = r.ok ? 0 : 1;
       return;
     }
@@ -572,8 +578,8 @@ async function main(argv: string[]) {
       const db = open(); // settings (server.port, server.bind) live in the database: read them, not the schema defaults
       const port = Number(flags.port ?? CONFIG.port);
       try {
-        if (words[0] === "down") { const p = await u.down(port); return console.log(p.length ? `stopped ${p.join(", ")} on port ${port}` : `no board server on port ${port}`); }
-        if (words[0] === "status") { const s = await u.status(port); if (flags.json) return console.log(JSON.stringify({ ok: true, ...s })); console.log((await import("./game")).statusRow(db)); const rel = (await import("./release-plan")).statusLine((await import("./release-plan")).here()); return console.log(s.up ? `up · v${rel.replace(/^[^ ]+/, s.running_label ?? s.running_release ?? s.release)}${s.running_release && s.running_release !== s.release ? ` (on disk: ${s.release})` : ""} · schema ${s.schema} · ${s.url} · pid ${s.pid} · ${Math.round((s.uptime_s ?? 0) / 60)} min · ${s.current ? "current code" : `OLD code (${s.version ?? "?"} vs ${s.disk_version} on disk): run chaos up`} · db ${s.db} · log ${s.log}${s.cmux === false ? " · can't drive cmux (start it from a cmux pane)" : ""}` : `down · ${s.url}${s.stale_servers.length ? ` · stale servers: ${s.stale_servers.join(", ")}` : ""} · log ${s.log}`); }
+        if (words[0] === "down") { const p = await u.down(port); return say(p.length ? `stopped ${p.join(", ")} on port ${port}` : `no board server on port ${port}`); }
+        if (words[0] === "status") { const s = await u.status(port); if (flags.json) return say(JSON.stringify({ ok: true, ...s })); say((await import("./game")).statusRow(db)); const rel = (await import("./release-plan")).statusLine((await import("./release-plan")).here()); return say(s.up ? `up · v${rel.replace(/^[^ ]+/, s.running_label ?? s.running_release ?? s.release)}${s.running_release && s.running_release !== s.release ? ` (on disk: ${s.release})` : ""} · schema ${s.schema} · ${s.url} · pid ${s.pid} · ${Math.round((s.uptime_s ?? 0) / 60)} min · ${s.current ? "current code" : `OLD code (${s.version ?? "?"} vs ${s.disk_version} on disk): run chaos up`} · db ${s.db} · log ${s.log}${s.cmux === false ? " · can't drive cmux (start it from a cmux pane)" : ""}` : `down · ${s.url}${s.stale_servers.length ? ` · stale servers: ${s.stale_servers.join(", ")}` : ""} · log ${s.log}`); }
         if (flags.watch) return await u.watch(port);
         return await u.up(port, { open: !!flags.open });
       } catch (e) { console.error(`${B}: ${(e as Error).message}`); process.exitCode = 1; return; }
@@ -581,7 +587,7 @@ async function main(argv: string[]) {
     case "import": {
       if (words.length > 1) break; // `import json …` is a registry op
       const { runImport } = await import("./importer");
-      return console.log(JSON.stringify(await runImport(open())));
+      return say(JSON.stringify(await runImport(open())));
     }
     case "secrets": {
       // set and push take a value (set) or move one (push): the owner's, in a real terminal, never an op
@@ -595,14 +601,14 @@ async function main(argv: string[]) {
       try {
         if (words[1] === "set") {
           if (!words[2]) throw new BoardError("which secret?", "invalid", `${B} secrets set <NAME>`);
-          if (tty && ctx.role === "owner") console.log(`${B}: the Keychain asks for ${words[2]} (twice); paste it there, it doesn't echo.`);
+          if (tty && ctx.role === "owner") say(`${B}: the Keychain asks for ${words[2]} (twice); paste it there, it doesn't echo.`);
           const r = await central.setSecret(db, ctx, words[2], { tty });
           done(0);
-          return console.log(`${B}: ${words[2]} is set (${r.length} characters; check that's the key's length). Next: ${B} secrets push ${words[2]}`);
+          return say(`${B}: ${words[2]} is set (${r.length} characters; check that's the key's length). Next: ${B} secrets push ${words[2]}`);
         }
         const r = await central.pushSecrets(db, ctx, { tty, name: words[2], host: flags.host === undefined ? undefined : String(flags.host) });
-        for (const x of r) console.log(`${x.name} → ${x.host}: ${x.state}${x.length ? `, ${x.length} characters` : ""}${x.detail ? ` (${x.detail})` : ""}`);
-        if (r.some((x) => x.state === "pushed")) console.log(`A matching fingerprint (${B} secrets verify) proves the push, not that the key works. Test it live with a cheap call: ${B} secrets run <NAME> -- <command>.`);
+        for (const x of r) say(`${x.name} → ${x.host}: ${x.state}${x.length ? `, ${x.length} characters` : ""}${x.detail ? ` (${x.detail})` : ""}`);
+        if (r.some((x) => x.state === "pushed")) say(`A matching fingerprint (${B} secrets verify) proves the push, not that the key works. Test it live with a cheap call: ${B} secrets run <NAME> -- <command>.`);
         if (r.some((x) => x.state !== "pushed")) process.exitCode = 1;
         done(Number(process.exitCode ?? 0));
         return;
@@ -610,7 +616,7 @@ async function main(argv: string[]) {
     }
     case "seed": {
       const { seedIfEmpty } = await import("./seed");
-      return console.log(seedIfEmpty(open()) ? "created the first table" : "board not empty; nothing to do");
+      return say(seedIfEmpty(open()) ? "created the first table" : "board not empty; nothing to do");
     }
     case "docs": {
       // Rewrite the generated ops list in AGENTS.md.
@@ -619,26 +625,26 @@ async function main(argv: string[]) {
       const md = await Bun.file(f).text();
       const out = md.replace(/(<!-- ops:begin[^>]*-->)[\s\S]*?(<!-- ops:end -->)/, `$1\n${opsMarkdown()}\n$2`);
       await Bun.write(f, out);
-      return console.log(`AGENTS.md: ops list ${out === md ? "already current" : "updated"}`);
+      return say(`AGENTS.md: ops list ${out === md ? "already current" : "updated"}`);
     }
     case "mcp": {
-      if (flags.print || flags.help || words[1] === "print") return console.log(await registerLine());
+      if (flags.print || flags.help || words[1] === "print") return say(await registerLine());
       const { serveStdio } = await import("./mcp");
       return serveStdio(open());
     }
     case "help":
     case undefined: {
-      if (words[1] === "agents") return console.log(flags.all ? `${AGENTS_BRIEF}\n${COMMANDS.map((c) => `  ${usage(c)}`).join("\n")}` : AGENTS_SHORT);
-      if (words[1] === "mcp") return console.log(`${B} mcp: MCP server on stdio. Register it (user scope) with:\n  ${await registerLine()}`);
+      if (words[1] === "agents") return say(flags.all ? `${AGENTS_BRIEF}\n${COMMANDS.map((c) => `  ${usage(c)}`).join("\n")}` : AGENTS_SHORT);
+      if (words[1] === "mcp") return say(`${B} mcp: MCP server on stdio. Register it (user scope) with:\n  ${await registerLine()}`);
       const t = words.length > 1 ? findCommand(words.slice(1)) : null;
-      if (words.length > 1 && !t) { const g = groupHelp(words.slice(1)); return g ? console.log(g) : fail(new BoardError(`no command "${words.slice(1).join(" ")}"`, "invalid", `${B} help`)); }
-      return console.log(t ? commandHelp(t) : overview());
+      if (words.length > 1 && !t) { const g = groupHelp(words.slice(1)); return g ? say(g) : fail(new BoardError(`no command "${words.slice(1).join(" ")}"`, "invalid", `${B} help`)); }
+      return say(t ? commandHelp(t) : overview());
     }
   }
 
   const t = findCommand(words);
-  if (!t) { const g = groupHelp(words); return g ? console.log(g) : fail(new BoardError(`no command "${words.join(" ")}"`, "invalid", `${B} help (all commands), ${B} help agents (the short guide)`)); }
-  if (flags.help) return console.log(commandHelp(t));
+  if (!t) { const g = groupHelp(words); return g ? say(g) : fail(new BoardError(`no command "${words.join(" ")}"`, "invalid", `${B} help (all commands), ${B} help agents (the short guide)`)); }
+  if (flags.help) return say(commandHelp(t));
   const c = t.command;
 
   // Input: --json '<object|array>' or --json - (stdin: JSON, or one object per line); else positional words plus flags.
@@ -685,21 +691,21 @@ async function main(argv: string[]) {
   }
   const out: any = batch ? { ok: code === 0, results } : results[0];
   const game = await import("./game");
-  if (!json && c.name === "game.status") console.log([...game.digestLines(db, ctx.role === "owner"), ...game.statusLines(db)].join("\n"));
-  else if (!json && c.name === "game.map") console.log(game.mapLines(db).join("\n"));
+  if (!json && c.name === "game.status") say([...game.digestLines(db, ctx.role === "owner"), ...game.statusLines(db)].join("\n"));
+  else if (!json && c.name === "game.map") say(game.mapLines(db).join("\n"));
   else if (!json && c.name === "game.sounds" && out.ok) {
-    console.log(`Sounds (theme ${out.theme}; on the page: the map's Audition panel${out.sound ? "" : "; sound is off: chaos game sound on"}):`);
+    say(`Sounds (theme ${out.theme}; on the page: the map's Audition panel${out.sound ? "" : "; sound is off: chaos game sound on"}):`);
     for (const x of out.sounds) { process.stdout.write(`  ${x.name.padEnd(6)} ${x.events.join(", ").padEnd(18)} `); for (const ms of x.bells) { if (ms) await Bun.sleep(ms); process.stdout.write("\x07•"); } process.stdout.write("\n"); await Bun.sleep(600); }
   }
-  else if (!json && c.name === "game.theme" && out.ok) console.log(out.themes.map((x: any) => `${x.current ? "▸" : " "} ${x.id.padEnd(10)} ${x.label}`).join("\n"));
-  else if (!json && c.name === "game.set" && out.ok) console.log(`Game mode ${out.on ? "on" : "off"}, sound ${out.sound ? "on" : "off"}, volume ${Math.round(out.volume * 100)}%, theme ${out.theme}, notifications ${out.notify ? "on" : "off"}.`);
+  else if (!json && c.name === "game.theme" && out.ok) say(out.themes.map((x: any) => `${x.current ? "▸" : " "} ${x.id.padEnd(10)} ${x.label}`).join("\n"));
+  else if (!json && c.name === "game.set" && out.ok) say(`Game mode ${out.on ? "on" : "off"}, sound ${out.sound ? "on" : "off"}, volume ${Math.round(out.volume * 100)}%, theme ${out.theme}, notifications ${out.notify ? "on" : "off"}.`);
   else if (!json && c.name === "procs" && out.ok && out.markdown) process.stdout.write(out.markdown);
-  else if (!json && c.name === "next" && out.ok) console.log((await import("./next")).nextText(out.focuses));
-  else if (!json && c.name === "projects" && out.ok) console.log((await import("./projects")).projectsText(out.projects));
-  else if (!json && out.ok && typeof out.compact === "string") { if (out.compact) console.log(out.compact); } // --short, --ids, brief (brief.ts)
-  else if (json) console.log(JSON.stringify(out));
+  else if (!json && c.name === "next" && out.ok) say((await import("./next")).nextText(out.focuses));
+  else if (!json && c.name === "projects" && out.ok) say((await import("./projects")).projectsText(out.projects));
+  else if (!json && out.ok && typeof out.compact === "string") { if (out.compact) say(out.compact); } // --short, --ids, brief (brief.ts)
+  else if (json) say(JSON.stringify(out));
   else if (out.ok === false && out.error) console.error(`${B}: ${out.error.message}\n  fix: ${out.error.fix}${typeof out.error.data?.compact === "string" ? `\n\n${out.error.data.compact}` : ""}`);
-  else console.log(JSON.stringify(out, null, 2));
+  else say(JSON.stringify(out, null, 2));
   // Game mode on: the score lines for the person at the terminal, on stderr (stdout stays the result).
   const g = game.drain();
   // A compact read (--short, --ids, brief) stays compact: no score lines, and the digest stays unread.

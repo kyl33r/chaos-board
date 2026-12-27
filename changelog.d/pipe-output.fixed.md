@@ -1,0 +1,1 @@
+**Large `--json` output reaches a pipe whole.** `chaos goals --json | jq` stopped at the first 64 KB and gave invalid JSON: once the CLI had looked at stdout, Bun's `console.log` dropped what the pipe had not taken at exit. Every CLI line now goes through a stream write, which waits for the reader.
