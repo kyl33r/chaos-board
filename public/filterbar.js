@@ -185,7 +185,12 @@
   /** The settings default, once. Without ?f= the page starts from the viewer's saved choice for it, else from it. */
   async function defaults() {
     try {
-      def = String((await (await fetch("/api/filter-defaults")).json()).filter ?? "");
+      const j = await (await fetch("/api/filter-defaults")).json();
+      def = String(j.filter ?? "");
+      // A default that names a closed focus is skipped by the server; say so once per tab.
+      let told = false;
+      try { told = sessionStorage.getItem("chaos:filter-dropped") === "1"; sessionStorage.setItem("chaos:filter-dropped", "1"); } catch {}
+      if (j.dropped?.length && !told && typeof toast === "function") toast(`default filter: skipped ${j.dropped.map((d) => `tag:${d.tag}`).join(", ")} (focus closed); reset it in Settings`);
     } catch { return; }
     if (chosen) return remember();
     if (!fromUrl) replace(C.initialFilter({ url: null, saved: readSaved(), def }));

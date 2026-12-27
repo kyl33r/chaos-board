@@ -19,6 +19,8 @@ export interface NextRow {
   id: number | null; key: string; title: string; ask: string; line: string; kind: AskKind; owner_only: boolean;
   unblocks_n: number; unblocks: string | null; pinned: Pin | null; pane: string | null; link: string; age_s: number;
   live: boolean; why: string;
+  /** No activity for approvals.stale_d days (needs-view.ts). */
+  stale: boolean; idle_d: number;
 }
 export interface FocusNext {
   focus: string | null; // its tag; null: rows in no focus. A goal with no tag is "goal:<id>".
@@ -72,10 +74,10 @@ function rowsOf(db: Database, now: number) {
     const key = String(r.key ?? r.id ?? `pane:${r.pane}`), v = facts[key];
     const owner_only = v.ask_kind === "type" || r.owner_runs;
     const age_s = now - r.created_at;
-    const why = [v.pinned ? `pinned: ${v.pinned}` : null, v.unblocks_n ? waits(v.unblocks_n) : null, KIND_WORD[v.ask_kind], ago(age_s)].filter(Boolean).join(" · ");
+    const why = [v.pinned ? `pinned: ${v.pinned}` : null, v.unblocks_n ? waits(v.unblocks_n) : null, KIND_WORD[v.ask_kind], ago(age_s), v.stale ? `stale ${v.idle_d} d` : null].filter(Boolean).join(" · ");
     const row: NextRow = {
       id: r.id, key, title: r.title, ask: r.ask || r.title, line: r.clean ? r.clean.apply : v.line, kind: v.ask_kind, owner_only,
-      unblocks_n: v.unblocks_n, unblocks: v.unblocks, pinned: v.pinned, pane: r.pane, link: r.link, age_s, live: v.live, why,
+      unblocks_n: v.unblocks_n, unblocks: v.unblocks, pinned: v.pinned, pane: r.pane, link: r.link, age_s, live: v.live, why, stale: v.stale, idle_d: v.idle_d,
     };
     return { row, r, created_at: r.created_at, goals: r.id != null ? links.get(r.id) ?? [] : r.goals ?? [] };
   });

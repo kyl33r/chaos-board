@@ -107,6 +107,7 @@ export const SCHEMA: Record<string, Spec> = {
   "schedules.dormant_d": { kind: "int", default: 14, min: 1, max: 365, group: "integrations", help: "a schedule that's on but hasn't run in this many days is flagged dormant" },
   "agents.require_reason": { kind: "bool", default: true, group: "agents", help: "agent panes must pass --reason for owner's calls (rank, park, cross-table moves)" },
   "denials.keep_days": { kind: "int", default: 14, min: 1, max: 90, group: "agents", help: "days a denied tool call stays on the Denied page" },
+  "approvals.stale_d": { kind: "int", default: 5, min: 1, max: 365, group: "board", help: "a row on Approvals with no activity for this many days shows stale" },
   "filter.tags": { kind: "string[]", default: [], group: "board", help: "the tag filter every page starts with (shared by Board, Approvals, Stats and Compute; the URL's ?tags= wins)" },
   "filter.tag_mode": { kind: "enum", values: ["all", "any"], default: "all", group: "board", help: "the starting tag filter matches all of its tags, or any of them" },
   "approvals.submit_text": { kind: "string", default: "", group: "agents", help: "optional words for the {submit_text} token in approvals.submit_template (the default template, Approved: {what}, doesn't use it)" },
@@ -236,6 +237,26 @@ export function resetSetting(db: Database, ctx: Ctx, key?: string) {
   return keys;
 }
 
+/** The tags in a filter (filter.tags, or tag:a,b in board.default_filter) whose focus was closed and not reopened. */
+export function closedFocusTags(db: Database, tags: string[]): { tag: string; closed_at: number }[] {
+  if (!tags.length || !db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'focus_closes'").get()) return [];
+  const q = db.query<{ at: number }, [string]>("SELECT at FROM focus_closes WHERE tag = ? AND reopened_at IS NULL ORDER BY id DESC LIMIT 1");
+  return tags.flatMap((tag) => { const r = q.get(tag); return r ? [{ tag, closed_at: r.at }] : []; });
+}
+export const filterTags = (f: string) => [...f.matchAll(/(?:^|\s)tag:(\S+)/g)].flatMap((m) => m[1].split(",")).filter(Boolean);
+
+/** The filter a fresh page starts with: board.default_filter plus filter.tags, less any tag of a closed focus (named in dropped). */
+export function filterDefaults(db: Database): { filter: string; dropped: { tag: string; closed_at: number }[] } {
+  const def = String(getSetting(db, "board.default_filter") ?? "");
+  const raw = ((getSetting(db, "filter.tags") as string[]) ?? []).map(String);
+  const dropped = closedFocusTags(db, [...new Set([...raw, ...filterTags(def)])]);
+  const gone = new Set(dropped.map((c) => c.tag));
+  const tags = raw.filter((x) => !gone.has(x));
+  const t = !tags.length ? "" : getSetting(db, "filter.tag_mode") === "any" ? `tag:${tags.join(",")}` : tags.map((x) => `tag:${x}`).join(" ");
+  const kept = def.split(/\s+/).map((w) => { const m = /^tag:(.+)$/.exec(w); if (!m) return w; const left = m[1].split(",").filter((x) => !gone.has(x)); return left.length ? `tag:${left.join(",")}` : ""; }).filter(Boolean).join(" ");
+  return { filter: [kept, t].join(" ").trim(), dropped };
+}
+
 export function listSettings(db: Database) {
   const rows = new Map(db.query<{ key: string; value: string; updated_at: number; updated_by: string }, []>("SELECT * FROM settings").all().map((r) => [r.key, r]));
   return Object.entries(SCHEMA).map(([key, s]) => {
@@ -244,6 +265,7 @@ export function listSettings(db: Database) {
       key, group: s.group, value: r ? JSON.parse(r.value) : s.default, default: s.default, is_default: !r,
       kind: s.kind, help: s.help, ...(s.values ? { values: s.values } : {}), ...(s.min !== undefined ? { min: s.min, max: s.max } : {}),
       display: !!s.display, ui_only: !!s.uiOnly, updated_at: r?.updated_at ?? null, updated_by: r?.updated_by ?? null,
+      ...(key === "filter.tags" || key === "board.default_filter" ? (() => { const v = getSetting(db, key); const c = closedFocusTags(db, Array.isArray(v) ? v.map(String) : filterTags(String(v ?? ""))); return c.length ? { warn: `names a closed focus (${c.map((x) => `${x.tag}, closed ${new Date(x.closed_at * 1000).toISOString().slice(0, 10)}`).join("; ")}): pages don't apply it; reset it` } : {}; })() : {}),
     };
   });
 }

@@ -53,7 +53,8 @@ release:
 chaos update
 ```
 
-The command works in five steps:
+The command works in five steps. When one fails it says which, what the error said, and the server's log
+(`logs/serve.log` next to the database); a smoke check that fails also prints the log path.
 
 1. **Fetch.** It fetches origin. If origin's main is ahead, it fast-forwards the checkout. If the checkout is
    ahead of origin (commits not pushed yet), it keeps them and checks them as they are. If both moved, it

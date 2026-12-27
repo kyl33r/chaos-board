@@ -38,7 +38,9 @@ function field(key, o = {}) {
   const fail = (msg) => { err.textContent = msg; input.setAttribute("aria-invalid", "true"); note.textContent = ""; };
   const mark = () => {
     resetBtn.hidden = !!s.is_default;
-    note.textContent = s.is_default ? "default" : s.updated_by ? `set by ${s.updated_by}` : "";
+    const age = s.updated_at ? Math.floor((Date.now() / 1000 - s.updated_at) / 86400) : null;
+    note.textContent = s.is_default ? "default" : `${s.updated_by ? `set by ${s.updated_by}` : "set"}${age != null ? ` ${age ? `${age} d ago` : "today"}` : ""}`;
+    if (s.warn) { err.textContent = s.warn; input?.setAttribute("aria-invalid", "true"); }
   };
   const save = async (value) => {
     err.textContent = "";
@@ -325,7 +327,7 @@ function sectionBody(id) {
         h("a", { "data-op": "ui:doc-link", class: "big", href: "/AGENTS.md", target: "_blank", rel: "noreferrer" }, "Agent guide (AGENTS.md)")),
     ];
     case "appearance": return [themeChoices(), ...fields(["ui.nav_layout", "ui.nav_labels", "ui.glow", "ui.density", "ui.font_scale", "ui.reduced_motion"])];
-    case "board": return [...fields(["board.import_table", "board.group_by", "board.default_filter", "board.default_sort", "board.click"]), confirmField(), field("board.poll_ms")];
+    case "board": return [...fields(["board.import_table", "board.group_by", "board.default_filter", "filter.tags", "board.default_sort", "board.click", "approvals.stale_d"]), confirmField(), field("board.poll_ms")];
     case "integrations": return [
       ...fields(["cmux.master_surface", "compute.host_probe", "compute.host_ssh", "compute.probe_ttl_s", ...keysIn("stats."), "voice.needs_limit", "secrets.local_names"]),
       h("div", { class: "sblock" }, h("h3", {}, "MCP server"),

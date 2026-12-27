@@ -6,6 +6,7 @@ import type { Database } from "bun:sqlite";
 import { INBOX } from "./store";
 import { blockedBy } from "./brief";
 import type { NeedRow } from "./needs";
+import { getSetting } from "./settings";
 
 export type AskKind = "type" | "decide" | "fyi";
 export const KINDS: AskKind[] = ["type", "decide", "fyi"];
@@ -96,7 +97,9 @@ export function waitsOnMap(db: Database): Map<number, number[]> {
   return waitsOn;
 }
 
-export interface ViewFacts { ask_kind: AskKind; lane: Lane; line: string; unblocks: string | null; unblocks_n: number; focus: boolean; live: boolean; pinned: Pin | null; rank: number }
+export interface ViewFacts { ask_kind: AskKind; lane: Lane; line: string; unblocks: string | null; unblocks_n: number; focus: boolean; live: boolean; pinned: Pin | null; rank: number;
+  /** Days since anything happened on it (the row, or an event on its item): stale past approvals.stale_d. */
+  idle_d: number; stale: boolean }
 export interface Focus { table: string | null; goals: { id: number; title: string }[] }
 
 /** The focus: the top-ranked table that isn't parked or the Inbox, and its open goals. */
@@ -119,7 +122,10 @@ export function viewFacts(db: Database, rows: (NeedRow & { ask?: string; owner_r
   const waitsOn = waitsOnMap(db);
   const fresh = (r: NeedRow) => now - Math.max(r.updated_at, r.created_at) <= LIVE_DAYS * 86_400;
   const ends = grantEnds(db, now);
+  const staleD = Number(getSetting(db, "approvals.stale_d") ?? 5);
+  const lastEvent = new Map(db.query<{ item_id: number; at: number }, []>("SELECT item_id, MAX(at) AS at FROM events GROUP BY item_id").all().map((x) => [x.item_id, x.at]));
   const out: Record<string, ViewFacts> = {};
+  const idle = (last: number) => { const d = Math.max(0, Math.floor((now - last) / 86_400)); return { idle_d: d, stale: d >= staleD }; };
   for (const r of rows) {
     const kind = askKind({ ...r, owner_runs: !!r.owner_runs }), key = String(r.key ?? r.id ?? `pane:${r.pane}`);
     const it = r.id != null ? items.get(r.id) : undefined, goals = r.id != null ? goalsOf.get(r.id) ?? [] : [];
@@ -130,7 +136,7 @@ export function viewFacts(db: Database, rows: (NeedRow & { ask?: string; owner_r
     const unblocks = waiting.length ? waiting.map((x) => `#${x}`).join(", ") : goal ? (goal.contributes || goal.title) : r.source === "pane" ? null : r.pane;
     out[key] = { ask_kind: kind, lane: laneOf(kind, r), line: lineOf(kind, r), unblocks: unblocks || null, unblocks_n: waiting.length, focus: inFocus,
       live: fresh(r) && (r.id == null || inFocus || ranked || goals.some((g) => g.open)),
-      pinned: pinOf({ key: it?.key ?? r.key, tags: r.tags }, ends, now), rank: 0 };
+      pinned: pinOf({ key: it?.key ?? r.key, tags: r.tags }, ends, now), rank: 0, ...idle(Math.max(r.updated_at, r.created_at, r.id != null ? lastEvent.get(r.id) ?? 0 : 0)) };
   }
   // Each row's place in the Approvals order (compareNeeds "needs"): the page sorts by it after focus.
   const order = rows.map((r) => ({ k: String(r.key ?? r.id ?? `pane:${r.pane}`), r })).filter((x) => out[x.k])

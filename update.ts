@@ -70,16 +70,31 @@ function schemas() {
   return { code, file };
 }
 
-export async function update(port: number, say: (s: string) => void = console.log): Promise<{ ok: boolean; before: string; after: string; checks: Check[] }> {
-  const { up, down, urlOf } = await import("./up");
+export async function update(port: number, say: (s: string) => void = console.log, steps: typeof run = run): Promise<{ ok: boolean; before: string; after: string; checks: Check[] }> {
+  const { logPath } = await import("./up");
+  const step = { now: "starting" };
+  try { return await steps(port, say, step); }
+  catch (e) {
+    // An error no step expected: say which step it hit, what it said, and where the server's log is.
+    const m = String((e as Error)?.message ?? e).trim() || (e as Error)?.name || "an error with no message";
+    say(`update: failed while ${step.now}: ${m.split("\n")[0]}. Server log: ${logPath()}. Run chaos update again; chaos status shows what's running`);
+    const head = git("rev-parse", "--short", "HEAD").out;
+    return { ok: false, before: head, after: head, checks: [] };
+  }
+}
+
+async function run(port: number, say: (s: string) => void, step: { now: string }): Promise<{ ok: boolean; before: string; after: string; checks: Check[] }> {
+  const { up, down, urlOf, logPath } = await import("./up");
   const { codeVersion } = await import("./version");
   const before = git("rev-parse", "--short", "HEAD").out;
+  step.now = "fetching origin";
   if (!git("fetch", "-q", "origin", "main").ok) say("update: couldn't fetch origin; checking this checkout as it is");
   const behind = Number(git("rev-list", "--count", "HEAD..origin/main").out || 0), ahead = Number(git("rev-list", "--count", "origin/main..HEAD").out || 0);
   const p = plan(behind, ahead);
   if (p.action === "refuse") { say(`update: ${p.why}`); return { ok: false, before, after: before, checks: [] }; }
   let moved = false;
   if (p.action === "fast-forward") {
+    step.now = "fast-forwarding";
     const ff = git("merge", "--ff-only", "-q", "origin/main");
     if (!ff.ok) { say(`update: couldn't fast-forward (${ff.err.split("\n")[0]}): commit or stash local changes first`); return { ok: false, before, after: before, checks: [] }; }
     moved = true;
@@ -90,14 +105,19 @@ export async function update(port: number, say: (s: string) => void = console.lo
     if (moved) { git("reset", "-q", "--keep", before); say(`update: ${why}; rolled back to ${before}`); await down(port); await up(port, { quiet: true }); }
     else say(`update: ${why}; nothing was fast-forwarded, so nothing to roll back`);
   };
+  step.now = "reading the schema";
   const s = schemas();
   if (s.file > s.code) { await undo(`the database is at schema ${s.file}, newer than this code's ${s.code}`); return { ok: false, before, after: moved ? before : after, checks: [] }; }
   if (s.code > s.file) { const b = spawnSync("bun", [`${root}/cli.ts`, "backup", "create"], { cwd: root, encoding: "utf8" }); say(`update: schema ${s.file} → ${s.code}; backup ${b.status === 0 ? "made" : "failed (continuing)"}`); }
+  step.now = "stopping the server";
   await down(port);
+  step.now = "starting the server";
   await up(port, { quiet: true });
+  step.now = "running the smoke checks";
   const checks = await smoke(urlOf(port), codeVersion());
   const failed = checks.filter((c) => !c.ok);
   for (const c of failed) say(`update: FAILED ${c.name}: ${c.detail}`);
+  if (failed.length) say(`update: server log: ${logPath()}`);
   if (failed.length) { await undo(`${failed.length} smoke check${failed.length === 1 ? "" : "s"} failed`); return { ok: false, before, after: moved ? before : after, checks }; }
   const { buildLabel, describeHere } = await import("./version");
   say(`update: ${before} → ${after} · ${checks.length} smoke checks passed · ${buildLabel(describeHere(), JSON.parse(readFileSync(`${root}/package.json`, "utf8")).version)}`);

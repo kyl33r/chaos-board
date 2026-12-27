@@ -39,7 +39,7 @@
     if (typeof refreshNeedsBadge === "function") refreshNeedsBadge();
   }
 
-  const ago = (t) => { const s = Math.floor(Date.now() / 1000) - t; return s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : s < 129600 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
+  const ago = (t) => { const s = Math.max(0, Math.floor(Date.now() / 1000) - t); return s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : s < 129600 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
   const SRC = { item: "item", prompt: "prompt", pane: "pane waiting", close: "close request", clean: "clean request", decision: "decision" };
   const copyBtn = (line, title = "the owner types it at a terminal", label = "Copy") => h("button", { "data-op": "ui:copy-text", type: "button", title, onclick: () => navigator.clipboard?.writeText(line).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, label);
   /** Open a ledger row in the Ledger lane, on this page. */
@@ -241,7 +241,8 @@
     return [h("div", { class: `nline k-${v.ask_kind}${v.focus ? " infocus" : ""}${isOpen ? " open" : ""}`, "data-key": key, "data-n": n },
       h("input", { "data-op": "ui:quick-reply", type: "checkbox", "aria-label": `Select ${r.title}`, checked: picked.has(key), onchange: (e) => { e.target.checked ? picked.add(key) : picked.delete(key); renderChoice(); } }),
       h("button", { class: "nid", "data-op": "show", type: "button", title: ref ? "open its details" : SRC[r.source], onclick: () => (ref ? openDetails(ref) : toggle()) }, r.id !== null ? `#${r.id}` : SRC[r.source]),
-      h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)),
+      v.stale ? h("span", { class: "nage nstale", title: `stale: nothing has happened on it for ${v.idle_d} days (asked ${new Date(r.created_at * 1000).toLocaleString()}). Still live? Close it, or report why it waits` }, `${v.idle_d}d`)
+        : h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)),
       h(v.ask_kind === "type" ? "code" : "span", { class: "nlinetext", title: v.line }, clip(v.line, 100)),
       v.unblocks ? h("span", { class: "nunb muted", title: `unblocks ${v.unblocks}` }, `→ ${clip(v.unblocks, 40)} `, rowMedia(r, ref)) : h("span", { class: "nunb" }, rowMedia(r, ref)),
       cta,
@@ -284,6 +285,7 @@
     selChoice = Math.min(selChoice, Math.max(0, shown.length - 1));
     const head = h("div", { class: "thead" },
       h("span", { class: "tname" }, "Your choice"), h("span", { class: "count" }, shown.length === lane.length ? String(lane.length) : `${shown.length} of ${lane.length}`),
+      (() => { const n = lane.filter((r) => r.view?.stale).length; return n ? h("span", { class: "chip nstale", title: "no activity for approvals.stale_d days (Settings)" }, `${n} stale`) : null; })(),
       ...bulkBar(),
       h("span", { class: "spacer" }),
       h("div", { class: "cviews", role: "tablist", "aria-label": "How the choices show" },

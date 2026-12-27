@@ -142,11 +142,9 @@ export function serve(port: number) {
       // The filter module's shared core (filter/core.js) runs in the browser too.
       if (url.pathname === "/filter/core.js") return new Response(Bun.file(`${import.meta.dir}/filter/core.js`), { headers: { "content-type": "text/javascript; charset=utf-8", ...NO_CACHE } });
       // The filter's starting state from settings: board.default_filter plus filter.tags / filter.tag_mode.
-      if (url.pathname === "/api/filter-defaults") {
-        const tags = (getSetting(db, "filter.tags") as string[]) ?? [];
-        const t = !tags.length ? "" : getSetting(db, "filter.tag_mode") === "any" ? `tag:${tags.join(",")}` : tags.map((x) => `tag:${x}`).join(" ");
-        return Response.json({ filter: [String(getSetting(db, "board.default_filter") ?? ""), t].join(" ").trim() });
-      }
+      // A tag whose focus was closed (and not reopened) is dropped, and named, so a fresh page never starts
+      // on a finished focus; Settings flags the stale default until the owner resets it.
+      if (url.pathname === "/api/filter-defaults") return Response.json((await import("./settings")).filterDefaults(db));
       const path = PAGE_URLS.includes(url.pathname) || /^\/item\/\d+$/.test(url.pathname) ? "/index.html" : url.pathname;
       if (path.includes("..")) return new Response("no", { status: 400 });
       const f = Bun.file(PUBLIC + path);

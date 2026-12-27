@@ -421,6 +421,16 @@ in one view, in this order. Each lane has an anchor, and pills at the top jump t
 | Ledger | `#ledger` | The decision trail (docs/decisions.md, "The Ledger lane"): the append-only list with filter pills by project, kind and actor, a status filter, a count per basis (each a filter), a search, sort and history. |
 | Grants | `#grants` | Every grant in force, soonest to end first, each with its end and the exact line that revokes it (Copy), then **Allow rules** (`#rules`: the allowlist, the mode and the review journal). |
 
+**Stale rows.** A Decide row with no activity for `approvals.stale_d` days (default 5) shows a **stale N d**
+chip, in Waiting on you and in Next 3, and the lane's header counts them. Activity is the row changing or
+anything on its item's history (a report, an edit, a move). A stale row is still listed: close it, or report
+why it waits, which makes it fresh again.
+
+**The default filter.** A fresh page starts from `board.default_filter` plus `filter.tags` (Settings,
+Board). Settings shows who set each and how many days ago. A tag whose focus was closed (and not reopened)
+is skipped when a page starts, the page says so once per tab, and Settings flags the setting until it's
+reset (`chaos settings reset filter.tags`).
+
 The Grants lane reads one endpoint, `GET /api/grants` (`grants.ts`; the CLI is `chaos grants [--source]`,
 read-only). It lists:
 
