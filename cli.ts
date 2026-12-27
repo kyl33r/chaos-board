@@ -39,8 +39,30 @@ const ALIASES: Alias[] = [
   { words: "game sound test", command: "game.sounds", positional: [], summary: "Audition each sound once: the terminal rings its bell pattern; the map page plays the theme's synth." },
   { words: "game volume", command: "game.set", positional: ["volume"], summary: "The page's master volume: game volume 0.4 (0 to 1)." },
   { words: "item show", command: "show", positional: ["id"], summary: "Same as show: item show <id> [--short]." },
+  { words: "goal show", command: "goal", positional: ["id"], summary: "Same as goal: goal show <id>." },
+  { words: "step show", command: "show", positional: ["id"], summary: "Same as show: step show <id>." },
   { words: "table create", command: "table.new", positional: ["name"], summary: "Same as table new." },
 ];
+
+/** The first positional words that name a board record: --id is the same word, and --title finds an item's by title. */
+const ID_WORDS = ["id", "goal", "step", "request", "grant", "allocation"];
+const BY_TITLE = ["id", "goal", "step"];
+
+/**
+ * One id convention: the id is the word after the command, everywhere. `--id N` fills the command's first id word
+ * when it calls it something else (goal, step, request); `--title "words"` finds it by title (one open match, else
+ * the error lists the matches). Commands with a field of that name (item edit --title) keep their own meaning.
+ */
+async function idFlags(t: Target, flags: Record<string, unknown>, db: () => Database) {
+  const props = propsOf(t.command), first = t.positional[0];
+  if (!first || !ID_WORDS.includes(first)) return;
+  if (flags.id !== undefined && !("id" in props)) { flags[first] = flags.id; delete flags.id; }
+  if (flags.title !== undefined && !("title" in props) && BY_TITLE.includes(first)) {
+    const words = String(flags.title);
+    delete flags.title;
+    flags[first] = first === "id" ? (await import("./focus-groups")).refId(db(), words, "item") : words;
+  }
+}
 
 interface Target { command: Command; set: Record<string, unknown>; positional: string[]; rest: string[]; words: string; alias?: Alias }
 
@@ -153,7 +175,7 @@ const AGENTS_SHORT = `${PRODUCT.name} for agents: ids or title words work anywhe
   ${B} focus pin 228 · ${B} focus limit 5           a goal first; how many groups Focus shows
   ${B} item add Work "Ship !123" --key pr:repo!123   file work (--key upserts: safe to re-run)
   ${B} item report 233 "what I did or what blocks me"   log progress on your item
-  ${B} show 233 · ${B} search "words tag:x"            read one item; find one
+  ${B} show 233 · ${B} find <title words> · ${B} search "words tag:x"   read one; find ids by title or anything
 Rules: ranking tables and reordering others' work is the owner's call (quote the ask in --reason);
 needs-you items close only by the owner or the master; never put secrets on the board.
 Errors: {ok:false,error:{code,message,fix}}: run the fix line. Exit 1 board error, 2 bad input.
@@ -646,6 +668,7 @@ async function main(argv: string[]) {
   if (!t) { const g = groupHelp(words); return g ? say(g) : fail(new BoardError(`no command "${words.join(" ")}"`, "invalid", `${B} help (all commands), ${B} help agents (the short guide)`)); }
   if (flags.help) return say(commandHelp(t));
   const c = t.command;
+  try { await idFlags(t, flags, open); } catch (e) { return fail(e instanceof BoardError ? e : new BoardError(String((e as Error).message), "invalid", usage(c))); }
 
   // Input: --json '<object|array>' or --json - (stdin: JSON, or one object per line); else positional words plus flags.
   let inputs: Record<string, unknown>[];
@@ -666,7 +689,7 @@ async function main(argv: string[]) {
     batch = Array.isArray(v);
     inputs = (batch ? (v as unknown[]) : [v]).map((x) => (typeof x === "object" && x && !Array.isArray(x) ? { ...t.set, ...rest, ...x } : (x as any)));
   } else {
-    const pos = t.positional;
+    const pos = t.positional.filter((k) => rest[k] === undefined || k in t.set); // a positional given as a flag (--id 12) leaves the words to the next ones
     if (t.rest.length && !pos.length) return fail(new BoardError(`${t.words} takes no positional words, got "${t.rest.join(" ")}"`, "invalid", usage(c)));
     const a: Record<string, unknown> = { ...t.set, ...rest };
     t.rest.forEach((w, i) => {

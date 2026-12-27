@@ -79,7 +79,7 @@ test("groups rank domain goals first, then pinned, then blocking, then items wai
 
 test("ids or short titles everywhere; an ambiguous or unknown one names the fix", async () => {
   await expect(run("step.done", { step: "s", evidence: "x" })).rejects.toMatchObject({ code: "invalid", message: expect.stringMatching(/matches \d+ open steps/), fix: expect.stringMatching(/^pass the id, e\.g\. #\d+$/) });
-  await expect(run("step.done", { step: "nothing like it", evidence: "x" })).rejects.toMatchObject({ code: "not_found", fix: 'chaos search "nothing like it"' });
+  await expect(run("step.done", { step: "nothing like it", evidence: "x" })).rejects.toMatchObject({ code: "not_found", fix: "chaos find nothing like it" });
   await expect(run("focus.pin", { goal: "readme" })).rejects.toMatchObject({ code: "not_found", fix: "chaos goals lists the goals" });
   const step = groups().find((g) => g.id === demo).steps[0].id;
   await expect(run("focus.pin", { goal: String(step) })).rejects.toMatchObject({ code: "invalid", message: `#${step} is not a goal` });

@@ -319,6 +319,21 @@ export const COMMANDS: Command[] = [
     },
   },
   {
+    name: "find", tool: "find",
+    summary: "Items whose title holds every word (case ignored): id, kind, table and title, one line each; open items first. find launch gate [--kind goal] [--all].",
+    props: { words: str("title words"), kind: str("only this kind: goal, task, needs-you, …"), all: bool("also done and dismissed items"), limit: int("max rows (default 20)") },
+    required: ["words"], positional: ["words"],
+    run: (db, a) => {
+      const words = String(a.words).toLowerCase().split(/\s+/).filter(Boolean);
+      const names = tableNames(db);
+      const rows = db.query<{ id: number; kind: string; table_id: number; title: string; status: string }, []>("SELECT id, kind, table_id, title, status FROM live_items ORDER BY (status = 'open') DESC, updated_at DESC, id DESC").all()
+        .filter((r) => (a.all || r.status === "open") && (!a.kind || r.kind === a.kind) && words.every((w) => r.title.toLowerCase().includes(w)))
+        .slice(0, a.limit ?? 20)
+        .map((r) => ({ id: r.id, kind: r.kind, table: names.get(r.table_id) ?? "?", title: r.title, status: r.status }));
+      return { results: rows, compact: rows.length ? rows.map((r) => `#${r.id} ${r.kind} · ${r.table}${r.status === "open" ? "" : ` · ${r.status}`} · ${r.title}`).join("\n") : `No ${a.all ? "" : "open "}item has "${a.words}" in its title${a.all ? "" : ` (--all includes done ones; ${PRODUCT.cli} search "${a.words}" searches more than titles)`}.` };
+    },
+  },
+  {
     name: "show", tool: "show", summary: "Everything known about one item: fields, MR state, tracker and needs.d rows, owner pane status/context, history.",
     props: { id: P.id }, required: ["id"], positional: ["id"],
     run: (db, a) => itemDetail(db, a.id),
@@ -687,7 +702,7 @@ export function validate(c: Command, input: Record<string, unknown>) {
     if (v === undefined || v === null) continue;
     if (p.type === "integer") {
       const n = typeof v === "number" ? v : Number(String(v).replace(/^#/, ""));
-      if (!Number.isInteger(n)) throw new BoardError(`${k} must be an integer, got ${JSON.stringify(v)}`, "invalid", `e.g. --${k} 12`);
+      if (!Number.isInteger(n)) throw new BoardError(`${k} must be an integer, got ${JSON.stringify(v)}`, "invalid", (c.positional ?? [])[0] === k ? `the ${k} is the word after the command: ${PRODUCT.cli} ${c.name.split(".").join(" ")} 12 (--${k} 12 works too)` : `e.g. --${k} 12`);
       out[k] = n;
     } else if (p.type === "boolean") {
       if (typeof v === "boolean") out[k] = v;

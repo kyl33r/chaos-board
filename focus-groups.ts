@@ -66,9 +66,10 @@ export const focusLimit = (db: Database) => getSetting<number>(db, "focus.limit"
 
 /**
  * An item by id ("233" or "#233") or a short title: the open item whose title is it, else starts with it, else
- * holds it (ignoring case). goal = goals only; step = anything but a goal. Ambiguous or missing: the error names the fix.
+ * holds it (ignoring case). goal = goals only; step = anything but a goal; item = any kind. Ambiguous or missing:
+ * the error names the fix.
  */
-export function refId(db: Database, v: unknown, what: "goal" | "step"): number {
+export function refId(db: Database, v: unknown, what: "goal" | "step" | "item"): number {
   const s = String(v ?? "").trim().replace(/^#/, "");
   if (!s) throw new BoardError(`name the ${what}: its id or a few words of its title`, "invalid", what === "goal" ? `${B} goals lists them` : `${B} search "<words>"`);
   if (/^\d+$/.test(s)) {
@@ -76,14 +77,14 @@ export function refId(db: Database, v: unknown, what: "goal" | "step"): number {
     if (what === "goal" && i.kind !== "goal") throw new BoardError(`#${s} is not a goal`, "invalid", `${B} goal add "<title>" makes one; ${B} goals lists them`);
     return i.id;
   }
-  const rows = db.query<{ id: number; title: string }, []>(`SELECT id, title FROM live_items WHERE status = 'open' AND kind ${what === "goal" ? "=" : "!="} 'goal' ORDER BY id`).all();
+  const rows = db.query<{ id: number; title: string }, []>(`SELECT id, title FROM live_items WHERE status = 'open'${what === "item" ? "" : ` AND kind ${what === "goal" ? "=" : "!="} 'goal'`} ORDER BY id`).all();
   const t = s.toLowerCase();
   for (const test of [(x: string) => x === t, (x: string) => x.startsWith(t), (x: string) => x.includes(t)]) {
     const hit = rows.filter((r) => test(r.title.toLowerCase()));
     if (hit.length === 1) return hit[0].id;
     if (hit.length > 1) throw new BoardError(`"${s}" matches ${hit.length} open ${what}s: ${hit.slice(0, 4).map((r) => `#${r.id} ${r.title}`).join(", ")}${hit.length > 4 ? ", …" : ""}`, "invalid", `pass the id, e.g. #${hit[0].id}`);
   }
-  throw new BoardError(`no open ${what} matches "${s}"`, "not_found", what === "goal" ? `${B} goals lists the goals` : `${B} search "${s}"`);
+  throw new BoardError(`no open ${what} matches "${s}"`, "not_found", what === "goal" ? `${B} goals lists the goals` : `${B} find ${s}`);
 }
 const refIds = (db: Database, v: unknown, what: "goal" | "step") => (Array.isArray(v) ? v : String(v ?? "").split(",")).map((x) => String(x).trim()).filter(Boolean).map((x) => refId(db, x, what));
 
