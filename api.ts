@@ -9,7 +9,7 @@ import { askMaster, handoffFor, perform, resolveDoc, resolveItem, resolvePane, m
 import { itemPrompt, redact } from "./prompt";
 import { getSetting, listSettings, resetSetting, setSetting } from "./settings";
 import "./public/search-core.js";
-import { FILTER_PROPS, fromFlags, keep as keepRows, serialize } from "./filter";
+import { FILTER_PROPS, fromFlags, keep as keepRows, serialize, useProjects } from "./filter";
 import * as computePage from "./compute";
 import * as procsPage from "./procs";
 import * as runsPage from "./runs";
@@ -21,6 +21,7 @@ import * as needsPage from "./needs";
 import * as actionsPage from "./actions";
 import * as minePage from "./mine";
 import * as nextPage from "./next";
+import * as projectsPage from "./projects";
 import * as focusGroupsPage from "./focus-groups";
 import * as briefPage from "./brief";
 import * as approvalsPage from "./approvals";
@@ -630,7 +631,7 @@ export const COMMANDS: Command[] = [
 ];
 
 /** Page modules add their own commands (and HTTP routes, see server.ts). */
-export const PAGES = [computePage, procsPage, runsPage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, nextPage, focusGroupsPage, actionsPage, minePage, briefPage, approvalsPage, schedulesPage, viewsPage, centralPage, guardPage, gamePage, focusClosePage, storagePage, storageCleanPage, resourceKindsPage, identitiesPage, releasePage, jobsPage, cleanupPage, decisionsPage, grantsPage, mediaPage];
+export const PAGES = [computePage, procsPage, runsPage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, nextPage, projectsPage, focusGroupsPage, actionsPage, minePage, briefPage, approvalsPage, schedulesPage, viewsPage, centralPage, guardPage, gamePage, focusClosePage, storagePage, storageCleanPage, resourceKindsPage, identitiesPage, releasePage, jobsPage, cleanupPage, decisionsPage, grantsPage, mediaPage];
 COMMANDS.push(...PAGES.flatMap((p) => p.COMMANDS));
 function commandNamed(name: string): Command { const c = COMMANDS.find((x) => x.name === name); if (!c) throw new Error(`no command ${name}`); return c; }
 // Compact reads (brief.ts): --short and --ids on the lists the master reads most.
@@ -736,6 +737,7 @@ export async function call(db: Database, name: string, input: Record<string, unk
       );
     const cx: Ctx = reason ? { ...ctx, reason } : ctx;
     let out: unknown;
+    useProjects(() => projectsPage.projectIndex(db)); // read only if a project filter is set
     if (c.write && !c.noTx) db.transaction(() => { out = c.run(db, a, cx); })();
     else out = await c.run(db, a, cx);
     g.done(0);

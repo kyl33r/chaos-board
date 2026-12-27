@@ -1,6 +1,8 @@
 import { open, BoardError, UI, auditTags } from "./store";
 import { fromBrowserUi, uiToken } from "./gate";
 import { call, errorOut, boardState, PAGES, COMMANDS } from "./api";
+import { useProjects } from "./filter";
+import { projectIndex } from "./projects";
 import { CONFIG, DB_PATH, PRODUCT } from "./config";
 import { buildLabel, codeVersion, describeHere, RELEASE, SCHEMA } from "./version";
 import { runImport, syncPanes } from "./importer";
@@ -84,6 +86,7 @@ export function serve(port: number) {
       if (url.pathname === "/api/health") return Response.json({ ok: true, product: PRODUCT.name, pid: process.pid, port, db: DB_PATH, started_at: startedAt, build: BUILD, version, release: RELEASE, label, schema: SCHEMA, cmux: cmuxOk }, { headers: NO_CACHE });
       if (url.pathname === "/api/compute" || url.pathname === "/api/runs") noteWatch(); // the Compute page is open: read processes at procs.poll_s
       if (url.pathname.startsWith("/api/")) {
+        useProjects(() => projectIndex(db)); // read only if a project filter is set
         for (const p of PAGES) {
           const r = await p.handle(db, url, req);
           if (r) return r;

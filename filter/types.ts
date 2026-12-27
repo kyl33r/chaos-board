@@ -8,7 +8,7 @@
 // filter/index.ts, the browser's is the Filter object in public/filterbar.js.
 
 /** The filters every page shares. */
-export type FilterField = "search" | "is" | "tags" | "pane" | "pstate" | "since" | "risk";
+export type FilterField = "search" | "is" | "tags" | "pane" | "pstate" | "since" | "risk" | "project";
 
 export type Status = "running" | "queued" | "blocked" | "needs" | "unowned" | "parked" | "done";
 export type TagMode = "all" | "any";
@@ -16,7 +16,7 @@ export type TagMode = "all" | "any";
 /**
  * The one filter state. Immutable. Serialized as one string in the URL (?f=) with the board's grammar:
  *   words · is:a,b · tag:a tag:b (all) / tag:a,b (any) · -tag:x · pane:x · pstate:a,b (alias ostate:)
- *   · since:1h|24h|7d|30d · risk:any|none|<kind>
+ *   · since:1h|24h|7d|30d · risk:any|none|<kind> · project:a,b (any of; projects.ts)
  */
 export interface FilterState {
   readonly search: string; // free words, each must fuzzy-match the row's text
@@ -28,6 +28,7 @@ export interface FilterState {
   readonly pstate: readonly string[]; // any of these pane states (moving, waiting, denied, idle, …)
   readonly since: string; // "" or a window: 1h, 24h, 7d, 30d (or Nm / Nh / Nd)
   readonly risk: string; // "" | "any" | "none" | a risk kind (push, merge, credentials, …)
+  readonly projects: readonly string[]; // any of these project ids (domain goals); empty = every project
 }
 
 /**
@@ -44,6 +45,7 @@ export interface RowFacts {
   paneState?: string[];
   time?: number; // epoch seconds (updated, last seen, started)
   risk?: string[];
+  projects?: string[]; // project ids (projects.ts); undefined before the project index is known
 }
 
 export type PageName = "board" | "approvals" | "stats" | "compute" | "secrets" | "settings";

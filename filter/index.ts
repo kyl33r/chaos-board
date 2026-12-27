@@ -10,14 +10,14 @@ export type { InitialFilterInput, Adapter, FilterField, FilterResult, FilterStat
 const C = (globalThis as any).ChaosFilterCore as {
   EMPTY: FilterState; FIELDS: string[]; PAGES: Record<string, string[]>; ADAPTERS: Record<string, Adapter<any>>;
   parse(s: string): FilterState; serialize(s: FilterState): string; patch(s: FilterState, p: Partial<FilterState>): FilterState;
-  fromFlags(a: Record<string, unknown>): FilterState; initialFilter(a: InitialFilterInput): string; apply(a: Adapter<any>, rows: unknown[], s: FilterState, now?: number): FilterResult; windowSeconds(v: string): number;
+  fromFlags(a: Record<string, unknown>): FilterState; useProjects(src: unknown): void; initialFilter(a: InitialFilterInput): string; apply(a: Adapter<any>, rows: unknown[], s: FilterState, now?: number): FilterResult; windowSeconds(v: string): number;
 };
 
-export type Source = "board" | "panes" | "needs" | "denials" | "stats" | "compute" | "schedules" | "steps";
+export type Source = "board" | "panes" | "needs" | "denials" | "stats" | "compute" | "schedules" | "steps" | "jobs" | "ledger";
 
 /** The same filter flags on every read verb. */
 export const FILTER_PROPS = {
-  filter: { type: "string" as const, description: "filter grammar: words, is:a,b, tag:a tag:b (all) or tag:a,b (any), -tag:x, pane:x, pstate:a,b, since:24h, risk:any|none|<kind>" },
+  filter: { type: "string" as const, description: "filter grammar: words, is:a,b, tag:a tag:b (all) or tag:a,b (any), -tag:x, pane:x, pstate:a,b, since:24h, risk:any|none|<kind>, project:a,b" },
   tag: { type: "array" as const, items: { type: "string" as const }, description: "only these tags (repeat, or a,b); a pane carries its own tags plus those of items it owns or claims" },
   tag_mode: { type: "string" as const, description: "all (default) or any of the tags", enum: ["all", "any"] },
   status: { type: "array" as const, items: { type: "string" as const }, description: "any of these statuses: running, queued, blocked, needs, unowned, parked, done" },
@@ -26,6 +26,7 @@ export const FILTER_PROPS = {
   since: { type: "string" as const, description: "only rows from this window: 1h, 24h, 7d, 30d" },
   risk: { type: "string" as const, description: "denied calls by risk: any, none, or a kind (push, merge, credentials, …)" },
   text: { type: "string" as const, description: "words every row must match (the same as words in --filter)" },
+  project: { type: "array" as const, items: { type: "string" as const }, description: "only rows in these projects (board projects lists them; repeat, or a,b)" },
 };
 
 export const parse = (s: string) => C.parse(s);
@@ -33,6 +34,8 @@ export const serialize = (s: FilterState) => C.serialize(s);
 export const fromFlags = (a: Record<string, unknown>) => C.fromFlags(a);
 /** The filter a page starts with: the URL, else the viewer's saved choice for today's default, else the default. */
 export const initialFilter = (a: InitialFilterInput) => C.initialFilter(a);
+/** Where the project field reads project ids from: an index (projects.ts projectIndex) or a function returning one, read once. */
+export const useProjects = (src: unknown) => C.useProjects(src);
 export const windowSeconds = (v: string) => C.windowSeconds(v);
 export const EMPTY = C.EMPTY;
 export const PAGES = C.PAGES;
