@@ -486,6 +486,37 @@ function groupHelp(words: string[]): string | null {
   return [`${B} ${words.join(" ")}: ${cmds.length + extra.filter((e) => e.startsWith(B)).length} commands (each takes --help)`, "", ...extra.map((e) => `  ${e}`), ...cmds.map((c) => `  ${usage(c)}\n      ${c.summary}`)].join("\n");
 }
 
+/** Top-level commands main() runs itself (no registry entry): their help lines. */
+const BUILTIN: Record<string, string> = {
+  up: `${B} up [--port N] [--open] [--watch]\n      Start the board server in the background (or check it's running).`,
+  down: `${B} down [--port N]\n      Stop the board server.`,
+  status: `${B} status [--port N] [--json]\n      Whether the server is up, its release, schema, code and log.`,
+  update: `${B} update [--port N] [--json]\n      Fetch, fast-forward, migrate, restart and smoke-check this board; roll back on failure (docs/releasing.md).`,
+  serve: `${B} serve [--port N]\n      Run the board server in the foreground.`,
+  import: `${B} import\n      Re-read the import sources (needs.d, trackers) now.`,
+  seed: `${B} seed\n      Create the first table on an empty board.`,
+  docs: `${B} docs\n      Rewrite the generated ops list in AGENTS.md.`,
+  version: `${B} version [--json] · ${B} --version\n      The release, the store schema and the code hash.`,
+  mcp: `${B} mcp [print]\n      The MCP server on stdio; print shows the line that registers it.`,
+};
+
+/**
+ * --help on any command: print its help and stop, before anything else in main() runs. Help never opens
+ * the database, starts, stops or updates anything. Words after -- belong to a child command and don't count.
+ */
+function helpFor(words: string[]): { text: string } | { error: BoardError } {
+  if (!words.length || words[0] === "help") return { text: overview() };
+  for (let n = words.length; n > 0; n--) {
+    const w = words.slice(0, n);
+    const t = findCommand(w);
+    if (t && t.words.split(" ").length === n) return { text: commandHelp(t) };
+    const g = groupHelp(w);
+    if (g) return { text: g };
+    if (n === 1 && BUILTIN[w[0]]) return { text: BUILTIN[w[0]] };
+  }
+  return { error: new BoardError(`no command "${words.join(" ")}"`, "invalid", `${B} help`) };
+}
+
 // ---- main ----
 
 async function main(argv: string[]) {
@@ -494,6 +525,10 @@ async function main(argv: string[]) {
   const own = argv.indexOf("--") < 0 ? argv : argv.slice(0, argv.indexOf("--"));
   if (own.some((w) => w === "--as" || w.startsWith("--as=")))
     return failPlain(new BoardError("--as is gone: at a terminal you're the owner already; an agent runs what the owner's rules allow", "invalid", `drop --as; the owner grants an agent a command with ${B} perms allow "<command>" (${B} perms --help)`));
+  if (own.some((w) => w === "--help" || w === "-h")) {
+    const h = helpFor(parse(own).words);
+    return "text" in h ? console.log(h.text) : failPlain(h.error);
+  }
   if (["--version", "-V"].includes(argv[0] ?? "") || (argv[0] === "version" && (argv.length === 1 || argv[1] === "--json"))) {
     // The release (package.json), the store schema, and the code hash (docs/releasing.md).
     const v = await import("./version");
@@ -503,7 +538,7 @@ async function main(argv: string[]) {
     return console.log(`${B} ${v.versionLine()}${file !== v.SCHEMA ? ` · the database is at schema ${file}` : ""}`);
   }
   if (argv[0] === "secrets" && ["run", "allow", "disallow"].includes(argv[1] ?? "")) return secretsCommand(argv);
-  if (argv[0] === "identity" && (argv[1] === "run" || argv[1] === "login") && !argv.slice(0, argv.indexOf("--") < 0 ? argv.length : argv.indexOf("--")).some((w) => w === "--help" || w === "-h")) return identityCommand(argv);
+  if (argv[0] === "identity" && (argv[1] === "run" || argv[1] === "login")) return identityCommand(argv);
   if (argv[0] === "perms") return permsCommand(argv);
   if (argv[0] === "ops") return opsCommand(argv);
   if (argv[0] === "run" && (argv[1] === "start" || argv[1] === "exec") && argv.includes("--")) return runCommand(argv);
