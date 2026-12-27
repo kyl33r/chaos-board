@@ -232,6 +232,11 @@ request` as P2. Apply:
    the line that recreates it, such as `git -C ~/code/app worktree add ~/wt/feature-x feature-x`. The caller
    and the master get the whole table.
 
+**Several at once.** `chaos storage clean --request 4 5 --apply` (also `--request 4,5`, or `chaos resources
+storage apply 4 5`) applies each request in order. Each is checked again on its own, under the owner or a
+cleanup grant. One that is refused, expired or fails is reported and the rest still run. The output is one
+line per request and a total. Needs shows a **Copy all** line with every pending clean request in it.
+
 ### CI scratch and fleetq archives
 
 Two more kinds free disk for real:

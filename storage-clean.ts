@@ -221,6 +221,15 @@ export function lastCleans(db: Database, now = Math.floor(Date.now() / 1000)): R
   }));
 }
 export const applyLine = (id: number) => `board storage clean --request ${id} --apply`;
+/** One line that applies several requests in order; null for fewer than two. */
+export const applyAllLine = (ids: number[]) => (ids.length < 2 ? null : `board storage clean --request ${ids.join(",")} --apply`);
+/** Request numbers from --request 4,5 and the words after it (4 5): whole numbers, in order, each once. */
+export function requestIds(...vs: unknown[]): number[] {
+  const words = vs.flatMap((v) => (Array.isArray(v) ? v : v == null ? [] : [v])).flatMap((v) => String(v).split(/[\s,]+/)).filter(Boolean);
+  const bad = words.filter((w) => !/^#?\d+$/.test(w));
+  if (bad.length) throw new BoardError(`a request is a number; got ${bad.slice(0, 3).map((b) => `"${b}"`).join(", ")}`, "invalid", "--request 4 5, or --request 4,5");
+  return [...new Set(words.map((w) => Number(w.replace(/^#/, ""))))];
+}
 export const cleanTitle = (r: CleanRequest) => `Clean ${r.host}: ${[r.remove ? `${r.remove} worktree${r.remove === 1 ? "" : "s"}, up to ${gb(r.upper)} (du upper bound; df measures each batch)` : null, r.fq_count ? `${r.fq_count} fleetq workspace${r.fq_count === 1 ? "" : "s"}, about ${gb(r.fq_bytes)} (fleetq's measure)` : null, r.scratch_count ? `${r.scratch_count} CI scratch folder${r.scratch_count === 1 ? "" : "s"}, about ${gb(r.scratch_bytes)} (du)` : null, r.archive_count ? `${r.archive_count} fleetq archive${r.archive_count === 1 ? "" : "s"} purged, ${gb(r.archive_bytes)}` : null, r.caches.length ? `${r.caches.length} cache${r.caches.length === 1 ? "" : "s"} for the owner to clear, up to ${gb(r.cache_bytes)}` : null].filter(Boolean).join("; ") || "nothing to remove"}`;
 
 /** An agent (or anyone) asks: the chosen worktrees, audited now, frozen as one pending plan. */
@@ -444,7 +453,10 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
   };
   db.run("UPDATE resource_requests SET state = 'applied', run_id = ?, result = ? WHERE id = ?", [runRec.id, JSON.stringify(result), id]);
   const notices = notify(db, ctx, r, rows, fqRows);
-  const compactHead = `Cleaned ${r.host}${under ? ` under cleanup grant ${under.id}` : ""}: ${result.removed} worktrees removed, ${result.skipped} kept or skipped, ${gb(freedTotal)} more free by df (other writers on the disk count too), run ${runRec.id}`;
+  const did = [result.removed ? `${result.removed} worktree${result.removed === 1 ? "" : "s"} removed` : "", result.fleetq?.cleaned ? `${result.fleetq.cleaned} fleetq workspace${result.fleetq.cleaned === 1 ? "" : "s"} cleaned` : "",
+    result.scratch?.removed ? `${result.scratch.removed} scratch folder${result.scratch.removed === 1 ? "" : "s"} removed` : "", result.archives?.purged ? `${result.archives.purged} archive${result.archives.purged === 1 ? "" : "s"} purged` : ""].filter(Boolean);
+  const kept = rows.filter((x) => !x.action.startsWith("removed")).length + fqRows.filter((x) => !(x.action === "deleted" || x.action.startsWith("archived"))).length + scRows.filter((x) => x.action !== "removed").length + arRows.filter((x) => !x.action.startsWith("purged")).length;
+  const compactHead = `Cleaned ${r.host}${under ? ` under cleanup grant ${under.id}` : ""}: ${did.join(", ") || "nothing removed"}${kept ? `, ${kept} kept or skipped` : ""}, ${gb(freedTotal)} more free by df (other writers on the disk count too), run ${runRec.id}`;
   if (under) {
     const what = [...rows.filter((x) => x.action.startsWith("removed")).map((x) => x.c.display), ...fqRows.filter((x) => x.action === "deleted" || x.action.startsWith("archived")).map((x) => `fleetq ${x.c.name} (${x.action})`), ...scRows.filter((x) => x.action === "removed").map((x) => x.path), ...arRows.filter((x) => x.action.startsWith("purged")).map((x) => `archive ${x.name}`)];
     const evidence = [compactHead, ...notes].join("\n").slice(0, 2000);
@@ -458,6 +470,26 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
     compact: [compactHead, ...notes.map((n) => `  ${n}`), ...(stopped ? [`  stopped: ${stopped}`] : []), ...(r.caches.length ? ["  caches: you run these; the board never does", ...r.caches.map((c) => `    ${gb(c.bytes)} ${c.what}: ${c.cmd}`)] : [])].join("\n") };
 }
 const shq = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
+
+/**
+ * Several requests, in order. Each is checked and applied on its own (audited again, under the owner or a
+ * grant); one that is refused, expired or fails is reported and the rest still run. One line each, then a total.
+ */
+export async function applyMany(db: Database, ctx: Ctx, ids: number[], run: Exec = exec, now = Math.floor(Date.now() / 1000), o: { fleetq?: FqRead; fleetqRun?: Exec } = {}) {
+  const results: { id: number; ok: boolean; line: string; freed: number | null; result?: Awaited<ReturnType<typeof apply>> }[] = [];
+  for (const id of ids) {
+    try {
+      const r = await apply(db, ctx, id, run, now, o);
+      results.push({ id, ok: true, freed: r.freed, result: r, line: `request ${id}: ${r.compact.split("\n")[0]}` });
+    } catch (e) {
+      const m = e instanceof BoardError ? e.message : String((e as Error).message);
+      results.push({ id, ok: false, freed: null, line: `request ${id}: not applied: ${m}` });
+    }
+  }
+  const done = results.filter((x) => x.ok), freed = done.reduce((s, x) => s + (x.freed ?? 0), 0);
+  const total = `${done.length} of ${ids.length} applied${results.length - done.length ? `, ${results.length - done.length} not (each says why)` : ""}; ${gb(freed)} more free by df across them (other writers on the disks count too)`;
+  return { results: results.map(({ result, ...x }) => ({ ...x, removed: result?.removed ?? null })), total, compact: [...results.map((x) => x.line), total].join("\n") };
+}
 
 /** Each owning pane gets its table once; the caller and the master get the whole table. */
 function notify(db: Database, ctx: Ctx, r: CleanRequest, wtRows: { c: Candidate; action: string; batch: number | null; freed: number | null }[], fqRows: FqRow[] = []) {
@@ -533,13 +565,17 @@ export const COMMANDS: Command[] = [
   {
     name: "storage.clean", tool: "storage_clean", write: true, noTx: true,
     summary: "Apply a clean request (the owner, typed at a terminal; or an agent under the owner's cleanup grant for that machine when it covers every row; never the page): each worktree checked again, the unchanged ones removed with git worktree remove in batches of 5 (branches kept), df before and after each batch in a run record, stopping when a batch frees under storage.clean_min_batch_mb; each owning pane gets a table with the line that recreates its worktree. Without --apply: the plan.",
-    props: { request: { type: "integer", description: "the clean request's number" }, apply: { type: "boolean", description: "do it (the owner only)" } },
-    required: ["request"],
+    props: { request: { type: "array", items: { type: "string" }, description: "the clean request's number, or several: --request 4,5 or --request 4 5 (applied in order)" }, more: { type: "string", description: "more request numbers" }, apply: { type: "boolean", description: "do it (the owner, or an agent under a cleanup grant)" } },
+    required: ["request"], positional: ["more"],
     run: async (db, a, ctx) => {
-      if (a.apply) return apply(db, ctx, Number(a.request));
-      const r = pendingCleans(db).find((x) => x.id === a.request);
-      if (!r) throw new BoardError(`no pending clean request ${a.request}`, "not_found", "board needs lists the pending ones");
-      return { request: r, compact: [`${cleanTitle(r)}: asked by ${r.by}: ${r.reason}`, ...planLines(r.plan), ...fqPlanLines(r.fleetq), ...cacheLines(r.caches), "", `apply: ${applyLine(r.id)} (the owner, at a terminal)`].join("\n") };
+      const ids = requestIds(a.request, a.more);
+      if (!ids.length) throw new BoardError("which request?", "invalid", "--request 4, or --request 4,5");
+      if (a.apply) return ids.length === 1 ? apply(db, ctx, ids[0]) : applyMany(db, ctx, ids);
+      const pending = pendingCleans(db);
+      const rs = ids.map((id) => pending.find((x) => x.id === id) ?? (() => { throw new BoardError(`no pending clean request ${id}`, "not_found", "board needs lists the pending ones"); })());
+      const one = (r: CleanRequest) => [`${cleanTitle(r)}: asked by ${r.by}: ${r.reason}`, ...planLines(r.plan), ...fqPlanLines(r.fleetq), ...scratchLines(r.scratch), ...archiveLines(r.archives), ...cacheLines(r.caches)];
+      const line = applyAllLine(ids) ?? applyLine(ids[0]);
+      return rs.length === 1 ? { request: rs[0], compact: [...one(rs[0]), "", `apply: ${line} (the owner, at a terminal)`].join("\n") } : { requests: rs, compact: [...rs.flatMap((r) => [`request ${r.id}:`, ...one(r), ""]), `apply all, in order: ${line} (the owner, at a terminal)`].join("\n") };
     },
   },
 ];

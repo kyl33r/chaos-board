@@ -10,7 +10,7 @@ import { askFor } from "./ask";
 import { approvalOf } from "./approvals";
 import { handoffFor } from "./jump";
 import { pendingRequests } from "./focus-close";
-import { applyLine, cleanTitle, pendingCleans } from "./storage-clean";
+import { applyAllLine, applyLine, cleanTitle, pendingCleans } from "./storage-clean";
 import { pendingRequests as pendingResourceRequests } from "./resource-kinds";
 import { viewFacts } from "./needs-view";
 import { pendingOwner } from "./decisions";
@@ -130,5 +130,6 @@ export async function handle(db: Database, url: URL): Promise<Response | null> {
   }));
   // The "Waiting on you" view's facts (needs-view.ts): kind of ask, the line, what it unblocks, focus, live.
   const v = viewFacts(db, rows as any);
-  return Response.json({ needs: rows.map((r) => ({ ...r, view: v.facts[String(r.key ?? r.id ?? `pane:${r.pane}`)] })), total: rows.length, focus: v.focus });
+  const cleanAll = applyAllLine(pendingCleans(db).filter((r) => !r.expired).map((r) => r.id));
+  return Response.json({ clean_all: cleanAll, needs: rows.map((r) => ({ ...r, view: v.facts[String(r.key ?? r.id ?? `pane:${r.pane}`)] })), total: rows.length, focus: v.focus });
 }

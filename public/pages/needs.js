@@ -24,7 +24,7 @@
 
   async function load() {
     const p = new URLSearchParams({ sort: st.sort || "created", desc: st.desc ? "1" : "0" });
-    try { const j = await (await fetch(`/api/needs?${p}`)).json(); rows = j.needs ?? []; focusInfo = j.focus ?? null; } catch { rows = []; }
+    try { const j = await (await fetch(`/api/needs?${p}`)).json(); rows = j.needs ?? []; focusInfo = j.focus ?? null; cleanAll = j.clean_all ?? null; } catch { rows = []; }
     renderChoice();
     renderTop();
     if (nextEl) NextView.cards(nextEl);
@@ -89,6 +89,10 @@
   }
   function renderTop() {
     if (!summaryEl) return;
+    // Every pending clean request in one line, applied in order (each re-checked; a refused one doesn't stop the rest).
+    summaryEl.parentElement?.querySelector(".ncleanall")?.remove();
+    if (cleanAll) summaryEl.after(h("p", { class: "ncleanall" }, "All clean requests: ", h("code", { class: "nlinetext" }, cleanAll), " ",
+      h("button", { "data-op": "ui:copy-text", type: "button", title: "the owner types it at a terminal", onclick: () => navigator.clipboard?.writeText(cleanAll).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, "Copy all")));
     const waiting = rows.length, audit = perms?.mode === "audit";
     summaryEl.textContent = `${waiting} waiting, ${deniedCount} denied, audit mode ${audit ? "on" : "off"}${perms?.journal?.needs_review ? `, ${perms.journal.needs_review} journal entr${perms.journal.needs_review === 1 ? "y" : "ies"} to review` : ""}`;
     const count = { waiting, denied: deniedCount, rules: perms ? perms.rules.allow.length + perms.rules.ask.length + perms.rules.deny.length : null };
@@ -153,7 +157,7 @@
   // "Older, not this focus". ?nview=list shows every row in full instead. ----
   const KIND = { type: "Type this line", decide: "Decide", fyi: "FYI" }, ORDER = ["type", "decide", "fyi"], LIVE_MAX = 5;
   const byKind = () => new URLSearchParams(location.search).get("nview") !== "list";
-  let allLive = false, focusInfo = null;
+  let allLive = false, focusInfo = null, cleanAll = null;
   const opened = new Set(); // rows expanded to their full Row
   const clip = (t, n) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
   // A blocking alert first, then focus, then the server's one ranking (needs-view.ts compareNeeds "needs": the

@@ -80,13 +80,24 @@ function allocCommands(k: Kind): Command[] {
       run: async (db, a, ctx) => { const f = await facts(db); return allocate(db, ctx, f.facts, k, machineOf(a, f.machines), { amount: String(a.amount), holder: a.for ? String(a.for) : undefined, hours: a.hours as number | undefined, reason: String(a.reason ?? "") }); } },
     { name: `resources.${k}.apply`, tool: `resources_${k}_apply`, write: true, noTx: true,
       summary: k === "storage" ? "Apply a storage request (the owner only, typed at a terminal): an allocation request grants the lease; a cleanup request removes the worktrees and workspaces in measured batches (same as storage clean --apply)." : `Grant a ${l} allocation request (the owner only, typed at a terminal), checked against the headroom again.`,
-      props: { request: { type: "integer", description: "the request's number" } }, required: ["request"],
+      props: { request: { type: "array", items: { type: "string" }, description: "the request's number, or several (4 5, or 4,5): each applied in order, one refused doesn't stop the rest" } }, required: ["request"], positional: ["request"],
       run: async (db, a, ctx) => {
         ensureRequests(db);
-        const row = db.query<{ verb: string; kind: string }, [number]>("SELECT verb, kind FROM resource_requests WHERE id = ?").get(Number(a.request));
-        if (!row || row.kind !== k) throw new BoardError(`no ${l} request ${a.request}`, "not_found", "board needs lists the pending ones");
-        if (row.verb === "clean") return storageCmd("storage.clean").run(db, { request: a.request, apply: true }, ctx);
-        return applyAllocate(db, ctx, (await facts(db)).facts, k, Number(a.request));
+        const ids = clean.requestIds(a.request);
+        const one = async (id: number) => {
+          const row = db.query<{ verb: string; kind: string }, [number]>("SELECT verb, kind FROM resource_requests WHERE id = ?").get(id);
+          if (!row || row.kind !== k) throw new BoardError(`no ${l} request ${id}`, "not_found", "board needs lists the pending ones");
+          if (row.verb === "clean") return clean.apply(db, ctx, id) as Promise<any>;
+          return applyAllocate(db, ctx, (await facts(db)).facts, k, id) as any;
+        };
+        if (ids.length === 1) return one(ids[0]);
+        const results: { id: number; ok: boolean; line: string }[] = [];
+        for (const id of ids) {
+          try { const r = await one(id); results.push({ id, ok: true, line: `request ${id}: ${String(r?.compact ?? "applied").split("\n")[0]}` }); }
+          catch (e) { results.push({ id, ok: false, line: `request ${id}: not applied: ${(e as Error).message}` }); }
+        }
+        const total = `${results.filter((x) => x.ok).length} of ${ids.length} applied`;
+        return { results, total, compact: [...results.map((x) => x.line), total].join("\n") };
       } },
     { name: `resources.${k}.grant`, tool: `resources_${k}_grant`, write: true, summary: `A standing grant (the owner only, typed at a terminal): one holder may allocate up to --max of ${l} on one machine without asking, until --until (at most 14 days). Bound to its journal row; anyone can revoke it.${k === "storage" ? ` With --kinds (${CLEAN_KINDS.join(", ")}) and --older-than N instead: a cleanup grant, letting agents apply clean requests on that machine whose every row is of those kinds and idle N days (git worktrees never); board storage clean grants lists them.` : ""}`,
       props: { machine, holder: { type: "string", description: "the one holder it covers" }, max: { type: "string", description: amountHelp[k] }, until: { type: "string", description: "YYYY-MM-DD, at most 14 days ahead" },
