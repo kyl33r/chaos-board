@@ -1,0 +1,9 @@
+date	project	kind	title	recommended	chosen	basis	status	evidence
+2026-01-05	alpha	merge	Merge the login form	merge after the checks pass	merged 1a2b3c4d	owner word (pane)	applied	alpha main 1a2b3c4d
+2026-01-05	alpha	design	One settings page, not three	one page	one page	full-autonomy grant	applied	docs/settings.md
+2026-01-06	beta	run	Load test the new queue	run with a $40 cap	ran, $12.30	full-autonomy grant	applied	job 9f8e7d6c
+2026-01-06	beta	cleanup	Remove 12 stale worktrees	remove the merged ones	removed 12	standing grant: worktree cleanup	applied	clean request 4
+2026-01-07	launch	release	Cut 1.4.0	cut after the docs land	waiting on the owner	owner-only npm	pending owner	
+2026-01-07	launch	settings	Turn on the nightly digest	turn it on	not yet	owner-only settings	pending owner listen	
+2026-01-08	delta	design	Keep the old export format	keep it one more release	kept	agent judgment	in progress	
+2026-01-08	delta	policy	Two reviewers for schema changes	two	two	owner "go with recommended"	held	
