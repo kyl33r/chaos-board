@@ -249,7 +249,9 @@ Two more kinds free disk for real:
   each folder again and removes it with `rm -rf` in batches of 5, with `df` around each batch.
 - **fleetq archives** (`--archives-older-than N`, or `--archives <name@stamp>`): the archives `fleetq
   clean` leaves when it archives a lane. They are purged with `fleetq clean --purge`. Purging a workspace's
-  current archive means it can no longer be restored.
+  current archive means it can no longer be restored. fleetq's own GC also purges archives that hold no work
+  once they are older than its `archive_max_age` (30 days by default) or over its `archive_budget`, so
+  this kind is for reclaiming space sooner.
 
 `chaos storage candidates --scratch --archives` lists both.
 
