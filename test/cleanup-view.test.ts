@@ -28,7 +28,7 @@ test("idle, then waiting with the apply line, then applied, refused and expired"
   expect(cleanupView(db, here)).toMatchObject({ state: "idle", id: null, apply: null });
   const r = (await call(db, "storage.clean.request", { machine: here, scratch_older_than: 7, reason: "free disk" }, agent)) as any;
   const id = r.request.id;
-  expect(cleanupView(db, here)).toMatchObject({ state: "waiting", id, apply: `board storage clean --request ${id} --apply`, covered: false, grant: null });
+  expect(cleanupView(db, here)).toMatchObject({ state: "waiting", id, apply: `chaos storage clean --request ${id} --apply`, covered: false, grant: null });
   db.run("UPDATE resource_requests SET state = 'applied', result = ? WHERE id = ?", [JSON.stringify({ removed: 1, freed: 3 * 2 ** 30 }), id]);
   expect(cleanupView(db, here)).toMatchObject({ state: "applied", freed: 3 * 2 ** 30, removed: 1 });
   db.run("UPDATE resource_requests SET result = ? WHERE id = ?", [JSON.stringify({ removed: 0, freed: 0, fleetq: { refused: [{ name: "ws-1", reason: "in use" }] } }), id]);
