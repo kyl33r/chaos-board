@@ -305,7 +305,7 @@ function statePills(i) {
 function itemRow(i, tableName, hideTag) {
   const ref = { kind: "item", id: i.id, rev: i.rev };
   const row = Row({
-    ref, report: i.last_report,
+    ref, report: i.last_report, projects: { item: i.id, pane: i.claimed_by || i.owner_pane },
     // The Board opens through its selection (and board.click = jump goes to the pane instead).
     open: () => { select({ type: "item", id: i.id }); if (SETTINGS["board.click"] === "jump" && i.jump) jump({ item: i.id }); else openDrawer(); },
     cls: `${i.needs_you ? "needs" : ""}${i.jump ? " jumps" : ""}`,
@@ -443,7 +443,7 @@ function tableCard(t, rank, isInbox) {
     : shown.map((i) => itemRow(i, t.name));
   const items = h("div", { class: "items" }, rows, collapsed ? null : addForm(t.name));
   const body = h("div", { class: "tbody" }, items,
-    isInbox ? null : dropZone(h("div", { class: "pane-col" }, t.panes.length ? t.panes.map(paneChip) : h("span", { class: "muted" }, "no panes")), null, (pane) => op("pane.tag", { pane, table: t.name })),
+    isInbox ? null : dropZone(h("div", { class: "pane-col" }, t.panes.length ? t.panes.filter((p) => globalThis.Projects?.inScope({ pane: p.name }) ?? true).map(paneChip) : h("span", { class: "muted" }, "no panes")), null, (pane) => op("pane.tag", { pane, table: t.name })),
   );
   return dropZone(h("div", { class: `table${collapsed ? " collapsed" : ""}` }, head, collapsed ? null : body), (id) => op("item.move", { id, table: t.name }), null);
 }

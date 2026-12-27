@@ -46,7 +46,7 @@
     const word = s.state === "needs" ? "needs you" : s.state;
     const meta = s.state === "done" ? `done ${day(s.done_at)}${s.evidence ? ` · ${s.evidence}` : ""}` : s.pane && s.state !== "unowned" ? `${word} · ${s.pane}` : word;
     return Row({
-      ref, report: s.last_report, cls: `gstep s-${s.state}`, attrs: { "data-id": s.id, ...(anchor ? { id: anchor } : {}) },
+      ref, report: s.last_report, projects: { item: s.id, pane: s.pane }, cls: `gstep s-${s.state}`, attrs: { "data-id": s.id, ...(anchor ? { id: anchor } : {}) },
       lead: Actions.statusMark(s.state),
       title: [h("span", { class: "muted" }, `#${s.id} `), s.link ? h("a", { "data-op": "open", href: s.link, target: "_blank", rel: "noreferrer" }, s.title) : s.title],
       brief: s.contributes ? h("span", { class: "gcontrib" }, s.contributes) : null,
@@ -138,8 +138,24 @@
 
   // Who is waiting on whom: every needs-you item grouped by pane, each with its exact line, so the owner
   // clears a whole pane in one visit.
+  // All projects (projects.ts): one line per project in the scope, the owner's overview across domains. A line's
+  // name narrows every page to it.
+  const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+  function projectsBlock() {
+    const sel = Filter.scope(), ps = Projects.list().filter((p) => !sel.length || sel.includes(p.id));
+    if (!ps.length) return null;
+    const cell = (n, word, hot) => h("span", { class: `gpn${n ? "" : " muted"}${hot && n ? " hot" : ""}` }, h("b", {}, String(n)), ` ${word}`);
+    return h("section", { class: "gprojects", "aria-label": "All projects" },
+      h("div", { class: "gphead" }, h("b", {}, sel.length ? "Projects in scope" : "All projects"), h("span", { class: "muted" }, " next · needs you · blocking · agents moving · runs · tokens today")),
+      ...ps.map((p) => h("div", { class: "gprow", style: `--pc:${p.color}` },
+        h("button", { "data-op": "ui:filter", class: "gpname", title: sel.length === 1 ? "back to every project" : `only ${p.title}`, onclick: () => Filter.setScope(sel.length === 1 && sel[0] === p.id ? [] : [p.id]) }, h("i", { class: "sdot" }), p.title),
+        h("span", { class: "gpnext" }, p.next ? h("a", { "data-op": "show", href: p.next.id != null ? `/item/${p.next.id}` : "/needs", onclick: (e) => { if (p.next.id == null) return; e.preventDefault(); openDetails({ kind: "item", id: p.next.id }); } }, p.next.id != null ? `#${p.next.id} ` : "", p.next.title) : h("span", { class: "muted" }, "nothing waits on you")),
+        cell(p.needs, "need you"), cell(p.blocking, "blocking", true), cell(p.agents, "moving"), cell(p.runs, "runs"),
+        h("span", { class: "gpn muted", title: "weighted tokens, last 24 h, by the project's panes" }, tokens(p.tokens_today)))));
+  }
+
   function waitingBlock() {
-    const w = data.waiting ?? [];
+    const w = (data.waiting ?? []).map((p) => ({ ...p, items: p.items.filter((i) => Projects.inScope({ item: i.id, pane: p.pane })) })).filter((p) => p.items.length);
     if (!w.length) return null;
     const n = w.reduce((k, p) => k + p.items.length, 0);
     return h("details", { class: "gwaiting", open: true },
@@ -147,7 +163,7 @@
       ...w.map((p) => h("div", { class: "gwpane" },
         h("div", { class: "gwhead" }, h("b", {}, p.pane ?? "no pane"), h("span", { class: "muted" }, ` ${p.items.length}`)),
         ...p.items.map((i) => h("div", { class: "gwitem opens", "data-ref": `item:${i.id}`, title: i.title, onclick: (e) => { if (!e.target.closest("button, a, input")) openDetails({ kind: "item", id: i.id }); } },
-          h("span", { class: "gid" }, `#${i.id} `), h("code", {}, i.line))))));
+          h("span", { class: "gid" }, `#${i.id} `), h("code", {}, i.line), " ", Projects.badgeFor({ item: i.id, pane: p.pane }))))));
   }
 
   // ---- Close focus (focus-close.ts): the preview with every row's action already chosen; the owner changes
@@ -301,7 +317,7 @@
   // The groups the filter leaves (a goal shows while any of its steps does, or while it has none yet), in rank order.
   function shownGroups() {
     const ids = new Set(Filter.view("steps", data.goals.flatMap((g) => g.steps)).visible);
-    return data.goals.map((g) => [g, g.steps.filter((s) => ids.has(s.id))]).filter(([g, st]) => st.length || !g.steps.length);
+    return data.goals.map((g) => [g, g.steps.filter((s) => ids.has(s.id))]).filter(([g, st]) => st.length || (!g.steps.length && Projects.inScope({ item: g.id })));
   }
   const allGroups = () => new URLSearchParams(location.search).get("groups") === "all";
   // At most focus.limit open groups (default 5; board focus limit N), plus any a jump opened; ?groups=all shows every one.
@@ -375,7 +391,7 @@
     const empty = h("div", { class: "muted pad gempty" }, !loaded ? "Loading…" : data.goals.length ? "Nothing matches the filters." :
       h("p", {}, "No goals yet. Make one: ", h("code", {}, 'chaos item add Work "Ship the beta" --kind goal'), ", then attach its steps: ", h("code", {}, 'chaos item update <id> --parent <goal> --contributes "what it adds"')));
     const body = !shown.length ? empty : view === "list" ? listBody(ids) : [pills(groups, hidden), ...groups.map(([g, st]) => goal(g, st)), moreGroups(hidden)];
-    root.replaceChildren(h("section", { class: `goals view-${view}${narrow?.matches && view === "cards" ? " tabs" : ""}` }, head, waitingBlock(), requestLines(), ...[].concat(body), closedLines()));
+    root.replaceChildren(h("section", { class: `goals view-${view}${narrow?.matches && view === "cards" ? " tabs" : ""}` }, head, projectsBlock(), waitingBlock(), requestLines(), ...[].concat(body), closedLines()));
     if (view === "cards") { stickBelowBars(); watchScroll(); }
     if (loaded && !hashDone) { hashDone = true; restoreHash(); }
   }

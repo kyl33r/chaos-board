@@ -18,6 +18,7 @@ export interface GrantRow {
   title: string; // what it lets happen, in a few words
   holder: string | null; // who may use it (a pane, an item, any agent)
   scope: string;
+  project?: string; // a ledger grant's project ("all": every project), so the project scope can narrow the lane
   until: number | null; // epoch seconds; null: until revoked
   until_text: string; // "2027-01-09", or "until revoked"
   by: string;
@@ -74,7 +75,7 @@ function ledgerGrants(db: Database): GrantRow[] {
   if (!hasTable(db, "decisions")) return [];
   const { all } = require("./decisions") as typeof import("./decisions");
   return all(db).filter((r) => r.kind === "grant" && r.current && r.shown_status !== "reversed").map((r) => ({
-    source: "ledger", id: `D${r.id}`, title: r.title, holder: r.project === "all" ? "any agent" : `agents on ${r.project}`,
+    source: "ledger", id: `D${r.id}`, title: r.title, project: r.project, holder: r.project === "all" ? "any agent" : `agents on ${r.project}`,
     scope: [r.scope, r.excludes.length ? `not: ${r.excludes.join("; ")}` : null].filter(Boolean).join(" · "),
     until: null, until_text: "until revoked", by: r.by, at: r.at, revoke: `${B} decide supersede ${r.id} --status reversed`, note: null }));
 }

@@ -75,3 +75,14 @@
 }
 /* Room below the last group, so a jump to any group (pill, key, palette, #g-<id>) brings it to the top. */
 .goals.view-cards:has(.gpills) { padding-bottom: 70vh; }
+
+/* All projects (projects.ts): one line per project, its colour on the left. */
+.goals .gprojects { border: 1px solid var(--border); border-radius: 8px; padding: 0.5rem 0.75rem; margin: 0 0 0.75rem; display: grid; gap: 0.25rem; }
+.goals .gphead { font-size: 0.8125rem; }
+.goals .gprow { display: grid; grid-template-columns: minmax(6rem, 9rem) minmax(0, 1fr) repeat(5, auto); gap: 0.25rem 0.75rem; align-items: center; border-left: 3px solid var(--pc); padding-left: 0.5rem; font-size: 0.8125rem; }
+.goals .gpname { display: inline-flex; align-items: center; gap: 0.375rem; font-weight: 600; background: none; border: 0; color: var(--text); padding: 0; cursor: pointer; text-align: left; }
+.goals .gpname .sdot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--pc); }
+.goals .gpnext { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goals .gpn { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.goals .gpn.hot { color: var(--warn); }
+@media (max-width: 720px) { .goals .gprow { grid-template-columns: 1fr 1fr; } .goals .gpnext { grid-column: 1 / -1; } }

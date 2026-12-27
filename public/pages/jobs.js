@@ -4,7 +4,7 @@
 // age. Nothing here changes fleetq: the log and result are commands to copy. Polls every 10 s while open.
 (() => {
   const POLL_MS = 10_000;
-  let root = null, timer = null, data = null;
+  let root = null, timer = null, data = null, unsubscribe = null;
   const q = () => new URLSearchParams(location.search);
   function setParam(k, v) {
     const u = new URL(location.href);
@@ -41,7 +41,7 @@
         h("td", {}, h("span", { class: `chip${r.group === "failed" ? " hot" : ""}` }, r.state.replace(/_/g, " ")), r.class === "probe" ? h("span", { class: "ctag" }, "probe") : null, r.source === "board" ? h("span", { class: "ctag" }, "board run") : null),
         h("td", { class: "mono", title: r.label }, r.label, r.reason ? h("div", { class: "jwhy" }, r.reason) : null),
         h("td", {}, r.host ?? "–"),
-        h("td", {}, r.pane ?? h("span", { class: "muted" }, "–")),
+        h("td", {}, r.pane ?? h("span", { class: "muted" }, "–"), " ", Projects.badgeFor({ items: r.items, pane: r.pane })),
         h("td", {}, r.items.length ? r.items.map((id) => h("a", { "data-op": "show", class: "ichip", href: `/item/${id}`, onclick: (e) => { e.preventDefault(); openDetails({ kind: "item", id }); } }, `#${id}`)) : h("span", { class: "muted" }, "–")),
         h("td", { class: "muted" }, r.queue ?? "–", r.group === "queued" && r.wait_s != null ? ` · waiting ${age(r.wait_s)}` : ""),
         h("td", {}, when(r.started_at)),
@@ -57,7 +57,8 @@
     if (!root) return;
     if (!data) { root.replaceChildren(h("section", {}, h("h2", {}, "Jobs"), h("p", { class: "muted" }, "Loading…"))); return; }
     const st = q().get("state") ?? "", cl = q().get("class") ?? "", host = q().get("host") ?? "", pane = q().get("pane") ?? "", kind = q().get("kind") ?? "";
-    const pick = (r, skip) => (skip === "state" || !st || r.group === st) && (skip === "class" || !cl || r.class === cl) && (!host || r.host === host) && (!pane || (pane === "no pane" ? !r.pane : r.pane === pane)) && (!kind || r.kind === kind);
+    const scoped = new Set(Filter.view("jobs", data.rows).visible); // the project scope (scope.js)
+    const pick = (r, skip) => scoped.has(r.id) && (skip === "state" || !st || r.group === st) && (skip === "class" || !cl || r.class === cl) && (!host || r.host === host) && (!pane || (pane === "no pane" ? !r.pane : r.pane === pane)) && (!kind || r.kind === kind);
     const rows = data.rows.filter((r) => pick(r));
     const counts = Object.fromEntries(STATES.map(([v]) => [v, data.rows.filter((r) => pick(r, "state") && (!v || r.group === v)).length]));
     const hosts = [...new Set(data.rows.map((r) => r.host).filter(Boolean))].sort(), panes = [...new Set(data.rows.map((r) => r.pane).filter(Boolean))].sort();
@@ -80,7 +81,7 @@
     try { const r = await fetch("/api/jobs"); if (r.ok) { data = await r.json(); render(); } } catch (e) { if (root) toast(`jobs: ${e.message}`); }
   }
   (globalThis.Pages ??= {}).jobs = {
-    mount(el) { root = el; render(); poll(); timer = setInterval(poll, POLL_MS); },
-    unmount() { clearInterval(timer); timer = null; root = null; },
+    mount(el) { root = el; render(); poll(); timer = setInterval(poll, POLL_MS); unsubscribe = Filter.subscribe("jobs", render); },
+    unmount() { clearInterval(timer); timer = null; root = null; unsubscribe?.(); unsubscribe = null; },
   };
 })();

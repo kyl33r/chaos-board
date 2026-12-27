@@ -46,7 +46,7 @@
   const openLedger = (e, r) => { e.preventDefault(); LedgerLane.open(r.decision.id); };
   // A ledger row pending the owner (decisions.ts): the line to type, or open it in the Ledger lane.
   const decisionRow = (r) => Row({
-    ref: null, cls: "nrow needs ndecisionrow", attrs: { "data-key": r.key, "data-n": shown.indexOf(r) },
+    ref: null, projects: { name: r.decision?.project, pane: r.pane }, cls: "nrow needs ndecisionrow", attrs: { "data-key": r.key, "data-n": shown.indexOf(r) },
     title: [h("span", { class: "nsrc src-decision" }, SRC.decision), " ", r.title],
     brief: r.brief,
     pills: [h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)), r.pane ? h("span", { class: "muted small" }, `from ${r.pane}`) : null, Media.thumbs("decision", r.decision.id)],
@@ -54,7 +54,7 @@
   });
   // An agent's clean request (storage-clean.ts): the owner applies it by typing the line at a terminal.
   const cleanRow = (r) => Row({
-    ref: null, cls: "nrow needs ncleanrow", attrs: { "data-key": r.key, "data-n": shown.indexOf(r) },
+    ref: null, projects: { pane: r.pane }, cls: "nrow needs ncleanrow", attrs: { "data-key": r.key, "data-n": shown.indexOf(r) },
     title: [h("span", { class: "nsrc src-clean" }, SRC.clean), " ", r.title],
     brief: r.brief,
     pills: [h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)), r.pane ? h("span", { class: "muted small" }, `from ${r.pane}`) : null],
@@ -126,11 +126,14 @@
     if (!grantsEl) return;
     if (!grants) { grantsEl.replaceChildren(h("p", { class: "muted" }, "couldn't read the grants")); return; }
     if (!grants.length) { grantsEl.replaceChildren(h("p", { class: "muted" }, "No grant in force. The owner grants at a terminal: ", h("code", {}, "chaos ops grant …"), ", ", h("code", {}, "chaos perms allow --external … --until 7d"), ", ", h("code", {}, "chaos identity grant …"), ", ", h("code", {}, "chaos resources <kind> grant …"), ", ", h("code", {}, "chaos decide grant …"))); return; }
-    grantsEl.replaceChildren(h("div", { class: "glist" }, ...grants.map((g) => {
+    // The project scope narrows the ledger's grants to their project's; a grant for all projects, or an op or rule
+    // grant (no project), always shows.
+    const inScope = (g) => !g.project || g.project === "all" || Projects.inScope({ name: g.project });
+    grantsEl.replaceChildren(h("div", { class: "glist" }, ...grants.filter(inScope).map((g) => {
       const under = g.source === "ledger" ? globalThis.LedgerLane?.rowsUnder?.(g.title) : null;
       return h("div", { class: `grow g-${g.source}${g.until != null && g.until - Date.now() / 1000 < 86400 ? " soon" : ""}`, "data-source": g.source, "data-id": g.id },
         h("span", { class: "nsrc" }, SOURCE[g.source] ?? g.source),
-        h("span", { class: "gwhat" }, h("b", {}, g.title), g.holder ? h("span", { class: "muted small" }, ` · ${g.holder}`) : null, g.scope ? h("span", { class: "muted small" }, ` · ${g.scope}`) : null,
+        h("span", { class: "gwhat" }, h("b", {}, g.title), " ", g.project && g.project !== "all" ? Projects.badgeFor({ name: g.project }) : null, g.holder ? h("span", { class: "muted small" }, ` · ${g.holder}`) : null, g.scope ? h("span", { class: "muted small" }, ` · ${g.scope}`) : null,
           g.note ? h("span", { class: "chip hot" }, g.note) : null),
         h("span", { class: "guntil", title: g.until != null ? new Date(g.until * 1000).toLocaleString() : "no end: until revoked" }, g.until_text, g.until != null ? h("span", { class: "muted small" }, ` (${left(g.until)})`) : null),
         h("span", { class: "grevoke" }, h("code", {}, g.revoke), copyBtn(g.revoke, "revoke it: type this at a terminal"),
@@ -165,7 +168,7 @@
       : r.id !== null ? ["approve", "trash", "submit", ...(r.pane ? ["open", "paste"] : []), "copy", "ask-master", "done"] : ["open", "submit"];
     const el = Row({
       cls: `nrow${r.status === "needs" || r.source !== "pane" ? " needs" : ""}${focusSide === "choice" && n === selChoice ? " sel" : ""}`,
-      attrs: { "data-n": n },
+      attrs: { "data-n": n }, projects: { item: typeof r.id === "number" ? r.id : null, pane: r.pane },
       ref, report: r.last_report,
       lead: [
         h("input", { "data-op": "ui:quick-reply", type: "checkbox", "aria-label": `Select ${r.title}`, checked: picked.has(keyOf(r)), onchange: (e) => { e.target.checked ? picked.add(keyOf(r)) : picked.delete(keyOf(r)); renderChoice(); } }),
@@ -187,9 +190,34 @@
 
   // ---- Waiting on you, by kind of ask (needs-view.ts gives each row its kind, line, unblocks, focus, live):
   // Type this line, Decide, FYI; at most 5 live rows, focus first, then "+N more"; the rest folded under
-  // "Older, not this focus". ?nview=list shows every row in full instead. ----
+  // "Older, not this focus". ?nview=list shows every row in full instead; ?nview=project groups them by project
+  // (projects.ts), each group folding on its own, the default while there are several projects and the scope
+  // is not one of them. ----
   const KIND = { type: "Type this line", decide: "Decide", fyi: "FYI" }, ORDER = ["type", "decide", "fyi"], LIVE_MAX = 5;
-  const byKind = () => new URLSearchParams(location.search).get("nview") !== "list";
+  const viewNow = () => {
+    const v = new URLSearchParams(location.search).get("nview");
+    if (v === "list" || v === "kind" || v === "project") return v;
+    return Projects.list().length > 1 && Filter.scope().length !== 1 ? "project" : "kind";
+  };
+  const byKind = () => viewNow() !== "list"; // both grouped views draw one line per row
+  const FOLDED = "chaos.approvals.folded"; // the project groups this viewer folded
+  const folded = () => { try { return new Set(JSON.parse(localStorage.getItem(FOLDED) ?? "[]")); } catch { return new Set(); } };
+  const factsOf = (r) => ({ item: typeof r.id === "number" ? r.id : null, pane: r.pane, name: r.decision?.project });
+  /** Waiting on you by project: one fold per project in its colour, ranked as by kind, then rows in no project. */
+  function byProject() {
+    const groups = new Map([...Projects.list().map((p) => [p.id, []]), ["", []]]);
+    for (const r of shown) { const p = Projects.of(factsOf(r))[0] ?? ""; (groups.get(p) ?? groups.set(p, []).get(p)).push(r); }
+    const f = folded();
+    return [...groups].filter(([, rs]) => rs.length).map(([id, rs]) => {
+      const d = h("details", { class: "ngroup gproj", "data-project": id, style: id ? `--pc:${Projects.color(id)}` : "" },
+        h("summary", { class: "ngh" }, id ? h("i", { class: "sdot" }) : null, ` ${id ? Projects.title(id) : "No project"} `, h("span", { class: "muted" }, `(${rs.length})`),
+          rs.some((r) => r.view?.pinned) ? h("span", { class: "chip x3hotchip" }, "blocking") : null),
+        ...rs.sort(rank).flatMap(lineRow));
+      d.open = !f.has(id || "-");
+      d.addEventListener("toggle", () => { const n = folded(); d.open ? n.delete(id || "-") : n.add(id || "-"); try { localStorage.setItem(FOLDED, JSON.stringify([...n])); } catch {} });
+      return d;
+    });
+  }
   let allLive = false, focusInfo = null, cleanAll = null;
   const opened = new Set(); // rows expanded to their full Row
   const clip = (t, n) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
@@ -240,9 +268,9 @@
     return out;
   }
   let olderOpen = false;
-  function setView(list) {
+  function setView(v) {
     const u = new URL(location.href);
-    list ? u.searchParams.set("nview", "list") : u.searchParams.delete("nview");
+    u.searchParams.set("nview", v);
     history.replaceState(history.state, "", u);
     selChoice = 0;
     renderChoice();
@@ -259,13 +287,14 @@
       ...bulkBar(),
       h("span", { class: "spacer" }),
       h("div", { class: "cviews", role: "tablist", "aria-label": "How the choices show" },
-        h("button", { "data-op": "ui:view", class: `chip${byKind() ? " on" : ""}`, role: "tab", type: "button", title: "grouped by what you do: type a line, decide, or just know", onclick: () => setView(false) }, "By kind"),
-        h("button", { "data-op": "ui:view", class: `chip${byKind() ? "" : " on"}`, role: "tab", type: "button", title: "every choice as a full row with all its buttons", onclick: () => setView(true) }, "Full rows")),
+        Projects.list().length ? h("button", { "data-op": "ui:view", class: `chip${viewNow() === "project" ? " on" : ""}`, role: "tab", type: "button", title: "grouped by project, each group folds on its own", onclick: () => setView("project") }, "By project") : null,
+        h("button", { "data-op": "ui:view", class: `chip${viewNow() === "kind" ? " on" : ""}`, role: "tab", type: "button", title: "grouped by what you do: type a line, decide, or just know", onclick: () => setView("kind") }, "By kind"),
+        h("button", { "data-op": "ui:view", class: `chip${viewNow() === "list" ? " on" : ""}`, role: "tab", type: "button", title: "every choice as a full row with all its buttons", onclick: () => setView("list") }, "Full rows")),
       h("select", { "data-op": "needs", "aria-label": "Sort your choices", onchange: (e) => { const [k, d] = e.target.value.split(":"); st.sort = k; st.desc = d === "desc"; syncUrl(); load(); } },
         ...[["created:desc", "newest first"], ["created:asc", "oldest first"], ["updated:desc", "recently updated"], ["updated:asc", "least recently updated"]].map(([v, t]) => h("option", { value: v, ...(v === `${st.sort}:${st.desc ? "desc" : "asc"}` ? { selected: true } : {}) }, t))));
     // Each choice is the one Row; its buttons are its declared pane actions (rows.js / actions.ts).
     const empty = [h("p", { class: "muted pad" }, lane.length ? "Nothing matches the filters." : "Nothing waits on you.")];
-    const body = !shown.length ? empty : byKind() ? grouped() : shown.map((r, n) => fullRow(r, n));
+    const body = !shown.length ? empty : viewNow() === "project" ? byProject() : byKind() ? grouped() : shown.map((r, n) => fullRow(r, n));
 
     choice.replaceChildren(h("div", { class: `table ntable${focusSide === "choice" ? " focused" : ""}` }, head, h("div", { class: "items" }, body)));
     if (byKind()) choice.querySelectorAll(".nline").forEach((el, n) => el.classList.toggle("sel", focusSide === "choice" && n === selChoice));
@@ -388,7 +417,7 @@
       timer = { i: setInterval(() => { load(); loadRules(); loadGrants(); }, 30_000) };
       if (location.hash) requestAnimationFrame(() => jump(location.hash.slice(1)));
       addEventListener("keydown", onKey, true);
-      unsubscribe = Filter.subscribe("needs", () => renderChoice());
+      unsubscribe = Filter.subscribe("approvals", () => { renderChoice(); renderGrants(); if (nextEl) NextView.cards(nextEl); });
     },
     unmount() {
       clearInterval(timer?.i);

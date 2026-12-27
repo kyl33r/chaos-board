@@ -7,7 +7,7 @@
 // decide; ?d=<id> opens one row. approvals.js mounts it with LedgerLane.mount(el).
 (() => {
   const POLL_MS = 30_000;
-  let root = null, timer = null, data = null, resultsEl = null, searchEl = null;
+  let root = null, timer = null, data = null, resultsEl = null, searchEl = null, unsubscribe = null;
   const q = () => new URLSearchParams(location.search);
   function setParam(k, v, full = true) {
     const u = new URL(location.href);
@@ -27,7 +27,8 @@
     const p = q(), proj = p.get("project"), kind = p.get("kind"), basis = p.get("basis"), status = p.get("status"), grant = p.get("grant"), actor = p.get("actor");
     const text = (skip === "text" ? "" : searchEl?.value ?? p.get("q") ?? "").trim().toLowerCase();
     const hist = p.get("all") === "1" || STATUSES.slice(5).includes(status ?? "");
-    return data.rows.filter((r) => (hist || r.current || String(r.id) === p.get("d"))
+    const scoped = new Set(Filter.view("ledger", data.rows).visible); // the project scope (scope.js); a grant for all stays
+    return data.rows.filter((r) => scoped.has(r.id) && (hist || r.current || String(r.id) === p.get("d"))
       && (skip === "project" || !proj || r.project === proj) && (skip === "kind" || !kind || r.kind === kind)
       && (skip === "basis" || !basis || r.basis === basis) && (skip === "status" || !status || r.shown_status === status)
       && (skip === "actor" || !actor || r.by === actor)
@@ -61,7 +62,7 @@
     return h("div", { class: `lrow s-${slug(r.shown_status)}${r.current ? "" : " old"}${isOpen ? " open" : ""}`, id: `ledger-d${r.id}` },
       h("button", { class: "lhead", type: "button", "data-op": "decision", "aria-expanded": String(isOpen), onclick: toggle },
         h("span", { class: "lid mono" }, `D${r.id}`), h("span", { class: "muted lday" }, day(r.at)),
-        h("span", { class: "ltag" }, r.project), h("span", { class: "ltag" }, r.kind),
+        h("span", { class: "ltag", style: Projects.of({ name: r.project }).length ? `--pc:${Projects.color(Projects.of({ name: r.project })[0])};border-left:3px solid var(--pc)` : "" }, r.project), h("span", { class: "ltag" }, r.kind),
         h("span", { class: `chip lst` }, r.shown_status),
         h("span", { class: "ltitle" }, r.title),
         h("span", { class: "lchosen muted" }, r.kind === "grant" ? r.scope : r.chosen || (r.recommended ? `recommends ${r.recommended}` : "")),
@@ -138,8 +139,8 @@
     ];
   }
   globalThis.LedgerLane = {
-    mount(el) { root = el; el.classList.add("ledger-lane"); render(); load(); timer = setInterval(load, POLL_MS); },
-    unmount() { clearInterval(timer); timer = null; root = null; resultsEl = null; searchEl = null; },
+    mount(el) { root = el; el.classList.add("ledger-lane"); render(); load(); timer = setInterval(load, POLL_MS); unsubscribe = Filter.subscribe("ledger", render); },
+    unmount() { clearInterval(timer); timer = null; root = null; resultsEl = null; searchEl = null; unsubscribe?.(); unsubscribe = null; },
     jumpTargets,
     /** Open one row (D<id>), history shown if it was superseded, and bring it into view. */
     open(id) {

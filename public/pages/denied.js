@@ -54,7 +54,7 @@ function riskLabels(d) {
 function row(d) {
   const on = sel.has(d.id);
   return Row({
-    cls: `drow${risky(d) ? " risky" : ""}${on ? " on" : ""}`,
+    cls: `drow${risky(d) ? " risky" : ""}${on ? " on" : ""}`, projects: { pane: d.pane },
     attrs: { "data-id": d.id },
     ref: ref(d),
     lead: [h("input", { "data-op": "ui:denial-select", type: "checkbox", class: "dsel", checked: on, "aria-label": `select denial ${d.id}`, onchange: (e) => { e.target.checked ? sel.add(d.id) : sel.delete(d.id); render(); } })],

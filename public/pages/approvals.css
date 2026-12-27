@@ -44,3 +44,8 @@
   .approvals .grow { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .approvals .ncta .nlinecmd { max-width: 14em; }
 }
+
+/* Waiting on you by project (scope.js): each project's fold wears its colour. */
+.ngroup.gproj { border-left: 3px solid var(--pc, var(--border)); padding-left: 0.5rem; margin: 0.25rem 0; }
+.ngroup.gproj > summary { cursor: pointer; display: flex; align-items: center; gap: 0.25rem; }
+.ngroup.gproj .sdot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--pc); }

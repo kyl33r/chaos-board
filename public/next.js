@@ -43,7 +43,8 @@
       const on = restEl.hidden; restEl.hidden = !on; setOpen(f.focus, on); tog.setAttribute("aria-expanded", String(on));
       tog.firstChild.textContent = on ? "▾ Show less " : `▸ ${f.more} more `;
     } }, open ? "▾ Show less " : `▸ ${f.more} more `, h("span", { class: f.more_blocking ? "x3hot" : "muted" }, `(${f.more_blocking} blocking)`)) : h("span", { class: "muted" }, "nothing more");
-    return h("section", { class: "x3card", "data-focus": f.focus ?? "" },
+    const proj = f.goal != null ? Projects.of({ item: f.goal })[0] : null;
+    return h("section", { class: "x3card", "data-focus": f.focus ?? "", ...(proj ? { "data-project": proj, style: `border-left:3px solid ${Projects.color(proj)}` } : {}) },
       h("div", { class: "x3head" }, h("h4", {}, f.title), h("span", { class: "chip" }, f.focus ? "focus" : "no focus"),
         f.blocking ? h("span", { class: "chip x3hotchip" }, `${f.blocking} blocking`) : null,
         h("span", { class: "muted small" }, `${f.total} item${f.total === 1 ? "" : "s"} need${f.total === 1 ? "s" : ""} you`)),
@@ -59,7 +60,9 @@
     try { [top, all] = await Promise.all([fetch("/api/next").then((r) => r.json()), fetch("/api/next?n=0").then((r) => r.json())]); }
     catch { el.replaceChildren(h("p", { class: "muted" }, "couldn't read Next 3")); return; }
     const rest = new Map((all.focuses ?? []).map((f) => [f.focus, f.next]));
-    const fs = (top.focuses ?? []).filter((f) => f.total || f.focus);
+    // The project scope (scope.js): a focus shows when its goal is in it; "No focus" when one of its rows is.
+    const inScope = (f) => (f.goal != null ? Projects.inScope({ item: f.goal }) || Filter.scope().includes(f.focus) : f.next.some((x) => Projects.inScope({ item: x.id, pane: x.pane })));
+    const fs = (top.focuses ?? []).filter((f) => (f.total || f.focus) && inScope(f));
     el.replaceChildren(...(fs.length ? fs.map((f) => card(f, (rest.get(f.focus) ?? []).slice(f.next.length))) : [h("p", { class: "muted" }, "No open focus, and nothing waits on you.")]));
   }
 
