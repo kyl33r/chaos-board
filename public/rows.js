@@ -212,7 +212,7 @@
       p.body ? h("div", { class: "rbody" }, ...[].concat(p.body)) : null,
       p.report ? reportLine(p.report) : null,
       h("div", { class: "foot" },
-        h("div", { class: "pills" }, ...[].concat(p.pills ?? []).filter(Boolean)),
+        h("div", { class: "pills" }, ...[].concat(p.pills ?? []).filter(Boolean), p.ref?.kind === "item" ? globalThis.Media?.thumbs("item", p.ref.id) : null),
         h("span", { class: "cta" }, ...[].concat(p.cta ?? []).filter(Boolean))));
   }
 

@@ -1,0 +1,19 @@
+/* Media (public/media.js, docs/media.md): thumbnails on rows, the lightbox, the Ledger page's gallery. */
+.mthumbs { display: inline-flex; gap: 0.25rem; align-items: center; vertical-align: middle; }
+.mthumbs:empty { display: none; }
+.mthumb { padding: 0; border: 1px solid var(--line, #8884); border-radius: 4px; background: var(--bg2, transparent); width: 48px; height: 32px; overflow: hidden; cursor: zoom-in; display: inline-grid; place-items: center; }
+.mthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mthumb:focus-visible { outline: 2px solid var(--accent, #58f); outline-offset: 1px; }
+.mthumb-kind { font-size: 0.7rem; font-weight: 600; opacity: 0.8; }
+.mlightbox { position: fixed; inset: 0; z-index: 1000; background: #000c; display: grid; place-items: center; padding: 2rem; }
+.mlightbox figure { margin: 0; position: relative; max-width: min(96vw, 1600px); max-height: 92vh; display: grid; gap: 0.5rem; background: var(--bg, #111); padding: 0.75rem; border-radius: 8px; }
+.mlightbox img, .mlightbox video { max-width: 100%; max-height: 78vh; object-fit: contain; display: block; margin: 0 auto; }
+.mlightbox iframe { width: min(90vw, 1000px); height: 78vh; border: 0; background: #fff; }
+.mlightbox .x { position: absolute; top: 0.25rem; right: 0.25rem; }
+.mlightbox figcaption { display: grid; gap: 0.2rem; overflow-wrap: anywhere; }
+.mgallery { margin-top: 1.5rem; }
+.mgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.75rem; margin-top: 0.5rem; }
+.mcell { display: grid; gap: 0.25rem; align-content: start; min-width: 0; overflow-wrap: anywhere; }
+.mcell .mthumb { width: 100%; height: 96px; }
+.lrow > .mthumbs { padding: 0 0.5rem 0.4rem; display: flex; }
+.lrow > .mthumbs:empty { display: none; }

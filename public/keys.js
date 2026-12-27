@@ -167,9 +167,10 @@ function renderDrawer(d) {
     // What the item's agents reported (chaos item report), newest first.
     sect(`Reports${d.reports?.length ? ` (${d.reports.length})` : ""}`, d.reports?.length
       ? h("ul", { class: "reports" }, d.reports.map((r) => h("li", {},
-          h("span", { class: "muted small" }, `${ago(r.at)} · ${r.pane || r.actor}`), " ", r.text,
+          h("span", { class: "muted small" }, `${ago(r.at)} · ${r.pane || r.actor}`), " ", r.text, r.id ? [" ", Media.thumbs("report", r.id)] : null,
           r.link ? [" ", /^https?:/.test(r.link) ? h("a", { "data-op": "open", href: r.link, target: "_blank", rel: "noreferrer" }, "link") : h("code", {}, r.link)] : null)))
       : h("p", { class: "muted small" }, "No reports yet. Agents add them with: chaos item report <id> \"what I did, or what blocks me\"")),
+    Media.filesFor("item", i.id).length ? sect("Media", Media.thumbs("item", i.id, 24)) : null,
     d.pr ? sect("MR / PR", kv([
       ["Ref", `${d.pr.repo} ${d.pr.ref}`], ["State", d.pr.state], ["Pipeline", h("span", { class: `pl-${d.pr.pipeline}` }, d.pr.pipeline)],
       ["Mergeable", h("span", { class: "muted" }, "not in the PR cache")], ["Cache updated", ago(d.pr.cachedAt)],

@@ -49,7 +49,7 @@
     ref: null, cls: "nrow needs ndecisionrow", attrs: { "data-key": r.key, "data-n": shown.indexOf(r) },
     title: [h("span", { class: "nsrc src-decision" }, SRC.decision), " ", r.title],
     brief: r.brief,
-    pills: [h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)), r.pane ? h("span", { class: "muted small" }, `from ${r.pane}`) : null],
+    pills: [h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)), r.pane ? h("span", { class: "muted small" }, `from ${r.pane}`) : null, Media.thumbs("decision", r.decision.id)],
     cta: [h("code", { class: "nlinetext" }, r.decision.line), copyBtn(r.decision.line), h("a", { "data-op": "decisions", href: r.link, onclick: (e) => openLedger(e, r) }, "Open in Ledger")],
   });
   // An agent's clean request (storage-clean.ts): the owner applies it by typing the line at a terminal.
@@ -197,6 +197,8 @@
   // ask kind before what waits on it, then the oldest), the same code Next 3 and board next rank with.
   const rank = (a, b) => (b.view?.pinned ? 1 : 0) - (a.view?.pinned ? 1 : 0) || (b.view?.focus ? 1 : 0) - (a.view?.focus ? 1 : 0)
     || (a.view?.rank ?? Infinity) - (b.view?.rank ?? Infinity) || a.created_at - b.created_at;
+  /** The row's attachments (public/media.js): an item's, or a pending ledger row's. */
+  const rowMedia = (r, ref) => (r.source === "decision" ? Media.thumbs("decision", r.decision.id, 3) : ref ? Media.thumbs("item", ref.id, 3) : null);
   function lineRow(r) {
     const v = r.view ?? { ask_kind: "decide", line: r.title }, key = keyOf(r), n = shown.indexOf(r);
     const ref = r.id !== null ? { kind: "item", id: r.id, rev: r.revision } : r.request?.goal != null ? { kind: "item", id: r.request.goal } : null;
@@ -213,7 +215,7 @@
       h("button", { class: "nid", "data-op": "show", type: "button", title: ref ? "open its details" : SRC[r.source], onclick: () => (ref ? openDetails(ref) : toggle()) }, r.id !== null ? `#${r.id}` : SRC[r.source]),
       h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)),
       h(v.ask_kind === "type" ? "code" : "span", { class: "nlinetext", title: v.line }, clip(v.line, 100)),
-      v.unblocks ? h("span", { class: "nunb muted", title: `unblocks ${v.unblocks}` }, `→ ${clip(v.unblocks, 40)}`) : h("span", { class: "nunb" }),
+      v.unblocks ? h("span", { class: "nunb muted", title: `unblocks ${v.unblocks}` }, `→ ${clip(v.unblocks, 40)} `, rowMedia(r, ref)) : h("span", { class: "nunb" }, rowMedia(r, ref)),
       cta,
       h("button", { class: "nmore", "data-op": "ui:view", type: "button", "aria-expanded": String(isOpen), title: isOpen ? "hide the actions" : "all its actions", onclick: toggle }, isOpen ? "▾" : "▸")),
       isOpen ? (r.source === "close" ? closeRow(r) : r.source === "clean" ? cleanRow(r) : r.source === "decision" ? decisionRow(r) : fullRow(r, n)) : null];

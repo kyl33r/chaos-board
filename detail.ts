@@ -151,7 +151,7 @@ export async function itemDetail(db: Database, id: number) {
     jump: jump ? { label: jump.label, short: jump.short } : null,
     history: db.query<{ at: number; what: string }, [number]>("SELECT at, what FROM events WHERE item_id = ? ORDER BY at, id").all(id),
     // What the item's agents reported (chaos item report), newest first.
-    reports: db.query<{ at: number; actor: string; pane: string; text: string; link: string }, [number]>("SELECT at, actor, pane, text, link FROM item_reports WHERE item_id = ? ORDER BY at DESC, id DESC").all(id),
+    reports: db.query<{ id: number; at: number; actor: string; pane: string; text: string; link: string }, [number]>("SELECT id, at, actor, pane, text, link FROM item_reports WHERE item_id = ? ORDER BY at DESC, id DESC").all(id),
     docs: docsOf(db, i, where),
     // PR / MR state from the board-gen cache: state and pipeline (mergeable isn't cached).
     pr: i.link && (i.kind === "pr" || PR_LINK.test(i.link)) ? prCacheRow(i.link) : null,

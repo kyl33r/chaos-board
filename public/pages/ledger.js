@@ -66,6 +66,7 @@
         h("span", { class: "ltitle" }, r.title),
         h("span", { class: "lchosen muted" }, r.kind === "grant" ? r.scope : r.chosen || (r.recommended ? `recommends ${r.recommended}` : "")),
         h("span", { class: "lbasis", title: data.bases[r.basis] }, r.basis_text), h("span", { class: "muted lby" }, r.by)),
+      Media.thumbs("decision", r.id, 3), // beside the head, not in it: a button can't hold buttons
       isOpen ? h("div", { class: "ldetail" },
         fact("Recommended", r.recommended), fact("Chosen", r.chosen),
         fact("Basis", `${data.bases[r.basis]}${r.basis_ref ? `: ${r.basis_ref}` : ""}${r.grant_id ? ` (D${r.grant_id})` : ""}`),
@@ -117,7 +118,7 @@
             ...SORTS.map(([v, l]) => h("option", { value: v, ...((p.get("sort") ?? "at") === v ? { selected: true } : {}) }, `sort: ${l}`))),
           h("label", { class: "small" }, h("input", { type: "checkbox", "data-op": "ui:view", checked: p.get("group") === "project", onchange: (e) => setParam("group", e.target.checked ? "project" : "") }), " group by project"),
           h("label", { class: "small" }, h("input", { type: "checkbox", "data-op": "ui:view", checked: p.get("all") === "1", onchange: (e) => setParam("all", e.target.checked ? "1" : "") }), " history"))),
-      resultsEl));
+      resultsEl, Media.gallery()));
     renderResults();
   }
 
@@ -130,6 +131,7 @@
     const rows = sorted(kept());
     return [
       { label: "Ledger: by basis", anchor: "ledger-basis", group: "Section" },
+      { label: "Ledger: media", anchor: "ledger-media", group: "Section" },
       { label: "Pending owner", anchor: () => setParam("status", "pending owner"), group: "Filter", badge: String(data.counts.pending_owner) },
       ...[...new Set(data.rows.map((r) => r.project))].sort().map((p) => ({ label: `Project ${p}`, anchor: () => { setParam("project", p); }, group: "Filter" })),
       ...rows.slice(0, 200).map((r) => ({ label: `D${r.id} ${r.title}`, anchor: () => setParam("d", String(r.id)), group: r.project, badge: r.shown_status })),
