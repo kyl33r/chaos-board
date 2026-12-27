@@ -347,10 +347,18 @@ The Focus page is readable at a glance: a few task groups (goals), each with the
   "later", never count toward the landing bar and never take a next-3 slot.
 - **Small badges per step**, each a word with a tooltip: state, owner pane (or "nobody"), risk (the blocking
   reason, or an urgent P0/P1 priority) and age. They are badges, not filters.
-- **Group pills**: a sticky row, one pill per shown group with its key (1-5), short name, needs-you count and
-  progress ("1/3"), plus "+N more" for the folded ones. A click scrolls to the group, flashes it and sets
-  `#g-<id>` (shareable; a folded group opens). The current group's pill follows the scroll. Keys 1-5 jump on
-  this page (they shadow the page-switch keys there only). On a narrow screen the pills are tabs.
+- **Group pills**: a sticky row, one pill per shown group with its go-mode keys (`g 1` to `g 5`), short name,
+  needs-you count and progress ("1/3"), plus "+N more" for the folded ones. A click scrolls to the group,
+  flashes it and sets `#g-<id>` (shareable; a folded group opens). The current group's pill follows the scroll.
+  On a narrow screen the pills are tabs.
+- **Go mode** (`public/gomode.js`): press `g`, then one key. `1` to `5` jump to Focus group N; letters open a
+  page (`g a` Approvals, `g g` Focus, `g b` Board, `g s` Schedules, `g r` Resources, `g j` Jobs, `g $` Spend,
+  `g k` Secrets, `g m` Map, `g ,` Settings), an Approvals lane (`g d` Decide, `g v` Review, `g l` Ledger,
+  `g G` Grants) and `g t` the tags manager. While the mode is on, a which-key hint lists every target by
+  group (Groups, Pages, Approvals, Tools). Esc, a 1.5 s pause or an unknown key
+  cancels; it never starts while you type in a field. Plain `1`-`9` still switch pages on every page. The keys
+  are the keymap's "go" scope (`go.*`), so they are rebindable in Settings and may reuse a single key. A page
+  offers its groups with `GoMode.register(page, () => [{ label, run }])`.
 - **The jump palette** (Ctrl+J, the `jump.palette` key, rebindable; Cmd+J is the browser's Downloads): a fuzzy
   list of every target on the current page, then the other pages. A page declares its targets once:
   `Jump.register(page, () => [{ label, anchor, group, badge }])`; a page that declares none gets its headed
