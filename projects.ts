@@ -7,6 +7,7 @@
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
 import { nextList } from "./next";
+import { needsList } from "./needs";
 import { usageReport } from "./stats";
 
 export interface Project {
@@ -65,6 +66,12 @@ export function projectList(db: Database): Project[] {
   if (!ds.length) return [];
   const ix = projectIndex(db);
   const nexts = nextList(db, { n: 1 });
+  // Needs you counts the same rows Approvals groups by project: items, prompts, panes waiting, ledger rows pending.
+  const needRows = needsList(db).map((r) => {
+    const out = new Set<string>([...(typeof r.id === "number" ? ix.items[String(r.id)] ?? [] : []), ...(r.decision?.project && ix.names[r.decision.project.toLowerCase()] ? [ix.names[r.decision.project.toLowerCase()]] : [])]);
+    if (!out.size && r.pane) for (const p of ix.panes[r.pane] ?? []) out.add(p);
+    return [...out];
+  });
   const moving = new Set(db.query<{ name: string }, []>("SELECT name FROM panes WHERE ',' || pstates || ',' LIKE '%,moving,%'").all().map((r) => r.name));
   const runs = db.query<{ item: number | null; pane: string | null }, []>("SELECT item, pane FROM runs WHERE state = 'running'").all();
   let usage: { name: string; weighted: number }[] = [];
@@ -74,7 +81,7 @@ export function projectList(db: Database): Project[] {
     const inP = (pane: string | null | undefined) => !!pane && (ix.panes[pane] ?? []).includes(d.id);
     const top = f?.next[0];
     return {
-      ...d, needs: f?.total ?? 0, blocking: f?.blocking ?? 0,
+      ...d, needs: needRows.filter((ps) => ps.includes(d.id)).length, blocking: f?.blocking ?? 0,
       agents: [...moving].filter(inP).length,
       runs: runs.filter((r) => (r.item != null && (ix.items[String(r.item)] ?? []).includes(d.id)) || inP(r.pane)).length,
       tokens_today: Math.round(usage.filter((u) => inP(u.name)).reduce((s, u) => s + u.weighted, 0)),
