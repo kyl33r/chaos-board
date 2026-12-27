@@ -54,11 +54,12 @@ test("focus first: the top-ranked table's items and its goals' steps; what each 
   expect(by(fresh).live).toBe(false); // the Inbox isn't a ranked table and the item has no goal
 });
 
-test("the page groups by kind, shows at most 5 live rows with +N more, folds the rest, and can show full rows", () => {
+test("the page groups by kind (or by project), shows at most 5 live rows with +N more, folds the rest, and can show full rows", () => {
   const js = readFileSync(`${import.meta.dir}/../public/pages/approvals.js`, "utf8");
   expect(js).toContain('const KIND = { type: "Type this line", decide: "Decide", fyi: "FYI" }, ORDER = ["type", "decide", "fyi"], LIVE_MAX = 5;');
   expect(js).toContain("`Older, not this focus (${older.length})`");
-  expect(js).toContain('get("nview") !== "list"');
+  expect(js).toContain('const byKind = () => viewNow() !== "list";');
+  expect(js).toContain('if (v === "list" || v === "kind" || v === "project") return v;');
 });
 
 // The Approvals page's lanes (docs/permissions.md, "The Approvals page"): Review holds what to read, Decide the rest.

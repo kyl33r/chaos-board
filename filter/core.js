@@ -125,6 +125,10 @@
 
   /** The one matcher: rows → which are visible, the status counts (under every other filter), what applies. */
   function apply(adapter, rows, st, now = Math.floor(Date.now() / 1000)) {
+    projectWanted = !!st.projects?.length;
+    try { return match(adapter, rows, st, now); } finally { projectWanted = false; }
+  }
+  function match(adapter, rows, st, now) {
     const fields = adapter.fields;
     const status = Object.fromEntries(STATUSES.map((k) => [k, 0]));
     const visible = [];
@@ -143,9 +147,14 @@
   // Projects (projects.ts): which projects an item, a pane or a ledger row's project name belongs to. The browser
   // sets the index from /api/projects, the server per command (lazily); until then project facts are undefined,
   // so the project field excludes nothing.
-  let projectSource = null, projectIx = null;
+  // A lazy source (a function: the server's, per request) is read only while a filter with project: applies, so a
+  // read without one never builds the index.
+  let projectSource = null, projectIx = null, projectWanted = false;
   function useProjects(src) { projectSource = src; projectIx = null; }
-  const ix = () => (projectIx ??= typeof projectSource === "function" ? projectSource() : projectSource);
+  const ix = () => {
+    if (projectIx == null && typeof projectSource === "function" && !projectWanted) return null;
+    return (projectIx ??= typeof projectSource === "function" ? projectSource() : projectSource);
+  };
   const P = {
     item: (id) => ix()?.items?.[String(id)] ?? [],
     pane: (name) => (name ? ix()?.panes?.[name] ?? [] : []),
