@@ -197,7 +197,7 @@
   const viewNow = () => {
     const v = new URLSearchParams(location.search).get("nview");
     if (v === "list" || v === "kind" || v === "project") return v;
-    return Projects.list().length > 1 && Filter.scope().length !== 1 ? "project" : "kind";
+    return Projects.list().length > 1 && Projects.scope().length !== 1 ? "project" : "kind";
   };
   const byKind = () => viewNow() !== "list"; // both grouped views draw one line per row
   const FOLDED = "chaos.approvals.folded"; // the project groups this viewer folded

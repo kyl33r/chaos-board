@@ -61,7 +61,7 @@
     catch { el.replaceChildren(h("p", { class: "muted" }, "couldn't read Next 3")); return; }
     const rest = new Map((all.focuses ?? []).map((f) => [f.focus, f.next]));
     // The project scope (scope.js): a focus shows when its goal is in it; "No focus" when one of its rows is.
-    const inScope = (f) => (f.goal != null ? Projects.inScope({ item: f.goal }) || Filter.scope().includes(f.focus) : f.next.some((x) => Projects.inScope({ item: x.id, pane: x.pane })));
+    const inScope = (f) => (f.goal != null ? Projects.inScope({ item: f.goal }) || Projects.scope().includes(f.focus) : f.next.some((x) => Projects.inScope({ item: x.id, pane: x.pane })));
     const fs = (top.focuses ?? []).filter((f) => (f.total || f.focus) && inScope(f));
     el.replaceChildren(...(fs.length ? fs.map((f) => card(f, (rest.get(f.focus) ?? []).slice(f.next.length))) : [h("p", { class: "muted" }, "No open focus, and nothing waits on you.")]));
   }

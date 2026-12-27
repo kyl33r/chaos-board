@@ -19,14 +19,12 @@ const add = async (title: string, x: Record<string, unknown> = {}) => (await op(
 const atlas = await add("Atlas", { kind: "goal", key: "domain:atlas" });
 const beacon = await add("Beacon", { kind: "goal", key: "domain:beacon" });
 const tiles = await add("Tile cache misses", { owner: "atlas-tiles" });
-const phase = await add("Atlas v3 phase", { kind: "goal" }); // a goal that is a step of the domain goal
-const nested = await add("Retina tiles"); // a step of that phase: in Atlas at depth 2
+const nested = await add("Retina tiles"); // in Atlas by its tag
 const push = await add("Quiet hours", { owner: "beacon-push", needs_you: true, ask: "approve quiet hours" });
 const tagged = await add("Status widget"); // in Beacon by its tag alone
 const loose = await add("Book the dentist"); // in no project
 await op("goal.link", { goal: atlas, item: tiles });
-await op("goal.link", { goal: atlas, item: phase });
-await op("goal.link", { goal: phase, item: nested });
+await op("item.tag", { id: nested, tags: "+atlas" });
 await op("goal.link", { goal: beacon, item: push });
 await op("item.tag", { id: tagged, tags: "+beacon" });
 await op("pane.tags", { pane: "beacon-web", tags: "+beacon" });
@@ -35,7 +33,7 @@ await op("decide", { title: "Rota import", project: "beacon", kind: "design", ba
 
 describe("membership: one index for every page", () => {
   const ix = projectIndex(db);
-  test("an item is in a project as its domain goal, a step at any depth, or by the project's tag", () => {
+  test("an item is in a project as its domain goal, a step of it, or by the project's tag", () => {
     expect(ix.items[atlas]).toEqual(["atlas"]);
     expect(ix.items[tiles]).toEqual(["atlas"]);
     expect(ix.items[nested]).toEqual(["atlas"]);
@@ -113,8 +111,12 @@ describe("the project: field, the same grammar as tag: and pane:", () => {
 describe("the browser's scope: ?p= and the viewer's saved choice", () => {
   // filterbar.js in a bare page: location, history and localStorage are stand-ins; there is no DOM to draw on.
   const SRC = readFileSync(`${import.meta.dir}/../public/filterbar.js`, "utf8");
+  // bun runs every test file in one process: the stand-ins go back once this test is done.
+  const g = globalThis as any;
+  const KEYS = ["location", "history", "localStorage", "document", "fetch", "requestAnimationFrame", "Filter"] as const;
+  const saved = Object.fromEntries(KEYS.map((k) => [k, Object.getOwnPropertyDescriptor(g, k)]));
+  afterAll(() => { for (const k of KEYS) { const d = saved[k]; if (d) Object.defineProperty(g, k, d); else delete g[k]; } });
   function boot(href: string, store: Map<string, string>) {
-    const g = globalThis as any;
     const loc = new URL(href);
     g.location = loc;
     g.history = { state: null, replaceState: (_s: unknown, _t: string, u: URL | string) => { const n = new URL(String(u), loc); loc.search = n.search; } };

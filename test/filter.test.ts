@@ -92,7 +92,7 @@ describe("contract", () => {
     for (const p of ["board", ...pages]) expect([p, Array.isArray(PAGES[p])]).toEqual([p, true]);
     for (const [name, a] of Object.entries(ADAPTERS)) {
       expect(PAGES[a.page]).toContain(name);
-      for (const f of a.fields) expect(["search", "is", "tags", "pane", "pstate", "since", "risk"]).toContain(f);
+      for (const f of a.fields) expect(["search", "is", "tags", "pane", "pstate", "since", "risk", "project"]).toContain(f);
     }
   });
   test("the boundary: pages use only the Filter public API; server code imports only ./filter", () => {

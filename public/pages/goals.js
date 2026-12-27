@@ -142,13 +142,13 @@
   // name narrows every page to it.
   const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
   function projectsBlock() {
-    const sel = Filter.scope(), ps = Projects.list().filter((p) => !sel.length || sel.includes(p.id));
+    const sel = Projects.scope(), ps = Projects.list().filter((p) => !sel.length || sel.includes(p.id));
     if (!ps.length) return null;
     const cell = (n, word, hot) => h("span", { class: `gpn${n ? "" : " muted"}${hot && n ? " hot" : ""}` }, h("b", {}, String(n)), ` ${word}`);
     return h("section", { class: "gprojects", "aria-label": "All projects" },
       h("div", { class: "gphead" }, h("b", {}, sel.length ? "Projects in scope" : "All projects"), h("span", { class: "muted" }, " next · needs you · blocking · agents moving · runs · tokens today")),
       ...ps.map((p) => h("div", { class: "gprow", style: `--pc:${p.color}` },
-        h("button", { "data-op": "ui:filter", class: "gpname", title: sel.length === 1 ? "back to every project" : `only ${p.title}`, onclick: () => Filter.setScope(sel.length === 1 && sel[0] === p.id ? [] : [p.id]) }, h("i", { class: "sdot" }), p.title),
+        h("button", { "data-op": "ui:filter", class: "gpname", title: sel.length === 1 ? "back to every project" : `only ${p.title}`, onclick: () => Projects.pick(sel.length === 1 && sel[0] === p.id ? [] : [p.id]) }, h("i", { class: "sdot" }), p.title),
         h("span", { class: "gpnext" }, p.next ? h("a", { "data-op": "show", href: p.next.id != null ? `/item/${p.next.id}` : "/needs", onclick: (e) => { if (p.next.id == null) return; e.preventDefault(); openDetails({ kind: "item", id: p.next.id }); } }, p.next.id != null ? `#${p.next.id} ` : "", p.next.title) : h("span", { class: "muted" }, "nothing waits on you")),
         cell(p.needs, "need you"), cell(p.blocking, "blocking", true), cell(p.agents, "moving"), cell(p.runs, "runs"),
         h("span", { class: "gpn muted", title: "weighted tokens, last 24 h, by the project's panes" }, tokens(p.tokens_today)))));

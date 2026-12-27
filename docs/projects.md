@@ -7,7 +7,7 @@ The owner runs several projects at once. A **project** is an open goal with key 
 
 `projects.ts` builds one index, and every page and every read verb uses it:
 
-- **An item:** the domain goal itself, a step of it at any depth (a step of a goal that is a step), or an item
+- **An item:** the domain goal itself, a step of it, or an item
   that carries the project's id as a tag.
 - **A pane:** a pane tagged with the id, or a pane that owns or claims an open item in the project.
 - **A ledger row:** its `project` names the id or the goal's title. A grant for `all` stays in every scope.

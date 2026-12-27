@@ -78,7 +78,7 @@
     if (list.length && Keymap.action(e) === "scope.pick") { e.preventDefault(); e.stopImmediatePropagation(); picking = true; render(); }
   }, true);
 
-  globalThis.Projects = Object.freeze({ badge, badgeFor: (facts) => badge(of(facts)), of, inScope, color, title, list: () => list, reload: load });
+  globalThis.Projects = Object.freeze({ scope: () => Filter.scope(), pick: (ids) => Filter.setScope(ids), badge, badgeFor: (facts) => badge(of(facts)), of, inScope, color, title, list: () => list, reload: load });
   Filter.subscribe("*scope", render);
   load();
   setInterval(load, POLL_MS);

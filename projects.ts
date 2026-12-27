@@ -1,6 +1,6 @@
 // Projects (docs/projects.md): the owner's domains, each an open goal with key domain:<id>. One index answers
 // which projects a row belongs to, for every page and the CLI: an item is in a project when it is the domain
-// goal, a step of it (at any depth: a step of a step), or carries the project's id as a tag; a pane when it is
+// goal, a step of it, or carries the project's id as a tag; a pane when it is
 // tagged with the id or owns or claims an open item in it; a ledger row when its project names the id or the
 // title. The filter's project: field (filter/core.js) reads this index, so one choice narrows every page.
 // Read-only, worked out on every read.
@@ -43,12 +43,11 @@ export function projectIndex(db: Database): ProjectIndex {
   const add = (m: Record<string, string[]>, k: string | number, p: string) => { const l = (m[String(k)] ??= []); if (!l.includes(p)) l.push(p); };
   const ids = new Set(ds.map((d) => d.id));
   for (const d of ds) { names[d.id] = d.id; names[d.title.toLowerCase()] = d.id; }
-  for (const r of db.query<{ item: number; proj: string }, []>(
-    `WITH RECURSIVE m(item, proj) AS (
-       SELECT id, lower(substr(key, 8)) FROM live_items WHERE kind = 'goal' AND key LIKE 'domain:%' AND status = 'open'
-       UNION SELECT gl.item_id, m.proj FROM goal_links gl JOIN m ON gl.goal_id = m.item)
-     SELECT item, proj FROM m`,
-  ).all()) add(items, r.item, r.proj);
+  for (const d of ds) add(items, d.goal, d.id);
+  for (const r of db.query<{ item: number; goal: number }, []>("SELECT item_id AS item, goal_id AS goal FROM goal_links").all()) {
+    const d = ds.find((x) => x.goal === r.goal);
+    if (d) add(items, r.item, d.id);
+  }
   for (const r of db.query<{ item: number; tag: string }, []>("SELECT it.item_id AS item, t.name AS tag FROM item_tags it JOIN tags t ON t.id = it.tag_id").all())
     if (ids.has(r.tag)) add(items, r.item, r.tag);
   for (const r of db.query<{ pane: string; tag: string }, []>("SELECT pt.pane, t.name AS tag FROM pane_tags pt JOIN tags t ON t.id = pt.tag_id").all())

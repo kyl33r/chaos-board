@@ -38,6 +38,7 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/events": ["events"],
   "/api/needs": ["needs"],
   "/api/next": ["next"],
+  "/api/projects": ["projects"],
   "/api/schedules": ["schedules"],
   "/api/goals": ["goals"],
   "/api/central-secrets": ["secrets.status"],
