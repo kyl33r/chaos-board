@@ -471,8 +471,8 @@ const CLI_ONLY: Record<string, string[]> = {
     `${B} perms allow --external "<command>" --until 14d [--class read|write] [--repo DIR] [--remote R --branch B] [--capability NAME] [--wide]\n      The owner, at a terminal: allow a command outside the board, for the Claude Code hook. Words match words: * one word, ** any words, --flag* a prefix. At most 14 days; a write needs --repo (the repository itself, by identity, not the folder name); a push also --remote and --branch. A force push is never allowed.`,
     `${B} perms ask|deny --external "<pattern>"\n      The owner, at a terminal: ask first, or refuse, everywhere. Deny is checked on every part of a command line (pipes, &&, sh -c).`,
     `${B} perms rm --external <id>\n      The owner, at a terminal: remove an external rule (ids in perms list).`,
-    `${B} perms hook\n      A Claude Code PreToolUse hook (Bash): reads its JSON on stdin; allows only an owner-added, scoped, unexpired rule's exact command; journals each allow, ask and deny; prints nothing (no opinion) otherwise. --dry "<command>" [--cwd DIR] shows the decision without journaling.`,
-    `${B} perms migrate\n      The lines to type to move Claude Code's Bash rules for other commands into [external] (prints them; changes nothing).`,
+    `${B} perms hook\n      A Claude Code PreToolUse hook (Bash, and Edit/Write when perms.edit_hook is on): reads its JSON on stdin; allows only an owner-added, scoped, unexpired rule's exact command; journals each allow, ask and deny; prints nothing (no opinion) otherwise. --dry "<command>" [--cwd DIR] shows the decision without journaling.`,
+    `${B} perms migrate\n      The lines to type to move Claude Code's Bash rules for other commands into [external], and the Bash(chaos ops run:*) settings allow if missing (prints them; changes nothing).`,
     `${B} perms review accept|revoke|seen <id…>\n      The owner, at a terminal. accept: the entry's command becomes an exact allow rule. revoke: that rule goes. seen: reviewed, no rule.`,
   ],
 };

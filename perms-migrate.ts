@@ -2,7 +2,7 @@
 // rules in the owner's Claude Code settings and prints the `chaos perms … --external` line for each one
 // that isn't a board command. It changes nothing: the owner types the lines, at a terminal, and edits
 // their settings by hand. A settings deny stays (it holds even when the hook fails); an allow goes once
-// its rule is in.
+// its rule is in. It also prints the one settings allow the board needs, for `ops run`.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { env, PRODUCT } from "./config";
@@ -21,7 +21,7 @@ export function settingsToPattern(text: string): string[] {
 export function migrateOne(list: "allow" | "ask" | "deny", text: string): { line: string | null; note: string } {
   const B = PRODUCT.cli;
   const argv = settingsToPattern(text);
-  if ([B, "board", "chaos"].includes(argv[0])) return { line: null, note: "a board command: its [board] rules already cover it" };
+  if ([B, "board", "chaos"].includes(argv[0])) return { line: null, note: argv[1] === "ops" && argv[2] === "run" ? "keep it: ops run checks each op's grant, digest, version and class itself" : "a board command: its [board] rules already cover it" };
   if (list !== "allow") return { line: `${B} perms ${list} --external ${q(argv.join(" "))}`, note: list === "deny" ? "keep the settings deny too: it holds when the hook can't" : "then remove the settings ask" };
   const g = normalizeGit(argv);
   if (g.other.length) return { line: null, note: `git ${g.other.join(" ")}: a rule never allows git with -c and the like; it stays in settings.json` };
@@ -54,5 +54,8 @@ export function migrateLines(path = env("CLAUDE_SETTINGS") ?? `${process.env.HOM
       out.push(`${list} ${r}`, x.line ? `  type: ${x.line}` : "  stays in settings.json", `  ${x.note}`);
     }
   }
+  const allow = Array.isArray(perms.allow) ? (perms.allow as unknown[]) : [];
+  const ops = [...new Set([PRODUCT.cli, "board", "chaos"])].map((b) => `Bash(${b} ops run:*)`).filter((l) => !allow.includes(l));
+  if (ops.length) out.push(`add to your settings allow list: ${ops.map((l) => `"${l}"`).join(", ")}`, "  ops run checks the op's grant, digest, version and class itself, so one line saves a prompt per op");
   return [`From ${path} (nothing is changed; type each line at a terminal):`, ...(out.length ? out : ["No Bash rules there."])];
 }

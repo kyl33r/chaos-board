@@ -1,6 +1,6 @@
 // chaos ops (docs/ops.md): named operations an agent may run under a grant the owner adds at a terminal.
 // The op files live outside the repo (ops-file.ts parses them). This module holds the grants (bound to an
-// op's digest, with an expiry of at most 14 days), the run state machine (checks, dry run, apply, verify,
+// op's digest and version, with an expiry of at most 14 days), the run state machine (checks, dry run, apply, verify,
 // rollback), the halt switch, and the audit: one perm_journal row per run and per owner action, and a run
 // record with load and disk before and after. Destructive, merge, release and publish ops never apply:
 // they prepare and print the owner's line (R9).
@@ -16,6 +16,7 @@ import { getSetting } from "./settings";
 import { redact } from "./prompt";
 import { parseSpend } from "./stats";
 import { BoardError, type Ctx } from "./store";
+import { nowS } from "./clock";
 
 export const MAX_GRANT_S = 14 * 86400;
 export type Outcome = "ok" | "dry-run" | "prepared" | "refused" | "failed" | "rolled-back" | "rollback-failed" | "halted";
@@ -86,9 +87,23 @@ export function ensure(db: Database) {
       mode TEXT NOT NULL, state TEXT NOT NULL, pid INTEGER, grant_id INTEGER, run_id INTEGER, jobs TEXT NOT NULL DEFAULT '[]', detail TEXT NOT NULL DEFAULT '{}',
       started_at INTEGER NOT NULL, ended_at INTEGER, journal INTEGER, cleared_at INTEGER);
     CREATE INDEX IF NOT EXISTS ops_runs_op ON ops_runs (op, id);
-    CREATE TABLE IF NOT EXISTS ops_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
+    CREATE TABLE IF NOT EXISTS ops_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS ops_versions (op TEXT NOT NULL, n INTEGER NOT NULL, digest TEXT NOT NULL, seen_at INTEGER NOT NULL, PRIMARY KEY (op, n));`);
+  if (!db.query("SELECT 1 FROM pragma_table_info('ops_grants') WHERE name = 'version'").get()) db.exec("ALTER TABLE ops_grants ADD COLUMN version INTEGER");
 }
-const nowS = () => Math.floor(Date.now() / 1000);
+
+/**
+ * The op's version: a count of the digests the board has seen for it, in order. Putting a file back byte
+ * for byte gives its old digest a new version, so a grant made before the edit stays void.
+ */
+export function versionOf(db: Database, op: Op, now = nowS()): number {
+  ensure(db);
+  const last = db.query<{ n: number; digest: string }, [string]>("SELECT n, digest FROM ops_versions WHERE op = ? ORDER BY n DESC LIMIT 1").get(op.name);
+  if (last?.digest === op.digest) return last.n;
+  const n = (last?.n ?? 0) + 1;
+  db.run("INSERT INTO ops_versions (op, n, digest, seen_at) VALUES (?, ?, ?, ?)", [op.name, n, op.digest, now]);
+  return n;
+}
 
 export function opsDir(db: Database): string {
   return tilde(process.env.CHAOS_OPS_DIR || String(getSetting(db, "ops.dir")));
@@ -102,7 +117,7 @@ export function findOp(db: Database, name: string): Op {
   throw new BoardError(`no op "${name}"`, "not_found", "chaos ops list");
 }
 
-export interface Grant { id: number; op: string; digest: string; until: number; cap_usd: number | null; used_usd: number; by: string; at: number; journal: number; revoked_at: number | null; revoked_why: string | null }
+export interface Grant { id: number; op: string; digest: string; version: number | null; until: number; cap_usd: number | null; used_usd: number; by: string; at: number; journal: number; revoked_at: number | null; revoked_why: string | null }
 const ownerAtTty = (ctx: Ctx, tty: boolean, what: string) => {
   if (ctx.role !== "owner" || ctx.granted || !tty) throw new BoardError(`only the owner, at a terminal, can ${what}`, "forbidden", `the owner types: chaos ops ${what} … in their own terminal`);
 };
@@ -114,10 +129,12 @@ export const isHalted = (db: Database) => { ensure(db); return !!db.query("SELEC
 /** The live grant for an op, or why there is none. A grant counts only when its journal row is the owner's and the chain holds. */
 export function grantFor(db: Database, op: Op, now = nowS()): { grant: Grant } | { why: string } {
   ensure(db);
+  const v = versionOf(db, op, now);
   const g = db.query<Grant, [string]>("SELECT * FROM ops_grants WHERE op = ? AND revoked_at IS NULL ORDER BY id DESC LIMIT 1").get(op.name);
   if (!g) return { why: `${op.name} has no grant` };
   if (g.until <= now) return { why: `${op.name}'s grant expired ${day(g.until)}` };
   if (g.digest !== op.digest) return { why: `${op.name} changed since its grant (digest ${g.digest.slice(0, 8)} → ${op.digest.slice(0, 8)}): the owner grants it again` };
+  if (g.version != null && g.version !== v) return { why: `${op.name} was changed and put back since its grant (version ${g.version} → ${v}): the owner grants it again` };
   const j = db.query<{ actor: string; command: string }, [number]>("SELECT actor, command FROM perm_journal WHERE id = ?").get(g.journal);
   if (!j || j.actor !== "cli:owner" || j.command !== redact(grantLine(g))) return { why: `${op.name}'s grant #${g.id} has no matching owner entry in the journal: ignored` };
   const chain = verifyJournal(db);
@@ -126,7 +143,7 @@ export function grantFor(db: Database, op: Op, now = nowS()): { grant: Grant } |
 }
 
 /** The journal line of a grant: what a grant row must match to count (the value guard applied the same way). */
-const grantLine = (g: Pick<Grant, "op" | "until" | "digest" | "cap_usd">) => `ops grant ${g.op} --until ${new Date(g.until * 1000).toISOString()} --digest ${g.digest.slice(0, 16)}${g.cap_usd != null ? ` --cap ${g.cap_usd}` : ""}`;
+const grantLine = (g: Pick<Grant, "op" | "until" | "digest" | "version" | "cap_usd">) => `ops grant ${g.op} --until ${new Date(g.until * 1000).toISOString()} --digest ${g.digest.slice(0, 16)}${g.version != null ? ` --version ${g.version}` : ""}${g.cap_usd != null ? ` --cap ${g.cap_usd}` : ""}`;
 
 /** YYYY-MM-DD (to the end of that day, local time) or YYYY-MM-DDTHH:MM. */
 export function parseUntil(s: string, now = nowS()): number {
@@ -154,8 +171,9 @@ export function grant(db: Database, ctx: Ctx, o: { tty: boolean; op: string; unt
   ensure(db);
   return db.transaction(() => {
     db.run("UPDATE ops_grants SET revoked_at = ?, revoked_why = 'replaced by a new grant' WHERE op = ? AND revoked_at IS NULL", [now, op.name]);
-    const j = journal(db, ctx, grantLine({ op: op.name, until, digest: op.digest, cap_usd: cap }), "allowed", "the owner, at a terminal", 0);
-    const id = Number(db.run("INSERT INTO ops_grants (op, digest, until, cap_usd, by, at, journal) VALUES (?, ?, ?, ?, ?, ?, ?)", [op.name, op.digest, until, cap, ctx.actor, now, j]).lastInsertRowid);
+    const version = versionOf(db, op, now);
+    const j = journal(db, ctx, grantLine({ op: op.name, until, digest: op.digest, version, cap_usd: cap }), "allowed", "the owner, at a terminal", 0);
+    const id = Number(db.run("INSERT INTO ops_grants (op, digest, version, until, cap_usd, by, at, journal) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [op.name, op.digest, version, until, cap, ctx.actor, now, j]).lastInsertRowid);
     return db.query<Grant, [number]>("SELECT * FROM ops_grants WHERE id = ?").get(id)!;
   }).immediate();
 }
@@ -205,6 +223,8 @@ export interface StepSeen { step: string; argv: string[]; code: number; out: str
 export interface RunResult {
   id: number | null; op: string; outcome: Outcome; why: string; args: Record<string, string>;
   checks: CheckSeen[]; steps: StepSeen[]; grant: Grant | null; line: string | null;
+  /** The owner's grant line, when a run is refused for want of a grant. */
+  ask: string | null;
   before: { load: number | null; free: number | null } | null; after: { load: number | null; free: number | null } | null;
   journal: number | null; needs: number | null; run_record: number | null;
 }
@@ -265,8 +285,9 @@ const needsItem = async (db: Database, key: string, title: string, note: string)
   } catch { return null; }
 };
 
-const askGrant = (db: Database, ctx: Ctx, op: Op, cmd: string, now: number) => needsItem(db, `ops:grant:${op.name}`, `Grant ${op.name}? ${op.purpose}`,
-  `asked by ${ctx.actor}: ${cmd}\nrun: chaos ops grant ${op.name} --until ${new Date((now + 7 * 86400) * 1000).toISOString().slice(0, 10)}${op.spend ? ` --cap ${op.spend.cap_usd}` : ""}`);
+/** The line the owner types to grant an op for a week (a local date, like every --until). */
+export const ownerGrantLine = (op: Op, now: number) => `chaos ops grant ${op.name} --until ${day(now + 7 * 86400).slice(0, 10)}${op.spend ? ` --cap ${op.spend.cap_usd}` : ""}`;
+const askGrant = (db: Database, ctx: Ctx, op: Op, cmd: string, now: number) => needsItem(db, `ops:grant:${op.name}`, `Grant ${op.name}? ${op.purpose}`, `asked by ${ctx.actor}: ${cmd}\nrun: ${ownerGrantLine(op, now)}`);
 
 export interface RunCtx { exec?: Executor; signal?: AbortSignal; tty?: boolean; now?: () => number; notify?: (title: string, body: string) => void; pid?: number; requestGrant?: boolean }
 
@@ -283,11 +304,11 @@ export async function runOp(db: Database, ctx: Ctx, name: string, given: Record<
   const vals = bindArgs(op, given);
   const machine = op.machines[0];
   const owner = ctx.role === "owner" && !ctx.granted && !!o.tty;
-  const r: RunResult = { id: null, op: op.name, outcome: "refused", why: "", args: vals, checks: [], steps: [], grant: null, line: null, before: null, after: null, journal: null, needs: null, run_record: null };
+  const r: RunResult = { id: null, op: op.name, outcome: "refused", why: "", args: vals, checks: [], steps: [], grant: null, line: null, ask: null, before: null, after: null, journal: null, needs: null, run_record: null };
   const cmd = `${lineOf(op, vals)}${o.dryRun ? " --dry-run" : ""}`;
   const refuse = async (why: string, ask = false) => {
     r.outcome = "refused"; r.why = why;
-    if (ask) r.needs = await askGrant(db, ctx, op, cmd, now());
+    if (ask) { r.ask = ownerGrantLine(op, now()); r.needs = await askGrant(db, ctx, op, cmd, now()); }
     r.journal = journal(db, ctx, cmd, "refused", why, 1);
     r.id = Number(db.run("INSERT INTO ops_runs (op, digest, args, actor, mode, state, started_at, ended_at, journal, detail) VALUES (?, ?, ?, ?, ?, 'refused', ?, ?, ?, ?)",
       [op.name, op.digest, JSON.stringify(vals), ctx.actor, o.dryRun ? "dry-run" : "run", now(), now(), r.journal, JSON.stringify({ why, needs: r.needs })]).lastInsertRowid);
@@ -347,7 +368,7 @@ export async function runOp(db: Database, ctx: Ctx, name: string, given: Record<
     if (op.dry_run) await step("dry run", op.dry_run.argv);
     if (o.dryRun) {
       r.outcome = "dry-run"; r.why = "nothing changed";
-      if (o.requestGrant && op.approval === "grant" && "why" in grantFor(db, op, now())) { r.needs = await askGrant(db, ctx, op, cmd, now()); r.why += "; asked the owner for a grant"; }
+      if (o.requestGrant && op.approval === "grant" && "why" in grantFor(db, op, now())) { r.ask = ownerGrantLine(op, now()); r.needs = await askGrant(db, ctx, op, cmd, now()); r.why += "; asked the owner for a grant"; }
       return await finish();
     }
 
@@ -514,6 +535,7 @@ export function resultLines(r: RunResult): string[] {
   for (const c of r.checks) out.push(`  ${c.ok ? "✓" : "✗"} ${c.message}  (${c.saw})`);
   for (const s of r.steps) out.push(`  ${s.step.padEnd(8)} ${s.argv.join(" ")}  ${s.code === 0 ? "✓" : `✗ exit ${s.code}`}${s.job ? `  fleetq ${s.job.slice(0, 8)}` : ""}  ${(s.ms / 1000).toFixed(1)}s`, ...((s.step === "dry run" || s.step === "prepare") && s.out ? s.out.split("\n").slice(0, 8).map((l) => `      ${l}`) : []));
   if (r.line) out.push(`  type this to apply: ${r.line}`);
+  if (r.ask) out.push(`  run: ${r.ask}   (the owner, at a terminal)`);
   const df = r.before && r.after ? ` · df ${r.before.free != null ? (r.before.free / GIB).toFixed(0) : "?"}→${r.after.free != null ? (r.after.free / GIB).toFixed(0) : "?"} GiB · load ${r.before.load ?? "?"}→${r.after.load ?? "?"}` : "";
   out.push(`${r.outcome}: ${r.why}${r.id ? ` · op run ${r.id}` : ""}${r.run_record ? ` · run #${r.run_record}` : ""}${df}${r.needs ? ` · Needs You #${r.needs}` : ""}${r.journal ? ` · journal #${r.journal}` : ""}`);
   return out;

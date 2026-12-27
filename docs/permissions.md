@@ -103,7 +103,8 @@ Code `Bash(...)` rule, the hook sees the working directory, so a rule can hold i
 ```
 
 - **Allow rules are the control.** Each one is an exact argv pattern, added by the owner at a terminal,
-  with an expiry at most 14 days after it was added. `*` matches one word, `**` any words, `--flag*` a
+  with an expiry at most 14 days after it was added. The expiry is a date that ends at local midnight.
+  `*` matches one word, `**` any words, `--flag*` a
   word with that start.
 - **A write needs a repository.** `--repo` records the repository's identity: git's common directory
   (a worktree of the same repository counts) and its root commit. The folder's name is only shown. Another
@@ -120,6 +121,7 @@ Code `Bash(...)` rule, the hook sees the working directory, so a rule can hold i
 - **Built in, whatever the rules say:** `gh auth switch|login|logout|refresh|token` and
   `glab auth login|logout` are denied in any part of a line. One switch changes the account for every pane;
   logins are the owner's (`board identity login`, [identities.md](identities.md)).
+- **`Edit` rules are for files.** See "File edits" below.
 - `capability` links a rule to a standing capability record. `chaos perms list` says when the record is
   missing.
 
@@ -170,15 +172,53 @@ fail open; a settings deny holds in every mode. `chaos perms list` shows whether
 there and prints the line to add. With `"onFailure": "block"` and a 5 s timeout, a broken or slow hook
 blocks the call instead of letting it through.
 
-**Limits.** The hook sees only Claude Code's Bash tool: not another agent tool, not what a script runs.
+**Limits.** The hook sees only Claude Code's Bash tool, and its file tools when `perms.edit_hook` is on
+(see "File edits"): not another agent tool, not what a script runs.
 Agents run as the owner's OS user, so it deters and records; a separate OS user would be a boundary.
+
+### File edits
+
+Claude Code's file tools (Edit, Write, MultiEdit, NotebookEdit) prompt in manual mode unless a rule allows
+them. With the setting `perms.edit_hook` set to `worktrees` or `checkouts`, the hook decides them too, as
+the command `Edit <path in the repo>`:
+
+```
+chaos settings set perms.edit_hook worktrees
+chaos perms allow --external "Edit **" --repo ~/code/app --wide --until 14d
+chaos perms allow --external "Edit docs/*" --repo ~/code/app --until 14d
+```
+
+- The rule is scoped to the repository by identity, like any write. With `worktrees`, it allows only in
+  the repository's linked worktrees, never its main checkout. With `checkouts`, it allows in any
+  checkout. The default, `off`, gives no opinion on file edits.
+- The path is resolved first, symlinks included. A file outside the repository gets no opinion.
+- Never allowed, whatever the rule says: env files (except `.env.example`), credential files (`*.key`,
+  `*.pem`, `id_*`, `auth.json` and the like), anything under `.git/`, `.claude/` or a `hooks` folder, and
+  `CLAUDE.md` and `AGENTS.md`.
+- An external deny or ask rule on `Edit …` works as for any command.
+- The hook's matcher must include the file tools: `"matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit"`.
+  `chaos perms list` shows the matcher installed.
+
+### cmux panes
+
+In cmux, the `claude` on `PATH` is a cmux wrapper. It merges the settings it is given into a file it
+generates, which adds cmux's own PreToolUse and PermissionRequest hooks. So, in a cmux pane:
+
+- Claude Code runs every matching PreToolUse hook, the board's and cmux's. A deny from either wins, and
+  the board's allow still can't beat a settings deny or ask.
+- cmux's PermissionRequest hook runs only when Claude Code would show a prompt, after the PreToolUse
+  hooks. A call the board's hook allowed or denied never gets there. A call the board left alone
+  (no opinion) can be answered by cmux instead of the owner. The perms drill didn't test that path.
+- `review/perms-drill-poc.md` ran against the real binary to keep cmux out of the results. The acceptance
+  checklist there runs inside a pane, so it covers the combination.
 
 ### Moving Claude Code rules into `[external]`
 
 `chaos perms migrate` reads the Bash rules in `~/.claude/settings.json` (`CHAOS_CLAUDE_SETTINGS`
 overrides) and prints the line to type for each one. It changes nothing. A settings deny stays; a settings
 allow goes once its rule is in. A rule it can't scope (a wildcard folder, a force push) stays in
-settings.json.
+settings.json. It also prints the one settings allow the board needs, `Bash(chaos ops run:*)` (and the
+`board` spelling), when it's missing: `ops run` checks the grant, digest, version and class itself.
 
 ## Audit mode
 

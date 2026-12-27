@@ -33,8 +33,12 @@ resume after a halt, or clear a failed rollback. Those are CLI only and need the
 as `chaos perms` changes do.
 
 A grant stops counting when it expires, when anyone revokes it, on `chaos ops halt`, when the op file or
-a script it names changes (the grant is bound to the op's digest), or when its journal entry is missing
-or the journal's chain is broken.
+a script it names changes, or when its journal entry is missing or the journal's chain is broken.
+
+A grant is bound to the op's digest and to its version. The version counts the digests the board has seen
+for the op, in order. Putting an edited file back byte for byte restores the old digest, but under a new
+version, so the old grant stays void. The board sees a digest when it lists, describes, grants or runs the
+op. An edit made and undone between two of those was never seen, and so never ran.
 
 ## The op file
 
@@ -137,7 +141,8 @@ checks → dry run → record → apply → verify ─ ok
 A failed apply, a failed verify, the timeout, a halt or the spend cap all roll back. A rollback that fails
 leaves the op `rollback-failed`; it refuses to run until the owner checks the machine and types
 `chaos ops clear <op>`. Failures add a Needs You row and a cmux notification. A refusal for want of a
-grant adds a Needs You row with the exact grant line.
+grant adds a Needs You row with the exact grant line, and prints the same line on the refusal
+(`run: chaos ops grant <op> --until <a week out>`), so the pane can pass it to the owner.
 
 Remote machines are reached over ssh (setting `compute.host_ssh`), each argument quoted. With `fleetq`
 set, the apply and rollback steps go through fleetq with the labels `pane=` and `run=op-<name>`, and a
@@ -173,7 +178,14 @@ chaos ops log [--op NAME] [--since 1d]
 Claude Code asks before an agent runs an unknown command. One allow rule in the owner's Claude Code
 settings lets agents call ops: `Bash(chaos ops run:*)` (use the binary name your install has). The rule
 adds no power by itself. Every gate after it is the board's: the grant, its digest and expiry, the checks,
-the halt switch. Only the owner adds the rule.
+the halt switch. Only the owner adds the rule. `chaos perms migrate` prints it when it's missing.
+
+## Testing and drills: `CHAOS_NOW`
+
+`CHAOS_NOW` sets the clock that grants, external rules, identity grants and resource leases are checked
+against: `2027-01-09`, `2027-01-09T14:05` (local time) or epoch seconds. It works only when the database
+(`CHAOS_DB`) is in the system's temp folder. On a real board it is ignored, because an agent could set
+the clock back to revive an expired grant.
 
 ## Standing capabilities
 

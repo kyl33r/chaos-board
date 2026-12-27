@@ -9,10 +9,17 @@
 // A line the hook can't read as one plain command gets no opinion: Claude Code's own rules decide; the
 // hook never allows it. Deny beats ask beats allow, across both sections: a `chaos …` segment meets the
 // [board] rules, every other segment the [external] rules, and the strongest decision wins.
+//
+// With the setting perms.edit_hook on, the hook also decides Claude Code's file tools (Edit, Write,
+// MultiEdit, NotebookEdit) as the pseudo-command `Edit <path in the repo>`: an `Edit …` allow rule, scoped
+// to a repository by identity like any write, allows them inside that repository's linked worktrees (or
+// any checkout of it, with "checkouts"). Secrets, git's own files, hooks and Claude Code's settings never
+// get an allow.
 import type { Database } from "bun:sqlite";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, resolve } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
+import { localDay } from "./clock";
 import { env, PRODUCT } from "./config";
 import { BoardError, type Ctx } from "./store";
 import { denySegments, matchArgv, normalizeGit, patternWords, plainWords, readPush } from "./perms-shell";
@@ -39,7 +46,8 @@ const RUNS_ANOTHER = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "eval"
 export const LOGIN_DENY: string[][] = [["gh", "auth", "switch", "**"], ["gh", "auth", "login", "**"], ["gh", "auth", "logout", "**"], ["gh", "auth", "refresh", "**"], ["gh", "auth", "token", "**"],
   ["glab", "auth", "login", "**"], ["glab", "auth", "logout", "**"]];
 const DAY = 86_400_000;
-const today = () => new Date().toISOString().slice(0, 10);
+/** Today in local time: a rule "until 2027-01-09" holds to the end of that day where the owner is. */
+const today = () => localDay();
 const days = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / DAY);
 
 /** The external rules in a parsed permissions file: malformed entries are dropped, never guessed at. */
@@ -132,6 +140,7 @@ export function decideExternal(p: Policy, cmd: string, cwd: string, o: { today?:
   }
   if (RUNS_ANOTHER.has(words[0])) return none(`${words[0]} runs another command: never allowed by a rule`);
   if (BOARD_NAMES.has(words[0])) return none("a board command: its own [board] rules decide inside it");
+  if (words[0] === EDIT) return none(`${EDIT} rules are for Claude Code's file tools, not a shell command`);
   const g = normalizeGit(words);
   if (g.other.length) return none(`git ${g.other.join(" ")} changes what git runs: never allowed by a rule`);
   const dir = g.dirs.reduce((d, x) => (isAbsolute(x) ? x : resolve(d, x)), cwd);
@@ -178,7 +187,72 @@ function scopeFails(r: ExtRule, argv: string[], dir: string, day: string, git: G
 
 // --- the hook ----------------------------------------------------------------------------------------
 
-export interface HookInput { tool_name?: string; tool_input?: { command?: unknown }; cwd?: string; session_id?: string }
+export interface HookInput { tool_name?: string; tool_input?: { command?: unknown; file_path?: unknown; notebook_path?: unknown }; cwd?: string; session_id?: string }
+
+/** The pseudo-command an edit rule names, and the Claude Code tools it covers. */
+export const EDIT = "Edit";
+export const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+export type EditScope = "off" | "worktrees" | "checkouts";
+
+/** Paths no edit rule allows: secrets, git's own files, hooks, and Claude Code's settings and instructions. */
+export function editNever(rel: string): string | null {
+  const parts = rel.split("/"), name = basename(rel);
+  if (parts.includes(".git")) return "git's own files";
+  if (parts.includes(".claude") || name === "CLAUDE.md" || name === "AGENTS.md") return "Claude Code's settings and instructions";
+  if (/^\.env(\.|$)/.test(name) && name !== ".env.example") return "an env file";
+  if (/^(auth|session|credentials|secrets?)\.json$|\.(key|pem|p12|keychain-db)$|^id_[a-z0-9]+$/i.test(name)) return "a credential file";
+  if (parts.includes("hooks") || name === "pre-push" || name === "pre-commit") return "a hook";
+  return null;
+}
+
+/** The real path of a file that may not exist yet (its nearest existing folder, resolved, plus the rest), and that folder. */
+function realFile(p: string): { real: string; dir: string } | null {
+  let dir = p, rest = "";
+  for (let i = 0; i < 64; i++) {
+    try {
+      const r = realpathSync(dir);
+      return rest ? { real: `${r}/${rest}`, dir: r } : { real: r, dir: dirname(r) };
+    } catch {}
+    const up = dirname(dir);
+    if (up === dir) return null;
+    rest = rest ? `${basename(dir)}/${rest}` : basename(dir);
+    dir = up;
+  }
+  return null;
+}
+
+/** What the rules say about a file tool writing `file`: as `Edit <path in its repo>`, under the [external] rules. */
+export function decideEdit(p: Policy, file: string, scope: EditScope, o: { today?: string; git?: Git } = {}): Outcome {
+  if (scope === "off") return none("perms.edit_hook is off: Claude Code's own rules decide file edits");
+  if (!isAbsolute(file)) return none("the file path isn't absolute");
+  const day = o.today ?? today(), git = o.git ?? realGit;
+  const found = realFile(resolve(file));
+  if (!found) return none("the file's folder can't be resolved");
+  const { real, dir } = found;
+  const id = git.identity(dir);
+  if (!id || !real.startsWith(`${id.top}/`)) return none("not inside a git checkout");
+  const rel = relative(id.top, real), argv = [EDIT, rel];
+  const d = p.external.find((r) => r.decision === "deny" && matchArgv(r.argv, argv));
+  if (d) return { decision: "deny", rule: d.id, reason: `denied by the owner's rule ${d.id} (${d.argv.join(" ")})` };
+  const a = p.external.find((r) => r.decision === "ask" && matchArgv(r.argv, argv));
+  if (a) return { decision: "ask", rule: a.id, reason: `the owner's rule ${a.id} asks first (${a.argv.join(" ")})` };
+  const never = editNever(rel);
+  if (never) return none(`${rel} is ${never}: never allowed by a rule`);
+  if (scope === "worktrees") {
+    let linked = false;
+    try { linked = statSync(`${id.top}/.git`).isFile(); } catch {}
+    if (!linked) return none(`${tilde(id.top)} is the main checkout, not a linked worktree (perms.edit_hook is "worktrees")`);
+  }
+  const hits = p.external.filter((r) => r.decision === "allow" && matchArgv(r.argv, argv));
+  if (!hits.length) return none("no edit rule matches");
+  const failed: Outcome[] = [];
+  for (const r of hits) {
+    const f = scopeFails(r, argv, dir, day, git, null);
+    if (!f) return { decision: "allow", rule: r.id, reason: `the owner's rule ${r.id} (${r.argv.join(" ")} in ${r.repo}), until ${r.until}` };
+    failed.push(f);
+  }
+  return failed.find((f) => f.decision === "ask") ?? failed[0];
+}
 
 /** The policy in force: the file's rules when the board wrote it; only deny when it changed outside. */
 export function policyOf(db: Database): Policy & { trusted: boolean } {
@@ -194,10 +268,18 @@ const JOURNALED = { allow: "allowed", deny: "refused", ask: "asked" } as const;
  * chaos perms hook: one PreToolUse input in, Claude Code's hook output out ("" for no opinion). Every
  * allow, ask and deny is journaled; an allow whose journal row can't be written is withdrawn (no opinion).
  */
-export function hook(db: Database, input: HookInput, o: { today?: string; git?: Git; pane?: string } = {}): { out: string; outcome: Outcome; journal: number | null } {
-  if (input.tool_name !== "Bash" || typeof input.tool_input?.command !== "string") return { out: "", outcome: none("not a Bash call"), journal: null };
-  const cmd = input.tool_input.command, cwd = input.cwd && isAbsolute(input.cwd) ? input.cwd : process.cwd();
-  let outcome = decideExternal(policyOf(db), cmd, cwd, o);
+export function hook(db: Database, input: HookInput, o: { today?: string; git?: Git; pane?: string; edits?: EditScope } = {}): { out: string; outcome: Outcome; journal: number | null } {
+  const cwd = input.cwd && isAbsolute(input.cwd) ? input.cwd : process.cwd();
+  const file = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
+  let cmd: string, outcome: Outcome;
+  if (EDIT_TOOLS.has(input.tool_name ?? "") && typeof file === "string") {
+    const scope = o.edits ?? ((require("./settings") as typeof import("./settings")).getSetting(db, "perms.edit_hook") as EditScope);
+    cmd = `${input.tool_name} ${file}`;
+    outcome = decideEdit(policyOf(db), file, scope, o);
+  } else if (input.tool_name === "Bash" && typeof input.tool_input?.command === "string") {
+    cmd = input.tool_input.command;
+    outcome = decideExternal(policyOf(db), cmd, cwd, o);
+  } else return { out: "", outcome: none("not a Bash call or a file edit"), journal: null };
   let id: number | null = null;
   if (outcome.decision !== "none") {
     const session = input.session_id ?? null;
@@ -247,6 +329,7 @@ export function buildRule(rules: ExtRule[], decision: ExtDecision, s: ExtSpec, o
     return rule;
   }
   if (RUNS_ANOTHER.has(argv[0])) throw bad(`${argv[0]} runs another command, so no rule can allow it`, "allow the command it runs instead");
+  if (argv[0] === EDIT && (argv.length !== 2 || s.class === "read" || s.remote || s.branch)) throw bad(`an edit rule is "${EDIT} <path or prefix*>" or "${EDIT} **", scoped with --repo`, `${B} perms allow --external "${EDIT} **" --repo <checkout> --wide --until 7d`);
   if (plainWords(argv.map((w) => w.replace(/\*/g, "x")).join(" ")) === null) throw bad("an allow pattern is plain words: no operators, $, quotes or ~", `${B} perms allow --external "git push origin HEAD:main" …`);
   const g = normalizeGit(argv);
   if (g.dirs.length || g.other.length) throw bad("write the git command without -C or -c: --repo scopes where it runs", `${B} perms allow --external "${g.argv.join(" ")}" --repo <checkout> …`);
@@ -299,9 +382,9 @@ function settings(): { deny: string[]; hook: string | null } {
   try {
     const j = JSON.parse(readFileSync(path, "utf8"));
     const deny = Array.isArray(j?.permissions?.deny) ? j.permissions.deny.filter((x: unknown): x is string => typeof x === "string") : [];
-    const entries = (Array.isArray(j?.hooks?.PreToolUse) ? j.hooks.PreToolUse : []).flatMap((m: any) => (Array.isArray(m?.hooks) ? m.hooks : []));
+    const entries = (Array.isArray(j?.hooks?.PreToolUse) ? j.hooks.PreToolUse : []).flatMap((m: any) => (Array.isArray(m?.hooks) ? m.hooks.map((h: any) => ({ ...h, matcher: String(m.matcher ?? "") })) : []));
     const h = entries.find((x: any) => typeof x?.command === "string" && /\bperms hook\b/.test(x.command));
-    return { deny, hook: h ? (h.onFailure === "block" ? `installed, onFailure block${h.timeout ? `, timeout ${h.timeout}s` : ""}` : "installed, but fails open (add \"onFailure\": \"block\")") : null };
+    return { deny, hook: h ? (h.onFailure === "block" ? `installed, onFailure block${h.timeout ? `, timeout ${h.timeout}s` : ""}, for ${h.matcher || "every tool"}` : "installed, but fails open (add \"onFailure\": \"block\")") : null };
   } catch { return { deny: [], hook: null }; }
 }
 

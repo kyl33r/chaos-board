@@ -1,0 +1,1 @@
+`perms.edit_hook`: the perms hook can decide Claude Code's Edit and Write calls by the owner's `Edit …` rules, scoped to a repository's worktrees by identity; secrets, git's files, hooks and Claude Code's settings never get an allow. `CHAOS_NOW` moves the grant and expiry clock on a scratch board, for tests and drills. See docs/permissions.md, "File edits", and docs/ops.md.

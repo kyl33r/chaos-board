@@ -17,9 +17,9 @@ import { getSetting } from "./settings";
 import { BoardError, type Ctx } from "./store";
 import { storageByHost } from "./storage";
 import { gpuByHost, memoryByHost } from "./procs";
+import { nowS } from "./clock";
 
 const GB = 1024 ** 3;
-const nowS = () => Math.floor(Date.now() / 1000);
 export type Unit = "bytes" | "cores" | "devices";
 export const UNIT: Record<Kind, Unit> = { memory: "bytes", storage: "bytes", cpu: "cores", gpu: "devices" };
 export const fmt = (kind: Kind, v: number | null | undefined) => (v == null ? "?" : UNIT[kind] === "bytes" ? (v >= 100 * GB ? `${Math.round(v / GB)} GB` : `${(v / GB).toFixed(1)} GB`) : `${Math.round(v * 10) / 10} ${UNIT[kind] === "cores" ? "cores" : v === 1 ? "GPU" : "GPUs"}`);

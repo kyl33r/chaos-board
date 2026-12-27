@@ -54,12 +54,12 @@ function fake(o: { head?: string[]; describe?: () => string; load?: number; dirt
 }
 
 beforeEach(() => {
-  for (const t of ["ops_grants", "ops_runs", "ops_meta"]) { ops.ensure(db); db.run(`DELETE FROM ${t}`); }
+  for (const t of ["ops_grants", "ops_runs", "ops_meta", "ops_versions"]) { ops.ensure(db); db.run(`DELETE FROM ${t}`); }
   db.run("DELETE FROM items WHERE key LIKE 'ops:%'");
   write("app-pin", PIN); write("scratch-clean", CLEAN);
 });
 
-test("a grant is the owner's at a terminal, at most 14 days, never for destructive ops, and an edit to the op voids it", () => {
+test("a grant is the owner's at a terminal, at most 14 days, never for destructive ops, and an edit to the op voids it, even put back", () => {
   const now = Math.floor(Date.now() / 1000);
   const soon = new Date((now + 3 * 86400) * 1000).toISOString().slice(0, 10);
   expect(() => ops.grant(db, agent, { tty: false, op: "app-pin", until: soon })).toThrow("only the owner, at a terminal");
@@ -74,7 +74,9 @@ test("a grant is the owner's at a terminal, at most 14 days, never for destructi
   expect("grant" in ops.grantFor(db, op)).toBe(true);
   write("app-pin", `${PIN}# one more line\n`);
   expect((ops.grantFor(db, ops.findOp(db, "app-pin")) as { why: string }).why).toContain("changed since its grant");
-  write("app-pin", PIN);
+  write("app-pin", PIN); // byte for byte: the old digest, but a new version
+  expect((ops.grantFor(db, ops.findOp(db, "app-pin")) as { why: string }).why).toContain("changed and put back since its grant (version 1 → 3)");
+  expect(ops.grant(db, owner, { tty: true, op: "app-pin", until: soon }).version).toBe(3);
   expect("grant" in ops.grantFor(db, ops.findOp(db, "app-pin"))).toBe(true);
   // a grant written straight into the table, with no owner entry in the journal, counts for nothing
   db.run("UPDATE ops_grants SET revoked_at = 1");
@@ -93,6 +95,10 @@ test("an agent with no grant is refused before anything runs, and the owner is a
   const item = db.query<{ title: string; meta: string }, [number]>("SELECT title, meta FROM items WHERE id = ?").get(r.needs!)!;
   expect(item.title).toContain("Grant app-pin?");
   expect(item.meta).toMatch(/run: chaos ops grant app-pin --until \d{4}-\d{2}-\d{2}/);
+  // the same line on the refusal itself, so a pane can relay it, in local time
+  const week = new Date(Date.now() + 7 * 86400e3), p2 = (n: number) => String(n).padStart(2, "0");
+  expect(r.ask).toBe(`chaos ops grant app-pin --until ${week.getFullYear()}-${p2(week.getMonth() + 1)}-${p2(week.getDate())}`);
+  expect(ops.resultLines(r)).toContain(`  run: ${r.ask}   (the owner, at a terminal)`);
   await expect(ops.runOp(db, agent, "app-pin", { tag: "main; rm -rf /" }, { exec: ex })).rejects.toThrow("doesn't match");
   await expect(ops.runOp(db, agent, "app-pin", { tag: "v1.4.3", force: true }, { exec: ex })).rejects.toThrow("no argument --force");
 });
