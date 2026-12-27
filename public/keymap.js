@@ -16,6 +16,7 @@
     { id: "page.approvals", op: "needs", group: "Pages", label: "Approvals: decide, review, the ledger and the grants", key: "1", global: true },
     { id: "page.schedules", op: "schedules", group: "Pages", label: "Schedules", key: "4", global: true },
     { id: "page.map", op: "game.map", group: "Pages", label: "Map: game mode's map, quests and character (game mode on)", key: "M", global: true },
+    { id: "scope.pick", op: "projects", group: "Pages", label: "project scope: then 0 all, 1-9 or a project's first letter", key: "P", global: true },
     { id: "page.settings", op: "settings.list", group: "Pages", label: "Settings", key: ",", global: true },
     { id: "nav.up", op: "settings.set", group: "Pages", label: "move this page up (left in the top bar, up in its sidebar section; the number keys follow)", key: "Alt-Shift-ArrowUp", global: true },
     { id: "nav.down", op: "settings.set", group: "Pages", label: "move this page down (right in the top bar, down in its sidebar section; the number keys follow)", key: "Alt-Shift-ArrowDown", global: true },

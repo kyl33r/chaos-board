@@ -38,8 +38,8 @@ function showPage(name, push) {
   for (const el of document.querySelectorAll("main.page")) el.hidden = el.id !== `page-${name}`;
   NavBar.mark(name);
   if (push) {
-    // The shared filter travels with you between pages (?f=…).
-    const keep = new URLSearchParams([...new URLSearchParams(location.search)].filter(([k]) => k === "f"));
+    // The shared filter and the project scope travel with you between pages (?f=…&p=…).
+    const keep = new URLSearchParams([...new URLSearchParams(location.search)].filter(([k]) => k === "f" || k === "p"));
     history.pushState({ page: name }, "", (PAGE_META[name]?.path ?? "/") + (keep.toString() ? `?${keep}` : ""));
   }
   document.title = `${name === "board" ? "" : (PAGE_META[name]?.label ?? name) + " · "}${PRODUCT_NAME}`;

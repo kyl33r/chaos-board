@@ -196,7 +196,8 @@
   }
 
   /**
-   * The one row. parts: { ref, open, cls, attrs, lead, title, acts, brief, body, report, pills, cta } → the structure
+   * The one row. parts: { ref, open, cls, attrs, lead, title, acts, brief, body, report, pills, cta, projects }
+   * (projects: the row's { item, pane, name } facts; its project badges lead the pills, scope.js) → the structure
    * every page's CSS expects (div.item > .kind, .title, .acts, .brief, .rbody, .foot > .pills + .cta).
    * `ref` is the row's work item ({ kind: item | denial | pane, … }): the row owns click-to-open, so a click
    * anywhere but a control (or ⓘ) opens the shared drawer on any page. `open` replaces the default opener.
@@ -212,7 +213,7 @@
       p.body ? h("div", { class: "rbody" }, ...[].concat(p.body)) : null,
       p.report ? reportLine(p.report) : null,
       h("div", { class: "foot" },
-        h("div", { class: "pills" }, ...[].concat(p.pills ?? []).filter(Boolean), p.ref?.kind === "item" ? globalThis.Media?.thumbs("item", p.ref.id) : null),
+        h("div", { class: "pills" }, ...[p.projects ? globalThis.Projects?.badgeFor(p.projects) : null, ...[].concat(p.pills ?? [])].filter(Boolean), p.ref?.kind === "item" ? globalThis.Media?.thumbs("item", p.ref.id) : null),
         h("span", { class: "cta" }, ...[].concat(p.cta ?? []).filter(Boolean))));
   }
 

@@ -413,6 +413,19 @@ button.popout:hover { color: var(--accent); }
 button.spill.handoff { cursor: pointer; background: none; color: var(--accent); border-color: var(--accent); }
 
 /* the filter bar: one row under the nav, the same on every page (public/filterbar.js) */
+#scoperow { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.375rem; padding: 0.25rem clamp(0.5rem, 2vw, 1rem); background: var(--surface); border-bottom: 1px solid var(--border); font-size: 0.8125rem; min-width: 0; }
+#scoperow[hidden] { display: none; }
+#scoperow .slabel { font-size: 0.75rem; margin-right: 0.125rem; }
+#scoperow .spill { display: inline-flex; align-items: center; gap: 0.3125rem; min-height: 1.625rem; padding: 0 0.5rem; border-radius: 999px; border: 1px solid var(--border); border-left: 3px solid var(--pc, var(--border)); background: var(--surface); color: var(--text); font-size: 0.75rem; cursor: pointer; }
+#scoperow .spill.on { background: var(--select); border-color: var(--pc, currentColor); }
+#scoperow .spill.gone { border-style: dashed; color: var(--muted); }
+#scoperow .spill b { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--warn); }
+#scoperow .spill b.risky { color: var(--err, #ff5c6c); }
+#scoperow .spill kbd { font-size: 0.6875rem; opacity: 0.8; }
+#scoperow .sdot, .pbadge::before { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--pc); flex: none; }
+.pbadges { display: inline-flex; gap: 0.25rem; flex-wrap: wrap; vertical-align: middle; }
+.pbadge { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.6875rem; line-height: 1.2; padding: 0 0.375rem; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--pc) 55%, transparent); color: var(--text); white-space: nowrap; }
+.pbadge::before { content: ""; width: 0.4375rem; height: 0.4375rem; }
 #filterrow { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.375rem; padding: 0.25rem clamp(0.5rem, 2vw, 1rem); background: var(--surface); border-bottom: 1px solid var(--border); font-size: 0.8125rem; min-width: 0; }
 #filterrow #filter-input { flex: 1 1 14rem; min-width: 0; max-width: 28rem; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 0.1875rem 0.5rem; }
 #filterrow select { max-width: 10rem; min-width: 0; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 0.0625rem 0.25rem; }

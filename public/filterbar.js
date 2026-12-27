@@ -7,13 +7,20 @@
 // Only this file and the shell (keys.js, nav.js) change or read the state: Filter.setFilter(patch | string).
 // The state is immutable; this module alone syncs it to the URL (?f=) and remembers the viewer's last
 // choice in localStorage, so a cleared filter stays cleared after a reload (initialFilter in filter/core.js).
+// The project scope (the state's projects, picked in the scope row: scope.js) rides its own URL key (?p=) and
+// its own saved choice, so clearing the filter keeps the projects and every page and reload keeps both.
 (() => {
   const C = globalThis.ChaosFilterCore;
   const url0 = new URLSearchParams(location.search);
   // Old links: ?tags=a,b&tagmode=any still work.
   const legacy = url0.get("tags") ? (url0.get("tagmode") === "any" ? `tag:${url0.get("tags")}` : url0.get("tags").split(",").map((t) => `tag:${t}`).join(" ")) : "";
+  const SCOPE = "chaos.scope";
+  const readScope = () => { try { const v = JSON.parse(localStorage.getItem(SCOPE) ?? "[]"); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } };
+  const urlScope = url0.has("p") ? (url0.get("p") ?? "").split(",").filter(Boolean) : null;
   let state = C.parse(url0.get("f") ?? legacy);
+  state = C.patch(state, { projects: urlScope ?? (state.projects.length ? state.projects : readScope()) });
   const fromUrl = url0.has("f") || !!legacy;
+  const bare = (st) => C.serialize(C.patch(st, { projects: [] })); // the filter without the scope (?f=, the input)
   const subs = new Map(); // page → Set(fn)
   const last = new Map(); // source → latest FilterResult (the bar's status counts)
   const SAVED = "chaos.filter.choice";
@@ -24,15 +31,16 @@
   }
   function remember() {
     if (def == null) return; // written once the default is known
-    try { localStorage.setItem(SAVED, JSON.stringify({ forDefault: def, filter: C.serialize(state) })); } catch {}
+    try { localStorage.setItem(SAVED, JSON.stringify({ forDefault: def, filter: bare(state) })); } catch {}
   }
 
   const page = () => (typeof currentPage === "function" ? currentPage() ?? "board" : "board");
 
   function syncUrl() {
     const u = new URL(location.href);
-    const q = C.serialize(state);
+    const q = bare(state);
     if (q) u.searchParams.set("f", q); else u.searchParams.delete("f");
+    if (state.projects.length) u.searchParams.set("p", state.projects.join(",")); else u.searchParams.delete("p");
     u.searchParams.delete("tags");
     u.searchParams.delete("tagmode");
     history.replaceState(history.state, "", u);
@@ -44,15 +52,24 @@
     if (replace(p)) remember();
   }
 
+  /** The project scope: [] is every project. Remembered for this viewer, apart from the filter. */
+  function setScope(ids) {
+    if (replace({ projects: ids.map((x) => String(x).toLowerCase()) })) try { localStorage.setItem(SCOPE, JSON.stringify(state.projects)); } catch {}
+  }
+
   function replace(p) {
-    const next = typeof p === "string" ? C.parse(p) : C.patch(state, p);
+    let next = typeof p === "string" ? C.parse(p) : C.patch(state, p);
+    // A filter string without project: (typed, a link, the default, clear all) leaves the scope as it is.
+    if (typeof p === "string" && !next.projects.length) next = C.patch(next, { projects: state.projects });
+    else if (typeof p === "string") try { localStorage.setItem(SCOPE, JSON.stringify(next.projects)); } catch {}
     if (C.serialize(next) === C.serialize(state)) return false;
     state = next;
     syncUrl();
     renderBar();
-    for (const [, fns] of subs) for (const fn of fns) try { fn(); } catch {}
+    notify();
     return true;
   }
+  function notify() { for (const [, fns] of subs) for (const fn of fns) try { fn(); } catch {} }
 
   /** Apply the filter to a page's rows through its adapter. */
   function view(source, rows) {
@@ -72,7 +89,8 @@
   const link = (p) => {
     const next = C.patch(state, { ...(p.tag ? { tags: [...state.tags, p.tag] } : {}), ...(p.status ? { is: [...state.is, p.status] } : {}) });
     const u = new URL(location.href);
-    u.searchParams.set("f", C.serialize(next));
+    const q = bare(next);
+    if (q) u.searchParams.set("f", q); else u.searchParams.delete("f");
     return `${u.pathname}?${u.searchParams}`;
   };
 
@@ -82,7 +100,9 @@
     if (!a || e.metaKey || e.ctrlKey) return;
     e.preventDefault();
     e.stopPropagation();
-    setFilter(new URL(a.href, location.href).searchParams.get("f") ?? "");
+    const to = new URL(a.href, location.href).searchParams;
+    setFilter(to.get("f") ?? "");
+    if (to.has("p")) setScope((to.get("p") ?? "").split(",").filter(Boolean));
   }, true);
 
   // ---- the FilterBar ----
@@ -90,7 +110,7 @@
   const PSTATES = ["moving", "waiting", "denied", "idle", "paused", "exited", "limited"];
   const TIMES = [["", "any time"], ["1h", "last 1 h"], ["24h", "last 24 h"], ["7d", "last 7 days"], ["30d", "last 30 days"]];
   const RISKS = [["", "any risk"], ["any", "high risk"], ["none", "no risk"], ["push", "push"], ["merge", "merge"], ["delete", "delete"], ["credentials", "credentials"], ["publish", "publish"]];
-  const LABEL = { search: "text", is: "status", tags: "tags", pane: "pane", pstate: "pane state", since: "time", risk: "risk" };
+  const LABEL = { search: "text", is: "status", tags: "tags", pane: "pane", pstate: "pane state", since: "time", risk: "risk", project: "project" };
   const board = () => (typeof S !== "undefined" ? S : null);
 
   function statusCounts() {
@@ -133,12 +153,12 @@
     const panes = [...new Set([...(B?.focus ?? []), ...(B?.parked ?? []), B?.inbox].filter(Boolean).flatMap((t) => (t.panes ?? []).map((p) => p.name)).concat((B?.untagged ?? []).map((p) => p.name)))].sort();
     const counts = statusCounts();
     const pc = B?.paneCounts ?? {};
-    const off = C.FIELDS.filter(na);
-    const active = C.serialize(state) !== "";
+    const off = C.FIELDS.filter((f) => f !== "project" && na(f)); // the scope row says where projects apply
+    const active = bare(state) !== "";
     bar.classList.toggle("empty", !active);
     bar.replaceChildren(...[
-      h("input", { "data-op": "ui:filter", id: "filter-input", class: na("search") ? "na" : "", value: C.serialize(state), placeholder: "filter: words · tag:a,b · is:needs · pane:x · since:24h", "aria-label": "Filter (shared by every page)",
-        onkeydown: (e) => { if (e.key === "Enter") { e.target.blur(); setFilter(e.target.value); } else if (e.key === "Escape") { e.target.value = C.serialize(state); e.target.blur(); } } }),
+      h("input", { "data-op": "ui:filter", id: "filter-input", class: na("search") ? "na" : "", value: bare(state), placeholder: "filter: words · tag:a,b · is:needs · pane:x · project:x · since:24h", "aria-label": "Filter (shared by every page)",
+        onkeydown: (e) => { if (e.key === "Enter") { e.target.blur(); setFilter(e.target.value); } else if (e.key === "Escape") { e.target.value = bare(state); e.target.blur(); } } }),
       h("span", { class: `fgroup${na("tags") ? " na" : ""}`, title: na("tags") ? "tags don't apply here" : "tags" },
         ...state.tags.map((t) => h("button", { "data-op": "ui:filter", class: "tag tf-chip", title: `remove #${t}`, onclick: () => setFilter({ tags: state.tags.filter((x) => x !== t) }) }, `#${t} ✕`)),
         ...state.notTags.map((t) => h("button", { "data-op": "ui:filter", class: "tag not tf-chip", title: `stop excluding #${t}`, onclick: () => setFilter({ notTags: state.notTags.filter((x) => x !== t) }) }, `-#${t} ✕`)),
@@ -157,7 +177,7 @@
       sel("since", "Time", TIMES, state.since, (v) => setFilter({ since: v }), na("since")),
       sel("risk", "Risk", RISKS, state.risk, (v) => setFilter({ risk: v }), na("risk")),
       active ? h("button", { "data-op": "ui:filter", class: "big fclear", title: "clear every filter", onclick: () => setFilter("") }, "clear all") : null,
-      off.length === C.FIELDS.length ? h("span", { class: "muted fna" }, "filters don't apply here (they stay set for the other pages)")
+      off.length === C.FIELDS.length - 1 ? h("span", { class: "muted fna" }, applies.has("project") ? "only the project scope applies here (the filters stay set for the other pages)" : "filters don't apply here (they stay set for the other pages)")
         : off.length ? h("span", { class: "muted fna" }, `doesn't apply here: ${off.map((f) => LABEL[f]).join(", ")}`) : null,
     ].filter(Boolean));
   }
@@ -171,7 +191,10 @@
     if (!fromUrl) replace(C.initialFilter({ url: null, saved: readSaved(), def }));
   }
 
-  globalThis.Filter = Object.freeze({ setFilter, view, subscribe, query, link, state: () => state, renderBar });
+  /** The project index arrived (scope.js): rows get their project facts, so every page renders again. */
+  function projectsLoaded(index) { C.useProjects(index); for (const src of last.keys()) last.delete(src); notify(); }
+
+  globalThis.Filter = Object.freeze({ setFilter, setScope, scope: () => state.projects, projectsLoaded, view, subscribe, query, link, state: () => state, renderBar });
   syncUrl();
   renderBar();
   defaults();

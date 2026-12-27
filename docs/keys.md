@@ -20,6 +20,7 @@ bottom (docs/layout.md, "Order"). The numbers below are the built-in order.
 | `7` | `page.stats` | Spend |
 | `8` | `page.secrets` | Secrets |
 | `M` | `page.map` | Map: game mode's map, quests and character (game mode on) |
+| `P` | `scope.pick` | project scope: then 0 all, 1-9 or a project's first letter |
 | `,` | `page.settings` | Settings |
 | `Alt-Shift-↑` | `nav.up` | move this page up (left in the top bar, up in its sidebar section; the number keys follow) |
 | `Alt-Shift-↓` | `nav.down` | move this page down (right in the top bar, down in its sidebar section; the number keys follow) |
