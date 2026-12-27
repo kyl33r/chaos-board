@@ -7,8 +7,9 @@ import { tmpdir } from "node:os";
 import { closeDb, open } from "../store";
 import { buildRule, decideEdit, decideExternal, editNever, hook, realGit, type ExtRule, type Policy } from "../perms-external";
 import { migrateLines } from "../perms-migrate";
-import { parseNow, scratchDb } from "../clock";
+import { editExternalRules } from "../perms";
 import * as journal from "../perm-journal";
+import { parseNow, scratchDb } from "../clock";
 
 const root = realpathSync(mkdtempSync(`${tmpdir()}/chaos-drill-`));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -70,14 +71,16 @@ describe("Edit and Write, by the owner's Edit rules", () => {
     expect(() => buildRule([], "allow", { pattern: "Edit **", until: "3d", wide: true })).toThrow("needs --repo");
     expect(buildRule([], "allow", { pattern: "Edit **", repo: WT, until: "3d", wide: true })).toMatchObject({ argv: ["Edit", "**"], repo_id: id.common });
   });
-  test("the hook decides an Edit call when the setting is on, and journals it", () => {
+  test("the hook decides an Edit call when the setting is on, and journals it", async () => {
     const db = open(`${root}/h.db`);
     try {
-      const before = journal.verify(db).rows;
+      await editExternalRules(db, { actor: "cli:owner", role: "owner" }, { tty: true }, "allow", { pattern: "Edit **", repo: WT, until: "7d", wide: true });
       const input = { tool_name: "Write", tool_input: { file_path: `${WT}/x.ts` }, cwd: WT, session_id: "s" };
       expect(hook(db, input).out).toBe(""); // perms.edit_hook defaults to off
-      expect(hook(db, input, { edits: "worktrees" }).outcome.reason).toContain("no edit rule");
-      expect(journal.verify(db).rows).toBe(before);
+      const a = hook(db, input, { edits: "worktrees" });
+      expect(JSON.parse(a.out).hookSpecificOutput.permissionDecision).toBe("allow");
+      expect(journal.list(db, { limit: 1 })[0]).toMatchObject({ id: a.journal, decision: "allowed", command: expect.stringContaining("Write ") });
+      expect(hook(db, { ...input, tool_input: { file_path: `${MAIN}/x.ts` } }, { edits: "worktrees" }).out).toBe("");
     } finally { closeDb(db); }
   });
 });
