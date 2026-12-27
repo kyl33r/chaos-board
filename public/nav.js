@@ -16,6 +16,7 @@ const PAGE_META = {
   jobs: { path: "/fleet/jobs", label: "Jobs", icon: "⇶", op: "jobs" },
   stats: { path: "/fleet/spend", label: "Spend", icon: "∑", op: "stats" },
   secrets: { path: "/system/secrets", label: "Secrets", icon: "⚿", op: "secret.list" },
+  ledger: { path: "/system/ledger", label: "Ledger", icon: "⚖", op: "decisions" },
   settings: { path: "/system/settings", label: "Settings", icon: "⚙", op: "settings.list" },
   map: { path: "/game/map", label: "Map", icon: "⚑", op: "game.map" },
 };

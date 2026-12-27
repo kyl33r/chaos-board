@@ -13,6 +13,7 @@
     { id: "page.jobs", op: "jobs", group: "Pages", label: "Jobs: fleetq jobs and runs across machines", key: "6", global: true },
     { id: "page.stats", op: "stats", group: "Pages", label: "Spend", key: "7", global: true },
     { id: "page.secrets", op: "secret.list", group: "Pages", label: "Secrets", key: "8", global: true },
+    { id: "page.ledger", op: "decisions", group: "Pages", label: "Ledger: decisions, their basis and what followed", key: "9", global: true },
     { id: "page.needs", op: "needs", group: "Pages", label: "Needs: waiting, denied calls, allow rules", key: "1", global: true },
     { id: "page.schedules", op: "schedules", group: "Pages", label: "Schedules", key: "4", global: true },
     { id: "page.map", op: "game.map", group: "Pages", label: "Map: game mode's map, quests and character (game mode on)", key: "M", global: true },
@@ -181,7 +182,7 @@
     { id: "needs", label: "Needs", pages: ["needs"] },
     { id: "work", label: "Work", pages: ["goals", "board", "schedules"] },
     { id: "fleet", label: "Fleet", pages: ["compute", "jobs", "stats"] },
-    { id: "system", label: "System", pages: ["secrets", "settings"] },
+    { id: "system", label: "System", pages: ["secrets", "ledger", "settings"] },
     { id: "game", label: "Game", pages: ["map"] },
   ];
   const UNNUMBERED = ["settings", "map"];

@@ -33,5 +33,5 @@ test("Permissions is gone from the pages, and the number keys close up", () => {
   K.order(K.NUMBERED);
   expect(K.action({ key: "1" })).toBe("page.needs");
   expect(K.action({ key: "8" })).toBe("page.secrets");
-  expect(K.action({ key: "9" })).toBeNull();
+  expect(K.action({ key: "9" })).toBe("page.ledger");
 });

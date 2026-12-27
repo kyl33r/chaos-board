@@ -1,0 +1,132 @@
+# The decision ledger
+
+When agents work on their own under the owner's grant, the owner needs to see what they decided and why. The
+ledger is that trail: one row per decision, recommendation or action, with the recommended path, what was
+chosen, the basis it ran on, who recorded it, its status and the evidence. It lives in `decisions.ts`; the CLI,
+MCP and the Ledger page read the same rows.
+
+## A row
+
+| Field | What |
+| --- | --- |
+| `id` | the row's number, shown as `D12` |
+| `at` | when (epoch seconds; `--at YYYY-MM-DD` for a past decision) |
+| `project` | free text, filterable (`alpha`). When it is a valid tag, a pending row joins that focus in Next 3. |
+| `kind` | one of the kinds in the registry (below) |
+| `title` | what was decided or done |
+| `recommended` | the path that was recommended |
+| `chosen` | what was chosen or done |
+| `basis`, `basis_ref` | on what basis (below), and the grant's name or the owner's words |
+| `grant_id` | the grant row a `grant:<name>` basis resolved to when the row was written |
+| `actor` | who recorded it: the owner, or the pane (`cli:<pane>`, `mcp:<pane>`) |
+| `status`, `status_why` | `applied`, `in progress`, `pending`, `pending owner`, `held` or `reversed`, and a short word on it |
+| `evidence` | links, shas, item ids |
+| `links` | the items and goals it belongs to (`--link 12,34`) |
+| `supersedes`, `reverses` | the row it corrects, and the row it reverses (a reversal does both) |
+| `scope`, `excludes` | a grant's scope and what it doesn't cover |
+
+`superseded` is never stored. A row that a later row supersedes reads `superseded`, or `reversed` when the
+later row reverses it. Lists show the current rows (the end of each chain); `--all` and the page's History box
+show the rest.
+
+## Basis
+
+| Typed | Means |
+| --- | --- |
+| `owner`, `owner:"merge the 6"` | the owner's own word, quoted when it helps |
+| `grant:<name>` | a grant the owner recorded (it must exist and be current) |
+| `standing:<name>` | a standing rule or grant kept elsewhere, named |
+| `default` | the recommended default |
+| `judgment` | the agent's own judgment |
+| `owner-only[:<what>]` | a step only the owner can take (a login, a publish, a settings edit), recorded while it waits on him |
+
+The basis is required. A ledger file may spell it the way people write it: `full-autonomy grant`, `owner word
+(pane)`, `agent judgment`, `recommended` and `owner-only npm` all read to the forms above.
+
+## Grants
+
+A grant is a row of kind `grant`: its name, its scope and its exclusions. Only the owner records one, at a
+terminal:
+
+```sh
+board decide grant full-autonomy --scope "project development" \
+  --exclude "publishes; settings edits; logins; destructive applies; paid runs above \$100 without a typed cap"
+```
+
+Action rows cite it with `--basis grant:full-autonomy`. Recording the same name again supersedes the old grant,
+and the owner revokes one with `board decide supersede <id> --status reversed`. The page lists the current grants
+with how many rows ran under each.
+
+## Kinds
+
+The registry holds `decision`, `recommendation`, `grant`, `merge`, `release`, `publish`, `run`, `spend`,
+`cleanup`, `design`, `policy`, `rule`, `settings`, `identity`, `audit`, `media`, `fix`, `ci`, `status`, `panes`
+and `kind`. It is an open set: `board decide kind <name> "<what it is>"` adds one, and `board decisions kinds`
+lists them. An unknown kind is refused with that command as the fix.
+
+## Append-only
+
+The table is hash-chained like the review journal (docs/permissions.md): each row's hash covers the row before
+it, the head is kept apart, and triggers refuse every `UPDATE` and `DELETE`. `board decisions --json` and the
+page carry the chain's state; an edit, an insert, a removal or a truncation is named by row.
+
+A correction is a new row:
+
+```sh
+board decide supersede 12 --status applied --evidence "merged 1a2b3c4d"
+```
+
+It carries over every field it doesn't change. Only the current row of a chain can be superseded; an older one is
+refused, and the error names the current one.
+
+## Who may do what
+
+| Who | May |
+| --- | --- |
+| an agent pane | add rows (attributed to it, basis required), supersede rows, add kinds, read |
+| the master | the same, and import a ledger file |
+| the owner, at a terminal | everything: record or revoke a grant, mark a row `reversed`, import |
+
+The page is read-only; every write is a command. In audit mode `decide`, `decide supersede`, `decide kind`,
+`decisions` and `decision` are a go class, `decide import` a gate and `decide grant` needs an exact allow rule
+(docs/permissions.md).
+
+## Commands
+
+```sh
+board decide "<title>" --project P --kind K --recommended "…" --chosen "…" --basis grant:full-autonomy \
+  [--status applied] [--why "…"] [--evidence "…"] [--link 12,34] [--at 2026-01-05]
+board decide supersede <id> [--status … --chosen … --evidence … --why … --basis …]
+board decide grant <name> --scope "…" --exclude "…; …"           # the owner
+board decide kind <name> "<what it is>"
+board decide import <file.tsv> [--dry-run]                       # the owner or the master
+board decisions [--project --kind --basis --status --actor --since --grant --link --text] [--sort at|project|kind|status] [--all] [--json]
+board decision <id> [--json]
+board decisions kinds
+```
+
+Text output is one line per row and a tally per basis; `--json` carries the rows, the counts and the chain.
+
+## Importing a ledger file
+
+A ledger file is tab-separated with the header `date project kind title recommended chosen basis status
+evidence`. Every line is checked before anything is written: a bad date, an unknown kind, a basis that can't be
+read or a grant that isn't recorded stops the whole file, and each problem is named by its line. A status may
+carry a word after it (`pending owner listen` reads as `pending owner`, why `listen`). Each line's key is its
+date, project and title, so importing the same file again skips every line it already holds.
+
+`test/fixtures/decisions-seed.tsv` is a small example.
+
+## The Ledger page
+
+System → Ledger (`/system/ledger`, key `9`). On top, the grants with their scope, exclusions and the rows under
+each; then a count per basis and how many rows wait on the owner (each a filter). Below, pills by project and
+kind with counts, a search, a status filter, sort, group by project and a History box, all kept in the URL.
+A row opens to its full record and the line that supersedes it. `?d=<id>` opens one row. Ctrl+J jumps to the
+grants, the counts, each project and each row.
+
+## Pending owner
+
+A current row with status `pending owner` is a decision on Needs and in Next 3 (its focus is the tag its project
+names, or a goal it links to), and in `board mine`. Its ask is the line that records the owner's call:
+`board decide supersede <id> --status applied --basis owner`. Once a later row supersedes it, it leaves the queue.

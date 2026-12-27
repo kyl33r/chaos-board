@@ -14,8 +14,8 @@ const flat = (lay: any[]) => lay.flatMap((x) => x.pages).filter((p: string) => K
 afterAll(() => { K.order(K.NUMBERED); K.use({}); });
 
 test("the built-in sections, and the numbered pages in their order (Settings and Map keep , and M)", () => {
-  expect(K.layout(null).map((x: any) => [x.id, x.pages])).toEqual([["needs", ["needs"]], ["work", ["goals", "board", "schedules"]], ["fleet", ["compute", "jobs", "stats"]], ["system", ["secrets", "settings"]], ["game", ["map"]]]);
-  expect(K.NUMBERED).toEqual(["needs", "goals", "board", "schedules", "compute", "jobs", "stats", "secrets"]);
+  expect(K.layout(null).map((x: any) => [x.id, x.pages])).toEqual([["needs", ["needs"]], ["work", ["goals", "board", "schedules"]], ["fleet", ["compute", "jobs", "stats"]], ["system", ["secrets", "ledger", "settings"]], ["game", ["map"]]]);
+  expect(K.NUMBERED).toEqual(["needs", "goals", "board", "schedules", "compute", "jobs", "stats", "secrets", "ledger"]);
 });
 
 test("a saved layout is made safe: unknown sections and pages ignored, new ones appended in their built-in place", () => {
@@ -42,7 +42,8 @@ test("a hidden page loses its number and the ones after it close up; N is the co
   expect(K.keyFor("page.goals")).toBeNull();
   expect(key("2")).toBe("page.board");
   expect(key("7")).toBe("page.secrets");
-  expect(key("8")).toBeNull();
+  expect(key("8")).toBe("page.ledger");
+  expect(key("9")).toBeNull();
 });
 
 test("an owner's own key for a page still wins over its position", () => {
@@ -105,7 +106,7 @@ test("the sidebar's labels are a setting: icons by default, or full names", asyn
 
 test("the top bar is one flat row: a tab dropped across a section boundary moves there, the keys follow, the sidebar's order is kept", () => {
   const side = { sections: ["work", "fleet"], pages: { fleet: ["stats", "compute", "jobs"] } };
-  expect(K.topOrder(side)).toEqual(["goals", "board", "schedules", "stats", "compute", "jobs", "needs", "secrets", "map"]); // never dragged: the sidebar read flat
+  expect(K.topOrder(side)).toEqual(["goals", "board", "schedules", "stats", "compute", "jobs", "needs", "secrets", "ledger", "map"]); // never dragged: the sidebar read flat
   const moved = K.dropInOrder(K.topOrder(side), "jobs", "goals", false); // Fleet's Jobs before Work's Goals
   expect(moved.slice(0, 2)).toEqual(["jobs", "goals"]);
   const saved = K.withTop(side, moved);
@@ -121,7 +122,7 @@ test("the top bar is one flat row: a tab dropped across a section boundary moves
 });
 
 test("a saved top-bar order is read safely: unknown pages dropped, Settings never a tab, a new page after the one it follows", () => {
-  expect(K.topOrder({ top: ["secrets", "gone", "settings", "needs"] })).toEqual(["secrets", "map", "needs", "goals", "board", "schedules", "compute", "jobs", "stats"]);
+  expect(K.topOrder({ top: ["secrets", "gone", "settings", "needs"] })).toEqual(["secrets", "ledger", "map", "needs", "goals", "board", "schedules", "compute", "jobs", "stats"]);
   const o = K.topOrder({ top: ["secrets", "needs", "compute", "stats"] });
   expect(o).not.toContain("settings");
   expect(o.indexOf("secrets")).toBeLessThan(o.indexOf("needs")); // the saved order holds

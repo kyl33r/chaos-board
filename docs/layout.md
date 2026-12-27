@@ -99,7 +99,7 @@ The pages sit in sections:
 | Needs | Needs You | `/needs` |
 | Work | Goals, Board, Schedules | `/work/goals`, `/work/board`, `/work/schedules` |
 | Fleet | Resources, Jobs, Spend | `/fleet/resources`, `/fleet/jobs`, `/fleet/spend` |
-| System | Secrets, Settings | `/system/secrets`, `/system/settings` |
+| System | Secrets, Ledger, Settings | `/system/secrets`, `/system/ledger`, `/system/settings` |
 | Game | Map, while game mode is on | `/game/map` |
 
 Machines is the old Compute page, and Spend the old Stats page. Needs holds the denied tool calls and the
