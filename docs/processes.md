@@ -128,7 +128,7 @@ full. The rate needs at least three samples across an hour.
 
 **The folder scan** is slow, so it never runs on the probe. It runs only:
 
-- on demand: `chaos storage scan [<machine>] [--path <folder>] [--depth N]`, or **Scan folders now** on the page;
+- on demand: `chaos storage scan [<machine>] [--path <folder>] [--depth N]`, or **Scan folders** in the Resources top bar (for the selected machines);
 - every `storage.scan_s` seconds (default 0: on demand only);
 - once, when the main disk goes low and the last scan is over an hour old, so the alert can name the
   biggest folders.
@@ -209,11 +209,11 @@ candidates --caches` shows; the list is `CACHES` in `storage.ts`, an allowlist).
 when the request is made. The board never clears a cache: the request, Needs You and the apply output show
 the owner's command for each ("npm cache clean --force", "docker image prune -a").
 
-**On the Compute page.** Each machine's Storage view has a Cleanup section. **Find cleanup** runs
-`storage candidates --caches`: removable worktrees, kept ones with why, idle fleetq workspaces (`--older-than`,
+**On the Resources page.** **Find cleanup**, in the top bar, runs `storage candidates --caches` on each
+selected machine: removable worktrees, kept ones with why, idle fleetq workspaces (`--older-than`,
 default 7 days), and the known caches measured now. Every removable worktree, the fleetq workspaces and
-every known cache start ticked; untick what should stay. **Request cleanup** files one `storage clean
-request` with what is ticked. The section also shows the machine's last request: its state, and for an
+every known cache start ticked on the machine's card; untick what should stay. **Request cleanup**, in the
+top bar, files one `storage clean request` per machine with what is ticked. The card also shows the machine's last request: its state, and for an
 applied one, what it removed and the space `df` measured as freed. No button on any page applies a cleanup.
 
 **Apply** is the owner's alone, typed at a terminal: an agent, the master, the board page and a command that
@@ -344,50 +344,48 @@ sessions, not jobs, and are not flagged. Neither are system processes.
 
 The page is at `/fleet/resources`; `/fleet/machines` and `/compute` redirect there with their query. Its
 place in the tab order and its number key are unchanged: the page's key is still `compute`, and
-`ui.nav_order` stores keys. It opens on one overview of the whole fleet, then lets you pick a machine.
+`ui.nav_order` stores keys.
 
-**The overview** has five parts:
+**The machine is the page's one entity.** Each source names machines its own way: fleetq's host names, the
+process poller's names from `compute.host_ssh`, the run record's names and `localhost`. `public/machines.js`
+folds them into one machine each, in this order:
 
-- **Fleet line.** How many machines are ok, warning, low or down.
-- **Gauges across every machine.** CPU load against all cores, memory available against the total, GPU
-  (how many are readable, and the busiest), main-disk free space, and swap used.
-- **Facts.** Jobs running, queued and failed; the open alerts by kind and how many machines each is on; and
-  heavy processes that are untracked or not via fleetq.
-- **Health.** One row per machine, with its worst state and each cause as a plain fact, such as "storage
-  5.3% free (24 GiB of 460)" or "swap full (8.0 of 8.0 GiB)". A probe that failed means down. A low disk,
-  or fleetq's NEEDS-DISK notice, means low. A disk getting low, a nearly full swap, load above the cores or
-  memory pressure means warning. `public/fleet-health.js` holds these rules.
-- **Top across machines.** The biggest consumers by CPU, by memory and by storage (folders from the last
-  scan, which are upper bounds, and fleetq's workspaces), each row naming its machine.
+1. `localhost`, `local` and `this mac` are this machine; a domain is dropped (`studio-mac.lan`).
+2. `compute.machine_aliases` (other name → machine) maps a name.
+3. A name whose words hold every word of exactly one other name folds into it: `ci-build-1` into `build-1`.
+   Two names one source lists apart never fold (fleetq's hosts are distinct machines, and so are the
+   poller's), and a name that could fold into two is left alone; map it with an alias.
 
-**Device pills** sit under the overview: All, then each machine with its state's dot and its alert count.
-All shows one compact row per machine. A machine shows its full detail: gauges, probe times, the CPU,
-memory, GPU and storage tables, processes and fleetq workspaces. The resource pills (All, CPU, Memory, GPU,
-Storage) still pick the detail tables within the choice. With All and a resource chosen, each machine shows
-that resource. Both choices are in the URL, for example `/fleet/resources?dev=mini&res=storage`, so any view
-can be linked. The run record stays at the bottom.
+The machine's key is its fleetq name when it has one, else its shortest name. The server adds every machine
+the poller reads to `/api/compute`, with role `probe` when fleetq does not manage it, so it gets a card too.
 
-## The Compute page at a glance
+**One top bar** holds everything you choose: the machine pills (All, then each machine with its state's dot
+and its cause count), the resource pills (All, Storage, Memory, CPU, GPU, Identities) and the actions for the
+selected machines: Refresh, Find cleanup, Scan folders, and Request cleanup once Find has ticked something.
+Nothing below repeats a selector or an action. The selection is one state for every section: the cards, the
+runs, the heavy rows and the Processes section all show only the selected machine. It is in the URL
+(`?m=build-1`; any of the machine's names works, and the old `?dev=` still does) and remembered per browser.
 
-Each machine's card shows four small gauges:
+**A machine's card** shows its role badges (coordinator, fleetq runner, not in fleetq, this machine), its
+other names, its worst state with each cause, four gauges, and its facts: load, memory, disk, jobs, slots,
+fleetq workspaces, processes and runs, each with its source as a small note (local ps, ssh probe, fleetq
+facts, the process poller, the storage poller, the run record). Then:
 
-- **CPU**: the 1-minute load against the cores;
-- **Memory**: the share in use, from "available";
-- **GPU**: utilization, only when the machine has a GPU the board can read;
-- **Storage**: the main disk's share in use.
+- **Services**, one chip each: name, state (up, degraded, down or off) and one number, such as
+  `fleetq runner 3/4 slots` or `ssh probe 12 s ago`. A chip opens its detail in place, one at a time: the
+  fleetq daemon and runners show their running and queued jobs, a probe shows its probe times. Every service
+  has one shape (`kind`, `name`, `state`, `metric`, `src`, `detail`); the kinds are fleetq, probe, board and
+  process, and `Machines.registerKind` adds one without a new section. The process kind comes from
+  `compute.services`: `[{label, pattern}]`, the pattern matched against each command line the poller reads;
+  a label ending `@machine,…` is expected there and shows down when nothing matches.
+- **Heavy work**, one folded row: "2 heavy processes outside fleetq". Unfolded, each process has its
+  resubmit line or its kill line, with Copy; the board never runs them.
+- **Pending requests**, each with the owner's apply line and Copy, and the picks from Find cleanup.
+- **The chosen resource**: its allocation and its tables. Process tables fold under "Top processes".
 
-A row of pills above the cards, **All**, **CPU**, **Memory**, **GPU** and **Storage**, picks the detail
-tables under every card at once:
-
-| Pill | The tables |
-|---|---|
-| All | The view as before: running jobs, the queue, the top processes by CPU, the top processes by memory. |
-| CPU | The top processes by CPU. |
-| Memory | The memory line and the top processes by memory. |
-| GPU | Each GPU, and its processes where readable. |
-| Storage | Volumes, containers, swap, the trend, the biggest folders and the suggestions. |
-
-The chosen pill is kept in the URL (`/compute?res=storage`), so a link opens the same view.
+With All, a fleet line over the selected machines sits above the cards: CPU, memory and storage gauges, jobs,
+services that need a look, and heavy work. The run record follows the cards. The process tree is folded
+under "Processes by item" at the bottom; `?item=` or `#procs` opens it.
 
 ## Probe times
 

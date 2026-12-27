@@ -3,8 +3,9 @@
 // "show all processes" lists every one. A process can serve several items: chips show them all, the primary
 // solid. Two views over the same data: by machine (a tree per machine, each Claude pane folded to one line)
 // and by item (one item's processes grouped by machine). The items × machines table links into both.
-// Tagging is the owner's (proc.tag); nothing here stops a process. Polls every 10 s while the Compute page is
-// mounted; redraws only when the server's pass changed.
+// Tagging is the owner's (proc.tag); nothing here stops a process. The section starts folded (the Resources page
+// shows machines and services, not process lists) and opens for ?item= or #procs; it polls every 10 s while open,
+// redraws only when the server's pass changed, and shows only the machines the page has selected (Procs.only).
 (() => {
   const POLL_MS = 10_000;
   const MAX_ROWS = 400;
@@ -18,6 +19,8 @@
   const open = new Set(); // "host:pid" unfolded by the owner
   const shut = new Set(); // "host:pid" folded by the owner
   let data = null, box = null, list = null, timer = null, tagging = null, inflight = null;
+  let only = null; // the lower-case names of the selected machines (every spelling), or null for all
+  const inSel = (host) => !only || only.has(String(host).toLowerCase());
 
   const mb = (b) => (b >= 2 ** 30 ? `${(b / 2 ** 30).toFixed(1)}G` : `${Math.round(b / 2 ** 20)}M`);
   const ago = (s) => (s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : s < 172800 ? `${(s / 3600).toFixed(1)}h` : `${Math.round(s / 86400)}d`);
@@ -142,7 +145,7 @@
     const on = Object.keys(r.machines).length;
     const pick = h("select", { "data-op": "procs", class: "ppick", "aria-label": "item", onchange: (e) => showItem(Number(e.target.value)) },
       items.map((x) => h("option", { value: String(x.item), selected: x.item === ui.item }, `#${x.item} ${x.title ?? ""}`.trim())));
-    const groups = data.hosts.filter((x) => x.reachable).map((x) => {
+    const groups = data.hosts.filter((x) => x.reachable && inSel(x.host)).map((x) => {
       const ns = [];
       walk(x.roots, (n) => { if (n.tags.some((t) => t.item === ui.item) && matches(n)) ns.push(n); });
       return [x, ns.sort((a, b) => b.cpu - a.cpu)];
@@ -163,7 +166,7 @@
   function matrix() {
     const items = data.items;
     if (!items.length) return null;
-    const hosts = data.machines;
+    const hosts = data.machines.filter(inSel);
     const toItem = (r, cls, text) => h("a", { "data-op": "procs", class: cls, href: `/fleet/resources?item=${r.item}#procs`, onclick: (e) => { e.preventDefault(); showItem(r.item); } }, text);
     return h("div", { class: "pwrap pmatrixwrap" }, h("table", { class: "ctable pmatrix" },
       h("thead", {}, h("tr", {}, h("th", {}, "item"),
@@ -207,7 +210,7 @@
     if (!list) return;
     syncTools();
     if (!data) { list.replaceChildren(h("p", { class: "muted" }, "Reading processes…")); return; }
-    const body = ui.view === "item" ? itemSection() : data.hosts.map(hostSection);
+    const body = ui.view === "item" ? itemSection() : data.hosts.filter((x) => inSel(x.host)).map(hostSection);
     list.replaceChildren(...[matrix(), ...body].filter(Boolean));
     list.querySelector(".ptagform input")?.focus();
   }
@@ -228,17 +231,27 @@
     finally { if (inflight === q) inflight = null; }
   }
 
+  const start = () => { if (timer) return; poll(); timer = setInterval(poll, POLL_MS); };
+  const stop = () => { clearInterval(timer); timer = null; };
   globalThis.Procs = {
-    /** The Processes section, appended once under the compute cards; it re-renders only its list. */
+    /** The Processes section, appended once under the machine cards, folded; it re-renders only its list. */
     mount(parent) {
-      box = h("section", { class: "procs", id: "procs" }, h("div", { class: "sect-head" }, h("h2", {}, "Processes ", h("span", { class: "muted" }, "what the work needs, on each machine"))), toolbar());
+      box = h("details", { class: "procs", id: "procs", ontoggle: (e) => (e.target.open ? (draw(), start()) : stop()) },
+        h("summary", { "data-op": "procs", class: "sect-head" }, h("h2", {}, "Processes by item ", h("span", { class: "muted" }, "tag processes to items; folded until you need it"))), toolbar());
       list = h("div", { class: "plist" });
       box.append(list);
       parent.append(box);
-      draw();
-      poll();
-      timer = setInterval(poll, POLL_MS);
+      if (startItem || location.hash === "#procs") box.open = true;
     },
-    unmount() { clearInterval(timer); timer = null; box = list = null; },
+    /** Show only these machines (every spelling of each), or every machine for null. */
+    only(names) {
+      const next = names ? new Set(names.map((n) => String(n).toLowerCase())) : null;
+      if (JSON.stringify(next && [...next].sort()) === JSON.stringify(only && [...only].sort())) return;
+      only = next;
+      if (box?.open) draw();
+    },
+    /** Unfold the section and scroll to it (Ctrl+J). */
+    open() { if (!box) return; box.open = true; box.scrollIntoView({ block: "start" }); },
+    unmount() { stop(); box = list = null; },
   };
 })();

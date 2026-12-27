@@ -118,3 +118,27 @@
 #page-compute .cident td code { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; max-width: none; }
 #page-compute .cident td { white-space: normal; max-width: 240px; overflow: visible; }
 #page-compute .cident td:last-child { white-space: nowrap; max-width: none; }
+
+/* The top bar: machines, the resource, and the actions on the selection (nothing below repeats them). */
+#page-compute .cbar { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line); padding: 6px 0 8px; margin-bottom: 10px; display: grid; gap: 6px; }
+#page-compute .cbarrow { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+#page-compute .cbarrow .cviews { margin: 0; }
+#page-compute .cactions { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-left: auto; }
+#page-compute .cactions .creason { min-width: 220px; }
+
+/* A machine: role badges, services as chips (one detail open at a time), heavy work as one folded row. */
+#page-compute .crole { font-size: 11px; }
+#page-compute .csvcs { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 4px; }
+#page-compute .svc-chip { display: inline-flex; align-items: baseline; gap: 2px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; background: var(--bg); color: var(--text); cursor: pointer; font-size: 12px; }
+#page-compute .svc-chip .smetric { color: var(--muted); font-variant-numeric: tabular-nums; }
+#page-compute .svc-chip.ok .sdot { color: var(--ok); }
+#page-compute .svc-chip.warn { border-color: var(--warn); } #page-compute .svc-chip.warn .sdot { color: var(--warn); }
+#page-compute .svc-chip.bad { border-color: var(--bad); } #page-compute .svc-chip.bad .sdot { color: var(--bad); }
+#page-compute .svc-chip.off { opacity: 0.6; } #page-compute .svc-chip.off .sdot { color: var(--muted); }
+#page-compute .svc-chip.on { border-color: var(--accent, var(--text)); box-shadow: 0 0 0 1px var(--accent, var(--text)) inset; }
+#page-compute .csvcdetail { border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px 8px; margin: 4px 0 8px; background: var(--bg); }
+#page-compute .csvcdetail .cfacts td:first-child { width: 12em; }
+#page-compute .heavy-row { margin: 6px 0; font-size: 12px; }
+#page-compute .heavy-row summary { cursor: pointer; }
+#page-compute .cfold summary, #page-compute details.procs > summary { cursor: pointer; }
+#page-compute details.procs > summary h2 { display: inline; }

@@ -111,7 +111,7 @@ describe("the counters never touch fleetq", () => {
       expect(s.machines.map((m) => [m.machine, m.running]).sort()).toEqual([["laptop", 2], ["mini", 1]]);
     } finally { process.env.PATH = path; }
     expect(readFileSync(`${import.meta.dir}/../runs.ts`, "utf8")).not.toMatch(/spawn|fleetq --json|Bun\.\$/);
-    expect(readFileSync(`${import.meta.dir}/../public/pages/compute.js`, "utf8")).toMatch(/stat\("Runs"/);
+    expect(readFileSync(`${import.meta.dir}/../public/pages/compute.js`, "utf8")).toMatch(/add\("Runs"/);
   });
 });
 

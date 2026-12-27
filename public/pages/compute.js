@@ -1,6 +1,8 @@
-// Compute page: the run record first (/api/runs: what runs on each machine, whatever started it, and heavy
-// processes nothing tracks), then one card per fleetq host from /api/compute (its slots are the fleetq
-// adapter's own figure). Polls every 5 s while mounted; the server caches remote process probes for 60 s.
+// Resources page (/fleet/resources): one card per MACHINE (public/machines.js folds every source's spelling of a
+// machine into one), each with its facts (each naming its source), its services as chips (fleetq, the probe that
+// reads it, this board, the configured ones; a chip opens its detail in place) and its heavy work as one count row.
+// One top bar picks the machines and the resource and holds the actions; every section below shows only the
+// selection. Polls every 5 s while mounted; the server caches remote probes for 60 s.
 (() => {
   const POLL_MS = 5000;
   let timer = null;
@@ -17,14 +19,6 @@
     if (s < 172800) return `${(s / 3600).toFixed(1)}h`;
     return `${Math.round(s / 86400)}d`;
   }
-  const ALERT = {
-    load: "load above cores",
-    "queued-while-free": "queued while slots are free",
-    "needs-disk": "NEEDS-DISK",
-    probe: "probe error",
-    "storage-warn": "storage getting low",
-    "storage-low": "storage low",
-  };
 
   const stat = (label, value, sub, hot) =>
     h("div", { class: `cstat${hot ? " hot" : ""}` }, h("div", { class: "clabel" }, label), h("div", { class: "cval" }, value), sub ? h("div", { class: "csub muted", title: sub }, sub) : null);
@@ -81,7 +75,7 @@
   }
 
   // ---- resources at a glance (docs/processes.md): four small gauges per machine, and pills that pick the detail ----
-  const VIEWS = [["all", "All"], ["cpu", "CPU"], ["memory", "Memory"], ["gpu", "GPU"], ["storage", "Storage"], ["identities", "Identities"]];
+  const VIEWS = [["all", "All"], ["storage", "Storage"], ["memory", "Memory"], ["cpu", "CPU"], ["gpu", "GPU"], ["identities", "Identities"]];
   const viewNow = () => { const v = new URLSearchParams(location.search).get("res"); return VIEWS.some(([k]) => k === v) ? v : "all"; };
   function setView(v) {
     const u = new URL(location.href);
@@ -95,19 +89,6 @@
     h("span", { class: "glabel" }, label),
     h("span", { class: "gbar" }, pct == null ? null : h("span", { class: "gfill", style: `width:${Math.max(0, Math.min(100, pct)).toFixed(0)}%` })),
     h("span", { class: "gtext muted" }, text));
-  function gauges(x) {
-    const l = x.load, s = x.mem?.stats, g = x.gpu, st = x.storage?.main;
-    const cpu = l.l1 != null && l.cores ? (l.l1 / l.cores) * 100 : null;
-    const total = s?.total ?? x.memory.physical_bytes, avail = s?.available ?? x.memory.available_bytes;
-    const mem = total && avail != null ? (1 - avail / total) * 100 : null;
-    const dev = g?.devices?.[0];
-    return h("div", { class: "cgauges" },
-      gauge("CPU", cpu, cpu == null ? "–" : `load ${num(l.l1)} / ${l.cores} cores`, cpu != null && cpu > 100),
-      gauge("Memory", mem, avail == null ? "–" : `${gb(avail)} available of ${gb(total)}`, !!s?.pressure?.level && s.pressure.level !== "normal"),
-      dev ? gauge("GPU", dev.util_pct, dev.util_pct == null ? "not readable" : `${dev.util_pct}% · ${dev.name}`, false, g.note) : null,
-      gauge("Storage", st ? 100 - st.free_pct : null, st ? `${gb(st.free)} free of ${gb(st.total)}` : "not read yet", x.storage && x.storage.level !== "ok", st?.label));
-  }
-
   function gpuBlock(g) {
     if (!g) return [h("h3", {}, "GPU"), h("p", { class: "muted cempty" }, "the process poller hasn't read this machine")];
     if (g.source === "none") return [h("h3", {}, "GPU"), h("p", { class: "muted cempty" }, g.note)];
@@ -135,19 +116,11 @@
     svg.append(pl);
     return svg;
   }
-  const scanning = new Set();
   function storageBlock(x) {
     const s = x.storage;
     if (!s) return [h("h3", {}, "Storage"), h("p", { class: "muted cempty" }, "not read yet: the process poller reads disks every storage.probe_s (300 s)")];
     const t = s.trend, m = s.main;
     const rate = t.rate_per_h == null ? "rate: needs an hour of samples" : `${t.rate_per_h < 0 ? "−" : "+"}${gb(Math.abs(t.rate_per_h))}/h free`;
-    const scanBtn = h("button", { "data-op": "storage.scan", disabled: scanning.has(x.name) ? "" : null, onclick: async () => {
-      scanning.add(x.name); rerender();
-      const r = await op("storage.scan", { machine: x.name }, { refresh: false });
-      scanning.delete(x.name);
-      if (r.ok) toast(`scanned ${x.name} in ${Math.round(r.result.scan.took_ms / 1000)} s`);
-      poll();
-    } }, scanning.has(x.name) ? "Scanning…" : "Scan folders now");
     const sc = s.scan;
     return [
       h("h3", {}, "Storage ", h("span", { class: "muted" }, m ? m.label : "no main disk")),
@@ -165,10 +138,9 @@
           h("span", { class: "muted small" }, ` · ${Object.entries(s.fleetq.by_kind).map(([k, v]) => `${v.count} ${k} ${gb(v.bytes)}`).join(", ")} · ${s.fleetq.pinned} pinned, ${s.fleetq.in_use} in use · `),
           h("code", { class: "ckill", title: "fleetq's own call; it refuses anything pinned or in use and a cache holding unpushed work. The board never runs it; ask with board storage clean request --older-than" }, s.fleetq.cmd))
         : h("p", { class: "muted small" }, `fleetq workspaces: ${s.fleetq.note}`)) : null,
-      h("div", { class: "cscanhead" }, h("h3", {}, "Biggest folders ", h("span", { class: "muted" }, !sc ? "no scan yet" : sc.ok ? `scan ${age(sc.age_s)} ago, took ${Math.round(sc.took_ms / 1000)} s; du sizes are upper bounds (APFS clones count in full)` : `last scan failed: ${sc.error}`)), scanBtn),
+      h("div", { class: "cscanhead" }, h("h3", {}, "Biggest folders ", h("span", { class: "muted" }, !sc ? "no scan yet: Scan folders, above" : sc.ok ? `scan ${age(sc.age_s)} ago, took ${Math.round(sc.took_ms / 1000)} s; du sizes are upper bounds (APFS clones count in full)` : `last scan failed: ${sc.error}`))),
       sc?.ok ? h("table", { class: "ctable" }, h("thead", {}, h("tr", {}, h("th", {}, "folder"), h("th", { class: "n" }, "size"))),
         h("tbody", {}, sc.rows.slice(0, 10).map((r) => h("tr", {}, h("td", { class: "mono" }, `~/${r.path}`), h("td", { class: "n" }, gb(r.bytes)))))) : null,
-      ...cleanupPanel(x),
       s.suggestions.length ? h("div", {}, h("h3", {}, "To free space ", h("span", { class: "muted" }, "regenerable; you run these, the board never does")),
         h("table", { class: "ctable" }, h("tbody", {}, s.suggestions.map((g) => h("tr", {}, h("td", { class: "n" }, gb(g.bytes)), h("td", {}, g.what), h("td", {}, h("code", { class: "ckill" }, g.cmd))))))) : null,
     ];
@@ -183,43 +155,59 @@
   const lastLine = (x, kind) => { const l = x.last?.[kind]; return l ? h("p", { class: "muted small" }, `Last ${kind} request #${l.id}: ${l.state} ${age(Math.floor(Date.now() / 1000) - l.at)} ago, by ${l.by}${l.note ? ` · ${l.note}` : ""}`) : null; };
 
   /**
-   * Cleanup on one machine: Find cleanup audits it (storage.candidates, with the known caches measured
-   * now); every removable worktree, the idle fleetq workspaces and every known cache start ticked; Request
-   * cleanup files one storage.clean.request with what stays ticked. Nothing here removes anything.
+   * Cleanup on the selected machines: Find cleanup (top bar) audits each one (storage.candidates, with the known
+   * caches measured now); every removable worktree, the idle fleetq workspaces and every known cache start
+   * ticked; Request cleanup (top bar) files one storage.clean.request per machine with what stays ticked.
+   * Nothing here removes anything: the owner applies each request at a terminal.
    */
-  const found = new Map(); // machine → { r, wt: Set, fq, older, caches: Set, reason, busy }
+  const found = new Map(); // machine key → { name, r, wt: Set, fq, older, caches: Set }
   const finding = new Set();
-  function cleanupPanel(x) {
-    const f = found.get(x.name);
-    const findBtn = h("button", { "data-op": "resources.storage.candidates", disabled: finding.has(x.name) ? "" : null, onclick: async () => {
-      finding.add(x.name); rerender();
-      const r = await op("resources.storage.candidates", { machine: x.name, caches: true }, { refresh: false });
-      finding.delete(x.name);
+  let reason = "";
+  let requesting = false;
+  /** What one machine's ticks would ask for: the request's arguments, how many picks, and the most it frees. */
+  function picked(f) {
+    const r = f.r, rm = r.candidates.filter((c) => c.action === "remove"), fqm = r.fleetq?.managed ? r.fleetq : null;
+    const wt = rm.filter((c) => f.wt.has(c.display)), caches = r.caches.filter((c) => f.caches.has(c.path));
+    const n = wt.length + (f.fq && fqm ? 1 : 0) + caches.length;
+    const bytes = wt.reduce((a, c) => a + (c.size ?? 0), 0) + (f.fq ? fqm?.reclaim ?? 0 : 0) + caches.reduce((a, c) => a + c.bytes, 0);
+    return { n, bytes, args: { machine: f.name, candidates: wt.map((c) => c.display), caches: caches.map((c) => c.path), ...(f.fq && fqm ? { older_than: f.older } : {}), reason: reason.trim() || `free disk on ${f.name}` } };
+  }
+  async function findCleanup(ms) {
+    for (const m of ms) {
+      finding.add(m.key); rerender();
+      const r = await op("resources.storage.candidates", { machine: m.opName, caches: true }, { refresh: false });
+      finding.delete(m.key);
       if (r.ok) {
         const rm = r.result.candidates.filter((c) => c.action === "remove");
         const fqGo = r.result.fleetq?.managed ? r.result.fleetq.candidates.filter((c) => c.action === "clean") : [];
-        found.set(x.name, { r: r.result, wt: new Set(rm.map((c) => c.display)), fq: fqGo.length > 0, older: r.result.fleetq?.older?.days ?? 7,
-          caches: new Set(r.result.caches.filter((c) => c.requestable).map((c) => c.path)), reason: `free disk on ${x.name}` });
+        found.set(m.key, { name: m.opName, r: r.result, wt: new Set(rm.map((c) => c.display)), fq: fqGo.length > 0, older: r.result.fleetq?.older?.days ?? 7,
+          caches: new Set(r.result.caches.filter((c) => c.requestable).map((c) => c.path)) });
       }
       rerender();
-    } }, finding.has(x.name) ? "Finding…" : f ? "Find again" : "Find cleanup");
+    }
+  }
+  async function requestCleanup(ms) {
+    requesting = true; rerender();
+    for (const m of ms) {
+      const f = found.get(m.key);
+      if (!f || !picked(f).n) continue;
+      const res = await op("resources.storage.request", picked(f).args, { refresh: false });
+      if (res.ok) { toast(`request ${res.result.request.id} filed for ${m.name}: the owner applies it at a terminal`); found.delete(m.key); }
+    }
+    requesting = false;
+    poll();
+  }
+  /** One machine's Find cleanup result: what is ticked for the request. The buttons are in the top bar. */
+  function cleanupPanel(x) {
+    const f = found.get(x.key);
     const last = lastLine(x, "storage");
-    const head = h("div", { class: "cscanhead" }, h("h3", {}, "Cleanup ", h("span", { class: "muted" }, "buttons only ask; the owner applies at a terminal")), findBtn);
-    if (!f) return [head, last];
+    if (finding.has(x.key)) return [h("h3", {}, "Cleanup ", h("span", { class: "muted" }, "finding…")), last];
+    if (!f) return last ? [last] : [];
     const r = f.r, rm = r.candidates.filter((c) => c.action === "remove"), keep = r.candidates.filter((c) => c.action === "keep");
     const tick = (set, key) => h("input", { type: "checkbox", "data-op": "ui:pick", checked: set.has(key), onchange: (e) => { e.target.checked ? set.add(key) : set.delete(key); rerender(); } });
     const fqm = r.fleetq?.managed ? r.fleetq : null, fqGo = fqm ? fqm.candidates.filter((c) => c.action === "clean") : [];
-    const pickedWt = rm.filter((c) => f.wt.has(c.display)), pickedC = r.caches.filter((c) => f.caches.has(c.path));
-    const total = pickedWt.reduce((a, c) => a + (c.size ?? 0), 0) + (f.fq ? fqm?.reclaim ?? 0 : 0) + pickedC.reduce((a, c) => a + c.bytes, 0);
-    const n = pickedWt.length + (f.fq ? 1 : 0) + pickedC.length;
-    const request = h("button", { "data-op": "resources.storage.request", class: "primary", disabled: n && !f.busy ? null : "", onclick: async () => {
-      f.busy = true; rerender();
-      const res = await op("resources.storage.request", { machine: x.name, candidates: pickedWt.map((c) => c.display), caches: pickedC.map((c) => c.path), ...(f.fq ? { older_than: f.older } : {}), reason: f.reason }, { refresh: false });
-      f.busy = false;
-      if (res.ok) { toast(`request ${res.result.request.id} filed: the owner applies it at a terminal`); found.delete(x.name); }
-      poll();
-    } }, f.busy ? "Requesting…" : `Request cleanup (${n} picked, up to ${gb(total)})`);
-    return [head, last,
+    const { n, bytes } = picked(f);
+    return [h("h3", {}, "Cleanup ", h("span", { class: "muted" }, `${n} picked, up to ${gb(bytes)}; Request cleanup, above, only asks: the owner applies at a terminal`)), last,
       h("h4", {}, `Removable worktrees (${rm.length}) `, h("span", { class: "muted small" }, "clean, pushed, unused, older than " + r.min_age_d + " d; du upper bounds")),
       rm.length ? h("table", { class: "ctable" }, h("tbody", {}, rm.map((c) => h("tr", {}, h("td", {}, tick(f.wt, c.display)), h("td", { class: "mono" }, c.display), h("td", { class: "muted" }, c.branch), h("td", { class: "n" }, gb(c.size)), h("td", { class: "muted" }, `last commit ${c.age_d} d ago`))))) : h("p", { class: "muted small" }, "none"),
       keep.length ? h("details", {}, h("summary", { "data-op": "ui:display" }, `Kept (${keep.length}), with why`),
@@ -228,8 +216,7 @@
         h("input", { type: "number", "data-op": "ui:pick", min: "1", value: String(f.older), class: "cnum", onchange: (e) => { f.older = Math.max(1, Number(e.target.value) || 7); } }),
         ` days: ${fqGo.length} now at ${fqm.older.days} d, about ${gb(fqm.reclaim)} (fleetq's measure; it refuses anything pinned, in use or holding unpushed work)`) : null,
       h("h4", {}, `Caches (${r.caches.length}) `, h("span", { class: "muted small" }, `${r.caches_measured ? "measured now" : "from the last scan"}; you clear them with the command, the board never does; rows can overlap`)),
-      r.caches.length ? h("table", { class: "ctable" }, h("tbody", {}, r.caches.map((c) => h("tr", {}, h("td", {}, c.requestable ? tick(f.caches, c.path) : null), h("td", { class: "n" }, gb(c.bytes)), h("td", {}, c.what), h("td", {}, h("code", { class: "ckill" }, c.cmd)))))) : h("p", { class: "muted small" }, "none found"),
-      h("div", { class: "creq" }, h("input", { type: "text", "data-op": "ui:pick", value: f.reason, class: "creason", "aria-label": "reason", onchange: (e) => { f.reason = e.target.value; } }), request)];
+      r.caches.length ? h("table", { class: "ctable" }, h("tbody", {}, r.caches.map((c) => h("tr", {}, h("td", {}, c.requestable ? tick(f.caches, c.path) : null), h("td", { class: "n" }, gb(c.bytes)), h("td", {}, c.what), h("td", {}, h("code", { class: "ckill" }, c.cmd)))))) : h("p", { class: "muted small" }, "none found")];
   }
   /**
    * One kind's allocation on one machine (resource-alloc.ts): capacity, the host's reserve, the ceiling, who
@@ -285,205 +272,221 @@
       h("p", { class: "muted small" }, "Agents run as an identity under a grant: board identity run <id> -- <command>. Same OS user: audit, isolation and consent, not a security boundary."),
     ];
   }
-  /** The detail under each card for the chosen pill: All is the full view; each other pill one resource. */
-  function detail(x, coord) {
+  /** A resource view's detail for one machine: allocation, then that resource. Process tables fold away. */
+  const fold = (label, kids) => h("details", { class: "cfold" }, h("summary", { "data-op": "ui:display" }, label), ...kids);
+  function detail(m) {
     const v = viewNow();
-    if (v === "cpu") return h("div", { class: "cgrid one" }, h("div", {}, ...allocPanel("cpu", x), ...procTable(x.procs)));
-    if (v === "memory") return h("div", { class: "cgrid one" }, h("div", {}, ...allocPanel("memory", x), memLine(x.mem), ...memTable(x.mem)));
-    if (v === "gpu") return h("div", { class: "cgrid one" }, h("div", {}, ...allocPanel("gpu", x), ...gpuBlock(x.gpu)));
-    if (v === "storage") return h("div", { class: "cgrid one" }, h("div", {}, ...allocPanel("storage", x), ...storageBlock(x)));
-    if (v === "identities") return h("div", { class: "cgrid one" }, h("div", {}, ...identityPanel(x)));
-    return h("div", { class: "cgrid" },
-      coord ? null : h("div", {}, h("h3", {}, `Running now (${x.jobs.length})`), jobTable(x.jobs, false)),
-      h("div", {}, h("h3", {}, `${coord ? "Queue, not pinned to a host" : "Queue"} (${x.queue.length})`), jobTable(x.queue, true)),
-      h("div", {}, ...procTable(x.procs)),
-      h("div", {}, ...memTable(x.mem)));
+    const top = (title, kids) => fold(title, kids);
+    if (v === "cpu") return h("div", { class: "cdetail" }, ...allocPanel("cpu", m), m.procs ? top("Top processes by CPU", procTable(m.procs)) : null);
+    if (v === "memory") return h("div", { class: "cdetail" }, ...allocPanel("memory", m), memLine(m.mem), top("Top processes by memory", memTable(m.mem)));
+    if (v === "gpu") return h("div", { class: "cdetail" }, ...allocPanel("gpu", m), ...gpuBlock(m.gpu));
+    if (v === "storage") return h("div", { class: "cdetail" }, ...allocPanel("storage", m), ...storageBlock(m));
+    if (v === "identities") return h("div", { class: "cdetail" }, ...identityPanel(m));
+    return null;
   }
 
-  function runStat(name) {
-    const m = runs?.machines.find((y) => same(y.machine, name));
-    return stat("Runs", m ? String(m.running) : "0", m ? [m.stale ? `${m.stale} stale` : null, m.untracked ? `${m.untracked} untracked heavy` : null].filter(Boolean).join(" · ") || "from the run record" : "from the run record", !!m?.untracked);
+  // ---- one machine: facts with where each came from, its services as chips, heavy work as one count row ----
+  const SVC = { up: "ok", degraded: "warn", down: "bad", off: "off" };
+  let openSvc = null; // "machine|kind|name": the one service whose detail is open
+  const heavyOpen = new Set(); // machines whose heavy row is unfolded
+  const svcId = (m, s) => `${m.key}|${s.kind}|${s.name}`;
+  function gauges(m) {
+    const l = m.facts.load.value, mem = m.facts.memory.value, d = m.facts.disk.value, dev = m.gpu?.devices?.[0];
+    const cpu = l && l.cores ? (l.l1 / l.cores) * 100 : null;
+    return h("div", { class: "cgauges" },
+      gauge("CPU", cpu, cpu == null ? "–" : `load ${num(l.l1)} / ${l.cores} cores`, cpu != null && cpu > 100),
+      gauge("Memory", mem?.total ? (1 - mem.available / mem.total) * 100 : null, mem ? `${gb(mem.available)} available of ${gb(mem.total)}` : "–", !!mem?.pressure && mem.pressure !== "normal"),
+      dev ? gauge("GPU", dev.util_pct, dev.util_pct == null ? "not readable" : `${dev.util_pct}% · ${dev.name}`, false, m.gpu.note) : null,
+      gauge("Storage", d?.total ? (1 - d.free / d.total) * 100 : null, d ? `${gb(d.free)} free${d.total ? ` of ${gb(d.total)}` : ""}` : "not read yet", !!m.storage && m.storage.level !== "ok", m.storage?.main?.label));
   }
-
-  function card(x) {
-    const r = x.runners, l = x.load, m = x.memory, d = x.disk;
-    const hot = new Set(x.alerts);
-    const coord = x.role === "coordinator";
-    const gc = [d.high_water_bytes != null ? `GC high-water ${gb(d.high_water_bytes)}` : coord ? null : "GC high-water unset", d.min_free_bytes != null ? `min ${gb(d.min_free_bytes)}` : null];
-    const diskSub = [d.needs_disk ? "NEEDS-DISK" : null, ...gc].filter(Boolean).join(" · ");
-    const memSub = [m.reserved_bytes != null ? `reserved ${gb(m.reserved_bytes)}` : null, m.cap_bytes != null ? `cap ${gb(m.cap_bytes)}` : null, m.mode ? `${m.mode} mode` : null].filter(Boolean).join(" · ");
-    return h("section", { class: `ccard${x.alerts.length ? " hot" : ""}`, id: `host-${x.name}` },
+  /** Each fact once, with its source as a small note; a fact no source has is left out. */
+  function facts(m) {
+    const f = m.facts, out = [];
+    const add = (label, x, text, extra, hot) => { if (x.value != null) out.push(stat(label, text, [extra, x.src].filter(Boolean).join(" · "), hot)); };
+    add("Load 1/5/15", f.load, f.load.value && `${num(f.load.value.l1)} / ${num(f.load.value.l5)} / ${num(f.load.value.l15)}`, f.load.value?.cores ? `${f.load.value.cores} cores` : null, m.alerts.includes("load"));
+    add("Memory available", f.memory, f.memory.value && gb(f.memory.value.available), f.memory.value?.total ? `of ${gb(f.memory.value.total)}` : null);
+    add("Disk free", f.disk, f.disk.value && gb(f.disk.value.free), null, m.alerts.includes("needs-disk") || m.alerts.includes("storage-low"));
+    add("Jobs", f.jobs, f.jobs.value && `${f.jobs.value.running} running`, f.jobs.value && `${f.jobs.value.queued} queued`, m.alerts.includes("queued-while-free"));
+    add("Slots", f.slots, f.slots.value && `${f.slots.value.active}/${f.slots.value.slots}`);
+    add("Workspaces", f.workspaces, f.workspaces.value && String(f.workspaces.value.count), f.workspaces.value && gb(f.workspaces.value.bytes));
+    add("Processes", f.processes, String(f.processes.value));
+    add("Runs", f.runs, String(f.runs.value));
+    return h("div", { class: "cstats" }, ...out);
+  }
+  function serviceDetail(m, s) {
+    const fq = s.kind === "fleetq" && m.fleetq;
+    return h("div", { class: `csvcdetail ${SVC[s.state]}`, "data-kind": s.kind },
+      h("h3", {}, s.name, " ", h("span", { class: "muted" }, `${s.state} · from ${s.src}`)),
+      h("table", { class: "ctable cfacts" }, h("tbody", {}, s.detail.map(([k, v]) => h("tr", {}, h("td", { class: "muted" }, k), h("td", {}, v))))),
+      s.reads ? ProbeTimes.block(s.reads, data?.at) : null,
+      fq && fq.role === "runner" ? h("div", {}, h("h3", {}, `Running (${fq.jobs.length})`), jobTable(fq.jobs, false)) : null,
+      fq ? h("div", {}, h("h3", {}, `${fq.role === "coordinator" ? "Queue, not pinned to a host" : "Queue"} (${fq.queue.length})`), jobTable(fq.queue, true)) : null);
+  }
+  function services(m) {
+    const open = m.services.find((s) => svcId(m, s) === openSvc);
+    return [
+      h("div", { class: "csvcs", role: "group", "aria-label": `services on ${m.name}` }, m.services.length ? m.services.map((s) => {
+        const on = svcId(m, s) === openSvc;
+        return h("button", { "data-op": "ui:display", class: `svc-chip ${SVC[s.state]}${on ? " on" : ""}`, "data-kind": s.kind, "aria-expanded": String(on), title: `${s.name}: ${s.state} (from ${s.src})`,
+          onclick: () => { openSvc = on ? null : svcId(m, s); rerender(); } }, h("span", { class: "sdot" }, "●"), ` ${s.name} `, h("span", { class: "smetric" }, s.metric));
+      }) : h("span", { class: "muted small" }, "no services known here")),
+      open ? serviceDetail(m, open) : null];
+  }
+  function heavyRow(m) {
+    if (!m.heavy.length) return null;
+    const open = heavyOpen.has(m.key);
+    return h("details", { class: "heavy-row", open: open ? "" : null, ontoggle: (e) => { if (e.target.open === heavyOpen.has(m.key)) return; e.target.open ? heavyOpen.add(m.key) : heavyOpen.delete(m.key); rerender(); } },
+      h("summary", { "data-op": "ui:display", class: "hotText" }, `⚠ ${Machines.heavyLine(m.heavy)}`),
+      open ? h("table", { class: "ctable" },
+        h("thead", {}, h("tr", {}, h("th", { class: "n" }, "pid"), h("th", {}, "command"), h("th", { class: "n" }, "%CPU"), h("th", { class: "n" }, "age"), h("th", {}, "you run it, the board never does"))),
+        h("tbody", {}, m.heavy.map((x) => h("tr", { "data-heavy": `${x.machine}:${x.pid}` },
+          h("td", { class: "n mono" }, String(x.pid)), h("td", { class: "mono", title: x.cmd }, x.cmd, x.untracked ? h("span", { class: "ctag" }, "no run") : null, x.outside ? h("span", { class: "ctag" }, "outside fleetq") : null),
+          h("td", { class: "n" }, x.cpu.toFixed(0)), h("td", { class: "n" }, age(x.elapsed_s)),
+          h("td", {}, ...[x.resubmit, x.kill].filter(Boolean).map((line) => h("div", { class: "capply" }, h("code", { class: "ckill" }, line), " ", copyBtn(line)))))))) : null);
+  }
+  const ROLE = { coordinator: "coordinator", runner: "fleetq runner", probe: null };
+  function card(m) {
+    const y = FleetHealth.of({ probe: m.probe, storage: m.storage, mem: m.mem, load: m.facts.load.value ?? {}, alerts: m.alerts }, gb, num);
+    const badges = [...m.roles.map((r) => ROLE[r]).filter(Boolean), m.fleetq ? null : "not in fleetq", m.here ? "this machine" : null].filter(Boolean);
+    return h("section", { class: `ccard machine${y.level !== "ok" ? " hot" : ""}`, id: `host-${m.key}`, "data-machine": m.key },
       h("div", { class: "chead" },
-        h("h2", {}, x.name, " ", h("span", { class: "muted" }, coord ? "coordinator" : "fleetq host")),
-        h("span", { class: `cprobe ${x.probe.ok ? "ok" : "bad"}`, title: x.probe.error ?? "host probe ok" }, x.probe.ok ? "● probe ok" : `● probe err: ${x.probe.error}`),
-        h("span", { class: "calerts" }, x.alerts.filter((a) => a !== "probe").map((a) => h("span", { class: "chip hot" }, "⚠ ", ALERT[a] ?? a)))),
-      gauges(x),
-      ...cleanRows(x),
-      ProbeTimes.block(x.reads, data?.at),
-      viewNow() === "all" ? memLine(x.mem) : null,
-      h("div", { class: "cstats" },
-        runStat(x.name),
-        stat(coord ? "fleetq slots, all hosts" : "fleetq slots", `${r.active}/${r.slots}`, coord ? "fleetq adapter" : `fleetq adapter · heavy ${r.heavy_active}/${r.heavy_slots}`),
-        stat(coord ? "Queued, any host" : "Queued here", String(r.queued_here), null, hot.has("queued-while-free")),
-        stat("Load 1/5/15", `${num(l.l1)} / ${num(l.l5)} / ${num(l.l15)}`, `${l.cores ?? "?"} cores`, hot.has("load")),
-        stat(coord ? "Memory free" : "Admission free", gb(m.free_bytes), memSub),
-        coord ? null : stat("Memory available", gb(m.available_bytes), [m.physical_bytes != null ? `of ${gb(m.physical_bytes)}` : null, m.pressure && m.pressure !== "normal" ? `${m.pressure} pressure` : null].filter(Boolean).join(" · ")),
-        stat("Disk free", gb(d.free_bytes), diskSub, hot.has("needs-disk"))),
-      detail(x, coord));
+        h("h2", {}, m.name), ...badges.map((b) => h("span", { class: "ctag crole" }, b)),
+        m.names.length ? h("span", { class: "muted small", title: "every name the sources use for this machine" }, `also ${m.names.join(", ")}`) : null,
+        h("span", { class: `cprobe ${DOT[y.level]}`, title: y.causes.join(" · ") || "nothing wrong" }, `● ${y.level}`),
+        h("span", { class: "calerts" }, y.causes.map((c) => h("span", { class: "chip hot" }, "⚠ ", c)))),
+      gauges(m),
+      facts(m),
+      ...services(m),
+      heavyRow(m),
+      ...cleanRows(m),
+      ...cleanupPanel(m),
+      detail(m));
   }
 
-  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
-  /** A run's items as chips: the primary solid, the others outlined. */
+  /** Runs on the selected machines (the run record: whatever started them). */
+  function runsSection(shown) {
+    const only = itemFilter();
+    const rows = shown.flatMap((m) => m.runs.map((r) => ({ ...r, key: m.key }))).filter((x) => only == null || x.items.includes(only)).sort((a, b) => a.id - b.id);
+    return h("section", { class: "ccard runs", id: "runs" },
+      h("div", { class: "chead" }, h("h2", {}, "Runs ", h("span", { class: "muted" }, only == null ? "whatever started them" : `for item #${only}`))),
+      rows.length ? h("table", { class: "ctable" },
+        h("thead", {}, h("tr", {}, h("th", {}, "run"), h("th", {}, "machine"), h("th", {}, "what"), h("th", {}, "item"), h("th", { class: "n" }, "age"), h("th", { class: "n" }, "last beat"), h("th", {}, "state"))),
+        h("tbody", {}, rows.map((x) => h("tr", { class: `run-${x.state}`, "data-run": String(x.id), "data-machine": x.key },
+          h("td", { class: "mono" }, `#${x.id}`, h("span", { class: "ctag" }, x.source)),
+          h("td", {}, x.key, x.pid ? h("span", { class: "muted" }, ` pid ${x.pid}`) : null),
+          h("td", { class: "mono", title: x.label }, x.label, x.note ? h("span", { class: "muted" }, ` · ${x.note}`) : null,
+            x.disk?.delta != null ? h("span", { class: `rdisk${x.disk.delta < -GiB ? " hotText" : " muted"}`, title: `main disk free: ${gb(x.disk.start)} at the start, ${gb(x.disk.end)} ${x.ended_at ? "at the end" : "now"}` }, ` · disk ${x.disk.delta < 0 ? "−" : "+"}${gb(Math.abs(x.disk.delta))}`) : null),
+          h("td", {}, itemLinks(x.items), x.pane ? h("span", { class: "muted" }, ` ${x.pane}`) : null),
+          h("td", { class: "n" }, age((x.ended_at ?? runs.at) - x.started_at)),
+          h("td", { class: "n" }, age(runs.at - x.last_beat)),
+          h("td", {}, h("span", { class: `chip${x.state === "stale" || x.state === "failed" ? " hot" : ""}` }, x.state)))))) : h("p", { class: "muted cempty" }, "no runs open"));
+  }
   const itemLinks = (ids) => (!ids.length ? h("span", { class: "muted" }, "no item") : ids.map((id, i) =>
     h("a", { "data-op": "show", class: `runitem ichip${i === 0 ? " primary" : ""}`, href: `/item/${id}`, title: i === 0 ? "its primary item" : "also works for this item", onclick: (e) => { e.preventDefault(); openDetails({ kind: "item", id }); } }, `#${id}`)));
   const itemFilter = () => { const v = new URLSearchParams(location.search).get("item"); return v ? Number(v) : null; };
 
-  function runsSection(r) {
-    const only = itemFilter();
-    const shown = only == null ? r.runs : r.runs.filter((x) => x.items.includes(only));
-    const hot = r.untracked.length;
-    return h("section", { class: "ccard runs", id: "runs" },
-      h("div", { class: "chead" },
-        h("h2", {}, "Runs ", h("span", { class: "muted" }, only == null ? "every machine, whatever started them" : `for item #${only}`)),
-        hot ? h("span", { class: "chip hot" }, `⚠ ${hot} untracked heavy`) : null,
-        r.not_via_fleetq?.length ? h("span", { class: "chip hot", title: "heavy work that skipped fleetq: no queue, load limit, stall or timeout handling, workspace tracking or owner pane" }, `⚠ ${r.not_via_fleetq.length} not via fleetq`) : null),
-      h("div", { class: "cstats rmachines" }, r.machines.map((m) =>
-        h("div", { class: `cstat rmachine${m.untracked ? " hot" : ""}`, "data-machine": m.machine },
-          h("div", { class: "clabel" }, m.machine),
-          h("div", { class: "cval" }, `${m.running} running`),
-          h("div", { class: "csub muted" }, [m.stale ? `${m.stale} stale` : null, m.longest ? `longest ${age(m.longest.age_s)}${m.longest.item != null ? ` #${m.longest.item}` : ""}` : null, m.untracked ? `${m.untracked} untracked heavy` : m.heavy ? `${m.heavy} heavy` : null].filter(Boolean).join(" · ") || "idle")))),
-      shown.length ? h("table", { class: "ctable" },
-        h("thead", {}, h("tr", {}, h("th", {}, "run"), h("th", {}, "machine"), h("th", {}, "what"), h("th", {}, "item"), h("th", { class: "n" }, "age"), h("th", { class: "n" }, "last beat"), h("th", {}, "state"))),
-        h("tbody", {}, shown.map((x) => h("tr", { class: `run-${x.state}`, "data-run": String(x.id) },
-          h("td", { class: "mono" }, `#${x.id}`, h("span", { class: "ctag" }, x.source)),
-          h("td", {}, x.machine, x.pid ? h("span", { class: "muted" }, ` pid ${x.pid}`) : null),
-          h("td", { class: "mono", title: x.label }, x.label, x.note ? h("span", { class: "muted" }, ` · ${x.note}`) : null,
-            x.disk?.delta != null ? h("span", { class: `rdisk${x.disk.delta < -GiB ? " hotText" : " muted"}`, title: `main disk free: ${gb(x.disk.start)} at the start, ${gb(x.disk.end)} ${x.ended_at ? "at the end" : "now"}` }, ` · disk ${x.disk.delta < 0 ? "−" : "+"}${gb(Math.abs(x.disk.delta))}`) : null),
-          h("td", {}, itemLinks(x.items), x.pane ? h("span", { class: "muted" }, ` ${x.pane}`) : null),
-          h("td", { class: "n" }, age((x.ended_at ?? r.at) - x.started_at)),
-          h("td", { class: "n" }, age(r.at - x.last_beat)),
-          h("td", {}, h("span", { class: `chip${x.state === "stale" || x.state === "failed" ? " hot" : ""}` }, x.state)))))) : h("p", { class: "muted cempty" }, "no runs open"),
-      hot ? h("div", { class: "untracked" },
-        h("h3", {}, `Untracked heavy (${hot}) `, h("span", { class: "muted" }, "busy a long time with no run and no tag")),
-        h("table", { class: "ctable" },
-          h("thead", {}, h("tr", {}, h("th", {}, "machine"), h("th", { class: "n" }, "pid"), h("th", {}, "command"), h("th", { class: "n" }, "%CPU"), h("th", { class: "n" }, "age"), h("th", {}, "to stop it (you run it)"))),
-          h("tbody", {}, r.untracked.map((x) => h("tr", { "data-untracked": `${x.machine}:${x.pid}` },
-            h("td", {}, x.machine), h("td", { class: "n mono" }, String(x.pid)), h("td", { class: "mono", title: x.cmd }, x.cmd || x.exe),
-            h("td", { class: "n" }, x.cpu.toFixed(0)), h("td", { class: "n" }, age(x.elapsed_s)),
-            h("td", {}, x.kill ? h("code", { class: "ckill", title: "the board never runs this; copy it to your terminal if the process should stop" }, x.kill) : null)))))) : null,
-      r.not_via_fleetq?.length ? h("div", { class: "untracked" },
-        h("h3", {}, `Not via fleetq (${r.not_via_fleetq.length}) `, h("span", { class: "muted" }, "heavy work with no queue, load limit, timeout or workspace tracking; the line resubmits it (you run it)")),
-        h("table", { class: "ctable" },
-          h("thead", {}, h("tr", {}, h("th", {}, "machine"), h("th", { class: "n" }, "pid"), h("th", {}, "command"), h("th", { class: "n" }, "%CPU"), h("th", { class: "n" }, "age"), h("th", {}, "resubmit through fleetq"))),
-          h("tbody", {}, r.not_via_fleetq.map((x) => h("tr", { "data-notfleetq": `${x.machine}:${x.pid}` },
-            h("td", {}, x.machine, x.tracked ? null : h("span", { class: "ctag" }, "untracked")), h("td", { class: "n mono" }, String(x.pid)), h("td", { class: "mono", title: x.cmd }, x.exe),
-            h("td", { class: "n" }, x.cpu.toFixed(0)), h("td", { class: "n" }, age(x.elapsed_s)),
-            h("td", {}, h("code", { class: "ckill" }, x.resubmit))))))) : null);
+  // ---- the selection: one state for every section, in the URL (?m=) and remembered per viewer ----
+  const SEL_KEY = "chaos.resources.machine";
+  function selNow() {
+    const q = new URLSearchParams(location.search);
+    const v = q.get("m") ?? q.get("dev"); // ?dev= was the old device pill
+    if (v != null) return v || null;
+    try { return localStorage.getItem(SEL_KEY) || null; } catch { return null; }
   }
-
-  let data = null, runs = null;
-  // ---- the overview (docs/processes.md, "Machines"): one health block for the fleet, then device pills ----
-  const GB2 = (b) => gb(b);
-  const pct = (a, b) => (b ? (a / b) * 100 : null);
-  const health = (x) => FleetHealth.of(x, gb, num);
-  const DOT = { ok: "ok", warning: "warn", low: "bad", down: "bad" };
-  const devNow = () => new URLSearchParams(location.search).get("dev");
-  function setDev(v) {
+  function setSel(key) {
     const u = new URL(location.href);
-    v ? u.searchParams.set("dev", v) : u.searchParams.delete("dev");
+    u.searchParams.delete("dev");
+    key ? u.searchParams.set("m", key) : u.searchParams.delete("m");
     history.replaceState(history.state, "", u);
+    try { key ? localStorage.setItem(SEL_KEY, key) : localStorage.removeItem(SEL_KEY); } catch {}
+    openSvc = null;
     rerender();
   }
-  const bar = (label, p, text, hot) => h("div", { class: `cgauge${hot ? " hot" : ""}` }, h("span", { class: "glabel" }, label),
-    h("span", { class: "gbar" }, p == null ? null : h("span", { class: "gfill", style: `width:${Math.max(0, Math.min(100, p)).toFixed(0)}%` })), h("span", { class: "gtext muted" }, text));
-  function overview(s, r) {
-    const hs = s.hosts.map((x) => ({ x, ...health(x) }));
-    const n = (lv) => hs.filter((y) => y.level === lv).length;
-    const sum = (f) => s.hosts.reduce((a, x) => a + (f(x) ?? 0), 0);
-    const load = sum((x) => x.load.l1), cores = sum((x) => x.load.cores);
-    const memT = sum((x) => x.mem?.stats?.total ?? x.memory.physical_bytes), memA = sum((x) => x.mem?.stats?.available ?? x.memory.available_bytes);
-    const gpus = s.hosts.flatMap((x) => (x.gpu?.devices ?? []).filter((d) => d.util_pct != null).map((d) => ({ host: x.name, ...d })));
-    const busiest = gpus.sort((a, b) => b.util_pct - a.util_pct)[0];
-    const disks = s.hosts.map((x) => x.storage?.main).filter(Boolean), dT = disks.reduce((a, d) => a + d.total, 0), dF = disks.reduce((a, d) => a + d.free, 0);
-    const swaps = s.hosts.map((x) => x.storage?.swap).filter(Boolean), sT = swaps.reduce((a, w) => a + w.total, 0), sU = swaps.reduce((a, w) => a + w.used, 0);
-    const running = sum((x) => x.jobs.length), queued = s.queue?.length ?? 0, failed = (r?.runs ?? []).filter((x) => x.state === "failed").length;
-    const kinds = {};
-    for (const a of s.alerts) (kinds[a.alert] ??= new Set()).add(a.host);
-    const alertText = Object.entries(kinds).filter(([k]) => k !== "probe").map(([k, v]) => `${ALERT[k] ?? k} on ${v.size}`).join(" · ") || "none";
+  const DOT = { ok: "ok", warning: "warn", low: "bad", down: "bad" };
+  const scanning = new Set();
+  async function scanFolders(ms) {
+    for (const m of ms) {
+      scanning.add(m.key); rerender();
+      const r = await op("storage.scan", { machine: m.opName }, { refresh: false });
+      scanning.delete(m.key);
+      if (r.ok) toast(`scanned ${m.name} in ${Math.round(r.result.scan.took_ms / 1000)} s`);
+    }
+    poll();
+  }
+  /** The top bar: which machines, which resource, and the actions on the selected machines. Nothing below repeats them. */
+  function controlBar(ms, shown, sel) {
+    const all = !sel || shown.length !== 1;
+    const storageOn = shown.filter((m) => m.storage || m.here);
+    const busy = finding.size > 0 || scanning.size > 0 || requesting;
+    const asks = shown.map((m) => found.get(m.key)).filter(Boolean).map(picked);
+    const n = asks.reduce((a, x) => a + x.n, 0), bytes = asks.reduce((a, x) => a + x.bytes, 0);
+    const where = all ? `${storageOn.length} machine${storageOn.length === 1 ? "" : "s"}` : shown[0].name;
+    return h("div", { class: "cbar", role: "toolbar", "aria-label": "Machines and actions" },
+      h("div", { class: "cviews cdevs", role: "tablist", "aria-label": "Machines" },
+        h("button", { "data-op": "ui:view", class: `chip${all ? " on" : ""}`, role: "tab", "aria-selected": String(all), onclick: () => setSel(null) }, "All"),
+        ...ms.map((m) => {
+          const y = FleetHealth.of({ probe: m.probe, storage: m.storage, mem: m.mem, load: m.facts.load.value ?? {}, alerts: m.alerts }, gb, num), on = !all && shown[0].key === m.key;
+          return h("button", { "data-op": "ui:view", "data-machine": m.key, class: `chip${on ? " on" : ""}`, role: "tab", "aria-selected": String(on), title: y.causes.join(" · ") || "ok", onclick: () => setSel(m.key) },
+            h("span", { class: `cprobe ${DOT[y.level]}` }, "● "), m.name, y.causes.length ? h("span", { class: "nbadge" }, String(y.causes.length)) : null);
+        })),
+      h("div", { class: "cbarrow" },
+        pills(),
+        h("span", { class: "cactions" },
+          h("button", { "data-op": "compute", title: "read fleetq and probe the machines now", onclick: () => { lastKey = ""; poll(); } }, "Refresh"),
+          h("button", { "data-op": "resources.storage.candidates", disabled: busy || !storageOn.length ? "" : null, title: `audit ${where} for removable worktrees, idle fleetq workspaces and caches`, onclick: () => findCleanup(storageOn) },
+            finding.size ? "Finding…" : asks.length ? "Find again" : "Find cleanup"),
+          h("button", { "data-op": "storage.scan", disabled: busy || !storageOn.length ? "" : null, title: `the biggest folders on ${where}`, onclick: () => scanFolders(storageOn) }, scanning.size ? "Scanning…" : "Scan folders"),
+          asks.length ? h("input", { type: "text", "data-op": "ui:pick", class: "creason", value: reason, placeholder: "reason (default: free disk on <machine>)", "aria-label": "reason", onchange: (e) => { reason = e.target.value; } }) : null,
+          asks.length ? h("button", { "data-op": "resources.storage.request", class: "primary", disabled: n && !busy ? null : "", title: "files a request; the owner applies it at a terminal", onclick: () => requestCleanup(shown) },
+            requesting ? "Requesting…" : `Request cleanup (${n} picked, up to ${gb(bytes)})`) : null,
+          h("span", { class: "muted small" }, `for ${where}`))));
+  }
+
+  /** The fleet in numbers over the selected machines. */
+  function overview(shown) {
+    const sum = (f) => shown.reduce((a, m) => a + (f(m) ?? 0), 0);
+    const load = sum((m) => m.facts.load.value?.l1), cores = sum((m) => m.facts.load.value?.cores);
+    const memT = sum((m) => m.facts.memory.value?.total), memA = sum((m) => m.facts.memory.value?.available);
+    const dT = sum((m) => m.facts.disk.value?.total), dF = sum((m) => (m.facts.disk.value?.total ? m.facts.disk.value.free : 0));
+    const running = sum((m) => m.facts.jobs.value?.running), queued = data.queue?.length ?? 0;
+    const heavy = sum((m) => m.heavy.length), svcDown = shown.flatMap((m) => m.services.filter((s) => s.state === "down" || s.state === "degraded").map((s) => `${s.name} on ${m.name}`));
     const fact = (label, value) => h("div", { class: "ofact" }, h("span", { class: "olabel" }, label), h("span", {}, value));
-    // Top consumers across machines, each naming its machine.
-    const cpu = s.hosts.flatMap((x) => (x.procs?.list ?? []).map((p) => ({ host: x.name, what: p.comm, v: p.cpu, note: "" }))).sort((a, b) => b.v - a.v).slice(0, 5);
-    const mem = s.hosts.flatMap((x) => (x.mem?.top ?? []).map((m) => ({ host: x.name, what: m.exe, v: m.bytes, note: m.owner ?? (m.untracked_heavy ? "untracked heavy" : "") }))).sort((a, b) => b.v - a.v).slice(0, 5);
-    const disk = s.hosts.flatMap((x) => [...(x.storage?.scan?.ok ? x.storage.scan.rows.slice(0, 3).map((f) => ({ host: x.name, what: `~/${f.path}`, v: f.bytes, note: "du upper bound" })) : []),
-      ...(x.storage?.fleetq?.managed ? [{ host: x.name, what: "fleetq workspaces", v: x.storage.fleetq.bytes, note: `${x.storage.fleetq.count}` }] : [])]).sort((a, b) => b.v - a.v).slice(0, 5);
-    const topRow = (kind, y, val) => h("tr", {}, h("td", { class: "muted" }, kind), h("td", { class: "mono" }, y.what), h("td", {}, y.host), h("td", { class: "n" }, val), h("td", { class: "muted" }, y.note));
     return h("section", { class: "ccard overview", id: "overview" },
-      h("div", { class: "chead" }, h("h2", {}, "Fleet ", h("span", { class: "muted" }, `${n("ok")} ok · ${n("warning")} warning · ${n("low")} low · ${n("down")} down`))),
       h("div", { class: "cgauges" },
         bar("CPU", pct(load, cores), cores ? `load ${num(load)} of ${cores} cores` : "–", load > cores),
         bar("Memory", memT ? 100 - pct(memA, memT) : null, memT ? `${gb(memA)} available of ${gb(memT)}` : "–"),
-        bar("GPU", busiest?.util_pct ?? null, gpus.length ? `${gpus.length} readable, busiest ${busiest.util_pct}% (${busiest.host})` : "none readable"),
-        bar("Storage", dT ? 100 - pct(dF, dT) : null, dT ? `${gb(dF)} free of ${gb(dT)}` : "not read yet", hs.some((y) => y.level === "low")),
-        bar("Swap", sT ? pct(sU, sT) : null, sT ? `${gb(sU)} of ${gb(sT)} used` : "–", sT && sU / sT > 0.9)),
+        bar("Storage", dT ? 100 - pct(dF, dT) : null, dT ? `${gb(dF)} free of ${gb(dT)}` : "not read yet")),
       h("div", { class: "ofacts" },
-        fact("Jobs", `${running} running · ${queued} queued · ${failed} failed`),
-        fact("Alerts", alertText),
-        fact("Heavy", `${r?.untracked?.length ?? 0} untracked · ${r?.not_via_fleetq?.length ?? 0} not via fleetq`)),
-      h("h3", {}, "Health"),
-      h("table", { class: "ctable ohealth" }, h("tbody", {}, hs.map((y) => h("tr", { class: y.level === "ok" ? "" : "hot" },
-        h("td", {}, h("a", { "data-op": "ui:view", href: `?dev=${encodeURIComponent(y.x.name)}`, onclick: (e) => { e.preventDefault(); setDev(y.x.name); } }, y.x.name)),
-        h("td", {}, h("span", { class: `cprobe ${DOT[y.level]}` }, `● ${y.level}`)),
-        h("td", {}, y.causes.join(" · ") || "nothing wrong"))))),
-      h("h3", {}, "Top across machines"),
-      h("table", { class: "ctable otop" }, h("tbody", {},
-        ...cpu.map((y) => topRow("CPU", y, `${y.v.toFixed(0)}%`)), ...mem.map((y) => topRow("Memory", y, gb(y.v))), ...disk.map((y) => topRow("Storage", y, gb(y.v))))));
+        fact("Jobs", `${running} running · ${queued} queued`),
+        fact("Services", svcDown.length ? `${svcDown.length} need a look: ${svcDown.join(", ")}` : "all up"),
+        fact("Heavy", heavy ? `${heavy} outside fleetq or with no run` : "none")));
   }
-  function devicePills(s) {
-    const cur = devNow();
-    return h("div", { class: "cviews cdevs", role: "tablist", "aria-label": "Machines" },
-      h("button", { "data-op": "ui:view", class: `chip${!cur ? " on" : ""}`, role: "tab", "aria-selected": String(!cur), onclick: () => setDev(null) }, "All"),
-      ...s.hosts.map((x) => { const y = health(x), on = cur && same(cur, x.name), alerts = x.alerts.filter((a) => a !== "probe").length;
-        return h("button", { "data-op": "ui:view", class: `chip${on ? " on" : ""}`, role: "tab", "aria-selected": String(!!on), title: y.causes.join(" · ") || "ok", onclick: () => setDev(x.name) },
-          h("span", { class: `cprobe ${DOT[y.level]}` }, "● "), x.name, alerts ? h("span", { class: "nbadge" }, String(alerts)) : null); }));
-  }
-  /** All devices, one row each: state, the four gauges as numbers, runs and heavy. */
-  function compactRows(s, r) {
-    const rowOf = (x) => {
-      const y = health(x), l = x.load, st = x.storage?.main, m = x.mem?.stats, dev = x.gpu?.devices?.[0];
-      const mach = r?.machines?.find((z) => same(z.machine, x.name));
-      const cell = (label, v) => h("td", { class: "n" }, h("span", { class: "muted" }, `${label} `), v);
-      return h("tr", { class: y.level === "ok" ? "" : "hot" },
-        h("td", {}, h("a", { "data-op": "ui:view", href: `?dev=${encodeURIComponent(x.name)}`, onclick: (e) => { e.preventDefault(); setDev(x.name); } }, x.name)),
-        h("td", {}, h("span", { class: `cprobe ${DOT[y.level]}` }, `● ${y.level}`)),
-        cell("CPU", l.l1 != null && l.cores ? `${Math.round((l.l1 / l.cores) * 100)}%` : "–"),
-        cell("Mem", m?.total ? `${Math.round(100 - (m.available / m.total) * 100)}%` : "–"),
-        cell("GPU", dev?.util_pct != null ? `${dev.util_pct}%` : "–"),
-        cell("Disk", st ? `${Math.round(100 - st.free_pct)}%` : "–"),
-        h("td", { class: "muted" }, [mach ? `${mach.running} run${mach.running === 1 ? "" : "s"}` : null, mach?.untracked ? `${mach.untracked} heavy` : null, ...y.causes].filter(Boolean).join(" · ")));
-    };
-    return h("section", { class: "ccard devices" }, h("table", { class: "ctable ocompact" }, h("tbody", {}, s.hosts.map(rowOf))));
-  }
+  const pct = (a, b) => (b ? (a / b) * 100 : null);
+  const bar = (label, p, text, hot) => h("div", { class: `cgauge${hot ? " hot" : ""}` }, h("span", { class: "glabel" }, label),
+    h("span", { class: "gbar" }, p == null ? null : h("span", { class: "gfill", style: `width:${Math.max(0, Math.min(100, p)).toFixed(0)}%` })), h("span", { class: "gtext muted" }, text));
 
+  let data = null, runs = null, machines = [];
   function render(raw) {
     data = raw;
     // The filter module decides which running jobs show (by their pane's tags, name and state, and age).
-    const shown = new Set(Filter.view("compute", raw.hosts.flatMap((x) => x.jobs)).visible);
-    const s = { ...raw, hosts: raw.hosts.map((x) => ({ ...x, jobs: x.jobs.filter((j) => shown.has(j.id)) })) };
-    const key = JSON.stringify({ ...s, at: 0, runs: runs && { ...runs, at: 0 } });
+    const shownJobs = new Set(Filter.view("compute", raw.hosts.flatMap((x) => x.jobs)).visible);
+    const s = { ...raw, hosts: raw.hosts.map((x) => ({ ...x, jobs: x.jobs.filter((j) => shownJobs.has(j.id)) })) };
+    const sel = selNow();
+    const key = JSON.stringify({ ...s, at: 0, runs: runs && { ...runs, at: 0 }, sel, v: viewNow() });
     if (key === lastKey) return;
     lastKey = key;
-    const dev = devNow(), chosen = dev ? s.hosts.filter((x) => same(x.name, dev)) : s.hosts;
+    machines = Machines.merge(s, runs);
+    const shown = Machines.select(machines, sel);
+    Procs.only(shown.length === machines.length ? null : shown.flatMap((m) => [m.key, ...m.names]));
     root.replaceChildren(...[
       h("div", { class: "sect-head" },
         h("h2", {}, "Resources ", h("span", { class: "muted" }, `updated ${new Date(s.at).toLocaleTimeString()}`)),
         s.alerts.length ? h("span", { class: "chip hot" }, `⚠ ${s.alerts.length} alert${s.alerts.length > 1 ? "s" : ""}`) : h("span", { class: "chip" }, "no alerts")),
       s.ok ? null : h("p", { class: "cbad" }, `fleetq adapter: ${s.error ?? "fleetq did not answer"}`),
-      overview(s, runs),
-      devicePills(s),
-      pills(),
-      // All with no resource chosen: one row per device. A device, or a resource, shows the full detail.
-      ...(!dev && viewNow() === "all" ? [compactRows(s, runs)] : chosen.map(card)),
-      runs ? runsSection(runs) : null].filter(Boolean));
+      controlBar(machines, shown, sel),
+      shown.length > 1 ? overview(shown) : null,
+      ...shown.map(card),
+      runs ? runsSection(shown) : null].filter(Boolean));
   }
 
   const rerender = () => { if (root && data) { lastKey = ""; render(data); } };
@@ -501,9 +504,16 @@
     }
   }
 
+  // Ctrl+J: every machine (it selects it), then the sections.
+  globalThis.Jump?.register("compute", () => [
+    ...machines.map((m) => ({ label: m.name, group: "Machine", badge: m.names.join(", ") || undefined, anchor: () => { setSel(m.key); document.getElementById(`host-${m.key}`)?.scrollIntoView({ block: "start" }); } })),
+    { label: "Runs", anchor: "runs", group: "Section" },
+    { label: "Processes by item", anchor: () => Procs.open(), group: "Section" },
+  ]);
+
   const page = ((globalThis.Pages ??= {}).compute = {
     mount(el) {
-      root = h("div", { class: "ccards" }, h("section", {}, h("h2", {}, "Compute"), h("p", { class: "muted" }, "Loading…")));
+      root = h("div", { class: "ccards" }, h("section", {}, h("h2", {}, "Resources"), h("p", { class: "muted" }, "Loading…")));
       lastKey = "";
       el.replaceChildren(root);
       Procs.mount(el);

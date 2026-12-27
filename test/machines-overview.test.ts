@@ -24,9 +24,9 @@ test("the fleet line counts machines per state", () => {
   expect(F.counts(["ok", "low", "warning", "low"])).toEqual({ ok: 1, warning: 1, low: 2, down: 0 });
 });
 
-test("the page keeps the device and resource choices in the URL, and shows the overview above them", () => {
+test("the page keeps the machine and resource choices in the URL, and the top bar above the cards", () => {
   const js = readFileSync(`${import.meta.dir}/../public/pages/compute.js`, "utf8");
-  expect(js).toContain('new URLSearchParams(location.search).get("dev")');
+  expect(js).toContain('key ? u.searchParams.set("m", key) : u.searchParams.delete("m");');
   expect(js).toContain('v === "all" ? u.searchParams.delete("res") : u.searchParams.set("res", v);');
-  expect(js).toContain("overview(s, runs),\n      devicePills(s),\n      pills(),");
+  expect(js).toContain("controlBar(machines, shown, sel),\n      shown.length > 1 ? overview(shown) : null,\n      ...shown.map(card),");
 });
