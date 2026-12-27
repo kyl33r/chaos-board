@@ -60,10 +60,9 @@ export function projectIndex(db: Database): ProjectIndex {
 }
 
 /** Each project with its overview line: the next thing for the owner, blocking and needs-you counts, agents moving, open runs, tokens today. */
-export function projectList(db: Database): Project[] {
+export function projectList(db: Database, ix: ProjectIndex = projectIndex(db)): Project[] {
   const ds = domains(db);
   if (!ds.length) return [];
-  const ix = projectIndex(db);
   const nexts = nextList(db, { n: 1 });
   // Needs you counts the same rows Approvals groups by project: items, prompts, panes waiting, ledger rows pending.
   const needRows = needsList(db).map((r) => {
@@ -105,5 +104,6 @@ export const COMMANDS: Command[] = [
 
 export async function handle(db: Database, url: URL): Promise<Response | null> {
   if (url.pathname !== "/api/projects") return null;
-  return Response.json({ projects: projectList(db), index: projectIndex(db) });
+  const index = projectIndex(db);
+  return Response.json({ projects: projectList(db, index), index });
 }
