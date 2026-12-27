@@ -71,7 +71,8 @@ export function projectList(db: Database, ix: ProjectIndex = projectIndex(db)): 
     return [...out];
   });
   const moving = new Set(db.query<{ name: string }, []>("SELECT name FROM panes WHERE ',' || pstates || ',' LIKE '%,moving,%'").all().map((r) => r.name));
-  const runs = db.query<{ item: number | null; pane: string | null }, []>("SELECT item, pane FROM runs WHERE state = 'running'").all();
+  let runs: { item: number | null; pane: string | null }[] = []; // the run record's table exists once a run was recorded (runs.ts)
+  try { runs = db.query<{ item: number | null; pane: string | null }, []>("SELECT item, pane FROM runs WHERE state = 'running'").all(); } catch {}
   let usage: { name: string; weighted: number }[] = [];
   try { usage = usageReport(db, "pane", "24h", undefined, 500).rows as { name: string; weighted: number }[]; } catch {}
   return ds.map((d) => {

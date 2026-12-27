@@ -101,8 +101,7 @@ describe("the project: field, the same grammar as tag: and pane:", () => {
   });
 
   test("the CLI reads narrow the same way: board projects, mine and focus with --filter project:", async () => {
-    const mine = (await op("mine", { filter: "project:beacon" })).rows ?? (await op("mine", { filter: "project:beacon" })).mine;
-    expect(JSON.stringify(mine)).toContain("Quiet hours");
+    expect(JSON.stringify((await op("mine", { filter: "project:beacon" })).entries)).toContain("Quiet hours");
     expect(JSON.stringify(await op("mine", { filter: "project:atlas" }))).not.toContain("Quiet hours");
     expect((await op("projects", {})).projects.map((p: any) => p.id)).toEqual(["atlas", "beacon"]);
   });
