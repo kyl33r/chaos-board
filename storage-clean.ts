@@ -566,7 +566,7 @@ export const COMMANDS: Command[] = [
     name: "storage.clean", tool: "storage_clean", write: true, noTx: true,
     summary: "Apply a clean request (the owner, typed at a terminal; or an agent under the owner's cleanup grant for that machine when it covers every row; never the page): each worktree checked again, the unchanged ones removed with git worktree remove in batches of 5 (branches kept), df before and after each batch in a run record, stopping when a batch frees under storage.clean_min_batch_mb; each owning pane gets a table with the line that recreates its worktree. Without --apply: the plan.",
     props: { request: { type: "array", items: { type: "string" }, description: "the clean request's number, or several: --request 4,5 or --request 4 5 (applied in order)" }, more: { type: "string", description: "more request numbers" }, apply: { type: "boolean", description: "do it (the owner, or an agent under a cleanup grant)" } },
-    required: ["request"], positional: ["more"],
+    positional: ["more"],
     run: async (db, a, ctx) => {
       const ids = requestIds(a.request, a.more);
       if (!ids.length) throw new BoardError("which request?", "invalid", "--request 4, or --request 4,5");

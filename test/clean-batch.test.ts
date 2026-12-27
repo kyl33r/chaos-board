@@ -72,6 +72,15 @@ describe("applying several", () => {
     expect(out.compact).toContain(`apply all, in order: board storage clean --request ${r.request.id},${other} --apply`);
   });
 
+  test("the number can be the word after the command: storage clean 4, and storage clean 4 5", async () => {
+    const pending = db.query<{ id: number }, []>("SELECT id FROM resource_requests WHERE verb = 'clean' AND state = 'pending' AND expires_at > unixepoch() ORDER BY id").all().map((x) => x.id);
+    const one = (await call(db, "storage.clean", { more: String(pending[0]) }, agent)) as any;
+    expect(one.request.id).toBe(pending[0]);
+    const two = (await call(db, "storage.clean", { more: pending.slice(0, 2).join(" ") }, agent)) as any;
+    expect(two.requests.map((x: any) => x.id)).toEqual(pending.slice(0, 2));
+    await expect(call(db, "storage.clean", {}, agent)).rejects.toThrow("which request?");
+  });
+
   test("an agent's batch is refused one by one when no grant covers it, and nothing is removed", async () => {
     const pending = db.query<{ id: number }, []>("SELECT id FROM resource_requests WHERE verb = 'clean' AND state = 'pending' AND expires_at > unixepoch() ORDER BY id").all().map((x) => x.id);
     const out = (await call(db, "storage.clean", { request: pending.map(String), apply: true }, agent)) as any;
