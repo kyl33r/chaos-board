@@ -661,9 +661,9 @@ export const ops = {
     if (t.length > 4000) throw new BoardError("a report is at most 4000 characters", "invalid", "link the long version with --link");
     if (link && !/^(https?:\/\/|\/|~\/)/.test(link)) throw new BoardError("--link must be a URL or a file path", "invalid", "--link https://… or --link ~/path/to/file");
     const pane = /^cli:(.+)$/.exec(ctx.actor)?.[1] ?? "";
-    db.run("INSERT INTO item_reports (item_id, actor, pane, text, link) VALUES (?, ?, ?, ?, ?)", [id, ctx.actor, pane, t, link]);
-    logEvent(db, ctx, { item: id, table: i.table_id }, `report: ${t.replace(/\s+/g, " ").slice(0, 200)}`);
-    return db.query<{ id: number }, []>("SELECT last_insert_rowid() AS id").get()!.id;
+    const report = Number(db.run("INSERT INTO item_reports (item_id, actor, pane, text, link) VALUES (?, ?, ?, ?, ?)", [id, ctx.actor, pane, t, link]).lastInsertRowid);
+    logEvent(db, ctx, { item: id, table: i.table_id }, `report: ${t.replace(/\s+/g, " ").slice(0, 200)}`); // its own row: last_insert_rowid() is the event's now
+    return report;
   },
 
   itemPin(db: Database, ctx: Ctx, id: number, on: boolean) {
