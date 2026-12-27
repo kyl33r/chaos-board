@@ -114,7 +114,7 @@ describe("perms migrate", () => {
     writeFileSync(f, JSON.stringify({ permissions: { allow: ["Bash(git status)"] } }));
     const out = migrateLines(f).join("\n");
     expect(out).toContain('"Bash(chaos ops run:*)"');
-    expect(out).toContain('"Bash(board ops run:*)"');
+    expect(out).toContain('"Bash(chaos ops run:*)"');
     writeFileSync(f, JSON.stringify({ permissions: { allow: ["Bash(chaos ops run:*)", "Bash(board ops run:*)"] } }));
     const kept = migrateLines(f).join("\n");
     expect(kept).not.toContain("add to your settings allow list");

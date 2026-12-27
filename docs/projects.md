@@ -1,7 +1,7 @@
 # Projects and the project scope
 
 The owner runs several projects at once. A **project** is an open goal with key `domain:<id>`. To make one:
-`board item add Work "Atlas" --kind goal --key domain:atlas`.
+`chaos item add Work "Atlas" --kind goal --key domain:atlas`.
 
 ## What belongs to a project
 
@@ -34,7 +34,7 @@ keep their own filters, and the scope narrows them too.
 
 ## Colour
 
-A project's colour is its tag's colour when the owner set one (`board tag color atlas '#4aa3ff'`). Otherwise it
+A project's colour is its tag's colour when the owner set one (`chaos tag color atlas '#4aa3ff'`). Otherwise it
 is picked from a fixed palette by the id alone, so adding or removing a project never shifts another one's
 colour. Rows show a project badge in that colour. No badge shows when the scope is one project.
 
@@ -50,7 +50,7 @@ colour. Rows show a project badge in that colour. No badge shows when the scope 
 ## CLI
 
 ```sh
-board projects                          # one line per project
-board mine --filter project:atlas       # any read verb takes project: in --filter
-board focus --project atlas,beacon --short
+chaos projects                          # one line per project
+chaos mine --filter project:atlas       # any read verb takes project: in --filter
+chaos focus --project atlas,beacon --short
 ```

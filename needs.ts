@@ -1,5 +1,5 @@
 // Everything waiting on the owner's choice, in one list (the Approvals page's Decide and Review lanes, Next 3,
-// board mine): board items flagged needs-you (including prompts imported from the data folder) and panes whose
+// chaos mine): board items flagged needs-you (including prompts imported from the data folder) and panes whose
 // session waits on input.
 // Read-only for agents (chaos needs); clearing an item stays the owner's (the board's done button).
 import type { Database } from "bun:sqlite";
@@ -87,7 +87,7 @@ export function needsList(db: Database, o: { sort?: string; desc?: boolean } = {
     created_at: r.at, updated_at: r.at, status: "needs", pane_tags: [], pane_states: [],
     clean: { id: r.id, host: r.host, remove: 0, upper: 0, by: r.by, expired: r.expired, apply: r.apply },
   });
-  // A ledger row pending the owner (docs/decisions.md): decided on Approvals → Ledger, with board decide supersede.
+  // A ledger row pending the owner (docs/decisions.md): decided on Approvals → Ledger, with chaos decide supersede.
   const isGoal = db.query<{ kind: string }, [number]>("SELECT kind FROM items WHERE id = ?");
   for (const d of pendingOwner(db)) rows.push({
     source: "decision", key: `decision:${d.id}`, id: null, title: `Decide: ${d.title}`,
@@ -95,7 +95,7 @@ export function needsList(db: Database, o: { sort?: string; desc?: boolean } = {
     pane: d.by === "owner" ? null : d.by, closed_owner: null, handoff: null, table: null, tags: /^[a-z0-9]+(?:[-_.][a-z0-9]+)*$/.test(d.project) ? [d.project] : [],
     link: `/approvals?d=${d.id}#ledger`, created_at: d.at, updated_at: d.at, status: "needs", pane_tags: [], pane_states: [],
     goals: d.links.filter((x) => isGoal.get(x)?.kind === "goal"),
-    decision: { id: d.id, project: d.project, kind: d.kind, recommended: d.recommended, by: d.by, line: `board decide supersede ${d.id} --status applied --basis owner` },
+    decision: { id: d.id, project: d.project, kind: d.kind, recommended: d.recommended, by: d.by, line: `chaos decide supersede ${d.id} --status applied --basis owner` },
   });
   const key = o.sort === "updated" ? "updated_at" : "created_at";
   return rows.sort((a, b) => (o.desc === false ? a[key] - b[key] : b[key] - a[key]) || (b.id ?? 0) - (a.id ?? 0));

@@ -6,11 +6,11 @@ next to the claim. The files never leave the board: they are not in any reposito
 ## Attach
 
 ```sh
-board attach item 12 shot.png --caption "the login form after the fix"
-board attach decision 7 diagram.pdf
-board item report 12 "pushed the fix" --attach before.png --attach after.png
-board item done 12 "merged !34" --attach result.png
-board decide "Use a grid" --project alpha --kind design --basis judgment --attach mock.png
+chaos attach item 12 shot.png --caption "the login form after the fix"
+chaos attach decision 7 diagram.pdf
+chaos item report 12 "pushed the fix" --attach before.png --attach after.png
+chaos item done 12 "merged !34" --attach result.png
+chaos decide "Use a grid" --project alpha --kind design --basis judgment --attach mock.png
 ```
 
 A file links to any of: `item`, `report`, `decision`, `run`, `goal`, `approval`. One file can link to many rows.
@@ -19,12 +19,12 @@ Attaching the same file to the same row twice is one link.
 ## Screenshot the page you changed
 
 ```sh
-board shot board --attach item:12                       # a page by name
-board shot "/approvals#ledger" --select "#ledger-media"  # a path, one element
-board shot approvals --out /tmp/a.png                    # keep the PNG, attach later
+chaos shot board --attach item:12                       # a page by name
+chaos shot "/approvals#ledger" --select "#ledger-media"  # a path, one element
+chaos shot approvals --out /tmp/a.png                    # keep the PNG, attach later
 ```
 
-`board shot` drives a headless Chromium (`scripts/media/cdp.ts`) against the local board at
+`chaos shot` drives a headless Chromium (`scripts/media/cdp.ts`) against the local board at
 `server.port`. It refuses a URL on another host; only the owner can pass `--allow-remote`.
 
 It uses `CHAOS_BROWSER` when set, else Playwright's headless shell when installed, else a Chrome-family
@@ -50,15 +50,15 @@ as they are.
 
 Every attach, removal and cleanup is one row of the media ledger: append-only (an update or delete trigger
 refuses edits) and hash-chained, each row carrying the file's sha256. A decision row with attachments also
-stores their hashes in the decision ledger's own chain. `board media verify` re-hashes every file, walks both
+stores their hashes in the decision ledger's own chain. `chaos media verify` re-hashes every file, walks both
 chains and names what fails: a file whose bytes changed, a missing file, an edited or removed row.
 
 ## Read
 
 ```sh
-board media list [--kind item --id 12] [--project alpha] [--since 7]
-board media show 2e76fa12          # the hash or its first 8+ characters
-board media open 2e76fa12 --go     # open it on this machine
+chaos media list [--kind item --id 12] [--project alpha] [--since 7]
+chaos media show 2e76fa12          # the hash or its first 8+ characters
+chaos media open 2e76fa12 --go     # open it on this machine
 ```
 
 On the page: thumbnails on Board rows, in the item drawer (its own files and each report's), and in Approvals'
@@ -68,10 +68,10 @@ and its hash. The Ledger lane ends with a gallery, filtered by project, kind and
 ## Privacy and cleanup
 
 - Attachments are private to this board. Attaching to an item that links to a pull request or a remote page
-  prints a warning: the file stays here, so don't paste it there. `board export` says how many attachments it
+  prints a warning: the file stays here, so don't paste it there. `chaos export` says how many attachments it
   leaves out.
-- `board media rm <hash>` is the owner's only. The file goes; a tombstone row stays in the ledger.
-- `board media clean request --older-than 30` asks the owner to remove files older than 30 days that no open
+- `chaos media rm <hash>` is the owner's only. The file goes; a tombstone row stays in the ledger.
+- `chaos media clean request --older-than 30` asks the owner to remove files older than 30 days that no open
   row links (an open item or goal and their reports, a live decision, a run in flight, an open approval). It
-  shows on Settings → Cleanup with the line the owner types: `board media clean --request N --apply`. Each
+  shows on Settings → Cleanup with the line the owner types: `chaos media clean --request N --apply`. Each
   file is checked again when the owner applies it.

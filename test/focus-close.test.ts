@@ -74,7 +74,7 @@ describe("the preview", () => {
     expect(p.preview.rows.slice(0, 3).map((r: any) => r.needs_you)).toEqual([true, true, true]);
     expect(p.compact.split("\n")[0]).toBe('Close focus "Demo A: the old focus" (tag alpha): preview, nothing changed yet');
     expect(p.compact).toMatch(new RegExp(`\\n  #${ids.nLive} +carry → Demo B: the new focus +default +\\d+d +Unlock the build keychain · blocks #${ids.blocked}`));
-    expect(p.compact).toContain("\napply:  board focus close alpha --apply");
+    expect(p.compact).toContain("\napply:  chaos focus close alpha --apply");
     expect(JSON.stringify(db.query("SELECT id, status, table_id, needs_you, updated_at FROM items ORDER BY id").all())).toBe(before);
   });
 

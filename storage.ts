@@ -284,7 +284,7 @@ function alertBrief(db: Database, host: string, r: DiskRead): string {
   const s = lastScan(db, host);
   const m = r.main!;
   const lines = [`${m.label}: ${gb(m.free)} free of ${gb(m.total)} (${m.free_pct}%).`];
-  if (!s || !s.ok) lines.push(`No folder scan yet: board storage scan ${host}`);
+  if (!s || !s.ok) lines.push(`No folder scan yet: chaos storage scan ${host}`);
   else {
     lines.push(`Biggest folders (scan ${localStamp(s.at * 1000)}; du sizes are upper bounds):`);
     for (const x of s.rows.slice(0, 5)) lines.push(`  ~/${x.path}  ${gb(x.bytes)}`);

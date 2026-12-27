@@ -120,7 +120,7 @@ Code `Bash(...)` rule, the hook sees the working directory, so a rule can hold i
   (`git -c alias.p='push -f' p`), so the safety rests on the exact allows.
 - **Built in, whatever the rules say:** `gh auth switch|login|logout|refresh|token` and
   `glab auth login|logout` are denied in any part of a line. One switch changes the account for every pane;
-  logins are the owner's (`board identity login`, [identities.md](identities.md)).
+  logins are the owner's (`chaos identity login`, [identities.md](identities.md)).
 - **`Edit` rules are for files.** See "File edits" below.
 - `capability` links a rule to a standing capability record. `chaos perms list` says when the record is
   missing.
@@ -148,6 +148,9 @@ The owner installs it once, in `~/.claude/settings.json`:
 "hooks": { "PreToolUse": [ { "matcher": "Bash",
   "hooks": [ { "type": "command", "command": "chaos perms hook", "timeout": 5, "onFailure": "block" } ] } ] }
 ```
+
+The hook runs `chaos` from your PATH, not from your shell's aliases: link `bin/chaos` (and `bin/board`, the same
+command) into a folder on PATH first (README, "Install and run"). `chaos perms migrate` prints this line too.
 
 `chaos perms hook` reads the hook's JSON (the command and `cwd`) and decides in this order:
 
@@ -497,8 +500,8 @@ desktop notification. The table lists each event, where it shows, and what else 
 | An agent's tool call is denied | Approvals → Decide → Denied calls; the badge, red when high risk | none | Send to the pane, Copy, Dismiss, or approve in bulk |
 | A secret use is refused or blocked (docs/secret-guardrails.md) | the secret's history and the board's history | yes, a macOS notification "Chaos Board: secret refused" | none needed; the agent was told why |
 | A machine's main disk falls below `storage.alert_pct` (10%) | an Inbox needs-you item; Machines → Storage; Settings → Cleanup | none | Clears itself above `storage.clear_pct` (12%) |
-| An agent asks to clean worktrees or close a focus | Waiting on you with the exact line (a cleanup is applied only by typing it at a terminal; a focus close has Apply); Settings → Cleanup | none | On apply, each affected pane gets one notice: a report on its item and in `board mine` |
-| Game mode: a level-up or a milestone (`board game notify on`) | the game bar | yes, a cmux notification | none |
+| An agent asks to clean worktrees or close a focus | Waiting on you with the exact line (a cleanup is applied only by typing it at a terminal; a focus close has Apply); Settings → Cleanup | none | On apply, each affected pane gets one notice: a report on its item and in `chaos mine` |
+| Game mode: a level-up or a milestone (`chaos game notify on`) | the game bar | yes, a cmux notification | none |
 
 A pane is told about a close, a reopen or a clean once per event (`focus_close_notices`), so applying twice
 never sends twice.

@@ -84,7 +84,7 @@ describe("an agent", () => {
   test("is refused without a rule: logged, the owner notified, the Keychain never read", async () => {
     const r = await run(RULE);
     expect(r.code).toBe(126);
-    expect(r.err).toMatch(/exact rule: board perms allow/);
+    expect(r.err).toMatch(/exact rule: chaos perms allow/);
     expect(keychainReads).toBe(0);
     expect(scripts).toEqual([]);
     expect((await uses())[0]).toMatchObject({ decision: "refused", host: "mini", names: ["NPM_TOKEN"], pane: "worker" });
@@ -148,7 +148,7 @@ describe("refusals, even for the owner", () => {
     setSetting(db, UI, "secrets.primary", "");
     sshDown = true;
     const r = await run(RULE, OWNER);
-    expect([r.code, r.err]).toEqual([255, "board secrets: ssh to mini failed (exit 255)\n"]);
+    expect([r.code, r.err]).toEqual([255, "chaos secrets: ssh to mini failed (exit 255)\n"]);
     expect(scripts.length).toBe(1);
   });
 });

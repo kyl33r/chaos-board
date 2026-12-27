@@ -55,7 +55,7 @@ describe("writing rows", () => {
   });
   test("an unknown kind names the command that adds it; an added kind works for everyone", async () => {
     const e = await refusal(decide({ title: "Logo pass", project: "beta", kind: "branding", basis: "default" }));
-    expect(e.fix).toBe('add it: board decide kind branding "<what it is>" (board decisions kinds lists them)');
+    expect(e.fix).toBe('add it: chaos decide kind branding "<what it is>" (chaos decisions kinds lists them)');
     await call(db, "decide.kind", { kind: "branding", summary: "logos and names" }, agent);
     expect((await decide({ title: "Logo pass", project: "beta", kind: "branding", basis: "default" })).kind).toBe("branding");
     expect((await refusal(call(db, "decide.kind", { kind: "branding", summary: "again" }, agent))).code).toBe("conflict");
@@ -80,10 +80,10 @@ describe("the owner's grant", () => {
     const r = await decide({ title: "Load test the queue", project: "beta", kind: "run", chosen: "ran, $12", basis: "grant:full-autonomy" });
     expect(r).toMatchObject({ basis: "grant", basis_ref: "full-autonomy", grant_id: list(db, { kind: "grant" })[0].id });
     const e = await refusal(decide({ title: "x", project: "beta", kind: "run", basis: "grant:night-shift" }));
-    expect([e.code, e.fix]).toEqual(["not_found", 'the owner records it: board decide grant night-shift --scope "…" --exclude "…; …"']);
+    expect([e.code, e.fix]).toEqual(["not_found", 'the owner records it: chaos decide grant night-shift --scope "…" --exclude "…; …"']);
   });
   test("a grant row isn't made with decide, and an agent can't supersede one", async () => {
-    expect((await refusal(decide({ title: "self-grant", project: "beta", kind: "grant", basis: "default" }))).fix).toContain("board decide grant");
+    expect((await refusal(decide({ title: "self-grant", project: "beta", kind: "grant", basis: "default" }))).fix).toContain("chaos decide grant");
     const g = list(db, { kind: "grant" })[0];
     expect((await refusal(call(db, "decide.supersede", { id: g.id, evidence: "x" }, agent))).code).toBe("forbidden");
   });
@@ -101,9 +101,9 @@ describe("append-only, chained, corrected by superseding", () => {
     expect(list(db, { all: true }).find((x) => x.id === 1)).toMatchObject({ current: false, shown_status: "superseded", superseded_by: r.id });
     expect(list(db).some((x) => x.id === 1)).toBe(false);
     const e = await refusal(call(db, "decide.supersede", { id: 1, status: "applied" }, agent));
-    expect([e.code, e.fix]).toEqual(["conflict", `supersede the current row: board decide supersede ${r.id} …`]);
+    expect([e.code, e.fix]).toEqual(["conflict", `supersede the current row: chaos decide supersede ${r.id} …`]);
     expect((await refusal(call(db, "decide.supersede", { id: r.id }, agent))).message).toBe(`nothing changes D${r.id}`);
-    expect((await refusal(call(db, "decide.supersede", { id: r.id, status: "superseded" }, agent))).fix).toBe("board decide supersede <id> …");
+    expect((await refusal(call(db, "decide.supersede", { id: r.id, status: "superseded" }, agent))).fix).toBe("chaos decide supersede <id> …");
   });
   test("only the owner reverses a row; the reversed row reads reversed", async () => {
     const head = list(db, { project: "alpha" })[0];
@@ -125,7 +125,7 @@ describe("importing a ledger file", () => {
   test("every line is checked first: a missing grant stops the whole file and names the owner's command", async () => {
     const fresh = open(`${dir}/import.db`);
     const e = await refusal(() => importTsv(fresh, OWNER, SEED));
-    expect(e.data.compact).toContain('no current grant named "full-autonomy": the owner records it first: board decide grant full-autonomy');
+    expect(e.data.compact).toContain('no current grant named "full-autonomy": the owner records it first: chaos decide grant full-autonomy');
     expect(list(fresh, { all: true })).toEqual([]);
     closeDb(fresh);
   });
@@ -181,11 +181,11 @@ describe("rows pending the owner feed Needs, Next 3 and mine", () => {
     const rows = needsList(db).filter((r) => r.source === "decision");
     expect(rows.map((r) => r.key).sort()).toEqual(pend.map((d) => `decision:${d.id}`).sort());
     const cut = rows.find((r) => r.title === "Decide: Cut 1.4.0")!;
-    expect(cut).toMatchObject({ tags: ["launch"], link: `/approvals?d=${cut.decision!.id}#ledger`, decision: { line: `board decide supersede ${cut.decision!.id} --status applied --basis owner` } });
+    expect(cut).toMatchObject({ tags: ["launch"], link: `/approvals?d=${cut.decision!.id}#ledger`, decision: { line: `chaos decide supersede ${cut.decision!.id} --status applied --basis owner` } });
     const launch = nextList(db, { focus: "launch", n: 0 })[0];
     expect(launch.next.map((x) => x.title)).toContain("Decide: Cut 1.4.0");
     const mine = mineList(db, { k: 10 }).entries.find((e) => e.kind === "decision" && e.title === "Decide: Cut 1.4.0")!;
-    expect(mine.ask).toContain(`board decide supersede ${cut.decision!.id} --status applied --basis owner`);
+    expect(mine.ask).toContain(`chaos decide supersede ${cut.decision!.id} --status applied --basis owner`);
   });
   test("deciding it (a superseding row) takes it off Needs", async () => {
     const d = pendingOwner(db).find((x) => x.title === "Cut 1.4.0")!;

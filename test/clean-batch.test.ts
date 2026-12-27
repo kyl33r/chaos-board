@@ -32,7 +32,7 @@ test("request numbers: 4,5 and 4 5 and #6, in order, each once; anything else is
   expect(requestIds(4)).toEqual([4]);
   expect(() => requestIds(["4", "five"])).toThrow(/a request is a number; got "five"/);
   expect(applyAllLine([4])).toBeNull();
-  expect(applyAllLine([4, 5])).toBe("board storage clean --request 4,5 --apply");
+  expect(applyAllLine([4, 5])).toBe("chaos storage clean --request 4,5 --apply");
 });
 
 describe("applying several", () => {
@@ -69,7 +69,7 @@ describe("applying several", () => {
     const other = copyTo(r.request.id, "elsewhere");
     const out = (await call(db, "storage.clean", { request: [String(r.request.id)], more: String(other) }, agent)) as any;
     expect(out.requests.map((x: any) => x.id)).toEqual([r.request.id, other]);
-    expect(out.compact).toContain(`apply all, in order: board storage clean --request ${r.request.id},${other} --apply`);
+    expect(out.compact).toContain(`apply all, in order: chaos storage clean --request ${r.request.id},${other} --apply`);
   });
 
   test("the number can be the word after the command: storage clean 4, and storage clean 4 5", async () => {
@@ -93,7 +93,7 @@ test("Needs carries one Copy all line for every pending, unexpired clean request
   const pending = db.query<{ id: number }, []>("SELECT id FROM resource_requests WHERE verb = 'clean' AND state = 'pending' AND expires_at > unixepoch() ORDER BY id").all().map((x) => x.id);
   expect(pending.length).toBeGreaterThanOrEqual(2);
   const j = await (await needsApi(db, new URL("http://x/api/needs")))!.json();
-  expect(j.clean_all).toBe(`board storage clean --request ${pending.join(",")} --apply`);
+  expect(j.clean_all).toBe(`chaos storage clean --request ${pending.join(",")} --apply`);
   db.run(`UPDATE resource_requests SET state = 'superseded' WHERE id IN (${pending.slice(1).join(",")})`);
   expect((await (await needsApi(db, new URL("http://x/api/needs")))!.json()).clean_all).toBeNull();
 });

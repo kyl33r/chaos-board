@@ -75,7 +75,7 @@ export function grantEnds(db: Database, now: number): (op: string) => number | n
 }
 
 /**
- * The one ranking, for Next 3 (next.ts, board next), the Board page's needs view and Approvals. A pinned row
+ * The one ranking, for Next 3 (next.ts, chaos next), the Board page's needs view and Approvals. A pinned row
  * first, whatever the order; then "next" puts what waits on it (unblocks_n) before the ask kind (a line only the
  * owner types, a decision, an FYI), and "needs" the ask kind before what waits on it; then the oldest.
  */

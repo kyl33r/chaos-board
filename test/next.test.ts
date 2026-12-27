@@ -121,7 +121,7 @@ test("board next as text: a header per focus, ! for a pin, the line to type, and
   expect(text).toMatch(new RegExp(`^  ! #${ids.red} +Nightly build is red`, "m"));
   expect(text).toMatch(new RegExp(`^  2 #${ids.merge} +Merge the payment form \\(3 wait\\) +git merge --ff-only pay-form$`, "m"));
   expect(text).toMatch(new RegExp(`^  3 #${ids.pick} .*decide on the board$`, "m"));
-  expect(text).toContain("  + 3 more (0 blocking): board next --focus checkout --n 0");
+  expect(text).toContain("  + 3 more (0 blocking): chaos next --focus checkout --n 0");
   expect(text).toContain("Release 2.4: 0 need you\n  nothing waits on you");
 });
 

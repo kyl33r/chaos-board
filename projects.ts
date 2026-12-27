@@ -90,7 +90,7 @@ export function projectList(db: Database, ix: ProjectIndex = projectIndex(db)): 
 }
 
 export function projectsText(ps: Project[]): string {
-  if (!ps.length) return "no projects: a project is an open goal with key domain:<id> (board item add Work \"Atlas\" --kind goal --key domain:atlas)";
+  if (!ps.length) return "no projects: a project is an open goal with key domain:<id> (chaos item add Work \"Atlas\" --kind goal --key domain:atlas)";
   return ps.map((p) => `${p.id.padEnd(12)} ${String(p.needs).padStart(3)} need you  ${String(p.blocking).padStart(2)} blocking  ${String(p.agents).padStart(2)} moving  ${String(p.runs).padStart(2)} runs  next: ${p.next ? `${p.next.id != null ? `#${p.next.id} ` : ""}${p.next.title}` : "nothing"}`).join("\n");
 }
 

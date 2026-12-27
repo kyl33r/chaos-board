@@ -1,6 +1,6 @@
 // Compact reads (docs/short-output.md): state for the master and every pane without JSON dumps.
-// One line per item (`#id state owner | title | needs: … | !MR`), `board brief <id>` (one screen),
-// `board goal <id>` (counts per phase, open ids), and `--ids` (a comma list for scripts). Items are #n,
+// One line per item (`#id state owner | title | needs: … | !MR`), `chaos brief <id>` (one screen),
+// `chaos goal <id>` (counts per phase, open ids), and `--ids` (a comma list for scripts). Items are #n,
 // merge and pull requests !n. Read-only; the default outputs of the commands they extend don't change.
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
@@ -56,7 +56,7 @@ export const SHORT_PROPS = {
   ids: { type: "boolean", description: "only the item ids, comma-separated (for scripts)" },
 } as const;
 
-// ---- board brief <id> ----
+// ---- chaos brief <id> ----
 
 /** Item ids an item says it waits on: "blocked by #12", "waiting on #12 and #14", "depends on #9", "after #7", in its note or latest report. */
 export function blockedBy(db: Database, text: string, self: number): number[] {
@@ -70,7 +70,7 @@ export function blockedBy(db: Database, text: string, self: number): number[] {
 
 const ago = (s: number) => (s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : s < 172800 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`);
 
-/** `board brief` with no id: who is waiting on whom (every needs-you item by pane), the machines, the perms review. */
+/** `chaos brief` with no id: who is waiting on whom (every needs-you item by pane), the machines, the perms review. */
 export function boardBrief(db: Database) {
   const waiting = waitingOn(db);
   const lines = [...waitingLines(waiting), ...machineLines(db), reviewLine(db)].filter((l): l is string => l != null);
@@ -143,7 +143,7 @@ function waitingLines(w: Waiting[]): string[] {
 /** One line for an item's brief: the counts, and where the whole list is. */
 function waitingSummary(w: Waiting[]): string | null {
   const n = w.reduce((k, p) => k + p.items.length, 0);
-  return n ? `waiting on you: ${n} item${n === 1 ? "" : "s"} in ${w.length} pane${w.length === 1 ? "" : "s"} (board brief lists them by pane)` : null;
+  return n ? `waiting on you: ${n} item${n === 1 ? "" : "s"} in ${w.length} pane${w.length === 1 ? "" : "s"} (chaos brief lists them by pane)` : null;
 }
 
 /** Each machine's process read (probes.ts), one line each; a machine whose read fails says why and when it retries. */
@@ -155,16 +155,16 @@ function machineLines(db: Database, now = Date.now()): string[] {
 /** The agent commands audit mode let through that the owner hasn't reviewed (docs/permissions.md). */
 function reviewLine(db: Database): string | null {
   const n = needsReview(db);
-  return n ? `perms: ${n} agent command${n === 1 ? "" : "s"} to review (board perms review --needs)` : null;
+  return n ? `perms: ${n} agent command${n === 1 ? "" : "s"} to review (chaos perms review --needs)` : null;
 }
 
-// ---- board goal <id> ----
+// ---- chaos goal <id> ----
 
 /** One goal: its steps' counts per phase (done of total) and the open step ids, phase by phase. */
 export function goalShort(db: Database, id: number) {
   deriveRunStates(db);
   const g = item(db, id);
-  if (g.kind !== "goal") throw new BoardError(`#${id} is a ${g.kind}, not a goal`, "invalid", "list the goals: board goals");
+  if (g.kind !== "goal") throw new BoardError(`#${id} is a ${g.kind}, not a goal`, "invalid", "list the goals: chaos goals");
   const steps = db.query<Item, [number]>("SELECT i.* FROM goal_links l JOIN live_items i ON i.id = l.item_id WHERE l.goal_id = ? AND i.status != 'dismissed' ORDER BY i.pos, i.id").all(id);
   const phases = new Map<string, { done: number; total: number; open: number[] }>();
   for (const s of steps) {
@@ -219,7 +219,7 @@ export const COMMANDS: Command[] = [
   {
     name: "goal", tool: "goal",
     summary: "One goal: live counts (open, needs-you by pane, runs in flight; an umbrella goal counts its phases' items too), its steps counted per phase (a <tag>-p<N> tag; done of total) and the open step ids. --short prints that as text, --ids only the open ids. Read-only.",
-    props: { id: { type: "integer", description: "the goal's id (board goals)" }, ...SHORT_PROPS }, required: ["id"], positional: ["id"],
+    props: { id: { type: "integer", description: "the goal's id (chaos goals)" }, ...SHORT_PROPS }, required: ["id"], positional: ["id"],
     run: (db, a) => {
       const r = goalShort(db, Number(a.id));
       if (a.ids) return { compact: r.open.join(","), ids: r.open };

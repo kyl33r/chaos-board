@@ -121,7 +121,7 @@ const grantLine = (g: Pick<Grant, "holder" | "machine" | "kind" | "max_amount" |
 const MAX_GRANT_S = 14 * 86_400;
 export function grant(db: Database, ctx: Ctx, kind: Kind, machine: string, o: { holder: string; max: string; until: string }, now = nowS()) {
   ensureAlloc(db);
-  if (!ownerAtTerminal(ctx)) throw new BoardError("only the owner, at a terminal, makes a standing grant", "forbidden", `the owner types: board resources ${kind} grant ${machine} --holder … --max … --until YYYY-MM-DD`);
+  if (!ownerAtTerminal(ctx)) throw new BoardError("only the owner, at a terminal, makes a standing grant", "forbidden", `the owner types: chaos resources ${kind} grant ${machine} --holder … --max … --until YYYY-MM-DD`);
   const holder = o.holder.trim();
   if (!holder) throw new BoardError("a grant names one holder", "invalid", "--holder <pane> or --holder #<item>");
   const until = Math.floor(Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(o.until) ? `${o.until}T23:59:59` : o.until) / 1000);
@@ -144,7 +144,7 @@ function liveGrant(db: Database, holder: string, machine: string, kind: Kind, no
 export function revokeGrant(db: Database, ctx: Ctx, id: number, now = nowS()) {
   ensureAlloc(db);
   const g = db.query<Grant, [number]>("SELECT * FROM resource_grants WHERE id = ?").get(id);
-  if (!g) throw new BoardError(`no grant ${id}`, "not_found", "board resources <kind> allocations lists the grants");
+  if (!g) throw new BoardError(`no grant ${id}`, "not_found", "chaos resources <kind> allocations lists the grants");
   db.run("UPDATE resource_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL", [now, ctx.actor, id]);
   return { revoked: id, compact: `grant ${id} revoked: ${g.holder}'s allocations under it stay until released or expired` };
 }
@@ -152,7 +152,7 @@ export function revokeGrant(db: Database, ctx: Ctx, id: number, now = nowS()) {
 // ---- allocate, apply, release ----
 
 export interface AllocRequest { id: number; kind: Kind; host: string; holder: string; amount: number; hours: number; by: string; reason: string; at: number; expires_at: number; expired: boolean; state: string; title: string; apply: string }
-export const allocApplyLine = (kind: Kind, id: number) => `board resources ${kind} apply --request ${id}`;
+export const allocApplyLine = (kind: Kind, id: number) => `chaos resources ${kind} apply --request ${id}`;
 export function allocRequestView(row: any, now = nowS()): AllocRequest {
   const p = JSON.parse(row.plan);
   return { id: row.id, kind: row.kind, host: row.host, holder: p.holder, amount: p.amount, hours: p.hours, by: row.by, reason: row.reason, at: row.at, expires_at: row.expires_at, expired: now > row.expires_at,
@@ -168,7 +168,7 @@ export function allocate(db: Database, ctx: Ctx, facts: Record<string, Facts>, k
   ensureAlloc(db);
   const key = machine.toLowerCase();
   const reason = a.reason.trim();
-  if (!reason) throw new BoardError("an allocation needs a reason", "invalid", `board resources ${kind} allocate ${machine} --amount … --reason "why"`);
+  if (!reason) throw new BoardError("an allocation needs a reason", "invalid", `chaos resources ${kind} allocate ${machine} --amount … --reason "why"`);
   const holder = (a.holder ?? paneOf(ctx) ?? "").trim();
   if (!holder) throw new BoardError("name who holds it", "invalid", "--for <pane> or --for #<item>");
   const maxH = Number(getSetting(db, "resources.max_lease_h") ?? 336);
@@ -178,7 +178,7 @@ export function allocate(db: Database, ctx: Ctx, facts: Record<string, Facts>, k
   const amount = parseAmount(kind, a.amount, c.capacity);
   if (!(amount > 0)) throw new BoardError("allocate more than nothing", "invalid", "--amount 8GiB");
   if (c.headroom == null) throw new BoardError(c.note, "conflict", "wait for the probe, or set resources.ceiling for it");
-  if (amount > c.headroom) throw new BoardError(`only ${fmt(kind, c.headroom)} of ${kind} is free on ${key} (ceiling ${fmt(kind, c.ceiling)}, ${fmt(kind, c.allocated)} allocated): no over-commit`, "conflict", `ask for less, or release one: board resources ${kind} allocations ${key}`);
+  if (amount > c.headroom) throw new BoardError(`only ${fmt(kind, c.headroom)} of ${kind} is free on ${key} (ceiling ${fmt(kind, c.ceiling)}, ${fmt(kind, c.allocated)} allocated): no over-commit`, "conflict", `ask for less, or release one: chaos resources ${kind} allocations ${key}`);
   const plan = JSON.stringify({ holder, amount, hours });
   const g = liveGrant(db, holder, key, kind, now);
   const held = g ? db.query<{ s: number | null }, [string, string, string]>("SELECT SUM(amount) AS s FROM resource_allocations WHERE holder = ? AND machine = ? AND kind = ? AND state = 'active'").get(holder, key, kind)!.s ?? 0 : 0;
@@ -198,12 +198,12 @@ export function applyAllocate(db: Database, ctx: Ctx, facts: Record<string, Fact
   ensureAlloc(db);
   if (!ownerAtTerminal(ctx)) throw new BoardError("only the owner, at a terminal, grants an allocation", "forbidden", `the owner types: ${allocApplyLine(kind, id)}; agents and the page request only`);
   const row = db.query<any, [number, string]>("SELECT * FROM resource_requests WHERE id = ? AND kind = ? AND verb = 'allocate'").get(id, kind);
-  if (!row) throw new BoardError(`no ${kind} allocation request ${id}`, "not_found", "board needs lists the pending ones");
+  if (!row) throw new BoardError(`no ${kind} allocation request ${id}`, "not_found", "chaos needs lists the pending ones");
   if (row.state !== "pending") throw new BoardError(`request ${id} is ${row.state}`, "conflict", "ask again");
   if (now > row.expires_at) throw new BoardError(`request ${id} expired`, "conflict", "ask again");
   const r = allocRequestView(row, now);
   const c = capacity(db, facts, r.host, kind, now);
-  if (c.headroom == null || r.amount > c.headroom) throw new BoardError(`only ${fmt(kind, c.headroom)} of ${kind} is free on ${r.host} now: no over-commit`, "conflict", `release one first: board resources ${kind} allocations ${r.host}`);
+  if (c.headroom == null || r.amount > c.headroom) throw new BoardError(`only ${fmt(kind, c.headroom)} of ${kind} is free on ${r.host} now: no over-commit`, "conflict", `release one first: chaos resources ${kind} allocations ${r.host}`);
   const until = now + r.hours * 3600;
   const alloc = lease(db, { request: id, holder: r.holder, machine: r.host, kind, amount: r.amount, by: ctx.actor, until, now });
   db.run("UPDATE resource_requests SET state = 'applied', result = ? WHERE id = ?", [JSON.stringify({ allocation: alloc }), id]);
@@ -213,7 +213,7 @@ export function applyAllocate(db: Database, ctx: Ctx, facts: Record<string, Fact
 export function release(db: Database, ctx: Ctx, id: number, now = nowS()) {
   expire(db, now);
   const a = db.query<Alloc, [number]>("SELECT * FROM resource_allocations WHERE id = ?").get(id);
-  if (!a) throw new BoardError(`no allocation ${id}`, "not_found", "board resources <kind> allocations");
+  if (!a) throw new BoardError(`no allocation ${id}`, "not_found", "chaos resources <kind> allocations");
   if (a.state !== "active") throw new BoardError(`allocation ${id} is ${a.state}`, "conflict", "nothing to release");
   if (ctx.role !== "owner" && paneOf(ctx) !== a.holder) throw new BoardError(`allocation ${id} is ${a.holder}'s: only its holder or the owner releases it`, "forbidden", "ask the owner");
   db.run("UPDATE resource_allocations SET state = 'released', released_at = ?, released_by = ? WHERE id = ?", [now, ctx.actor, id]);

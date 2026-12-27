@@ -105,7 +105,7 @@ describe("who is waiting on whom", () => {
     expect(out.indexOf("no pane")).toBeGreaterThan(out.indexOf("events-pane"));
     expect(out.split("\n")[0]).toBe("waiting on you: 4 items, by pane");
     expect((await json(["brief"])).waiting.map((w: any) => [w.pane, w.items.length])).toEqual([["om-pane", 2], ["events-pane", 1], [null, 1]]);
-    expect((await cli(["brief", String(a)])).stdout).toContain("\nwaiting on you: 4 items in 3 panes (board brief lists them by pane)\n");
+    expect((await cli(["brief", String(a)])).stdout).toContain("\nwaiting on you: 4 items in 3 panes (chaos brief lists them by pane)\n");
     for (const id of [m1, m2, g1]) await json(["item", "done", String(id), "--evidence", "done"]);
     expect((await cli(["brief"])).stdout).not.toContain("om-pane");
     const page = await json(["goals"]);

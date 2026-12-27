@@ -1,7 +1,7 @@
 // Next 3 (docs/work-items.md, "Next 3 per focus"): per focus, the few things that need the owner, ranked by the
 // one ranking (needs-view.ts compareNeeds "next"): a pinned blocking alert first, then the most items waiting
 // on it, then a line only the owner types before a decision before an FYI, then the oldest. The Approvals page's
-// cards, the Board page's needs view (/work/board?view=needs) and `board next` all read nextList, so they agree.
+// cards, the Board page's needs view (/work/board?view=needs) and `chaos next` all read nextList, so they agree.
 //
 // A focus is an open goal on a ranked table, named by its focus tag (focus-close.ts: the first tag that isn't a
 // phase tag) and ordered as the tables, pins and positions order the goals. Goals sharing a tag are one focus.
@@ -91,7 +91,7 @@ function inFocus(f: FocusRef, x: { r: NeedRow; goals: number[] }): boolean {
 
 const pick = <T extends readonly string[]>(v: string | undefined, all: T, name: string): T[number] => {
   const x = (v ?? all[0]).toLowerCase();
-  if (!(all as readonly string[]).includes(x)) throw new BoardError(`${name} is one of ${all.join(", ")}; got "${v}"`, "invalid", `board next --${name} ${all[0]}`);
+  if (!(all as readonly string[]).includes(x)) throw new BoardError(`${name} is one of ${all.join(", ")}; got "${v}"`, "invalid", `chaos next --${name} ${all[0]}`);
   return x as T[number];
 };
 
@@ -120,7 +120,7 @@ export function nextList(db: Database, o: NextOpts = {}): FocusNext[] {
   const chosen = want
     ? groups.filter((g) => (g.f ? [g.f.key, g.f.title].some((s) => s.toLowerCase() === want) || g.f.goals.has(Number(want.replace(/^#/, ""))) : want === "none" || want === "no focus"))
     : groups.filter((g) => g.f || g.rows.length);
-  if (want && !chosen.length) throw new BoardError(`no open focus named "${o.focus}"`, "not_found", "board next lists the focuses; a focus is an open goal's tag or title");
+  if (want && !chosen.length) throw new BoardError(`no open focus named "${o.focus}"`, "not_found", "chaos next lists the focuses; a focus is an open goal's tag or title");
   return chosen.map(({ f, rows }) => {
     const sorted = [...rows].sort(cmp).map((x) => x.row);
     const next = n ? sorted.slice(0, n) : sorted;
@@ -146,7 +146,7 @@ export function nextText(fs: FocusNext[]): string {
       out.push(`  ${x.pinned ? "!" : String(i + 1)} ${(x.id != null ? `#${x.id}` : x.key.replace(/:.*/, "")).padEnd(6)} ${ask.padEnd(52)} ${clip(act, 80)}`);
     });
     const by = f.focus ? ` --focus ${/\s/.test(f.focus) ? `"${f.focus}"` : f.focus}` : " --focus none";
-    if (f.more) out.push(`  + ${f.more} more (${f.more_blocking} blocking): board next${by} --n 0`);
+    if (f.more) out.push(`  + ${f.more} more (${f.more_blocking} blocking): chaos next${by} --n 0`);
   }
   return out.join("\n");
 }

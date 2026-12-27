@@ -5,11 +5,11 @@
 //            (settings media.max_image_mb, media.max_video_mb, media.max_pdf_mb); images lose EXIF, XMP, text
 //            chunks and comments before they are hashed, so the stored bytes are the hashed bytes.
 //   ledger   every attach, removal and cleanup is one row of an append-only, hash-chained journal (media_ledger)
-//            carrying the file's sha256: a swapped file or an edited row shows on `board media verify`. A decision
+//            carrying the file's sha256: a swapped file or an edited row shows on `chaos media verify`. A decision
 //            row with attachments also carries their hashes in its own chain (decisions.ts, `media`).
 //   links    many-to-many: one file can be linked to items, reports, decisions, runs, goals and approvals.
 //   rm       the owner only; the file goes and a tombstone row stays in the ledger.
-//   clean    an agent asks (`board media clean request --older-than N`); the owner applies, as with storage.
+//   clean    an agent asks (`chaos media clean request --older-than N`); the owner applies, as with storage.
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -286,9 +286,9 @@ export function live(db: Database): Attachment[] {
 /** One file by its hash or a unique prefix of at least 8 characters. */
 export function find(db: Database, ref: string): Attachment {
   const s = String(ref ?? "").trim().toLowerCase().replace(/\.[a-z0-9]+$/, "");
-  if (!/^[0-9a-f]{8,64}$/.test(s)) throw new BoardError(`"${ref}" is not a media hash`, "invalid", "pass the sha256 or its first 8+ characters (board media list)");
+  if (!/^[0-9a-f]{8,64}$/.test(s)) throw new BoardError(`"${ref}" is not a media hash`, "invalid", "pass the sha256 or its first 8+ characters (chaos media list)");
   const hits = live(db).filter((a) => a.sha256.startsWith(s));
-  if (!hits.length) throw new BoardError(`no attachment ${s}`, "not_found", "board media list");
+  if (!hits.length) throw new BoardError(`no attachment ${s}`, "not_found", "chaos media list");
   if (hits.length > 1) throw new BoardError(`${s} matches ${hits.length} attachments`, "invalid", "pass more of the hash");
   return hits[0];
 }
@@ -314,7 +314,7 @@ function checkTarget(db: Database, kind: Target, id: number) {
   const ok = kind === "item" ? q("SELECT 1 FROM items WHERE id = ?") : kind === "goal" ? q("SELECT 1 FROM items WHERE id = ? AND kind = 'goal'")
     : kind === "report" ? q("SELECT 1 FROM item_reports WHERE id = ?") : kind === "decision" ? q("SELECT 1 FROM decisions WHERE id = ?")
     : kind === "run" ? q("SELECT 1 FROM runs WHERE id = ?") : q("SELECT 1 FROM approvals WHERE id = ?");
-  if (!ok) throw new BoardError(`no ${kind} ${id}`, "not_found", kind === "goal" ? "chaos goals lists them" : kind === "decision" ? "board decisions" : "check the id");
+  if (!ok) throw new BoardError(`no ${kind} ${id}`, "not_found", kind === "goal" ? "chaos goals lists them" : kind === "decision" ? "chaos decisions" : "check the id");
 }
 
 /** Where an attachment could travel: a row that links out (a pull request, a remote page). Empty when it stays here. */
@@ -350,7 +350,7 @@ const isOwner = (ctx: Ctx) => ctx.role === "owner" && !ctx.granted;
 
 /** Remove a file for good (the owner only): the bytes go, a tombstone row stays. */
 export function remove(db: Database, ctx: Ctx, ref: string, action: Action = "rm", reason = ""): { removed: string; ledger: number } {
-  if (!isOwner(ctx)) throw new BoardError("only the owner removes an attachment", "forbidden", `the owner types: board media rm ${String(ref).slice(0, 12)}`);
+  if (!isOwner(ctx)) throw new BoardError("only the owner removes an attachment", "forbidden", `the owner types: chaos media rm ${String(ref).slice(0, 12)}`);
   const f = find(db, ref);
   const ledger = append(db, { at: nowS(), actor: ctx.actor, action, sha256: f.sha256, mime: f.mime, bytes: f.bytes, width: f.width, height: f.height, kind: "", target: null, caption: "", reason: reason || ctx.reason || "" });
   rmSync(fileOf(db, f.sha256, f.mime as Mime), { force: true });
@@ -417,7 +417,7 @@ export function cleanable(db: Database, olderThanD: number, now = nowS()): Clean
 
 const host = () => require("node:os").hostname().split(".")[0].toLowerCase() as string;
 export function requestClean(db: Database, ctx: Ctx, olderThanD: number, now = nowS()) {
-  if (!Number.isInteger(olderThanD) || olderThanD < 1) throw new BoardError("--older-than must be a whole number of days, 1 or more", "invalid", "board media clean request --older-than 30");
+  if (!Number.isInteger(olderThanD) || olderThanD < 1) throw new BoardError("--older-than must be a whole number of days, 1 or more", "invalid", "chaos media clean request --older-than 30");
   const plan = cleanable(db, olderThanD, now);
   if (!plan.files.length) return { request: null, files: 0, compact: `nothing to clean: no attachment older than ${olderThanD} d is free of open rows` };
   ensureRequests(db);
@@ -425,8 +425,8 @@ export function requestClean(db: Database, ctx: Ctx, olderThanD: number, now = n
   const id = Number(db.run("INSERT INTO resource_requests (kind, verb, host, by, reason, plan, at, expires_at) VALUES ('media', 'clean', ?, ?, ?, ?, ?, ?)",
     [host(), byOf(ctx.actor), ctx.reason ?? "", JSON.stringify(plan), now, now + 7 * 86_400]).lastInsertRowid);
   const mb = plan.files.reduce((n, f) => n + f.bytes, 0) / MB;
-  return { request: id, files: plan.files.length, bytes: plan.files.reduce((n, f) => n + f.bytes, 0), apply: `board media clean --request ${id} --apply`,
-    compact: `request ${id}: ${plan.files.length} attachment${plan.files.length === 1 ? "" : "s"} (${mb.toFixed(1)} MB) older than ${olderThanD} d, no open row\n  the owner applies: board media clean --request ${id} --apply` };
+  return { request: id, files: plan.files.length, bytes: plan.files.reduce((n, f) => n + f.bytes, 0), apply: `chaos media clean --request ${id} --apply`,
+    compact: `request ${id}: ${plan.files.length} attachment${plan.files.length === 1 ? "" : "s"} (${mb.toFixed(1)} MB) older than ${olderThanD} d, no open row\n  the owner applies: chaos media clean --request ${id} --apply` };
 }
 
 export function pendingCleans(db: Database, now = nowS()) {
@@ -437,10 +437,10 @@ export function pendingCleans(db: Database, now = nowS()) {
 
 /** The owner applies a request: each file is checked again (still old, still free of open rows) and removed. */
 export function applyClean(db: Database, ctx: Ctx, id: number, now = nowS()) {
-  if (!isOwner(ctx)) throw new BoardError("only the owner applies a media cleanup", "forbidden", `the owner types: board media clean --request ${id} --apply`);
+  if (!isOwner(ctx)) throw new BoardError("only the owner applies a media cleanup", "forbidden", `the owner types: chaos media clean --request ${id} --apply`);
   const r = pendingCleans(db, now).find((x) => x.id === id);
-  if (!r) throw new BoardError(`no pending media cleanup ${id}`, "not_found", "board cleanup lists the pending ones");
-  if (r.expired) throw new BoardError(`media cleanup ${id} expired`, "conflict", "ask again: board media clean request --older-than N");
+  if (!r) throw new BoardError(`no pending media cleanup ${id}`, "not_found", "chaos cleanup lists the pending ones");
+  if (r.expired) throw new BoardError(`media cleanup ${id} expired`, "conflict", "ask again: chaos media clean request --older-than N");
   const still = new Set(cleanable(db, r.plan.older_than_d, now).files.map((f) => f.sha256));
   const removed: string[] = [], skipped: string[] = [];
   for (const f of r.plan.files) {
@@ -462,8 +462,8 @@ export async function shotUrl(page: string, ctx: Ctx, allowRemote = false): Prom
   if (/^[a-z][a-z0-9+.-]*:/i.test(p)) {
     let u: URL;
     try { u = new URL(p); } catch { throw new BoardError(`"${p}" is not a URL`, "invalid", "pass a page (approvals, board, item/12), a path (/approvals#ledger) or a local URL"); }
-    if (!/^https?:$/.test(u.protocol)) throw new BoardError(`only http(s) pages, not ${u.protocol}`, "invalid", `board shot approvals`);
-    if (!isLoopback(u.hostname) && !(allowRemote && isOwner(ctx))) throw new BoardError(`board shot captures the local board, not ${u.hostname}`, "forbidden", "pass a page of this board (approvals, board, item/12); the owner can add --allow-remote");
+    if (!/^https?:$/.test(u.protocol)) throw new BoardError(`only http(s) pages, not ${u.protocol}`, "invalid", `chaos shot approvals`);
+    if (!isLoopback(u.hostname) && !(allowRemote && isOwner(ctx))) throw new BoardError(`chaos shot captures the local board, not ${u.hostname}`, "forbidden", "pass a page of this board (approvals, board, item/12); the owner can add --allow-remote");
     return u.toString();
   }
   if (p.startsWith("/")) return `${base}${p}`;
@@ -486,7 +486,7 @@ export async function capture(url: string, o: { select?: string; out: string; wi
   let stage: keyof Timing = "launch_ms", t0 = Date.now(), page: InstanceType<typeof Page> | null = null;
   const step = (next: keyof Timing) => { timing[stage] = Date.now() - t0; stage = next; t0 = Date.now(); };
   const expired = new Promise<never>((_, reject) => {
-    const t = setTimeout(() => { stop.abort(); reject(new BoardError(`board shot gave up after ${o.timeoutS} s while ${STAGE_WORDS[stage]}`, "conflict",
+    const t = setTimeout(() => { stop.abort(); reject(new BoardError(`chaos shot gave up after ${o.timeoutS} s while ${STAGE_WORDS[stage]}`, "conflict",
       stage === "launch_ms" ? "the browser didn't start: set CHAOS_BROWSER to a Chromium-family binary, or raise media.shot_timeout_s" : `is the board up at ${url}? Raise media.shot_timeout_s for a slow page`, { timing })); }, o.timeoutS * 1000);
     stop.signal.addEventListener("abort", () => clearTimeout(t), { once: true });
   });
@@ -511,7 +511,7 @@ export async function capture(url: string, o: { select?: string; out: string; wi
     return { path: o.out, timing };
   };
   try { return await Promise.race([run(), expired]); }
-  catch (e) { if (e instanceof BoardError) throw e; throw new BoardError(`board shot failed while ${STAGE_WORDS[stage]}: ${(e as Error).message}`, "conflict", "set CHAOS_BROWSER to a Chromium-family binary, or check that the board is up", { timing }); }
+  catch (e) { if (e instanceof BoardError) throw e; throw new BoardError(`chaos shot failed while ${STAGE_WORDS[stage]}: ${(e as Error).message}`, "conflict", "set CHAOS_BROWSER to a Chromium-family binary, or check that the board is up", { timing }); }
   finally { stop.abort(); (page as any)?.close(); }
 }
 
@@ -586,12 +586,12 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "media.clean", tool: "media_clean", write: true, summary: "Apply a media cleanup request (the owner only): each file is checked again and removed; a tombstone row stays for each.",
-    props: { request: n("the request id (board cleanup)"), apply: b("true to remove; without it, show the plan") }, required: ["request"],
+    props: { request: n("the request id (chaos cleanup)"), apply: b("true to remove; without it, show the plan") }, required: ["request"],
     run: (db, a, ctx) => {
       if (a.apply) return applyClean(db, ctx, a.request);
       const r = pendingCleans(db).find((x) => x.id === a.request);
-      if (!r) throw new BoardError(`no pending media cleanup ${a.request}`, "not_found", "board cleanup");
-      return { request: r, compact: [`request ${r.id} from ${r.by}: ${r.plan.files.length} file(s) older than ${r.plan.older_than_d} d`, ...r.plan.files.map((f) => `  ${f.sha256.slice(0, 12)} ${f.mime} ${kb(f.bytes)} ${f.age_d} d`), `the owner applies: board media clean --request ${r.id} --apply`].join("\n") };
+      if (!r) throw new BoardError(`no pending media cleanup ${a.request}`, "not_found", "chaos cleanup");
+      return { request: r, compact: [`request ${r.id} from ${r.by}: ${r.plan.files.length} file(s) older than ${r.plan.older_than_d} d`, ...r.plan.files.map((f) => `  ${f.sha256.slice(0, 12)} ${f.mime} ${kb(f.bytes)} ${f.age_d} d`), `the owner applies: chaos media clean --request ${r.id} --apply`].join("\n") };
     },
   },
   {
@@ -606,12 +606,12 @@ export const COMMANDS: Command[] = [
       const spill = page.match(/^(\S+)\s+(D?\d+)$/i);
       if (target.length === 1 && spill) { target.push(spill[2]); page = spill[1]; }
       if (target.length && (target.length !== 2 || !(TARGETS as readonly string[]).includes(target[0]) || !/^D?\d+$/i.test(target[1])))
-        throw new BoardError("--attach takes a kind and an id", "invalid", "board shot approvals --attach item:12");
+        throw new BoardError("--attach takes a kind and an id", "invalid", "chaos shot approvals --attach item:12");
       const url = await shotUrl(page, ctx, !!a.allow_remote);
       const out = a.out ? resolve(a.out) : `${tmpdir()}/chaos-shot-${Date.now()}.png`;
       const { timing } = await capture(url, { select: a.select, out, timeoutS: Number(getSetting(db, "media.shot_timeout_s")) });
       const took = `took ${((timing.launch_ms ?? 0) + (timing.load_ms ?? 0) + (timing.capture_ms ?? 0)) / 1000} s (browser ${(timing.launch_ms ?? 0) / 1000} s, page ${(timing.load_ms ?? 0) / 1000} s)`;
-      if (!target.length) return { url, path: out, timing, compact: `${url} · ${took}\n  saved ${out} (attach it: board attach item <id> ${out})` };
+      if (!target.length) return { url, path: out, timing, compact: `${url} · ${took}\n  saved ${out} (attach it: chaos attach item <id> ${out})` };
       const x = db.transaction(() => attach(db, ctx, { kind: target[0], id: Number(target[1].replace(/^D/i, "")), file: out, caption: a.caption || `screenshot of ${url.replace(/^https?:\/\/[^/]+/, "")}` }))();
       if (!a.out) rmSync(out, { force: true });
       return { url, timing, attachment: shown(x), compact: `${url} · ${took}\n${attachedLine(x)}` };
@@ -631,7 +631,7 @@ export function withAttach(c: Command, where: (a: any, out: any) => { kind: Targ
     const stored = (files as string[]).map((f) => storeFile(db, f)); // refused before anything is written
     pre?.(rest, stored.map((x) => x.sha256));
     const out: any = run(db, rest, ctx);
-    if (out instanceof Promise) throw new BoardError(`${c.name} can't take --attach`, "invalid", "attach afterwards: board attach …");
+    if (out instanceof Promise) throw new BoardError(`${c.name} can't take --attach`, "invalid", "attach afterwards: chaos attach …");
     const t = where(a, out);
     const attached = (files as string[]).map((f) => attach(db, ctx, { kind: t.kind, id: t.id, file: f, caption }));
     const warn = attached.find((x) => x.warning)?.warning;

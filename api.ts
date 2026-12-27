@@ -151,7 +151,7 @@ const str = (description: string, e?: string[]): Prop => ({ type: "string", desc
 const int = (description: string): Prop => ({ type: "integer", description });
 const bool = (description: string): Prop => ({ type: "boolean", description });
 const P = {
-  id: int("item id (from board search / board focus)"),
+  id: int("item id (from chaos search / chaos focus)"),
   table: str('table name or id, e.g. "Roadmap" or 12 (chaos table list)'),
   reason: str("why (stored in history); quote the owner's or the master's ask when changing tables or items outside your own table"),
   fields: { type: "array", items: { type: "string" }, description: "item fields to return besides id (default: all)" } as Prop,
@@ -203,7 +203,7 @@ function resolveId(db: Database, a: { id?: number; key?: string }): Item {
   if (a.id !== undefined) return item(db, a.id);
   if (a.key) {
     const i = itemByKey(db, a.key);
-    if (!i) throw new BoardError(`no item with key "${a.key}"`, "not_found", "create it with board item add --key …");
+    if (!i) throw new BoardError(`no item with key "${a.key}"`, "not_found", "create it with chaos item add --key …");
     return i;
   }
   throw new BoardError("id or key is required", "invalid", "pass an item id (chaos search) or --key");
@@ -638,7 +638,7 @@ export const COMMANDS: Command[] = [
     run: async (db, a) => {
       if (!masterSurface()) throw new BoardError("no master pane configured", "invalid", "chaos settings set cmux.master_surface surface:<n>");
       const r = await askMaster(itemPrompt(db, item(db, a.id)));
-      if (!r.sent) throw new BoardError("master composer busy (a draft or dialog is open)", "conflict", "use board prompt <id> and send it another way");
+      if (!r.sent) throw new BoardError("master composer busy (a draft or dialog is open)", "conflict", "use chaos prompt <id> and send it another way");
       return { sent: true, focused: r.focused };
     },
   },

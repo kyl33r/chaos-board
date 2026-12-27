@@ -1,8 +1,8 @@
 // Closing a focus (docs/work-items.md, "Closing a focus"). A focus is a tag: its goals (tagged with it, or with
-// <tag>-p<N> for an umbrella tag) and its items (so tagged, or linked to those goals). `board focus close <tag>`
+// <tag>-p<N> for an umbrella tag) and its items (so tagged, or linked to those goals). `chaos focus close <tag>`
 // previews: every open item arrives with its action already chosen (carry to the next focus, park, close, keep
 // in another focus), needs-you items first, and nothing changes. --apply, by the owner only, does it in one
-// transaction, closes the goals and writes a journal row with each item's state before. `board focus reopen`
+// transaction, closes the goals and writes a journal row with each item's state before. `chaos focus reopen`
 // restores from that row; an item changed since the close is left as it is and named. A closed focus shows as
 // one summary line on the Focus page.
 //
@@ -84,7 +84,7 @@ const ids = (v: unknown): number[] => (Array.isArray(v) ? v : String(v ?? "").sp
 
 export function preview(db: Database, tag: string, a: { carry?: unknown; park?: unknown; close?: unknown; keep?: unknown; to?: string } = {}, now = Math.floor(Date.now() / 1000)): Preview {
   ensure(db);
-  if (activeCloses(db).some((c) => c.tag === tag)) throw new BoardError(`focus ${tag} is closed`, "conflict", `board focus reopen ${tag}`);
+  if (activeCloses(db).some((c) => c.tag === tag)) throw new BoardError(`focus ${tag} is closed`, "conflict", `chaos focus reopen ${tag}`);
   const live = db.query<Item, []>("SELECT * FROM live_items").all();
   const tags = new Map(live.map((i) => [i.id, tagsOf(db, i.id)]));
   const goals = live.filter((i) => i.kind === "goal");
@@ -92,7 +92,7 @@ export function preview(db: Database, tag: string, a: { carry?: unknown; park?: 
   const mineIds = new Set(mine.map((g) => g.id));
   const linksOf = db.query<{ goal_id: number; contributes: string }, [number]>("SELECT goal_id, contributes FROM goal_links WHERE item_id = ?");
   const members = live.filter((i) => i.kind !== "goal" && (tagsMatch(tags.get(i.id)!, tag) || linksOf.all(i.id).some((l) => mineIds.has(l.goal_id))));
-  if (!members.length && !mine.length) throw new BoardError(`no focus tagged ${tag}`, "not_found", "the focus tags are on the goals: board goals");
+  if (!members.length && !mine.length) throw new BoardError(`no focus tagged ${tag}`, "not_found", "the focus tags are on the goals: chaos goals");
   const umbrella = mine.find((g) => tags.get(g.id)!.includes(tag)) ?? null;
   const title = umbrella?.title ?? tag;
 
@@ -118,7 +118,7 @@ export function preview(db: Database, tag: string, a: { carry?: unknown; park?: 
 
   const chosen = new Map<number, Action>();
   for (const act of ACTIONS) for (const id of ids(a[act])) {
-    if (!memberIds.has(id) || item(db, id).status !== "open") throw new BoardError(`#${id} is not in focus ${tag} (or isn't open)`, "invalid", `board focus close ${tag} lists its rows`);
+    if (!memberIds.has(id) || item(db, id).status !== "open") throw new BoardError(`#${id} is not in focus ${tag} (or isn't open)`, "invalid", `chaos focus close ${tag} lists its rows`);
     if (act === "carry" && !target) throw new BoardError("nothing to carry to: no other open focus", "invalid", "--to <tag> names one, or park it");
     chosen.set(id, act);
   }
@@ -159,7 +159,7 @@ function pickTarget(db: Database, others: Item[], tags: Map<number, string[]>, t
     const t = to ? (tags.get(g.id)!.includes(to) ? to : null) : tags.get(g.id)!.find((x) => !isPhase(x)) ?? null;
     if (t) return { tag: t, goal: g.id, title: g.title, table: rank.get(g.table_id)!.name };
   }
-  if (to) throw new BoardError(`no open focus tagged ${to}`, "not_found", "the focus tags are on the goals: board goals");
+  if (to) throw new BoardError(`no open focus tagged ${to}`, "not_found", "the focus tags are on the goals: chaos goals");
   return null;
 }
 
@@ -175,9 +175,9 @@ const isOwner = (ctx: Ctx) => ctx.role === "owner" && !ctx.granted;
 export function apply(db: Database, ctx: Ctx, p: Preview, req?: { id: number; by: string; chose: Set<number> }) {
   if (!isOwner(ctx)) throw ONLY_OWNER("applies a close");
   const r = p.runs.running[0];
-  if (r) throw new BoardError(`run ${r.id} on #${r.item} is running`, "conflict", `end it first: board run end ${r.id} --state done (or failed)`);
+  if (r) throw new BoardError(`run ${r.id} on #${r.item} is running`, "conflict", `end it first: chaos run end ${r.id} --state done (or failed)`);
   const parked = db.query<{ name: string }, []>("SELECT name FROM tables WHERE parked = 1 ORDER BY id LIMIT 1").get()?.name;
-  if (p.rows.some((x) => x.action === "park") && !parked) throw new BoardError("no parked table to park into", "invalid", "board table new Parked --parked");
+  if (p.rows.some((x) => x.action === "park") && !parked) throw new BoardError("no parked table to park into", "invalid", "chaos table new Parked --parked");
   const c: Ctx = { ...ctx, reason: ctx.reason ?? `close focus ${p.tag}` };
   const mineGoals = new Set([...p.goals, ...(p.goal ? [p.goal] : [])]);
   const at = Math.floor(Date.now() / 1000);
@@ -226,7 +226,7 @@ export function reopen(db: Database, ctx: Ctx, tag: string) {
   if (!isOwner(ctx)) throw ONLY_OWNER("reopens a focus");
   ensure(db);
   const row = db.query<{ id: number; title: string; plan: string; mark: number }, [string]>("SELECT id, title, plan, mark FROM focus_closes WHERE tag = ? AND reopened_at IS NULL ORDER BY id DESC LIMIT 1").get(tag);
-  if (!row) throw new BoardError(`focus ${tag} isn't closed`, "not_found", "board goals lists the open focuses");
+  if (!row) throw new BoardError(`focus ${tag} isn't closed`, "not_found", "chaos goals lists the open focuses");
   const plan = JSON.parse(row.plan) as Plan;
   const c: Ctx = { ...ctx, reason: ctx.reason ?? `reopen focus ${tag}` };
   const changed = db.query<{ n: number }, [number, number]>("SELECT count(*) AS n FROM events WHERE item_id = ? AND id > ?");
@@ -307,7 +307,7 @@ export function pendingRequests(db: Database, now = Math.floor(Date.now() / 1000
 /** An agent asks the owner to close a focus: its preview is frozen and waits as one needs-you row. */
 export function request(db: Database, ctx: Ctx, tag: string, a: { overrides?: unknown; to?: string; reason?: string }, now = Math.floor(Date.now() / 1000)) {
   const reason = String(a.reason ?? ctx.reason ?? "").trim();
-  if (!reason) throw new BoardError("a close request needs a reason", "invalid", `board focus close request ${tag} --reason "why it is done"`);
+  if (!reason) throw new BoardError("a close request needs a reason", "invalid", `chaos focus close request ${tag} --reason "why it is done"`);
   const ov = parseOverrides(a.overrides);
   const p = preview(db, tag, { ...asLists(ov), to: a.to }, now);
   db.run("UPDATE focus_close_requests SET state = 'superseded' WHERE tag = ? AND state = 'pending'", [tag]);
@@ -326,8 +326,8 @@ export function applyRequest(db: Database, ctx: Ctx, id: number, now = Math.floo
   if (!isOwner(ctx)) throw ONLY_OWNER("applies a close");
   ensure(db);
   const row = db.query<RequestRow, [number]>("SELECT * FROM focus_close_requests WHERE id = ?").get(id);
-  if (!row) throw new BoardError(`no close request ${id}`, "not_found", "board needs lists the pending ones");
-  if (row.state !== "pending") throw new BoardError(`close request ${id} is ${row.state}`, "conflict", `board focus close ${row.tag} previews it afresh`);
+  if (!row) throw new BoardError(`no close request ${id}`, "not_found", "chaos needs lists the pending ones");
+  if (row.state !== "pending") throw new BoardError(`close request ${id} is ${row.state}`, "conflict", `chaos focus close ${row.tag} previews it afresh`);
   const r = requestOut(row, now);
   const fresh = preview(db, r.tag, { ...asLists(r.overrides), to: row.target_tag ?? undefined }, now);
   const why: string[] = [];
@@ -340,7 +340,7 @@ export function applyRequest(db: Database, ctx: Ctx, id: number, now = Math.floo
   if (differ.length && !moved.length) why.push(`#${[...new Set(differ)].sort((a, b) => a - b).join(" #")} would act differently now`);
   if ((fresh.target?.goal ?? null) !== (r.preview.target?.goal ?? null)) why.push(`the target focus is now ${fresh.target?.title ?? "none"}`);
   if (why.length) throw new BoardError(`close request ${id} is out of date: ${why.join("; ")}. Nothing changed; the fresh preview follows.`, "conflict",
-    `review it and apply: board focus close ${r.tag} --apply (the Focus page: Close focus)`, { preview: fresh, compact: previewText(fresh) });
+    `review it and apply: chaos focus close ${r.tag} --apply (the Focus page: Close focus)`, { preview: fresh, compact: previewText(fresh) });
   return apply(db, ctx, fresh, { id, by: r.by, chose: new Set(Object.keys(r.overrides).map(Number)) });
 }
 
@@ -368,7 +368,7 @@ export function notify(db: Database, ctx: Ctx, closeId: number, kind: "close" | 
   ensure(db);
   const c = db.query<{ tag: string; title: string; goal: number | null; at: number; by: string; plan: string; caller: string | null; reopened_at: number | null; reopened_by: string | null }, [number]>(
     "SELECT tag, title, goal, at, by, plan, caller, reopened_at, reopened_by FROM focus_closes WHERE id = ?").get(closeId);
-  if (!c) throw new BoardError(`no close ${closeId}`, "not_found", "board goals lists the closed focuses");
+  if (!c) throw new BoardError(`no close ${closeId}`, "not_found", "chaos goals lists the closed focuses");
   const plan = JSON.parse(c.plan) as Plan;
   const live = (id: number) => db.query<{ title: string; owner: string; table_id: number }, [number]>("SELECT title, COALESCE(NULLIF(claimed_by, ''), owner_pane) AS owner, table_id FROM items WHERE id = ?").get(id);
   const tname = (id: number) => db.query<{ name: string }, [number]>("SELECT name FROM tables WHERE id = ?").get(id)?.name ?? "?";
@@ -380,13 +380,13 @@ export function notify(db: Database, ctx: Ctx, closeId: number, kind: "close" | 
       ? left.has(r.id) ? `left as it is: ${left.get(r.id)}` : `restored to ${tname(r.prior.table)}`
       : r.action === "carry" ? `carry to ${to}` : r.action === "keep" ? "keep (in its other focus)" : r.action === "close" ? "close (done)" : "park";
     return { item: r.id, title: clip(r.title ?? i?.title ?? "", 60), owner: r.owner !== undefined ? r.owner : i?.owner || null, action, choice: CHOICE[r.choice] ?? r.choice,
-      line: kind === "close" ? `board focus reopen ${c.tag}` : `board focus close ${c.tag}` };
+      line: kind === "close" ? `chaos focus reopen ${c.tag}` : `chaos focus close ${c.tag}` };
   });
   const lineHead = kind === "close" ? "reopen line" : "close again";
   const what = kind === "close" ? `closed ${day} by ${c.by}${c.caller ? ` (asked by ${c.caller})` : ""}` : `reopened ${day} by ${c.reopened_by}`;
   const insert = db.query<{ id: number }, [number, string, string, number | null, string, string]>(
     "INSERT INTO focus_close_notices (close_id, kind, pane, item_id, plain, md) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id");
-  const fit = (s: string) => (s.length <= MAX_REPORT ? s : `${s.slice(0, MAX_REPORT)}\n… the rest: board focus close notices ${c.tag}`);
+  const fit = (s: string) => (s.length <= MAX_REPORT ? s : `${s.slice(0, MAX_REPORT)}\n… the rest: chaos focus close notices ${c.tag}`);
   const sent: { pane: string; item: number | null; report: number | null }[] = [];
   const send = (pane: string, anchor: number | null, intro: string, t: { plain: string; md: string }, report: boolean) => {
     const plain = `${intro}\n${t.plain}`, md = `${intro}\n\n${t.md}`;
@@ -406,7 +406,7 @@ export function notify(db: Database, ctx: Ctx, closeId: number, kind: "close" | 
       tables(["item", "title", "action", "choice", lineHead], mine.map((r) => [`#${r.item}`, r.title, r.action, r.choice, r.line])), true);
   }
   const counts = (["carry", "park", "keep", "close"] as Action[]).map((a) => [a, plan.rows.filter((r) => r.action === a).length] as const).filter(([, n]) => n);
-  const intro = `Focus "${c.title}" ${what}: ${kind === "close" ? counts.map(([a, n]) => `${n} ${a}`).join(", ") : `${rows.length - left.size} restored, ${left.size} left as they are`}. ${kind === "close" ? `Reopen: board focus reopen ${c.tag}` : `Close again: board focus close ${c.tag}`}`;
+  const intro = `Focus "${c.title}" ${what}: ${kind === "close" ? counts.map(([a, n]) => `${n} ${a}`).join(", ") : `${rows.length - left.size} restored, ${left.size} left as they are`}. ${kind === "close" ? `Reopen: chaos focus reopen ${c.tag}` : `Close again: chaos focus close ${c.tag}`}`;
   const summary = tables(["pane", "item", "title", "action", "choice"], rows.map((r) => [r.owner ?? "(no owner)", `#${r.item}`, r.title, r.action, r.choice]));
   const anchor = c.goal ?? plan.goals[0] ?? rows[0]?.item ?? null;
   // One report on the focus's goal carries the summary; the caller and the master each get it as a notice.
@@ -418,7 +418,7 @@ export function notify(db: Database, ctx: Ctx, closeId: number, kind: "close" | 
 
 /**
  * One notice for one pane about one event (kind: "close", "reopen", "clean"; ref: that event's id), at most
- * once: a report on `item` when given, and the stored text that `board mine` and the next report show.
+ * once: a report on `item` when given, and the stored text that `chaos mine` and the next report show.
  * Returns false when that pane was already told about that event.
  */
 export function sendNotice(db: Database, ctx: Ctx, n: { ref: number; kind: string; pane: string; item: number | null; plain: string; md: string }): { report: number | null } | false {
@@ -426,7 +426,7 @@ export function sendNotice(db: Database, ctx: Ctx, n: { ref: number; kind: strin
   const ins = db.query<{ id: number }, [number, string, string, number | null, string, string]>(
     "INSERT INTO focus_close_notices (close_id, kind, pane, item_id, plain, md) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id").get(n.ref, n.kind, n.pane, n.item, n.plain, n.md);
   if (!ins) return false;
-  const report = n.item != null ? ops.itemReport(db, ctx, n.item, n.plain.length <= MAX_REPORT ? n.plain : `${n.plain.slice(0, MAX_REPORT)}\n… the rest: board mine`) : null;
+  const report = n.item != null ? ops.itemReport(db, ctx, n.item, n.plain.length <= MAX_REPORT ? n.plain : `${n.plain.slice(0, MAX_REPORT)}\n… the rest: chaos mine`) : null;
   db.run("UPDATE focus_close_notices SET report_id = ? WHERE id = ?", [report, ins.id]);
   return { report };
 }
@@ -470,9 +470,9 @@ export function previewText(p: Preview, request?: number): string {
     `GOALS (${p.goals.length})  close with the focus: ${p.goals.map((g) => `#${g}`).join(" ")}`,
     "",
     `Result: ${p.summary.slice(p.title.length + 2)}`,
-    request != null ? `apply:  board focus close ${p.tag} --request ${request} --apply      (the owner only; Approvals or the Focus page: Apply defaults)`
-      : `apply:  board focus close ${p.tag} --apply      (the owner only; the Focus page: Apply defaults)`,
-    `change: board focus close ${p.tag} --park <ids> --carry <ids> --close <ids> --keep <ids> [--to <tag>]`,
+    request != null ? `apply:  chaos focus close ${p.tag} --request ${request} --apply      (the owner only; Approvals or the Focus page: Apply defaults)`
+      : `apply:  chaos focus close ${p.tag} --apply      (the owner only; the Focus page: Apply defaults)`,
+    `change: chaos focus close ${p.tag} --park <ids> --carry <ids> --close <ids> --keep <ids> [--to <tag>]`,
   ].filter((l): l is string => l != null).join("\n");
 }
 
@@ -493,7 +493,7 @@ export const COMMANDS: Command[] = [
     run: (db, a, ctx) => {
       if (a.request != null) {
         const r = pendingRequests(db).find((x) => x.id === a.request);
-        if (!a.apply) { if (!r) throw new BoardError(`no pending close request ${a.request}`, "not_found", "board needs lists the pending ones"); return { request: { ...r, preview: undefined }, preview: r.preview, compact: previewText(r.preview, r.id) }; }
+        if (!a.apply) { if (!r) throw new BoardError(`no pending close request ${a.request}`, "not_found", "chaos needs lists the pending ones"); return { request: { ...r, preview: undefined }, preview: r.preview, compact: previewText(r.preview, r.id) }; }
         const out = applyRequest(db, ctx, Number(a.request));
         return { applied: out, compact: out.summary };
       }
@@ -541,7 +541,7 @@ export const COMMANDS: Command[] = [
     run: (db, a, ctx) => {
       ensure(db);
       const c = db.query<{ id: number; reopened_at: number | null }, [string]>("SELECT id, reopened_at FROM focus_closes WHERE tag = ? ORDER BY id DESC LIMIT 1").get(String(a.tag));
-      if (!c) throw new BoardError(`focus ${a.tag} was never closed`, "not_found", "board goals lists the closed focuses");
+      if (!c) throw new BoardError(`focus ${a.tag} was never closed`, "not_found", "chaos goals lists the closed focuses");
       const sent = notify(db, ctx, c.id);
       if (c.reopened_at) sent.push(...notify(db, ctx, c.id, "reopen"));
       return { close: c.id, sent, compact: sent.length ? sent.map((x) => `told ${x.pane}${x.report ? ` (report on #${x.item})` : ""}`).join("\n") : "everyone was told already" };

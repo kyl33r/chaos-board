@@ -43,11 +43,11 @@ and they refuse without a terminal (an agent's shell has none) or without the ow
 install against a private registry, say), run that command from the primary instead:
 
 ```
-board secrets run NPM_TOKEN --host alpha --cwd ~/app -- bun install
+chaos secrets run NPM_TOKEN --host alpha --cwd ~/app -- bun install
 ```
 
 - **Where it runs:** on the primary. It reads the value from the primary's Keychain each time, so
-  **rotation is one `board secrets set NPM_TOKEN`** and nothing else. `need` and `push` aren't involved: no
+  **rotation is one `chaos secrets set NPM_TOKEN`** and nothing else. `need` and `push` aren't involved: no
   file is written, on either machine.
 - **How the value travels:** `ssh -o BatchMode=yes <host> sh -c '<script>'`. The script carries the name,
   the folder and the command words, never the value. The value goes on **stdin**. The host's shell `read`s it
@@ -67,10 +67,10 @@ board secrets run NPM_TOKEN --host alpha --cwd ~/app -- bun install
 ### The rules
 
 ```
-board perms allow "secrets run NPM_TOKEN --host alpha --cwd ~/app -- bun install"
-board perms check secrets run NPM_TOKEN --host alpha --cwd ~/app -- bun install
+chaos perms allow "secrets run NPM_TOKEN --host alpha --cwd ~/app -- bun install"
+chaos perms check secrets run NPM_TOKEN --host alpha --cwd ~/app -- bun install
   For agents: allow, by "secrets run NPM_TOKEN --host alpha --cwd ~/app -- bun install": an agent runs it as the owner
-board perms check secrets run NPM_TOKEN --host alpha --cwd ~/app -- bun install left-pad
+chaos perms check secrets run NPM_TOKEN --host alpha --cwd ~/app -- bun install left-pad
   For agents: no rule: refused (a secret on a host needs an exact allow rule)
 ```
 
@@ -84,7 +84,7 @@ board perms check secrets run NPM_TOKEN --host alpha --cwd ~/app -- bun install 
 
 ### The log
 
-`board secrets uses` shows two rows for an agent's allowed run. The first is the rule's decision, made on
+`chaos secrets uses` shows two rows for an agent's allowed run. The first is the rule's decision, made on
 the primary. The second is the run on the host, with the reason it was let through:
 
 ```
@@ -97,13 +97,13 @@ The owner's own runs show `[the owner]`. No row holds the value.
 
 ### Once, by the owner
 
-1. `board secrets set NPM_TOKEN` in your own terminal on the primary. Paste the token at the Keychain's
+1. `chaos secrets set NPM_TOKEN` in your own terminal on the primary. Paste the token at the Keychain's
    hidden prompt (asked twice). It prints the length. Check that it matches the token's length.
-2. `board perms allow "secrets run NPM_TOKEN --host alpha --cwd ~/app -- bun install"` if an agent should
+2. `chaos perms allow "secrets run NPM_TOKEN --host alpha --cwd ~/app -- bun install"` if an agent should
    run it.
-3. `board perms check …` as above.
+3. `chaos perms check …` as above.
 
-From then on you or the agent runs `board secrets run NPM_TOKEN --host alpha --cwd ~/app -- bun install`.
+From then on you or the agent runs `chaos secrets run NPM_TOKEN --host alpha --cwd ~/app -- bun install`.
 
 `scripts/secrets-host-e2e.ts <ssh-target>` checks the route live with a made-up value. It uses a temp
 folder and a small script on the host, then removes them.

@@ -12,7 +12,7 @@ const B = PRODUCT.cli;
 const TTY = !!(process.stdin.isTTY || process.stdout.isTTY || process.stderr.isTTY);
 /**
  * Every stdout line goes through the stream. Once process.stdout exists (the TTY check above makes it),
- * Bun's console.log loses whatever a pipe hasn't taken yet when the process ends (`board goals --json | jq`
+ * Bun's console.log loses whatever a pipe hasn't taken yet when the process ends (`chaos goals --json | jq`
  * got the first 64 KB); a stream write keeps the process alive until the reader has it all.
  */
 const say = (...parts: unknown[]) => { process.stdout.write(`${parts.join(" ")}\n`); };
@@ -158,7 +158,7 @@ function overview() {
   return [
     `${B}: ${PRODUCT.name}. ${PRODUCT.tagline}.\n\nOn every command: --json (one-line JSON out), --json '<obj|array>' or --json - (input), --help, --reason (writes).`,
     `Game mode: XP, streaks and quests for closing items. Off by default: ${B} game on | off | status | sound on. On the web page: G.`,
-    `Who may run what: at a terminal you're the owner; agents get what ${B} perms allows.`,
+    `Who may run what: at a terminal you're the owner; agents get what ${B} perms allows. ${B} and board are the same command.`,
     "",
     ...[...groups.values()].map((l) => l.join("\n")),
     "",
@@ -177,7 +177,7 @@ const AGENTS_SHORT = `${PRODUCT.name} for agents: ids or title words work anywhe
   ${B} focus pin 228 · ${B} focus limit 5           a goal first; how many groups Focus shows
   ${B} item add Work "Ship !123" --key pr:repo!123   file work (--key upserts: safe to re-run)
   ${B} item report 233 "what I did or what blocks me"   log progress on your item
-  ${B} show 233 · ${B} find <title words> · ${B} search "words tag:x"   read one; find ids by title or anything
+  ${B} show 233 · ${B} find <title words> · ${B} search "words tag:x"   read one; find one
 Rules: ranking tables and reordering others' work is the owner's call (quote the ask in --reason);
 needs-you items close only by the owner or the master; never put secrets on the board.
 Errors: {ok:false,error:{code,message,fix}}: run the fix line. Exit 1 board error, 2 bad input.
@@ -225,7 +225,7 @@ async function secretsCommand(argv: string[]) {
     if (head.some((w) => w.startsWith("--"))) throw new BoardError(`secrets ${argv[1]} takes no flags`, "invalid", `a secret on a host is granted with ${B} perms allow "secrets run NAME --host H --cwd DIR -- <command>" (docs/central-secrets.md)`);
     const { ctx, done } = admit(db, await actorFor(db, "cli", { tty: TTY }), `secrets ${argv[1]} ${names.join(" ")}${cmd.length ? ` -- ${cmd.join(" ")}` : ""}`.replace(/\s+/g, " ").trim(), names);
     try {
-      if (names.length !== 1 || !cmd.length) throw new BoardError(`board secrets ${argv[1]} NAME -- <command words>`, "invalid", `e.g. ${B} secrets ${argv[1]} DEMO_KEY -- glab api`);
+      if (names.length !== 1 || !cmd.length) throw new BoardError(`chaos secrets ${argv[1]} NAME -- <command words>`, "invalid", `e.g. ${B} secrets ${argv[1]} DEMO_KEY -- glab api`);
       say(JSON.stringify({ ok: true, ...((await call(db, `secrets.${argv[1]}`, { name: names[0], command: JSON.stringify(cmd) }, ctx)) as object) }, null, 2));
       done(0);
     } catch (e) { done(exitOf(e)); throw e; }
@@ -233,8 +233,8 @@ async function secretsCommand(argv: string[]) {
 }
 
 /**
- * board run start [--item N] [--also N,M] [--machine M] [--pid P] [--note T] -- <label>: prints the new run's id.
- * board run exec [--item N] [--also N,M] [--note T] -- <command>: records the run, runs the command (stdio and environment
+ * chaos run start [--item N] [--also N,M] [--machine M] [--pid P] [--note T] -- <label>: prints the new run's id.
+ * chaos run exec [--item N] [--also N,M] [--note T] -- <command>: records the run, runs the command (stdio and environment
  * passed through untouched), heartbeats it, and ends it with the command's exit code, which it exits with.
  */
 async function runCommand(argv: string[]) {
@@ -244,10 +244,10 @@ async function runCommand(argv: string[]) {
   for (let i = 0; i < head.length; i++) {
     const m = /^--(item|also|machine|pid|note|pane)(?:=(.*))?$/.exec(head[i]);
     const v = m ? m[2] ?? head[++i] : undefined;
-    if (!m || v === undefined) return failPlain(new BoardError(`board run ${argv[1]} takes --item, --also, --machine, --pid, --note, --pane; not ${head[i] ?? "a bare word"}`, "invalid", `${B} run ${argv[1]} --item 12 -- <${argv[1] === "exec" ? "command" : "label"}>`));
+    if (!m || v === undefined) return failPlain(new BoardError(`chaos run ${argv[1]} takes --item, --also, --machine, --pid, --note, --pane; not ${head[i] ?? "a bare word"}`, "invalid", `${B} run ${argv[1]} --item 12 -- <${argv[1] === "exec" ? "command" : "label"}>`));
     f[m[1]] = v;
   }
-  if (!rest.length) return failPlain(new BoardError(`board run ${argv[1]}: nothing after --`, "invalid", `${B} run ${argv[1]} --item 12 -- <${argv[1] === "exec" ? "command" : "label"}>`));
+  if (!rest.length) return failPlain(new BoardError(`chaos run ${argv[1]}: nothing after --`, "invalid", `${B} run ${argv[1]} --item 12 -- <${argv[1] === "exec" ? "command" : "label"}>`));
   const runs = await import("./runs");
   const db = open();
   try {
@@ -275,8 +275,8 @@ async function runCommand(argv: string[]) {
 }
 
 /**
- * board identity run <id> [--for H] -- <command>: run one command as one identity (its directory set, every
- * other credential variable unset; refused when unhealthy, never a substitute). board identity login
+ * chaos identity run <id> [--for H] -- <command>: run one command as one identity (its directory set, every
+ * other credential variable unset; refused when unhealthy, never a substitute). chaos identity login
  * <provider> [--name x] [--machine M]: the owner, at a terminal, through the provider's own login flow into the
  * identity's own directory; the board never sees the token. docs/identities.md
  */
@@ -316,7 +316,7 @@ async function identityCommand(argv: string[]) {
       return;
     }
     const name = words[0];
-    if (!name || !rest.length) throw new BoardError("board identity run <id> -- <command>", "invalid", `${B} identity run github/alt -- gh pr view 12`);
+    if (!name || !rest.length) throw new BoardError("chaos identity run <id> -- <command>", "invalid", `${B} identity run github/alt -- gh pr view 12`);
     const { ctx, done } = admit(db, await actorFor(db, "cli", { tty: TTY }), `identity run ${name} -- ${rest.join(" ")}`);
     try {
       const r = await id.prepareRun(db, ctx, name, rest, { holder: f.for });
@@ -507,7 +507,7 @@ const CLI_ONLY: Record<string, string[]> = {
   ],
 };
 
-/** Help for a group word (`board secrets`, `board item`): every command under it, or null. */
+/** Help for a group word (`chaos secrets`, `chaos item`): every command under it, or null. */
 function groupHelp(words: string[]): string | null {
   const g = words.join(".");
   const cmds = COMMANDS.filter((c) => c.name.startsWith(`${g}.`) && !(g === "secrets" && /^secrets\.(dis)?allow$/.test(c.name)));
@@ -550,7 +550,7 @@ function helpFor(words: string[]): { text: string } | { error: BoardError } {
 // ---- main ----
 
 async function main(argv: string[]) {
-  // board secrets run NAME… -- <command> · board secrets allow|disallow NAME -- <command>: the command
+  // chaos secrets run NAME… -- <command> · chaos secrets allow|disallow NAME -- <command>: the command
   // after -- is taken as is (its flags are its own).
   const own = argv.indexOf("--") < 0 ? argv : argv.slice(0, argv.indexOf("--"));
   if (own.some((w) => w === "--as" || w.startsWith("--as=")))

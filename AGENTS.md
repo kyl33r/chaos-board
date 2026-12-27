@@ -17,7 +17,7 @@ grouped by tags, with the Claude Code panes working on them. It has these pages:
 | Stats | Token usage per item, table and pane; reloads; item and PR throughput. |
 | Secrets | Which secrets exist and where they live. Metadata only, never values. |
 | Approvals (key `1`) | What waits on the owner, in four lanes: Decide (each ask with its exact line), Review (what to read), Ledger (the decision trail: what was decided, on what basis, by whom, and what followed; docs/decisions.md) and Grants (every grant in force, its end and its revoke line; `chaos grants`). docs/permissions.md, "The Approvals page". |
-| Project scope (key `P`) | Not a page: the row under the header narrows every page to one project, a few, or all (`?p=`). A project is an open goal with key `domain:<id>`; `board projects`, `--filter project:x`. docs/projects.md. |
+| Project scope (key `P`) | Not a page: the row under the header narrows every page to one project, a few, or all (`?p=`). A project is an open goal with key `domain:<id>`; `chaos projects`, `--filter project:x`. docs/projects.md. |
 | Settings (⚙, key `,`) | Every setting, the keymap, backups, export/import, and who has written. |
 
 **The CLI is the agent surface.** `chaos …` runs the same registry (`api.ts`) as the web UI: one
@@ -89,11 +89,11 @@ Errors are `{"ok":false,"error":{"code","message","fix"}}`, with codes `not_foun
    page counts it. Wrap the command, or record it yourself:
 
    ```sh
-   board run exec --item <id> -- <command> [args…]      # bin/board-run; ends with the command's exit code
-   id=$(board run start --item <id> --machine <host> --pid <pid> -- "<short label>")
-   board run beat "$id"                                  # at least every runs.stale_min minutes (a --pid run beats itself while it lives)
-   board run end "$id" --state done --note "cost 1.20 USD, 340k tokens"
-   board run list --json                                 # what runs where; stale and untracked heavy
+   chaos run exec --item <id> -- <command> [args…]      # bin/board-run; ends with the command's exit code
+   id=$(chaos run start --item <id> --machine <host> --pid <pid> -- "<short label>")
+   chaos run beat "$id"                                  # at least every runs.stale_min minutes (a --pid run beats itself while it lives)
+   chaos run end "$id" --state done --note "cost 1.20 USD, 340k tokens"
+   chaos run list --json                                 # what runs where; stale and untracked heavy
    ```
 
    fleetq jobs and processes tagged to an item join the record by themselves. Don't put secrets in a
@@ -106,10 +106,10 @@ Errors are `{"ok":false,"error":{"code","message","fix"}}`, with codes `not_foun
    or marks a row reversed. docs/decisions.md.
 
    ```sh
-   board decide "Merge the login form" --project alpha --kind merge --recommended "merge after checks" \
+   chaos decide "Merge the login form" --project alpha --kind merge --recommended "merge after checks" \
      --chosen "merged 1a2b3c4d" --basis grant:full-autonomy --evidence "alpha main 1a2b3c4d" --link 12
-   board decide supersede 7 --status applied --evidence "<sha>"   # the next step on row D7
-   board decisions --project alpha --status "pending owner"        # filter: --kind --basis --actor --since --sort
+   chaos decide supersede 7 --status applied --evidence "<sha>"   # the next step on row D7
+   chaos decisions --project alpha --status "pending owner"        # filter: --kind --basis --actor --since --sort
    ```
 
 11. **Show what you changed.** When a report, a done or a decision is about something visible, attach the
@@ -118,9 +118,9 @@ Errors are `{"ok":false,"error":{"code","message","fix"}}`, with codes `not_foun
    request. docs/media.md.
 
    ```sh
-   board shot board --attach item:12 --caption "the row after the fix"   # a page of the local board
-   board item report 12 "pushed the fix" --attach after.png              # also on item done and decide
-   board media verify                                                    # re-hash every file and both chains
+   chaos shot board --attach item:12 --caption "the row after the fix"   # a page of the local board
+   chaos item report 12 "pushed the fix" --attach after.png              # also on item done and decide
+   chaos media verify                                                    # re-hash every file and both chains
    ```
 
 ## What's next for the owner
@@ -185,7 +185,7 @@ Before pushing, enable the guard once per clone: `git config core.hooksPath scri
 refuses the private history branch, commits with other emails, secret-scan findings and denylist words
 in the exact pushed tree.
 
-After every push, run `chaos update` (or `board update`). It fast-forwards the live board's checkout to
+After every push, run `chaos update` (`board` is the same command). It fast-forwards the live board's checkout to
 origin/main, restarts the board and smoke-checks it, and rolls back on its own if the check fails
 (docs/releasing.md, "Seeing a change on your own board"). A release is only for people who install from
 GitHub.
@@ -310,7 +310,7 @@ or endpoint the registry doesn't have, or when this file's op list is stale (`ch
 | `chaos secrets need <name> <host> <path> [--reason]` | write | Declare that a host needs a secret, in which env file (a path it sources). The owner only. chaos secrets push sends it. |
 | `chaos secrets unneed <name> <host> [--reason]` | write | A host no longer needs a secret (its file is left as it is). The owner only. |
 | `chaos secrets verify [name]` | read | Check each host's copy by fingerprint: present, stale (differs from the last set), missing, unreachable. Agents may run it; it never reads a value. Present proves the push, not that the key works: test that with chaos secrets run NAME -- <a cheap API call>. |
-| `chaos secrets allow <name> [--command --reason]` | write | Let a command use a secret through board secrets run: its resolved executable and an argument prefix. Shells, env, printenv, cat and interpreters with inline code are never allowed. The owner only. |
+| `chaos secrets allow <name> [--command --reason]` | write | Let a command use a secret through chaos secrets run: its resolved executable and an argument prefix. Shells, env, printenv, cat and interpreters with inline code are never allowed. The owner only. |
 | `chaos secrets disallow <name> [--command --reason]` | write | Remove a command from a secret's allowlist. The owner only. |
 | `chaos secrets uses [--limit]` | read | Every attempt to use a central secret, newest first: who, session, pane, host, names, the command (redacted), allowed / refused / blocked, why. |
 | `chaos game status` | read | Game mode: on or off, XP, level and rank, streak, combo, today's quests, the boss (oldest open item), the next quick win, progress per goal and tag. |
@@ -331,15 +331,15 @@ or endpoint the registry doesn't have, or when this file's op list is stale (`ch
 | `chaos storage clean request [machine] [--candidates --workspaces --older-than --caches --reason --min-age --scratch-older-than --scratch --archives-older-than --archives --all-removable --roots]` | write | Ask the owner to remove worktrees, clean fleetq workspaces or clear known caches: audits the chosen ones now and freezes the plan (what goes, what stays and why, the pane working in each) as one row on Approvals and the Compute page. Only the owner applies it; it expires in 24 h. |
 | `chaos storage clean [more] [--request --apply --reason]` | write | Apply a clean request (the owner, typed at a terminal; or an agent under the owner's cleanup grant for that machine when it covers every row; never the page): each worktree checked again, the unchanged ones removed with git worktree remove in batches of 5 (branches kept), df before and after each batch in a run record, stopping when a batch frees under storage.clean_min_batch_mb; each owning pane gets a table with the line that recreates its worktree. Without --apply: the plan. |
 | `chaos storage clean refile <request> [--reason]` | write | File an expired (or any unapplied) clean request again: its own worktrees, workspaces, caches, scratch folders and archives audited now, under a new id with the same reason. The old one is superseded. |
-| `chaos storage clean grants` | read | The owner's cleanup grants: machine, kinds, age, expiry, whether each is live, and its revoke line. Read-only. The owner grants with board resources storage grant <machine> --kinds … --older-than N --until DATE. |
+| `chaos storage clean grants` | read | The owner's cleanup grants: machine, kinds, age, expiry, whether each is live, and its revoke line. Read-only. The owner grants with chaos resources storage grant <machine> --kinds … --older-than N --until DATE. |
 | `chaos storage clean revoke <grant> [--reason]` | write | Revoke a cleanup grant (anyone): the next apply under it is refused. |
-| `chaos resources [machine]` | read | Each machine's resources for allocation: per kind (storage, memory, CPU, GPU) the capacity, the host's reserve, what is allocated and what is free. Read-only. `board resources <kind> capacity\|headroom\|allocations\|allocate\|apply\|grant\|revoke\|release`; storage also has candidates\|request\|history (freeing disk); `board storage …` still works. |
+| `chaos resources [machine]` | read | Each machine's resources for allocation: per kind (storage, memory, CPU, GPU) the capacity, the host's reserve, what is allocated and what is free. Read-only. `chaos resources <kind> capacity\|headroom\|allocations\|allocate\|apply\|grant\|revoke\|release`; storage also has candidates\|request\|history (freeing disk); `chaos storage …` still works. |
 | `chaos resources storage capacity [machine]` | read | Storage on each machine (or one): capacity, the host's reserve (resources.reserve), the ceiling, what is allocated and to whom, what is free, and who is waiting. Read-only. |
 | `chaos resources storage headroom [machine]` | read | How much storage is free to allocate on each machine (or one): one line each. Read-only. |
 | `chaos resources storage allocations [machine] [--holder]` | read | Who holds storage where: live allocations (and the last day's ended ones) and standing grants, by machine or holder. Read-only. |
 | `chaos resources storage allocate [machine] [--amount --for --hours --reason]` | write | Ask for storage on a machine for a holder (default: the calling pane) for --hours (default resources.default_lease_h, 24). Granted at once under the owner's standing grant for that holder, machine and kind; otherwise a request the owner applies at a terminal. Refused over the headroom: no over-commit. |
 | `chaos resources storage apply <request> [--reason]` | write | Apply a storage request (the owner only, typed at a terminal): an allocation request grants the lease; a cleanup request removes the worktrees and workspaces in measured batches (same as storage clean --apply). |
-| `chaos resources storage grant [machine] [--holder --max --until --kinds --older-than --reason]` | write | A standing grant (the owner only, typed at a terminal): one holder may allocate up to --max of storage on one machine without asking, until --until (at most 14 days). Bound to its journal row; anyone can revoke it. With --kinds (fleetq-workspaces, fleetq-archives, ci-scratch) and --older-than N instead: a cleanup grant, letting agents apply clean requests on that machine whose every row is of those kinds and idle N days (git worktrees never); board storage clean grants lists them. |
+| `chaos resources storage grant [machine] [--holder --max --until --kinds --older-than --reason]` | write | A standing grant (the owner only, typed at a terminal): one holder may allocate up to --max of storage on one machine without asking, until --until (at most 14 days). Bound to its journal row; anyone can revoke it. With --kinds (fleetq-workspaces, fleetq-archives, ci-scratch) and --older-than N instead: a cleanup grant, letting agents apply clean requests on that machine whose every row is of those kinds and idle N days (git worktrees never); chaos storage clean grants lists them. |
 | `chaos resources storage revoke <grant> [--reason]` | write | Revoke a standing grant (anyone): no new allocations under it; the live ones stay until released or expired. |
 | `chaos resources storage release <allocation> [--reason]` | write | Release a storage allocation (its holder or the owner): free at once. |
 | `chaos resources memory capacity [machine]` | read | Memory on each machine (or one): capacity, the host's reserve (resources.reserve), the ceiling, what is allocated and to whom, what is free, and who is waiting. Read-only. |

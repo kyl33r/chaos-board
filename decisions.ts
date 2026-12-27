@@ -13,7 +13,7 @@ import { localDay, parseNow } from "./clock";
 
 // ---- registries ----
 
-/** The kinds a row can be. An open set: `board decide kind <name> "<what it is>"` adds one (decision_kinds). */
+/** The kinds a row can be. An open set: `chaos decide kind <name> "<what it is>"` adds one (decision_kinds). */
 export const KINDS: readonly { kind: string; summary: string }[] = [
   { kind: "decision", summary: "a choice between paths" },
   { kind: "recommendation", summary: "a path an agent recommends, not yet chosen" },
@@ -141,7 +141,7 @@ export function all(db: Database): Out[] {
 
 export function get(db: Database, id: number): Out {
   const r = all(db).find((x) => x.id === id);
-  if (!r) throw new BoardError(`no decision D${id}`, "not_found", "board decisions --all lists them");
+  if (!r) throw new BoardError(`no decision D${id}`, "not_found", "chaos decisions --all lists them");
   return r;
 }
 
@@ -166,21 +166,21 @@ function text(v: unknown, name: string, max: number, required = false): string {
   if (required && !s) bad(`--${name} is required`, `pass --${name} "…"`);
   if (s.length > max) bad(`--${name} is ${s.length} chars; at most ${max}`, `shorten --${name}`);
   if (/[\u0000-\u001f\u007f​-‏‪-‮⁠﻿]/.test(s)) bad(`--${name} has control or invisible characters`, `retype --${name} as plain text`);
-  if (redact(s) !== s) bad(`--${name} looks like it holds a secret value`, "never put a secret on the board; name it instead (board secrets list)");
+  if (redact(s) !== s) bad(`--${name} looks like it holds a secret value`, "never put a secret on the board; name it instead (chaos secrets list)");
   return s;
 }
 
 function kindOf(db: Database, v: unknown): string {
   const k = String(v ?? "").trim().toLowerCase();
-  if (!k) bad("--kind is required", `pass --kind ${KINDS[0].kind} (board decisions kinds lists them)`);
-  if (!kinds(db).some((x) => x.kind === k)) bad(`"${k}" isn't a decision kind yet`, `add it: board decide kind ${KIND_RE.test(k) ? k : "<name>"} "<what it is>" (board decisions kinds lists them)`);
+  if (!k) bad("--kind is required", `pass --kind ${KINDS[0].kind} (chaos decisions kinds lists them)`);
+  if (!kinds(db).some((x) => x.kind === k)) bad(`"${k}" isn't a decision kind yet`, `add it: chaos decide kind ${KIND_RE.test(k) ? k : "<name>"} "<what it is>" (chaos decisions kinds lists them)`);
   return k;
 }
 
 function statusOf(v: unknown, fallback?: Status): Status {
   const s = String(v ?? "").trim().toLowerCase().replace(/[-_]/g, " ");
   if (!s && fallback) return fallback;
-  if (s === "superseded") bad("superseded isn't set by hand: a row reads superseded once a later row supersedes it", "board decide supersede <id> …");
+  if (s === "superseded") bad("superseded isn't set by hand: a row reads superseded once a later row supersedes it", "chaos decide supersede <id> …");
   if (!(STATUSES as readonly string[]).includes(s)) bad(`status is one of ${STATUSES.join(", ")}; got "${v ?? ""}"`, '--status applied (and --why "…" for detail)');
   return s as Status;
 }
@@ -216,7 +216,7 @@ function linksOf(db: Database, v: unknown): number[] {
   for (const x of ids) {
     const id = Number(x);
     if (!Number.isInteger(id) || id <= 0) bad(`--link takes item or goal ids; got "${x}"`, "--link 12,34");
-    if (!db.query("SELECT 1 FROM items WHERE id = ?").get(id)) throw new BoardError(`no item #${id}`, "not_found", "board search finds items and goals");
+    if (!db.query("SELECT 1 FROM items WHERE id = ?").get(id)) throw new BoardError(`no item #${id}`, "not_found", "chaos search finds items and goals");
     out.add(id);
   }
   return [...out].sort((a, b) => a - b);
@@ -227,9 +227,9 @@ function basisFor(db: Database, v: unknown): { basis: Basis; basis_ref: string; 
   const { basis, ref } = parseBasis(v);
   const basis_ref = text(ref, "basis", 120);
   if (basis === "grant") {
-    if (!basis_ref) bad("a grant basis names the grant", "--basis grant:<name> (board decisions --kind grant lists them)");
+    if (!basis_ref) bad("a grant basis names the grant", "--basis grant:<name> (chaos decisions --kind grant lists them)");
     const g = grantNamed(db, basis_ref);
-    if (!g) throw new BoardError(`no current grant named "${basis_ref}"`, "not_found", `the owner records it: board decide grant ${basis_ref} --scope "…" --exclude "…; …"`);
+    if (!g) throw new BoardError(`no current grant named "${basis_ref}"`, "not_found", `the owner records it: chaos decide grant ${basis_ref} --scope "…" --exclude "…; …"`);
     return { basis, basis_ref, grant_id: g.id };
   }
   if (basis === "standing" && !basis_ref) bad("a standing grant basis names it", "--basis standing:<name of the rule>");
@@ -256,7 +256,7 @@ export interface DecideIn {
 
 function build(db: Database, ctx: Ctx, a: DecideIn, base?: Out): Fields {
   const kind = a.kind != null ? kindOf(db, a.kind) : base ? base.kind : kindOf(db, a.kind);
-  if (kind === "grant" && !base) bad("a grant is recorded with board decide grant <name> --scope … --exclude …", "board decide grant <name> --scope \"…\" --exclude \"…; …\"");
+  if (kind === "grant" && !base) bad("a grant is recorded with chaos decide grant <name> --scope … --exclude …", "chaos decide grant <name> --scope \"…\" --exclude \"…; …\"");
   const status = statusOf(a.status, base?.status ?? (kind === "recommendation" ? "pending owner" : "applied"));
   if (status === "reversed") ownerOnly(ctx, "marks a row reversed");
   const b = a.basis != null ? basisFor(db, a.basis) : base ? { basis: base.basis, basis_ref: base.basis_ref, grant_id: base.grant_id } : basisFor(db, a.basis);
@@ -288,9 +288,9 @@ export function decide(db: Database, ctx: Ctx, a: DecideIn): Out {
 
 export function supersede(db: Database, ctx: Ctx, id: number, a: DecideIn): Out {
   const old = get(db, id);
-  if (!old.current) throw new BoardError(`D${id} is already ${old.shown_status} by D${old.superseded_by}`, "conflict", `supersede the current row: board decide supersede ${chainHead(db, id)} …`);
+  if (!old.current) throw new BoardError(`D${id} is already ${old.shown_status} by D${old.superseded_by}`, "conflict", `supersede the current row: chaos decide supersede ${chainHead(db, id)} …`);
   if (old.kind === "grant") ownerOnly(ctx, "changes or revokes a grant");
-  if (a.kind === "grant") bad("a row can't become a grant", "board decide grant <name> --scope … --exclude …");
+  if (a.kind === "grant") bad("a row can't become a grant", "chaos decide grant <name> --scope … --exclude …");
   const row = build(db, ctx, a, old);
   const same = (["project", "kind", "title", "recommended", "chosen", "basis", "basis_ref", "status", "status_why", "evidence", "links"] as const)
     .every((k) => String(row[k]) === String(k === "links" ? JSON.stringify(old.links) : old[k]));
@@ -308,7 +308,7 @@ function chainHead(db: Database, id: number): number {
 export function recordGrant(db: Database, ctx: Ctx, a: { name?: unknown; scope?: unknown; exclude?: unknown; evidence?: unknown; project?: unknown }): Out {
   ownerOnly(ctx, "records a grant");
   const name = String(a.name ?? "").trim().toLowerCase();
-  if (!KIND_RE.test(name) || name.length > 40) bad(`a grant's name is 1-40 chars of a-z, 0-9 and single - _ . ; got "${a.name ?? ""}"`, "board decide grant full-autonomy --scope …");
+  if (!KIND_RE.test(name) || name.length > 40) bad(`a grant's name is 1-40 chars of a-z, 0-9 and single - _ . ; got "${a.name ?? ""}"`, "chaos decide grant full-autonomy --scope …");
   const scope = text(a.scope, "scope", 300, true);
   const excludes = String(a.exclude ?? "").split(/[;\n]/).map((s) => text(s, "exclude", 200)).filter(Boolean);
   const old = grantNamed(db, name);
@@ -321,8 +321,8 @@ export function recordGrant(db: Database, ctx: Ctx, a: { name?: unknown; scope?:
 
 export function addKind(db: Database, ctx: Ctx, kind: unknown, summary: unknown): { kind: string; summary: string } {
   const k = String(kind ?? "").trim().toLowerCase();
-  if (!KIND_RE.test(k) || k.length > 24) bad(`a kind is 1-24 chars of a-z, 0-9 and single - _ . ; got "${kind ?? ""}"`, 'board decide kind media "images, video, audio"');
-  if (kinds(db).some((x) => x.kind === k)) throw new BoardError(`"${k}" is already a kind`, "conflict", "board decisions kinds lists them");
+  if (!KIND_RE.test(k) || k.length > 24) bad(`a kind is 1-24 chars of a-z, 0-9 and single - _ . ; got "${kind ?? ""}"`, 'chaos decide kind media "images, video, audio"');
+  if (kinds(db).some((x) => x.kind === k)) throw new BoardError(`"${k}" is already a kind`, "conflict", "chaos decisions kinds lists them");
   const s = text(summary, "summary", 120, true);
   ensure(db);
   db.run("INSERT INTO decision_kinds (kind, summary, actor, at) VALUES (?, ?, ?, ?)", [k, s, ctx.actor, nowS()]);
@@ -364,7 +364,7 @@ export function importTsv(db: Database, ctx: Ctx, body: string, dryRun = false):
       const had = db.query<{ id: number }, [string]>("SELECT id FROM decisions WHERE import_key = ?").get(key);
       if (had) { skipped.push({ line, id: had.id, key }); return; }
       const k = kindOf(db, kind);
-      if (k === "grant") bad("a grant is recorded with board decide grant, not imported", "");
+      if (k === "grant") bad("a grant is recorded with chaos decide grant, not imported", "");
       const pb = parseBasis(basis);
       let b: { basis: Basis; basis_ref: string; grant_id: number | null };
       if (pb.basis === "grant" && !grantNamed(db, pb.ref)) { missingGrants.add(pb.ref); b = { basis: "grant", basis_ref: pb.ref, grant_id: null }; }
@@ -381,7 +381,7 @@ export function importTsv(db: Database, ctx: Ctx, body: string, dryRun = false):
       else throw e;
     }
   });
-  if (missingGrants.size) errors.push(...[...missingGrants].map((g) => `no current grant named "${g}": the owner records it first: board decide grant ${g} --scope "…" --exclude "…; …"`));
+  if (missingGrants.size) errors.push(...[...missingGrants].map((g) => `no current grant named "${g}": the owner records it first: chaos decide grant ${g} --scope "…" --exclude "…; …"`));
   if (errors.length) throw new BoardError(`the file has ${errors.length} problem${errors.length === 1 ? "" : "s"}; nothing was imported`, "invalid",
     errors.length === 1 ? errors[0] : "fix each line below and import again (lines already in the ledger are skipped)", { compact: errors.join("\n") });
   const added = dryRun ? [] : rows.map((r) => append(db, r.f));
@@ -461,7 +461,7 @@ export function ledgerView(db: Database) {
 const s = (description: string, e?: readonly string[]) => ({ type: "string" as const, description, ...(e ? { enum: [...e] } : {}) });
 const ROW_PROPS = {
   project: s("the project (free text, filterable)"),
-  kind: s("the kind of row (board decisions kinds lists them)"),
+  kind: s("the kind of row (chaos decisions kinds lists them)"),
   recommended: s("the recommended path"),
   chosen: s("what was chosen or done"),
   basis: s(`on what basis: ${BASIS_FORMS}`),

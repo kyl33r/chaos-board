@@ -229,7 +229,7 @@ describe("pane-less items reach the master", () => {
     calls = [];
     const r = await (await post({ action: "submit", item: id, text: "Yes" }))!.json();
     expect(r).toMatchObject({ ok: true, to: "ops" });
-    expect(calls[0]).toBe(`paste surface:2 Re #${id} one package per hypothesis: Yes${` — track: board item report ${id} "<progress>" · board item done ${id} "<evidence>"`}`);
+    expect(calls[0]).toBe(`paste surface:2 Re #${id} one package per hypothesis: Yes${` — track: chaos item report ${id} "<progress>" · chaos item done ${id} "<evidence>"`}`);
     setSetting(db, UI, "cmux.master_session", null);
   });
 
@@ -238,11 +238,11 @@ describe("pane-less items reach the master", () => {
     const id = ((await call(db, "item.add", { table: "Work", title: "pick a plan", owner: "api", ask: "go with plan A" }, UI)) as any).item.id;
     calls = [];
     await post({ action: "submit", item: id, text: "no, plan B" });
-    expect(calls[0]).toBe(`paste surface:1 Re #${id} go with plan A: no, plan B${` — track: board item report ${id} "<progress>" · board item done ${id} "<evidence>"`}`);
+    expect(calls[0]).toBe(`paste surface:1 Re #${id} go with plan A: no, plan B${` — track: chaos item report ${id} "<progress>" · chaos item done ${id} "<evidence>"`}`);
     setSetting(db, UI, "replies.template", "About {what} — {reply}");
     calls = [];
     await post({ action: "submit", item: id, text: "Yes" });
-    expect(calls[0]).toBe(`paste surface:1 About #${id} go with plan A — Yes${` — track: board item report ${id} "<progress>" · board item done ${id} "<evidence>"`}`);
+    expect(calls[0]).toBe(`paste surface:1 About #${id} go with plan A — Yes${` — track: chaos item report ${id} "<progress>" · chaos item done ${id} "<evidence>"`}`);
     setSetting(db, UI, "replies.template", "Re {what}: {reply}");
     calls = [];
     await post({ action: "submit", pane: "api", text: "yes" });
@@ -299,7 +299,7 @@ describe("a ✓ or reply hands the item to its pane", () => {
     status[101] = "idle"; pasteOk = true;
     const id = ((await call(db, "item.add", { table: "Work", title: "pick a vendor", owner: "api", needs_you: true, ask: "use vendor B" }, UI)) as any).item.id;
     await post({ action: "submit", item: id, text: "go with B" });
-    expect(calls[0]).toContain(`board item report ${id} "<progress>" · board item done ${id} "<evidence>"`);
+    expect(calls[0]).toContain(`chaos item report ${id} "<progress>" · chaos item done ${id} "<evidence>"`);
     const it = ((await call(db, "show", { id }, UI)) as any).item;
     expect(it.claimed_by).toBe("api"); // it shows as doing under api
     const there: Ctx = { actor: "cli:api", role: "agent", session: "s1", reason: "t" };

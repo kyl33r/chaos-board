@@ -10,11 +10,11 @@ some route these guardrails don't anticipate. So this **deters and audits**: it 
 the wrong path loud, and every attempt visible. It is **not a security boundary**. The boundary would be a
 separate OS user for agents, which can't read the owner's Keychain or files. That is not part of this.
 
-## Using a secret: `board secrets run`
+## Using a secret: `chaos secrets run`
 
 ```
-board secrets run DEMO_KEY -- glab api projects/123
-board secrets run KEY_A KEY_B -- ./deploy.sh staging
+chaos secrets run DEMO_KEY -- glab api projects/123
+chaos secrets run KEY_A KEY_B -- ./deploy.sh staging
 ```
 
 - The value goes into that command's environment only: never the caller's shell, the command line, a new
@@ -31,8 +31,8 @@ board secrets run KEY_A KEY_B -- ./deploy.sh staging
 ## The allowlist (owner only)
 
 ```
-board secrets allow DEMO_KEY -- glab api
-board secrets disallow DEMO_KEY -- glab api
+chaos secrets allow DEMO_KEY -- glab api
+chaos secrets disallow DEMO_KEY -- glab api
 ```
 
 An entry is the resolved executable (PATH and symlinks followed) and an argument prefix: `glab api` allows
@@ -45,13 +45,13 @@ says: shells, `env`, `printenv`, `cat` and other printers (`echo`, `printf`, `he
 
 Every attempt goes to `secret_uses`, append-only (triggers refuse edits): when, the agent (actor), its
 Claude session, pane, host, the secret names, the command (redacted), allowed / refused / blocked, and
-why. `board secrets uses` lists it; the Secrets page shows the latest, opened when any were refused. A
+why. `chaos secrets uses` lists it; the Secrets page shows the latest, opened when any were refused. A
 refusal or a block also raises a macOS notification on that machine.
 
 ## Who counts as the owner
 
-The person at a terminal is the owner: `board secrets set` and `push` need no flag. An agent runs
-`secrets push` only when the owner allows it (`board perms allow "secrets push DEMO_KEY --host alpha"`),
+The person at a terminal is the owner: `chaos secrets set` and `push` need no flag. An agent runs
+`secrets push` only when the owner allows it (`chaos perms allow "secrets push DEMO_KEY --host alpha"`),
 and never `secrets set`. There is no `--as` flag. See docs/permissions.md.
 
 ## The PreToolUse hook (the owner installs it)

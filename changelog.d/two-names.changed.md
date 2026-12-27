@@ -1,0 +1,1 @@
+**`chaos` and `board` both ship, and every doc and help line says `chaos`.** `bin/chaos` and `bin/board` (a link to it) run the CLI from any folder; the README links them into a folder on PATH instead of an alias, which the Claude Code hook and agents' shells never read. Help, errors and docs that said `board …` now say `chaos …`; `chaos help` says the two are the same command.

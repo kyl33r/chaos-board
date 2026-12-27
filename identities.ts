@@ -1,6 +1,6 @@
-// `board identity`: the fleet's logins as references (docs/identities.md). An identity names one login
+// `chaos identity`: the fleet's logins as references (docs/identities.md). An identity names one login
 // (GitHub, GitLab, Claude, Codex, npm, an ssh key, an API key) by where it lives: its own config directory,
-// an ssh alias, a Keychain item name or a `board secrets` name. Never the credential. `identity run` sets
+// an ssh alias, a Keychain item name or a `chaos secrets` name. Never the credential. `identity run` sets
 // that one login's directory for one process and strips every other credential variable, so no shared
 // active account is ever switched and no run falls back to an API key. Logging in is the owner's, at a
 // terminal, through the provider's own flow. Agents get an exact, expiring grant bound to the journal, never
@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, chmodSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename } from "node:path";
 import type { Command } from "./api";
-import { CONFIG, inData } from "./config";
+import { CONFIG, PRODUCT, inData } from "./config";
 import { ensureAlloc } from "./resource-alloc";
 import { append, verify as verifyJournal } from "./perm-journal";
 import { redact } from "./prompt";
@@ -41,7 +41,7 @@ export type Exec = (argv: string[], env: Record<string, string>) => Promise<{ co
 
 const ownerAtTerminal = (ctx: Ctx) => ctx.role === "owner" && !ctx.granted && !ctx.browser && ctx.actor === "cli:owner";
 const paneOf = (ctx: Ctx) => (/^(?:cli|mcp):(.+)$/.exec(ctx.actor)?.[1] ?? null);
-const B = "board";
+const B = PRODUCT.cli;
 const day = (t: number) => localStamp(t * 1000);
 
 // ---- providers: one interface, one row each ----
@@ -242,14 +242,14 @@ export function addIdentity(db: Database, ctx: Ctx, a: AddArgs, now = nowS()) {
   if (!METHODS.includes(method)) throw new BoardError(`method ${a.method}?`, "invalid", METHODS.join(" | "));
   const route = (a.route ?? s.route) as Route;
   if (!ROUTES.includes(route)) throw new BoardError(`route ${a.route}?`, "invalid", ROUTES.join(" | "));
-  if (route === "api-key" && provider !== "api") throw new BoardError("an API key is its own identity: provider api, kept in board secrets", "invalid", `${B} identity add api <name> --location <SECRET_NAME> --cap-usd 20 --cap-period month`);
+  if (route === "api-key" && provider !== "api") throw new BoardError("an API key is its own identity: provider api, kept in chaos secrets", "invalid", `${B} identity add api <name> --location <SECRET_NAME> --cap-usd 20 --cap-period month`);
   if (provider === "api" && !(a.cap_usd! > 0)) throw new BoardError("an API-key identity needs a spend cap", "invalid", "--cap-usd 20 --cap-period month");
   const machine = (a.machine ?? here()).toLowerCase();
   const raw = (a.location ?? "").trim();
   const location: Location = s.loc === "config-dir"
     ? raw === "default" ? { kind: "default", ref: "default" } : { kind: "config-dir", ref: tilde(raw || `${rootDir()}/${provider}/${name}`) }
     : s.loc === "ssh-alias" ? { kind: "ssh-alias", ref: raw || name } : { kind: "secret", ref: raw };
-  if (!location.ref) throw new BoardError(`${provider} needs --location (${s.loc === "secret" ? "the board secrets NAME" : "where it lives"})`, "invalid", `${B} identity add ${provider} ${name} --location …`);
+  if (!location.ref) throw new BoardError(`${provider} needs --location (${s.loc === "secret" ? "a chaos secrets NAME" : "where it lives"})`, "invalid", `${B} identity add ${provider} ${name} --location …`);
   if (/[\s;&|`$]/.test(location.ref)) throw new BoardError("a location is a plain path, alias or name", "invalid", "no spaces or shell characters");
   if (a.transport_of) { const t = parseId(a.transport_of); if (provider !== "ssh") throw new BoardError("only an ssh identity is a git transport", "invalid", "--transport-of on ssh/<alias>"); void t; }
   const row = { id, provider, name, method, location, machine, route, cap_usd: a.cap_usd ?? null, cap_period: a.cap_usd ? a.cap_period ?? "month" : null, transport_of: a.transport_of ?? null, pool: a.pool ?? null, seats: a.seats ?? 1, verify: a.verify === false ? 0 : 1 };
@@ -439,7 +439,7 @@ export async function prepareRun(db: Database, ctx: Ctx, id: string, argv: strin
   if (!argv.length) throw new BoardError("nothing to run", "invalid", `${B} identity run ${id} -- <command>`);
   let i: Identity;
   try { i = getIdentity(db, id); } catch (e) { return refuse(`no identity ${id}`, `${B} identity list`); }
-  if (/^(gh|glab)$/.test(basename(argv[0])) && argv[1] === "auth" && /^(switch|login|logout|token|refresh)$/.test(argv[2] ?? "")) refuse(`${argv.slice(0, 3).join(" ")} changes or reads a login: logins are the owner's (board identity login)`, `the owner types: ${loginLine(i)}`);
+  if (/^(gh|glab)$/.test(basename(argv[0])) && argv[1] === "auth" && /^(switch|login|logout|token|refresh)$/.test(argv[2] ?? "")) refuse(`${argv.slice(0, 3).join(" ")} changes or reads a login: logins are the owner's (chaos identity login)`, `the owner types: ${loginLine(i)}`);
   const owner = ownerAtTerminal(ctx);
   if (!owner) {
     if (o.holder && o.holder !== pane) refuse("an agent runs as itself: --for is the owner's", `drop --for`);
@@ -461,7 +461,7 @@ export async function envLines(db: Database, ctx: Ctx, id: string) {
   const owner = ownerAtTerminal(ctx), pane = paneOf(ctx) ?? "";
   const i = getIdentity(db, id);
   if (!owner && !liveGrants(db, id, pane).some((g) => !g.scope.length)) throw new BoardError(`no live grant with an open scope lets ${pane || ctx.actor} take ${id}'s env`, "forbidden", `use ${B} identity run ${id} -- <command>, or the owner grants it with no --scope`);
-  if (i.provider === "api") throw new BoardError("an API-key identity has no env to hand out: its value stays in board secrets", "invalid", `${B} identity run ${id} -- <command>`);
+  if (i.provider === "api") throw new BoardError("an API-key identity has no env to hand out: its value stays in chaos secrets", "invalid", `${B} identity run ${id} -- <command>`);
   const set = Object.fromEntries(Object.entries(envFor(db, i, {})).filter(([k]) => k !== "PATH"));
   return { identity: id, unset: CREDENTIAL_VARS.filter((v) => !(v in set)), set, compact: [...CREDENTIAL_VARS.filter((v) => !(v in set)).map((v) => `unset ${v}`), ...Object.entries(set).map(([k, v]) => `export ${k}=${sh(v)}`)].join("\n") };
 }

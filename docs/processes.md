@@ -2,7 +2,7 @@
 
 The Compute page's Processes section lists every process on each machine the board knows. That's this
 machine, plus each host in `compute.host_ssh`, reached with `compute.host_probe`. Each process shows the
-board item it works for. Processes nest under the process that started them.
+chaos item it works for. Processes nest under the process that started them.
 
 ```
 chaos procs                 # JSON: per machine, the process tree with tags (system processes folded)
@@ -285,7 +285,7 @@ chaos storage clean revoke <id>     # anyone
 
 ## Resources: allocation
 
-`board resources` is how the owner allocates a machine's memory, storage, CPU and GPU to fleet agents,
+`chaos resources` is how the owner allocates a machine's memory, storage, CPU and GPU to fleet agents,
 and gets it back. Each kind is a provider behind one interface.
 
 | Per machine and kind | What it is |
@@ -300,14 +300,14 @@ An **allocation** is a lease: a holder (an agent pane, or `#item`), a machine, a
 expiry, with who granted it.
 
 ```
-board resources [<machine>]                                         # every kind: free of ceiling, capacity, reserve, allocated
-board resources <kind> capacity|headroom [<machine>]                 # one kind, with holders and who is waiting
-board resources <kind> allocations [<machine>] [--holder H]          # who holds what, and the standing grants
-board resources <kind> allocate <machine> --amount 8GiB [--for H] [--hours 24] --reason "…"
-board resources <kind> apply --request N                              # the owner, at a terminal: grants the lease
-board resources <kind> grant <machine> --holder H --max 8GiB --until YYYY-MM-DD   # the owner, at a terminal
-board resources <kind> revoke <grant>                                 # anyone
-board resources <kind> release <allocation>                           # the holder or the owner
+chaos resources [<machine>]                                         # every kind: free of ceiling, capacity, reserve, allocated
+chaos resources <kind> capacity|headroom [<machine>]                 # one kind, with holders and who is waiting
+chaos resources <kind> allocations [<machine>] [--holder H]          # who holds what, and the standing grants
+chaos resources <kind> allocate <machine> --amount 8GiB [--for H] [--hours 24] --reason "…"
+chaos resources <kind> apply --request N                              # the owner, at a terminal: grants the lease
+chaos resources <kind> grant <machine> --holder H --max 8GiB --until YYYY-MM-DD   # the owner, at a terminal
+chaos resources <kind> revoke <grant>                                 # anyone
+chaos resources <kind> release <allocation>                           # the holder or the owner
 ```
 
 - **Asking.** An agent's `allocate` is a request, numbered with every other request, and it shows on Approvals
@@ -330,7 +330,7 @@ fleetq enforces per-job memory and slots for the jobs it runs:
 - **On the page:** memory shows swap or pagefile used and the OS's pressure next to the ledger, as a
   reading.
 
-**Freeing storage** stays: `board resources storage candidates|request|apply|history` (and `board storage …`)
+**Freeing storage** stays: `chaos resources storage candidates|request|apply|history` (and `chaos storage …`)
 work as described in "Cleaning up". Audit mode classes reads and `allocate` as P2, granting a lease
 (`apply`) as A4, `resources storage apply` as A7, and a standing grant (`grant`) with secrets and
 permissions: always an exact allow rule.
@@ -453,7 +453,7 @@ under "Processes by item" at the bottom; `?item=` or `#procs` opens it.
 ## Probe times
 
 Each machine shows one line per kind of read the board makes of it, on the Compute page (host cards and
-Processes cards), in `board brief`, in PROCESSES.md and in `board procs|compute --json`:
+Processes cards), in `chaos brief`, in PROCESSES.md and in `chaos procs|compute --json`:
 
 ```
 process 12:41:07 · 14 s ago · ok · next in 16 s (every 30 s: page open)
@@ -473,9 +473,9 @@ fresh times. The page counts down once a second in the browser, from the times i
 clock skew, with no extra requests.
 
 The times live in the `probes` table (kind, host, last attempt, ok, error, cadence, why, next attempt), so
-the CLI shows what the server last did. `board procs --json` carries `last_probe_at`, `last_probe_ok`,
+the CLI shows what the server last did. `chaos procs --json` carries `last_probe_at`, `last_probe_ok`,
 `last_probe_error`, `next_probe_at`, `cadence_s` and `cadence_why` per machine from the process read, and
-`board compute --json` the same from the health probe; both list every kind in `reads`. Times are ms since
+`chaos compute --json` the same from the health probe; both list every kind in `reads`. Times are ms since
 the epoch.
 
 ## Redaction

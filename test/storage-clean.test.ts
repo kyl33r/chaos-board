@@ -87,8 +87,8 @@ describe("request and apply", () => {
     expect((await refusal(call(db, "storage.clean", { request: id, apply: true }, agent))).message).toStartWith("only the owner, at a terminal, applies a cleanup (no cleanup grant for");
     expect((await refusal(call(db, "storage.clean", { request: id, apply: true }, { actor: "ui", role: "owner", browser: true }))).message).toStartWith("only the owner, at a terminal, applies a cleanup");
     const c = (await call(db, "cleanup", {}, agent)) as any; // Settings → Cleanup: the request with the owner's exact line
-    expect(c.pending).toEqual([expect.objectContaining({ kind: "storage-clean", id, apply: `board storage clean --request ${id} --apply`, review: "/fleet/resources?res=storage" })]);
-    expect(c.compact).toContain(`apply: board storage clean --request ${id} --apply`);
+    expect(c.pending).toEqual([expect.objectContaining({ kind: "storage-clean", id, apply: `chaos storage clean --request ${id} --apply`, review: "/fleet/resources?res=storage" })]);
+    expect(c.compact).toContain(`apply: chaos storage clean --request ${id} --apply`);
 
     writeFileSync(`${wt("c6")}/a.txt`, "changed after the plan\n");
     const out = (await call(db, "storage.clean", { request: id, apply: true }, OWNER)) as any;
@@ -143,7 +143,7 @@ describe("caches and the page", () => {
       const r = (await request(db, agent, here, { candidates: [], caches: [".npm/_npx", ".cache/uv"], reason: "disk low" }, run)) as any;
       expect(r.request.caches.map((x: any) => x.path)).toEqual([".npm/_npx"]);
       expect(r.request.remove).toBe(0);
-      expect(r.apply).toBe(`board storage clean --request ${r.request.id} --apply`);
+      expect(r.apply).toBe(`chaos storage clean --request ${r.request.id} --apply`);
       expect(needsList(db).find((x) => x.source === "clean")?.title).toMatch(/^Clean .+: 1 cache for the owner to clear, up to /);
       expect(r.compact).toContain("cache   .npm/_npx");
 

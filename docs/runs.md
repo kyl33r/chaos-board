@@ -21,16 +21,16 @@ fleetq is one source among several, not the thing being counted.
 ## Submitting
 
 ```sh
-board run exec --item 12 -- bun run eval --cases all     # bin/board-run is the same
-board run exec --item 165 --also 166,172 -- bun eval --all   # one run for three items; 165 is the primary
-id=$(board run start --item 12 --machine mini --pid 4242 -- "eval all cases")
-board run beat "$id"
-board run end "$id" --state done --note "cost 1.20 USD"
-board run list --json            # open runs, per-machine counters, untracked heavy processes
-board run list --state all       # with the last week's ended runs
+chaos run exec --item 12 -- bun run eval --cases all     # bin/board-run is the same
+chaos run exec --item 165 --also 166,172 -- bun eval --all   # one run for three items; 165 is the primary
+id=$(chaos run start --item 12 --machine mini --pid 4242 -- "eval all cases")
+chaos run beat "$id"
+chaos run end "$id" --state done --note "cost 1.20 USD"
+chaos run list --json            # open runs, per-machine counters, untracked heavy processes
+chaos run list --state all       # with the last week's ended runs
 ```
 
-`board run exec` records the run, runs the command with its stdin, stdout, stderr and environment passed
+`chaos run exec` records the run, runs the command with its stdin, stdout, stderr and environment passed
 through untouched, heartbeats it every minute, and ends it with the command's exit code (0 is done,
 anything else failed). It exits with that code. It prints only the run's id and outcome, on stderr. It
 never prints the command line, and it doesn't read the environment.
@@ -44,7 +44,7 @@ curl -s -X POST localhost:4798/api/runs/start -H "x-chaos-run-token: $(cat <data
 ```
 
 The server makes `run-token` (mode 0600) in `data.dir` when it starts. A POST without it is refused (401).
-`GET /api/runs` is the same as `board run list`.
+`GET /api/runs` is the same as `chaos run list`.
 
 ## Adapters
 
@@ -66,7 +66,7 @@ A process at `runs.heavy_cpu`% CPU or more (default 80) for `runs.heavy_min` min
 60) counts as heavy. It is **untracked** when it has no tag, inherited or its own, and no open run covers
 it or a parent. Untracked heavy processes are:
 
-- warned about by `board procs` (a `warnings` list, not an error);
+- warned about by `chaos procs` (a `warnings` list, not an error);
 - listed at the top of PROCESSES.md;
 - shown on the Compute page under Runs.
 
@@ -86,9 +86,9 @@ linking to the Compute page for that item.
 ## For a pane brief
 
 > Anything you start that runs longer than a few minutes goes on the board's run record, however you
-> start it: `board run exec --item <your item> -- <command>`. If something else launches it, record it with
-> `board run start --item <id> --machine <host> --pid <pid> -- "<label>"`, beat it with
-> `board run beat <id>`, and end it with `board run end <id> --state done|failed --note "<cost or tokens>"`.
+> start it: `chaos run exec --item <your item> -- <command>`. If something else launches it, record it with
+> `chaos run start --item <id> --machine <host> --pid <pid> -- "<label>"`, beat it with
+> `chaos run beat <id>`, and end it with `chaos run end <id> --state done|failed --note "<cost or tokens>"`.
 > Never put a secret in a label.
 
 ## Tests

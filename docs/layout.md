@@ -175,10 +175,10 @@ Settings and the clock sit outside the row, so they never scroll away. Narrow wi
 
 Settings has a **Cleanup** section (`#set-cleanup`) for the requests that only the owner applies:
 
-- **Requests waiting on you.** Each pending storage clean request (an agent's `board storage clean request`)
-  and focus close request (`board focus close request`): what it does, who asked, when, why, and the exact
+- **Requests waiting on you.** Each pending storage clean request (an agent's `chaos storage clean request`)
+  and focus close request (`chaos focus close request`): what it does, who asked, when, why, and the exact
   line to type, with Copy and a Review link (Machines → Storage, or the Focus page's close preview). For
-  example `board storage clean --request 3 --apply`. An expired request says to review it again first. The
+  example `chaos storage clean --request 3 --apply`. An expired request says to review it again first. The
   same requests show on Approvals with an Apply button.
 - **Disk.** One line per machine: free space, its share of the disk, and the time to full when the disk is
   filling. A machine below `storage.warn_pct` is red. The link goes to Machines → Storage, which has the

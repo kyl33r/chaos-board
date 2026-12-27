@@ -41,7 +41,7 @@ describe("identities as references", () => {
     expect(dry.dry_run).toBe(true);
     expect((await call(db, "identity.list", {}, agent) as any).identities).toEqual([]);
     const r = (await call(db, "identity.add", { provider: "github", name: "alt" }, OWNER)) as any;
-    expect(r.login).toBe("board identity login github --name alt");
+    expect(r.login).toBe("chaos identity login github --name alt");
     expect(statSync(dir("github/alt")).mode & 0o777).toBe(0o700);
     expect(dir("github/alt")).toBe(`${root}/identities/github/alt`);
     expect((await refusal(call(db, "identity.add", { provider: "api", name: "search", location: "SEARCH_KEY" }, OWNER))).message).toBe("an API-key identity needs a spend cap");
@@ -86,7 +86,7 @@ describe("checks and Needs You", () => {
     await call(db, "identity.verify", { id: "claude/team-2" }, agent);
     const rows = db.query<{ id: number; status: string; needs_you: number; title: string; ask: string }, []>("SELECT id, status, needs_you, title, ask FROM items WHERE key = 'auto:identity:claude/team-2'").all();
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ status: "open", needs_you: 1, ask: "board identity login claude --name team-2" });
+    expect(rows[0]).toMatchObject({ status: "open", needs_you: 1, ask: "chaos identity login claude --name team-2" });
     answers.set(dir("claude/team-2"), { code: 0, out: JSON.stringify({ loggedIn: true, authMethod: "claude.ai", email: "seat-b" }) });
     await call(db, "identity.verify", { id: "claude/team-2" }, agent);
     expect(db.query<{ status: string }, []>("SELECT status FROM items WHERE key = 'auto:identity:claude/team-2'").get()!.status).toBe("done");
@@ -147,7 +147,7 @@ describe("repos, import, audit classes", () => {
     answers.set("gh auth status --hostname github.com", { code: 0, out: "  ✓ Logged in to github.com account first (keyring)\n  ✓ Logged in to github.com account alt (keyring)\n" });
     const before = (db.query("SELECT count(*) AS n FROM identities").get() as any).n;
     const p = await importProposals(db, home);
-    expect(p.map((x) => x.line)).toEqual(["board identity login github --name first", "board identity add ssh work-gl --location work-gl", "board identity add claude default --location default"]);
+    expect(p.map((x) => x.line)).toEqual(["chaos identity login github --name first", "chaos identity add ssh work-gl --location work-gl", "chaos identity add claude default --location default"]);
     expect(p[1].why).toContain("--transport-of gitlab/<name>");
     expect((db.query("SELECT count(*) AS n FROM identities").get() as any).n).toBe(before);
   });

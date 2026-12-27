@@ -191,7 +191,7 @@ export function listSecrets(db: Database, f: { machine?: string; status?: string
 function getRow(db: Database, name: string): Row {
   ensure(db);
   const r = db.query<Row, [string]>("SELECT * FROM secrets WHERE name = ?").get(name);
-  if (!r) throw new BoardError(`no secret "${name}"`, "not_found", "chaos secret list; or add it with board secret add <name> --kind …");
+  if (!r) throw new BoardError(`no secret "${name}"`, "not_found", "chaos secret list; or add it with chaos secret add <name> --kind …");
   return r;
 }
 

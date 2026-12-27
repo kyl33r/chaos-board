@@ -1,6 +1,6 @@
 // Cleanup grants (docs/processes.md, "Cleanup grants"): the owner types one line, at a terminal, that lets
 // agents apply clean requests on one machine without asking each time:
-//   board resources storage grant mini --kinds fleetq-workspaces,fleetq-archives,ci-scratch --older-than 7 --until 2027-01-07
+//   chaos resources storage grant mini --kinds fleetq-workspaces,fleetq-archives,ci-scratch --older-than 7 --until 2027-01-07
 // The grant names a machine, the kinds it covers and the youngest age it covers, and lasts at most 14 days.
 // It counts only while its row matches its journal row (the owner's, chain intact) and its scope digest.
 // A request is covered only when every row it would remove falls inside the scope; otherwise the whole apply
@@ -31,7 +31,7 @@ export const scopeDigest = (host: string, kinds: readonly string[], olderThanD: 
 const grantLine = (g: Pick<CleanGrant, "host" | "kinds" | "older_than_d" | "until" | "digest">) =>
   `resources storage grant ${g.host} --kinds ${[...g.kinds].sort().join(",")} --older-than ${g.older_than_d} --until ${new Date(g.until * 1000).toISOString()} --digest ${g.digest.slice(0, 16)}`;
 export const ownerGrantLine = (host: string, kinds: readonly string[], olderThanD: number, now = nowS()) =>
-  `board resources storage grant ${host} --kinds ${[...kinds].sort().join(",")} --older-than ${olderThanD} --until ${localDay((now + 7 * 86_400) * 1000)}`;
+  `chaos resources storage grant ${host} --kinds ${[...kinds].sort().join(",")} --older-than ${olderThanD} --until ${localDay((now + 7 * 86_400) * 1000)}`;
 
 const ownerAtTerminal = (ctx: Ctx) => ctx.role === "owner" && !ctx.granted && !ctx.browser && ctx.actor === "cli:owner";
 
@@ -63,7 +63,7 @@ export function grantClean(db: Database, ctx: Ctx, host: string, o: { kinds: str
   db.run("UPDATE storage_clean_grants SET name = ? WHERE id = ?", [name, id]);
   const scope = `agents apply clean requests on ${h} whose every row is ${kinds.join(", ")} idle at least ${o.olderThanD} d, until ${localDay(until * 1000)}`;
   ledger.recordGrant(db, ctx, { name, scope, exclude: "git worktrees and clones; scratch folders with tracked changes, untracked files or unpushed commits; anything a process has open; caches (the owner runs those)", project: "chaos-board" });
-  return { grant: { id, name, ...g }, compact: `cleanup grant ${id} (${name}): ${scope}. Revoke: board storage clean revoke ${id}` };
+  return { grant: { id, name, ...g }, compact: `cleanup grant ${id} (${name}): ${scope}. Revoke: chaos storage clean revoke ${id}` };
 }
 
 /** The live grant for a machine, or why there is none. */
@@ -85,7 +85,7 @@ export function liveCleanGrant(db: Database, host: string, now = nowS()): { gran
 export function revokeClean(db: Database, ctx: Ctx, id: number, now = nowS()) {
   ensureGrants(db);
   const n = db.run("UPDATE storage_clean_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL", [now, ctx.actor, id]).changes;
-  if (!n) throw new BoardError(`no live cleanup grant ${id}`, "not_found", "board storage clean grants");
+  if (!n) throw new BoardError(`no live cleanup grant ${id}`, "not_found", "chaos storage clean grants");
   return { revoked: id, compact: `cleanup grant ${id} revoked: the next apply under it is refused` };
 }
 

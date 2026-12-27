@@ -67,7 +67,7 @@ describe("allocation", () => {
     const r = (await call(db, "resources.memory.allocate", { machine: "box", amount: "8GiB", hours: 6, reason: "eval run" }, agent)) as any;
     const id = r.request.id;
     expect(r.request).toMatchObject({ holder: "pane-z", amount: 8 * GB, hours: 6, title: "Allocate 8.0 GB of memory on box to pane-z for 6 h" });
-    expect(r.apply).toBe(`board resources memory apply --request ${id}`);
+    expect(r.apply).toBe(`chaos resources memory apply --request ${id}`);
     const row = needsList(db).find((x) => x.key === `clean:${id}`)!;
     expect(row).toMatchObject({ title: r.request.title, link: "/fleet/resources?res=memory" });
     for (const ctx of [agent, PAGE]) expect((await refusal(call(db, "resources.memory.apply", { request: id }, ctx))).message).toBe("only the owner, at a terminal, grants an allocation");

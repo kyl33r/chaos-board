@@ -73,7 +73,7 @@ describe("a request", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ title: "Close Demo A: the old focus: 4 items, defaults pre-selected", pane: "pane-z", key: `close:${ids.req}` });
     expect(rows[0].brief).toBe("mcp:pane-z asks: alpha shipped · 1 row changed by the caller");
-    expect(mineList(db).entries[0]).toMatchObject({ kind: "close", ask: `Apply defaults on Approvals or the Focus page, or: board focus close alpha --request ${ids.req} --apply` });
+    expect(mineList(db).entries[0]).toMatchObject({ kind: "close", ask: `Apply defaults on Approvals or the Focus page, or: chaos focus close alpha --request ${ids.req} --apply` });
     expect(goalsView(db).requests.map((q: any) => q.id)).toEqual([ids.req]);
     for (const who of [caller, MASTER]) expect((await refusal(call(db, "focus.close", { tag: "alpha", request: ids.req, apply: true }, who))).message).toBe("only the owner applies a close");
     expect(await refusal(call(db, "focus.close.request", { tag: "alpha" }, caller))).toMatchObject({ code: "invalid" });
@@ -110,12 +110,12 @@ describe("apply, then the notices", () => {
     expect(x.split("\n")[0]).toMatch(/^To pane-x: focus "Demo A: the old focus" closed \d{4}-\d\d-\d\d by cli:owner \(asked by mcp:pane-z\)\. Your 2 items:$/);
     expect(x.split("\n").slice(1)).toEqual([
       "item  title           action                          choice   reopen line",
-      `#${ids.live}    Live work       carry to Demo B: the new focus  default  board focus reopen alpha`,
-      `#${ids.idle}    Idle follow-up  park                            default  board focus reopen alpha`,
+      `#${ids.live}    Live work       carry to Demo B: the new focus  default  chaos focus reopen alpha`,
+      `#${ids.idle}    Idle follow-up  park                            default  chaos focus reopen alpha`,
     ]);
-    expect(reportsOn(ids.other).at(-1)).toMatch(/park +caller's choice, owner applied  board focus reopen alpha$/);
+    expect(reportsOn(ids.other).at(-1)).toMatch(/park +caller's choice, owner applied  chaos focus reopen alpha$/);
     const sum = reportsOn(ids.ga).at(-1)!;
-    expect(sum.split("\n")[0]).toContain(": 2 carry, 2 park. Reopen: board focus reopen alpha");
+    expect(sum.split("\n")[0]).toContain(": 2 carry, 2 park. Reopen: chaos focus reopen alpha");
     expect(sum).toContain("(no owner)");
     const notices = (await call(db, "focus.close.notices", { tag: "alpha" }, caller)) as any;
     expect(notices.notices.map((n: any) => n.pane)).toEqual(["pane-x", "pane-y", "master", "pane-z"]);
@@ -143,7 +143,7 @@ describe("apply, then the notices", () => {
     const y = reportsOn(ids.other).at(-1)!;
     expect(y.split("\n")[0]).toMatch(/^To pane-y: focus "Demo A: the old focus" reopened \d{4}-\d\d-\d\d by cli:owner\. Your 1 item:$/);
     expect(y).toContain("restored to Demo A");
-    expect(y).toContain("board focus close alpha");
+    expect(y).toContain("chaos focus close alpha");
     const x = reportsOn(ids.live).at(-1)!;
     expect(x).toContain("left as it is: changed since the close"); // pane-x reported on it after the close
   });

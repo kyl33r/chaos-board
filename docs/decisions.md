@@ -49,31 +49,31 @@ A grant is a row of kind `grant`: its name, its scope and its exclusions. Only t
 terminal:
 
 ```sh
-board decide grant full-autonomy --scope "project development" \
+chaos decide grant full-autonomy --scope "project development" \
   --exclude "publishes; settings edits; logins; destructive applies; paid runs above \$100 without a typed cap"
 ```
 
 Action rows cite it with `--basis grant:full-autonomy`. Recording the same name again supersedes the old grant,
-and the owner revokes one with `board decide supersede <id> --status reversed`. The Grants lane of Approvals lists
+and the owner revokes one with `chaos decide supersede <id> --status reversed`. The Grants lane of Approvals lists
 the current grants with that line and how many rows ran under each.
 
 ## Kinds
 
 The registry holds `decision`, `recommendation`, `grant`, `merge`, `release`, `publish`, `run`, `spend`,
 `cleanup`, `design`, `policy`, `rule`, `settings`, `identity`, `audit`, `media`, `fix`, `ci`, `status`, `panes`
-and `kind`. It is an open set: `board decide kind <name> "<what it is>"` adds one, and `board decisions kinds`
+and `kind`. It is an open set: `chaos decide kind <name> "<what it is>"` adds one, and `chaos decisions kinds`
 lists them. An unknown kind is refused with that command as the fix.
 
 ## Append-only
 
 The table is hash-chained like the review journal (docs/permissions.md): each row's hash covers the row before
-it, the head is kept apart, and triggers refuse every `UPDATE` and `DELETE`. `board decisions --json` and the
+it, the head is kept apart, and triggers refuse every `UPDATE` and `DELETE`. `chaos decisions --json` and the
 page carry the chain's state; an edit, an insert, a removal or a truncation is named by row.
 
 A correction is a new row:
 
 ```sh
-board decide supersede 12 --status applied --evidence "merged 1a2b3c4d"
+chaos decide supersede 12 --status applied --evidence "merged 1a2b3c4d"
 ```
 
 It carries over every field it doesn't change. Only the current row of a chain can be superseded; an older one is
@@ -94,15 +94,15 @@ The page is read-only; every write is a command. In audit mode `decide`, `decide
 ## Commands
 
 ```sh
-board decide "<title>" --project P --kind K --recommended "…" --chosen "…" --basis grant:full-autonomy \
+chaos decide "<title>" --project P --kind K --recommended "…" --chosen "…" --basis grant:full-autonomy \
   [--status applied] [--why "…"] [--evidence "…"] [--link 12,34] [--at 2026-01-05]
-board decide supersede <id> [--status … --chosen … --evidence … --why … --basis …]
-board decide grant <name> --scope "…" --exclude "…; …"           # the owner
-board decide kind <name> "<what it is>"
-board decide import <file.tsv> [--dry-run]                       # the owner or the master
-board decisions [--project --kind --basis --status --actor --since --grant --link --text] [--sort at|project|kind|status] [--all] [--json]
-board decision <id> [--json]
-board decisions kinds
+chaos decide supersede <id> [--status … --chosen … --evidence … --why … --basis …]
+chaos decide grant <name> --scope "…" --exclude "…; …"           # the owner
+chaos decide kind <name> "<what it is>"
+chaos decide import <file.tsv> [--dry-run]                       # the owner or the master
+chaos decisions [--project --kind --basis --status --actor --since --grant --link --text] [--sort at|project|kind|status] [--all] [--json]
+chaos decision <id> [--json]
+chaos decisions kinds
 ```
 
 Text output is one line per row and a tally per basis; `--json` carries the rows, the counts and the chain.
@@ -129,5 +129,5 @@ rows under each, are in the Grants lane beside it. Ctrl+J jumps to the counts, e
 ## Pending owner
 
 A current row with status `pending owner` is a decision in the Decide lane of Approvals and in Next 3 (its focus is the tag its project
-names, or a goal it links to), and in `board mine`. Its ask is the line that records the owner's call:
-`board decide supersede <id> --status applied --basis owner`. Once a later row supersedes it, it leaves the queue.
+names, or a goal it links to), and in `chaos mine`. Its ask is the line that records the owner's call:
+`chaos decide supersede <id> --status applied --basis owner`. Once a later row supersedes it, it leaves the queue.

@@ -82,7 +82,7 @@ describe("the grant", () => {
     expect(g.grant).toMatchObject({ kinds: ["ci-scratch", "fleetq-archives"], older_than_d: 7 });
     expect(ledger.grantNamed(db, g.grant.name)).toMatchObject({ kind: "grant", scope: expect.stringContaining("ci-scratch, fleetq-archives") });
     const list = (await call(db, "storage.clean.grants", {}, agent)) as any;
-    expect(list.grants[0]).toMatchObject({ id: g.grant.id, live: true, revoke: `board storage clean revoke ${g.grant.id}` });
+    expect(list.grants[0]).toMatchObject({ id: g.grant.id, live: true, revoke: `chaos storage clean revoke ${g.grant.id}` });
     expect(permClass("resources storage grant x --kinds ci-scratch")?.id).toBe("secret");
     expect(permClass("storage clean grants")?.id).toBe("P2");
   });
@@ -119,7 +119,7 @@ describe("the grant", () => {
     expect(r.grant.covers).toBe(false);
     const e = await refusal(call(db, "storage.clean", { request: r.request.id, apply: true }, agent));
     expect(e.message).toMatch(/doesn't cover all of request \d+: .*target-young \(idle 0 d, under the grant's 7 d\)/);
-    expect(e.fix).toContain(`board storage clean --request ${r.request.id} --apply`);
+    expect(e.fix).toContain(`chaos storage clean --request ${r.request.id} --apply`);
     expect(existsSync(`${build}/target-young`)).toBe(true);
   });
 

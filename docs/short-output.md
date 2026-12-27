@@ -8,9 +8,9 @@ Items are written `#n`. Merge requests and pull requests are written `!n`.
 ## One line per item
 
 ```
-board item show 12 --short           # also: board show 12 --short
-board mine --short
-board focus --tag launch --short
+chaos item show 12 --short           # also: chaos show 12 --short
+chaos mine --short
+chaos focus --tag launch --short
 ```
 
 Each line has this shape:
@@ -28,19 +28,19 @@ The parts are, in order:
 3. `needs:` and the one-line ask. This part appears only on a needs-you item.
 4. `!n`. This part appears only when the item's link is a merge or pull request.
 
-In `board mine --short`, a pane waiting on the owner is a line of its own: `pane <name> waiting | …`.
+In `chaos mine --short`, a pane waiting on the owner is a line of its own: `pane <name> waiting | …`.
 
 ## The ids only
 
 `--ids` prints the item ids as a comma list, for scripts. It works on `focus`, `mine`, `show` and `goal`:
 
 ```
-for id in $(board focus --tag launch --ids | tr , ' '); do board brief "$id"; done
+for id in $(chaos focus --tag launch --ids | tr , ' '); do chaos brief "$id"; done
 ```
 
-## One item: board brief
+## One item: chaos brief
 
-`board brief <id>` prints one screen about one item:
+`chaos brief <id>` prints one screen about one item:
 
 ```
 #12 Ship the importer
@@ -51,7 +51,7 @@ needs you: …
 MRs: !7 !8
 runs: 1 open
 goals: #4 Launch P2: the importer
-waiting on you: 5 items in 3 panes (board brief lists them by pane)
+waiting on you: 5 items in 3 panes (chaos brief lists them by pane)
 ```
 
 - The phase is the item's `<tag>-p<N>` tag.
@@ -65,9 +65,9 @@ waiting on you: 5 items in 3 panes (board brief lists them by pane)
 
 `--json` gives the same facts as fields.
 
-## Who is waiting on whom: board brief
+## Who is waiting on whom: chaos brief
 
-`board brief` with no id lists every open needs-you item, grouped by the pane it waits in (the pane that
+`chaos brief` with no id lists every open needs-you item, grouped by the pane it waits in (the pane that
 claimed it, else its owner pane), each with the exact line to type. The owner can clear a whole pane in one
 visit. The busiest pane comes first, and items with no pane come last. The machines and the perms review
 line follow.
@@ -84,12 +84,12 @@ waiting on you: 5 items, by pane
     #25 pick the model for the summaries
 ```
 
-The Focus page shows the same list at the top, and `board goals --json` carries it as `waiting`. An item
+The Focus page shows the same list at the top, and `chaos goals --json` carries it as `waiting`. An item
 leaves the list once it is done or dismissed.
 
-## One goal: board goal
+## One goal: chaos goal
 
-`board goal <id> --short` counts a goal's steps per phase and lists the open ones:
+`chaos goal <id> --short` counts a goal's steps per phase and lists the open ones:
 
 ```
 #4 Launch P2: the importer · 2/20 done
@@ -105,7 +105,7 @@ counts every `launch-p1` to `launch-p6` item. The Focus page shows the same line
 JSON has it as `goal.summary`.
 
 Steps with no phase tag are counted under `no phase`. `--ids` prints the open step ids. Without either
-flag, `board goal <id>` answers in JSON.
+flag, `chaos goal <id>` answers in JSON.
 
 ## Tests
 

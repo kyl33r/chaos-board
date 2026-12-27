@@ -593,7 +593,7 @@ export function markdown(views: HostView[], at = Date.now(), untracked: Heavy[] 
     }
   }
   if (untracked.length) {
-    lines.push(`## Untracked heavy (${untracked.length})`, "", "Busy for a long time with no run and no tag. Record it (`board run start --item N --machine M --pid P -- <label>`) or tag it (`board proc tag <pid> <item>`).", "", "| machine | pid | elapsed | cpu | command |", "| --- | --- | --- | --- | --- |");
+    lines.push(`## Untracked heavy (${untracked.length})`, "", "Busy for a long time with no run and no tag. Record it (`chaos run start --item N --machine M --pid P -- <label>`) or tag it (`chaos proc tag <pid> <item>`).", "", "| machine | pid | elapsed | cpu | command |", "| --- | --- | --- | --- | --- |");
     for (const x of untracked) lines.push(`| ${cell(x.machine)} | ${x.pid} | ${ago(x.elapsed_s)} | ${x.cpu.toFixed(1)} | \`${cell(x.cmd)}\` |`);
     lines.push("");
   }
@@ -713,7 +713,7 @@ export const COMMANDS: Command[] = [
         return self || kids.length ? { ...n, children: kids } : null;
       };
       const warnings = [
-        ...r.untracked.map((x) => `untracked heavy: ${x.machine} pid ${x.pid} ${x.exe} at ${x.cpu.toFixed(0)}% CPU for ${ago(x.elapsed_s)}, with no run or tag (board run start --item N --machine ${x.machine} --pid ${x.pid} -- <label>)`),
+        ...r.untracked.map((x) => `untracked heavy: ${x.machine} pid ${x.pid} ${x.exe} at ${x.cpu.toFixed(0)}% CPU for ${ago(x.elapsed_s)}, with no run or tag (chaos run start --item N --machine ${x.machine} --pid ${x.pid} -- <label>)`),
         ...nf.map((x) => `not via fleetq: ${x.machine} pid ${x.pid} ${x.exe} at ${x.cpu.toFixed(0)}% CPU for ${ago(x.elapsed_s)}: no queue, load limit, timeout or workspace tracking (resubmit: ${x.resubmit})`),
         ...r.duplicates.map((d) => `duplicate command: ${d.host} runs it ${d.pids.length} times (pids ${d.pids.join(", ")}): ${d.cmd.slice(0, 160)}`),
       ];

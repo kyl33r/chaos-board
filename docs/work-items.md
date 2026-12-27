@@ -172,7 +172,7 @@ phase tag such as `launch-p5` takes in that phase alone. The focus is made of:
 
 Closing it never cascades silently. `focus-close.ts` owns the close.
 
-**Preview.** `board focus close <tag>` prints a preview and changes nothing. Agents can run it too. The
+**Preview.** `chaos focus close <tag>` prints a preview and changes nothing. Agents can run it too. The
 preview lists each open item with its action already chosen. Each row also shows:
 
 - whether the action is the **default** or **yours**;
@@ -218,7 +218,7 @@ A7.
 closed 2026-12-22: 37 done · 4 carried to Beta launch · …", with a Reopen button. When an item that was parked or
 closed needs you again, the needs-you list marks it "from closed <focus>".
 
-**Reopen.** `board focus reopen <tag>` (the owner only) puts each item back to its state before the close
+**Reopen.** `chaos focus reopen <tag>` (the owner only) puts each item back to its state before the close
 and reopens the goals. An item that changed since the close, by any event logged after it, is left as it is
 and named in the output.
 
@@ -229,11 +229,11 @@ from the CLI, from MCP, and from the page.
 
 | Command | MCP tool | Who | What it does |
 |---|---|---|---|
-| `board focus close preview <tag> [--overrides 12=park,14=keep] [--to <tag>]` | `focus_close_preview` | anyone | Returns the same preview table and text as `board focus close <tag>`. Changes nothing. |
-| `board focus close request <tag> --reason "…" [--overrides …] [--to <tag>]` | `focus_close_request` | anyone | Records a request with its preview frozen. |
-| `board focus close <tag> --request <N> --apply` | `focus_close` | the owner only | Applies the request as it was asked. |
-| `board focus close notices [<tag>]` | `focus_close_notices` | anyone | Reads the notices a close sent: a focus's notices, or, without a tag, the ones addressed to you. |
-| `board focus close notify <tag>` | `focus_close_notify` | anyone | Sends any notices a close still owes. |
+| `chaos focus close preview <tag> [--overrides 12=park,14=keep] [--to <tag>]` | `focus_close_preview` | anyone | Returns the same preview table and text as `chaos focus close <tag>`. Changes nothing. |
+| `chaos focus close request <tag> --reason "…" [--overrides …] [--to <tag>]` | `focus_close_request` | anyone | Records a request with its preview frozen. |
+| `chaos focus close <tag> --request <N> --apply` | `focus_close` | the owner only | Applies the request as it was asked. |
+| `chaos focus close notices [<tag>]` | `focus_close_notices` | anyone | Reads the notices a close sent: a focus's notices, or, without a tag, the ones addressed to you. |
+| `chaos focus close notify <tag>` | `focus_close_notify` | anyone | Sends any notices a close still owes. |
 
 `--overrides` takes `id=action` pairs, or an object such as `{"12": "park"}` over MCP. The actions are carry,
 park, close and keep. An override row shows as the caller's choice.
@@ -244,7 +244,7 @@ A request records:
 - the panes the close affects;
 - the caller's name and reason.
 
-The request shows as one row on Approvals, on the Focus page and in `board mine`. The row reads "Close
+The request shows as one row on Approvals, on the Focus page and in `chaos mine`. The row reads "Close
 <focus>: N items, defaults pre-selected", followed by the caller's name and reason. **Apply defaults** applies
 the request as asked, and **Review** opens its preview with the caller's rows marked. A new request for the same
 focus replaces the old one, and any close of the focus answers the request.
@@ -267,8 +267,8 @@ the close. The report holds a table of that pane's items, one item per row:
 ```
 To pane-a: focus "Launch" closed 2026-12-22 by cli:owner (asked by mcp:pane-c). Your 2 items:
 item  title           action                   choice                          reopen line
-#12   Live work       carry to Beta launch     default                         board focus reopen launch
-#14   Idle follow-up  park                     caller's choice, owner applied  board focus reopen launch
+#12   Live work       carry to Beta launch     default                         chaos focus reopen launch
+#14   Idle follow-up  park                     caller's choice, owner applied  chaos focus reopen launch
 ```
 
 The choice column reads "default", "owner's choice", or "caller's choice, owner applied".
@@ -278,12 +278,12 @@ the pane, item, title, action and choice of every row. The summary goes in one r
 
 A pane reads its notices in three places:
 
-- `board mine`, under `notices`, for 14 days;
-- the result of its next `board item report`, once;
-- `board focus close notices`.
+- `chaos mine`, under `notices`, for 14 days;
+- the result of its next `chaos item report`, once;
+- `chaos focus close notices`.
 
 Each notice is kept as plain text and as markdown in `focus_close_notices`, one per pane per close. A rerun
-(`board focus close notify <tag>`) sends only the missing notices, so a close made before notices existed can
+(`chaos focus close notify <tag>`) sends only the missing notices, so a close made before notices existed can
 be backfilled. A reopen sends the mirror notice: each row reads "restored to <table>" or "left as it is:
 changed since the close", and its last column is the line that closes the focus again.
 
@@ -291,7 +291,7 @@ changed since the close", and its last column is the line that closes the focus 
 
 Each focus shows the three things that most need the owner, one row each: the item, a one-line ask, and the
 exact line to type or the button to press. Everything else in the focus folds under "N more (k blocking)",
-which opens in place. `next.ts` owns it; the Approvals page's cards (Decide lane), the Board page's needs view and `board next`
+which opens in place. `next.ts` owns it; the Approvals page's cards (Decide lane), the Board page's needs view and `chaos next`
 all read the same `nextList`, so they agree.
 
 **Focuses.** A focus is an open goal on a ranked table, named by its focus tag (the first tag that is not a
@@ -320,25 +320,25 @@ line only the owner types; agents: the rest) and `sort` (rank; needs: the ask ki
 **Fold state** is this browser's: one localStorage key per focus (`chaos.next.open.<tag>`). The server keeps
 none.
 
-**Agents.** `board next [--focus F] [--n 3]` prints the same rows; `--n 0` prints every row, `--focus none` the
+**Agents.** `chaos next [--focus F] [--n 3]` prints the same rows; `--n 0` prints every row, `--focus none` the
 rows in no focus, and `--json` returns `{focuses: [{focus, title, goal, total, blocking, next: [{id, ask, line,
 kind, owner_only, unblocks_n, pinned, age_s, why, …}], more, more_blocking}]}`.
 
 ```
-$ board next --focus checkout
+$ chaos next --focus checkout
 Checkout redesign: 6 need you, 1 blocking
   ! #12    Nightly build is red                                 decide on the board
   2 #3     Merge the payment form (3 wait)                      git merge --ff-only pay-form
   3 #4     Pick: one page or two steps? (1 wait)                decide on the board
-  + 3 more (0 blocking): board next --focus checkout --n 0
+  + 3 more (0 blocking): chaos next --focus checkout --n 0
 ```
 
 ## Focus groups and the jump palette (the owner, 2026-12-26)
 
 The Focus page is readable at a glance: a few task groups (goals), each with the next things to do.
 
-- **At most `focus.limit` groups** (default 5; `board focus limit N`), ranked: domain goals (key `domain:*`) first,
-  then pinned goals (`board focus pin <goal>`), then goals with a blocking step, then the most items waiting on
+- **At most `focus.limit` groups** (default 5; `chaos focus limit N`), ranked: domain goals (key `domain:*`) first,
+  then pinned goals (`chaos focus pin <goal>`), then goals with a blocking step, then the most items waiting on
   their steps, then the most recent. The rest fold under "N more groups"; "Full list →" is `?groups=all`.
 - **Each group shows its next 3 steps**, ranked as Next 3 does (a blocking step pinned first, then what most
   waits on it, then the ask kind, then the oldest), and the rest under "N more".
@@ -360,9 +360,9 @@ Short verbs (ids or a few words of a title; each prints the next line to type; a
 
 | Task | Before | After |
 | --- | --- | --- |
-| Goal with 2 gate steps and 1 later step | 7 commands (`item add --kind goal`, 3 × `item add`, 3 × `goal link`), no gate or later at all | `board goal add "Launch" --gate "run done" --gate "audit read" --later "policy compare"` |
-| Mark a step done with evidence | `board item done 233 "evidence"` (id only, no hint) | `board step done "run done" "evidence"` (prints the landing and the next step) |
-| Put a goal first | `board item pin 228` (its own table only) | `board focus pin "launch"` |
+| Goal with 2 gate steps and 1 later step | 7 commands (`item add --kind goal`, 3 × `item add`, 3 × `goal link`), no gate or later at all | `chaos goal add "Launch" --gate "run done" --gate "audit read" --later "policy compare"` |
+| Mark a step done with evidence | `chaos item done 233 "evidence"` (id only, no hint) | `chaos step done "run done" "evidence"` (prints the landing and the next step) |
+| Put a goal first | `chaos item pin 228` (its own table only) | `chaos focus pin "launch"` |
 | Reorder groups | `item move`/`item top` per table | none needed: the rank is computed; pin to override |
 
 ## Row buttons (the owner, 2026-12-11)
@@ -375,7 +375,7 @@ Every work-item row has ✓, ✗ and the reply box:
   note offers Undo, and re-imports never bring it back. "Deleted (N)", collapsed at the bottom of the Board
   and Approvals, restores any of them.
 - The reply box sends `Re {what}: {reply}` (replies.template).
-- Both end with one track line (approvals.agent_footer): `— track: board item report {id} "<progress>" · board
+- Both end with one track line (approvals.agent_footer): `— track: chaos item report {id} "<progress>" · board
   item done {id} "<evidence>"`, since panes in other repos never read this repo's AGENTS.md. Sending hands the
   item to that pane: the ledger records a `sent` event, the pane claims it (it shows as doing under that
   pane), any pane may report on it, and the session it was sent to may close it with evidence (needs-you

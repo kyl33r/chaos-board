@@ -126,7 +126,7 @@ describe("the owner's review", () => {
     await call(db, "item.trash", { id }, agent);
     const e = last();
     expect(journal.needsReview(db)).toBe(before + 1);
-    expect(brief(db, id).compact).toMatch(/\nperms: \d+ agent commands? to review \(board perms review --needs\)$/);
+    expect(brief(db, id).compact).toMatch(/\nperms: \d+ agent commands? to review \(chaos perms review --needs\)$/);
     await expect(review(db, agent, TTY, "accept", e.id)).rejects.toThrow(/only the owner/);
     await review(db, OWNER, TTY, "accept", e.id);
     expect(loadRules(db).file.allow).toContain(`item trash ${id}`);

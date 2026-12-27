@@ -23,11 +23,14 @@ You need [Bun](https://bun.sh) 1.1 or later. There are no other dependencies.
 
 ```sh
 git clone https://github.com/kyl33r/chaos-board && cd chaos-board
-alias chaos="bun $PWD/cli.ts"
+ln -s "$PWD/bin/chaos" "$PWD/bin/board" ~/.local/bin/   # any folder on your PATH
 chaos serve            # web UI on 127.0.0.1, port 4790 by default
 chaos help             # every command
 chaos help agents      # the short guide for agents
 ```
+
+`chaos` and `board` are the same command; every doc and help line says `chaos`. Link them rather than
+aliasing them: the Claude Code hook (docs/permissions.md) and agents' shells don't read your aliases.
 
 A fresh board starts with one table, "Work". Everything else is set up from the UI or the CLI.
 

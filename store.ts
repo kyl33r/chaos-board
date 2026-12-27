@@ -272,7 +272,7 @@ export function inbox(db: Database): Table {
 
 export function item(db: Database, id: number): Item {
   const i = db.query<Item, [number]>("SELECT * FROM items WHERE id = ?").get(id);
-  if (!i) throw new BoardError(`no item ${id}`, "not_found", "find the id with: board search <words> --json");
+  if (!i) throw new BoardError(`no item ${id}`, "not_found", "find the id with: chaos search <words> --json");
   return i;
 }
 
@@ -484,7 +484,7 @@ export const ops = {
     const f = tagName(from), t = tagName(to);
     const id = tagId(db, f);
     if (!id) throw new BoardError(`no tag "${f}"`, "not_found", "chaos tag list");
-    if (f !== t && tagId(db, t)) throw new BoardError(`tag "${t}" already exists`, "conflict", `merge instead: board tag merge ${f} ${t}`);
+    if (f !== t && tagId(db, t)) throw new BoardError(`tag "${t}" already exists`, "conflict", `merge instead: chaos tag merge ${f} ${t}`);
     db.run("UPDATE tags SET name = ? WHERE id = ?", [t, id]);
     logEvent(db, ctx, {}, `tag ${f} renamed to ${t}`);
   },
@@ -570,12 +570,12 @@ export const ops = {
   tableRank(db: Database, ctx: Ctx, name: string, to: string) {
     const t = table(db, name);
     notInbox(t);
-    if (t.parked) throw new BoardError(`"${t.name}" is parked`, "conflict", `unpark it first: board table unpark "${t.name}"`);
+    if (t.parked) throw new BoardError(`"${t.name}" is parked`, "conflict", `unpark it first: chaos table unpark "${t.name}"`);
     const all = rankedIds(db);
     const cur = all.indexOf(t.id);
     const ids = all.filter((id) => id !== t.id);
     const target = to === "up" ? cur - 1 : to === "down" ? cur + 1 : Number(to) - 1;
-    if (!Number.isInteger(target)) throw new BoardError(`rank must be a number, up or down; got "${to}"`, "invalid", "e.g. board table rank \"Roadmap\" 1");
+    if (!Number.isInteger(target)) throw new BoardError(`rank must be a number, up or down; got "${to}"`, "invalid", "e.g. chaos table rank \"Roadmap\" 1");
     const at = Math.max(0, Math.min(ids.length, target));
     ids.splice(at, 0, t.id);
     writeRanks(db, ids);
@@ -602,7 +602,7 @@ export const ops = {
     const t = table(db, name);
     notInbox(t);
     const open = db.query<{ n: number }, [number]>("SELECT COUNT(*) AS n FROM live_items WHERE table_id = ? AND status = 'open'").get(t.id)!.n;
-    if (open) throw new BoardError(`table "${t.name}" has ${open} open item${open === 1 ? "" : "s"}`, "conflict", "move or finish its items first (chaos item move / board item done), then delete");
+    if (open) throw new BoardError(`table "${t.name}" has ${open} open item${open === 1 ? "" : "s"}`, "conflict", "move or finish its items first (chaos item move / chaos item done), then delete");
     const ib = inbox(db);
     db.run("UPDATE items SET table_id = ? WHERE table_id = ?", [ib.id, t.id]);
     db.run("UPDATE panes SET table_id = NULL WHERE table_id = ?", [t.id]);

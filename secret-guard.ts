@@ -1,5 +1,5 @@
 // Secret guardrails (docs/secret-guardrails.md): agents never read a central secret; they run an allowed
-// command with it (`board secrets run NAME… -- cmd`).
+// command with it (`chaos secrets run NAME… -- cmd`).
 //   allowlist  per secret, owner-only: the resolved executable and an argument prefix. Shells, env,
 //              printenv, cat and friends, and interpreters given -e/-c, are never allowed.
 //   run        the value goes into that child's environment only (never argv, a file, the caller's env or a
@@ -142,12 +142,12 @@ async function valueHere(db: Database, name: string): Promise<string | null> {
 export async function runWithSecrets(db: Database, ctx: Ctx, names: string[], argv: string[], o: { out: (s: string) => void; err: (s: string) => void }) {
   ensure(db);
   const who = { actor: ctx.actor, session: ctx.session ?? null, pane: paneOf(ctx), host: here(), names };
-  const refuse = (why: string, command = redact(argv.join(" "))) => { logUse(db, { ...who, command, decision: "refused", why }); o.err(`board secrets: refused: ${why}\n`); return 126; };
-  if (!names.length || !argv.length) return refuse("give secret names and a command: board secrets run NAME -- <command>");
+  const refuse = (why: string, command = redact(argv.join(" "))) => { logUse(db, { ...who, command, decision: "refused", why }); o.err(`chaos secrets: refused: ${why}\n`); return 126; };
+  if (!names.length || !argv.length) return refuse("give secret names and a command: chaos secrets run NAME -- <command>");
   const never = neverAllowed(argv);
   if (never) return refuse(never);
   const not = names.find((n) => !allowedFor(db, n, argv));
-  if (not) return refuse(`${basename(argv[0])} is not allowed to use ${not} (the owner adds it: board secrets allow ${not} -- <command>)`);
+  if (not) return refuse(`${basename(argv[0])} is not allowed to use ${not} (the owner adds it: chaos secrets allow ${not} -- <command>)`);
   const values: [string, string][] = [];
   for (const n of names) {
     const v = await valueHere(db, n);
@@ -189,7 +189,7 @@ function loggedLine(values: [string, string][], line: string) {
   return redact(masked).replace(/\u0000(\d+)\u0000/g, (_, i) => marks[Number(i)]);
 }
 
-// ---- on a host: board secrets run NAME --host H [--cwd DIR] -- <command> ----
+// ---- on a host: chaos secrets run NAME --host H [--cwd DIR] -- <command> ----
 
 export interface RunArgs { names: string[]; host: string | null; cwd: string | null; cmd: string[]; line: string }
 
@@ -203,12 +203,12 @@ export function parseRun(words: string[]): RunArgs {
   for (let i = 0; i < head.length; i++) {
     const w = head[i];
     const m = /^--(host|cwd)(?:=(.*))?$/.exec(w);
-    if (!m) { if (w.startsWith("--")) throw new BoardError(`secrets run takes --host and --cwd, not ${w}`, "invalid", "board secrets run NAME [--host H] [--cwd DIR] -- <command>"); names.push(w); continue; }
+    if (!m) { if (w.startsWith("--")) throw new BoardError(`secrets run takes --host and --cwd, not ${w}`, "invalid", "chaos secrets run NAME [--host H] [--cwd DIR] -- <command>"); names.push(w); continue; }
     const v = m[2] ?? head[++i];
-    if (!v) throw new BoardError(`--${m[1]} needs a value`, "invalid", "board secrets run NAME --host mini --cwd ~/app -- bun install");
+    if (!v) throw new BoardError(`--${m[1]} needs a value`, "invalid", "chaos secrets run NAME --host mini --cwd ~/app -- bun install");
     if (m[1] === "host") host = v; else cwd = v.startsWith(`${gdeps.home()}/`) ? `~/${v.slice(gdeps.home().length + 1)}` : v;
   }
-  if (cwd && !host) throw new BoardError("--cwd goes with --host", "invalid", "board secrets run NAME --host mini --cwd ~/app -- <command>");
+  if (cwd && !host) throw new BoardError("--cwd goes with --host", "invalid", "chaos secrets run NAME --host mini --cwd ~/app -- <command>");
   const line = `secrets run ${names.join(" ")}${host ? ` --host ${host}` : ""}${cwd ? ` --cwd ${cwd}` : ""}${cmd.length ? ` -- ${cmd.join(" ")}` : ""}`.replace(/\s+/g, " ").trim();
   return { names, host, cwd, cmd, line };
 }
@@ -224,14 +224,14 @@ ${cwd ? `cd ${fileOf(cwd)} || { echo "no directory ${cwd.replace(/[^A-Za-z0-9._/
 /**
  * Run `argv` on `host` with the named secrets from this machine's Keychain (the primary), sent over ssh on
  * stdin and exported for that one command. Nothing is written on either machine. The owner only: an agent
- * gets the owner's role for it through an exact `board perms allow` rule (perms.gate), nothing else.
+ * gets the owner's role for it through an exact `chaos perms allow` rule (perms.gate), nothing else.
  */
 export async function runOnHost(db: Database, ctx: Ctx, a: RunArgs, o: { out: (s: string) => void; err: (s: string) => void }) {
   ensure(db);
   const host = a.host!;
   const who = { actor: ctx.actor, session: ctx.session ?? null, pane: paneOf(ctx), host, names: a.names };
-  const refuse = (why: string) => { logUse(db, { ...who, command: redact(a.line), decision: "refused", why }); o.err(`board secrets: refused: ${why}\n`); return 126; };
-  if (!a.names.length || !a.cmd.length) return refuse("give secret names and a command: board secrets run NAME --host H -- <command>");
+  const refuse = (why: string) => { logUse(db, { ...who, command: redact(a.line), decision: "refused", why }); o.err(`chaos secrets: refused: ${why}\n`); return 126; };
+  if (!a.names.length || !a.cmd.length) return refuse("give secret names and a command: chaos secrets run NAME --host H -- <command>");
   const badName = a.names.find((n) => !NAME_RE.test(n));
   if (badName) return refuse(`"${badName}" is not a secret NAME`);
   if (!(host in CONFIG.hostSsh)) return refuse(`unknown host "${host}" (compute.host_ssh)`);
@@ -239,41 +239,41 @@ export async function runOnHost(db: Database, ctx: Ctx, a: RunArgs, o: { out: (s
   if (a.cmd.some((w) => !w || /[\s\x00-\x1f\x7f]/.test(w))) return refuse("command words can't be empty or hold spaces or control characters (the rules match them as written)");
   const never = neverAllowed(a.cmd);
   if (never) return refuse(never);
-  if (ctx.role !== "owner") return refuse(`an agent runs a secret on a host only by the owner's exact rule: board perms allow "${a.line}"`);
+  if (ctx.role !== "owner") return refuse(`an agent runs a secret on a host only by the owner's exact rule: chaos perms allow "${a.line}"`);
   try { onPrimary(db); } catch (e) { return refuse((e as Error).message); }
   const values: [string, string][] = [];
   for (const n of a.names) {
     const v = await deps.keychainGet(n);
-    if (!v) return refuse(`${n} isn't set on this machine (the owner runs board secrets set ${n})`);
+    if (!v) return refuse(`${n} isn't set on this machine (the owner runs chaos secrets set ${n})`);
     const bad = dirt(v);
-    if (bad) return refuse(`the stored ${n} has ${bad}: the owner runs board secrets set ${n} again`);
+    if (bad) return refuse(`the stored ${n} has ${bad}: the owner runs chaos secrets set ${n} again`);
     values.push([n, v]);
   }
   logUse(db, { ...who, command: loggedLine(values, a.line), decision: "allowed", why: ctx.granted ?? "the owner" });
   const so = scrubbed(values, o.out), se = scrubbed(values, o.err);
   const code = await deps.stream(host, hostRunScript(a.names, a.cwd, a.cmd), values.map(([, v]) => `${v}\n`).join(""), so.write, se.write);
   so.end(); se.end();
-  if (code === 255) o.err(`board secrets: ssh to ${host} failed (exit 255)\n`);
+  if (code === 255) o.err(`chaos secrets: ssh to ${host} failed (exit 255)\n`);
   return code;
 }
 
 const ownerOnly = (ctx: Ctx) => { if (ctx.role !== "owner") throw new BoardError("only the owner edits who may use a secret", "forbidden", "ask the owner"); };
 const parseArgv = (s: unknown): string[] => {
   try { const a = JSON.parse(String(s)); if (Array.isArray(a) && a.every((x) => typeof x === "string") && a.length) return a; } catch {}
-  throw new BoardError("command: a JSON array of words, e.g. [\"glab\",\"api\"]", "invalid", "board secrets allow NAME -- <command words>");
+  throw new BoardError("command: a JSON array of words, e.g. [\"glab\",\"api\"]", "invalid", "chaos secrets allow NAME -- <command words>");
 };
 
 export const COMMANDS: Command[] = [
   {
     name: "secrets.allow", tool: "secrets_allow", write: true,
-    summary: "Let a command use a secret through board secrets run: its resolved executable and an argument prefix. Shells, env, printenv, cat and interpreters with inline code are never allowed. The owner only.",
+    summary: "Let a command use a secret through chaos secrets run: its resolved executable and an argument prefix. Shells, env, printenv, cat and interpreters with inline code are never allowed. The owner only.",
     props: { name: { type: "string", description: "the secret's NAME" }, command: { type: "string", description: "JSON array: the executable and the argument prefix it must start with" }, reason: { type: "string", description: "why" } },
     required: ["name", "command"], positional: ["name"],
     run: (db, a, ctx) => {
       ownerOnly(ctx); ensure(db);
       const argv = parseArgv(a.command);
       const never = neverAllowed(argv);
-      if (never) throw new BoardError(never, "forbidden", "allow the program itself, e.g. board secrets allow NAME -- glab api");
+      if (never) throw new BoardError(never, "forbidden", "allow the program itself, e.g. chaos secrets allow NAME -- glab api");
       const exe = resolveExe(argv[0]);
       if (!exe) throw new BoardError(`no executable "${argv[0]}" here`, "invalid", "give a path, or a command on PATH");
       db.run("INSERT OR IGNORE INTO secret_allow (name, argv) VALUES (?, ?)", [a.name, JSON.stringify(argv)]);

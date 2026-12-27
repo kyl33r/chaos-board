@@ -1,0 +1,9 @@
+#!/bin/sh
+# chaos, and board (the same command, a link to this file): the Chaos Board CLI. Link both into a folder on
+# your PATH (README, "Install and run"); hooks and agents' shells don't read your shell's aliases.
+self=$0
+while [ -L "$self" ]; do
+  l=$(readlink "$self")
+  case $l in /*) self=$l ;; *) self=$(dirname "$self")/$l ;; esac
+done
+exec bun "$(cd "$(dirname "$self")/.." && pwd)/cli.ts" "$@"

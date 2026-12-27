@@ -173,7 +173,7 @@ function candidatesText(r: Awaited<ReturnType<typeof candidates>>): string {
     ...(keep.length ? ["", "KEPT", ...keep.map((c) => `  ${c.display}  ${c.kind}${c.size != null ? `  ${gb(c.size)}` : ""}: ${c.why.join("; ")}`)] : []),
     ...(r.caches.length ? ["", `REGENERABLE CACHES (${r.caches_measured ? "measured now" : "from the last scan"}; you run these, the board never does)`, ...r.caches.map((x) => `  ${gb(x.bytes)} ${x.what}${x.requestable ? ` [${x.path}]` : ""}: ${x.cmd}`)] : []),
     "", ...fleetqLines(r.fleetq),
-    "", rm.length ? `ask the owner: board storage clean request ${r.host} --candidates ${rm.map((c) => c.display).join(",")} --reason "…"` : "no worktrees to remove",
+    "", rm.length ? `ask the owner: chaos storage clean request ${r.host} --candidates ${rm.map((c) => c.display).join(",")} --reason "…"` : "no worktrees to remove",
     ...(r.caches.some((c) => c.requestable) ? [`caches: add --caches <path>,<path> (the bracketed paths) to the request`] : []),
   ].join("\n");
 }
@@ -186,7 +186,7 @@ function fleetqLines(f: Awaited<ReturnType<typeof candidates>>["fleetq"]): strin
     `  ${go.length} can be cleaned (idle ${f.older.days} d or more), about ${gb(f.reclaim)} by fleetq's own measure; ${f.refs_note}`,
     ...go.slice(0, 10).map((c) => `  ${c.name}  ${c.kind}  ${gb(c.size_bytes)}  idle ${c.age_d} d  ${c.owner}: ${c.does}`),
     ...(go.length > 10 ? [`  … ${go.length - 10} more (--json lists them all)`] : []),
-    go.length ? `  ask the owner: board storage clean request <machine> --older-than ${f.older.days} --reason "…"  (fleetq's own call: ${f.cmd})` : ""].filter(Boolean);
+    go.length ? `  ask the owner: chaos storage clean request <machine> --older-than ${f.older.days} --reason "…"  (fleetq's own call: ${f.cmd})` : ""].filter(Boolean);
 }
 
 // ---- the request ----
@@ -264,9 +264,9 @@ export function cleanupView(db: Database, host: string, now = Math.floor(Date.no
   const c = coverage(db, r, now);
   return { ...v, state: "waiting", apply: applyLine(r.id), covered: !!c.grant && !c.missing.length };
 }
-export const applyLine = (id: number) => `board storage clean --request ${id} --apply`;
+export const applyLine = (id: number) => `chaos storage clean --request ${id} --apply`;
 /** One line that applies several requests in order; null for fewer than two. */
-export const applyAllLine = (ids: number[]) => (ids.length < 2 ? null : `board storage clean --request ${ids.join(",")} --apply`);
+export const applyAllLine = (ids: number[]) => (ids.length < 2 ? null : `chaos storage clean --request ${ids.join(",")} --apply`);
 /** Request numbers from --request 4,5 and the words after it (4 5): whole numbers, in order, each once. */
 export function requestIds(...vs: unknown[]): number[] {
   const words = vs.flatMap((v) => (Array.isArray(v) ? v : v == null ? [] : [v])).flatMap((v) => String(v).split(/[\s,]+/)).filter(Boolean);
@@ -274,7 +274,7 @@ export function requestIds(...vs: unknown[]): number[] {
   if (bad.length) throw new BoardError(`a request is a number; got ${bad.slice(0, 3).map((b) => `"${b}"`).join(", ")}`, "invalid", "--request 4 5, or --request 4,5");
   return [...new Set(words.map((w) => Number(w.replace(/^#/, ""))))];
 }
-export const refileLine = (id: number) => `board storage clean refile ${id}`;
+export const refileLine = (id: number) => `chaos storage clean refile ${id}`;
 /** A request this close to its expiry warns on Needs You, with the refile line. */
 export const EXPIRY_WARN_S = 12 * 3600;
 /** What a pending request's row says about its expiry: expired → refile it; within 12 h → when, and refile. Else null. */
@@ -290,13 +290,13 @@ export const cleanTitle = (r: CleanRequest) => `Clean ${r.host}: ${[r.remove ? `
 export async function request(db: Database, ctx: Ctx, host: string, a: { candidates: string[]; reason: string; allRemovable?: boolean; roots?: string[]; minAgeD?: number; workspaces?: string[]; olderThanD?: number; caches?: string[]; fleetq?: FqRead; fleetqRun?: Exec; scratchOlderThanD?: number; scratchPaths?: string[]; archivesOlderThanD?: number; archiveNames?: string[] }, run: Exec = exec, now = Math.floor(Date.now() / 1000)) {
   ensure(db);
   const reason = a.reason.trim();
-  if (!reason) throw new BoardError("a clean request needs a reason", "invalid", 'board storage clean request <machine> --candidates … --reason "why"');
+  if (!reason) throw new BoardError("a clean request needs a reason", "invalid", 'chaos storage clean request <machine> --candidates … --reason "why"');
   const wantFq = !!a.workspaces?.length || a.olderThanD != null;
   const wantCaches = a.caches ?? [];
   const wantScratch = a.scratchOlderThanD != null || !!a.scratchPaths?.length, wantArchives = a.archivesOlderThanD != null || !!a.archiveNames?.length;
-  if (!a.candidates.length && !a.allRemovable && !wantFq && !wantCaches.length && !wantScratch && !wantArchives) throw new BoardError("name what to remove", "invalid", "worktrees: --candidates ~/a,~/b or --all-removable; fleetq workspaces: --workspaces <names> or --older-than <days>; caches: --caches <paths>; CI scratch: --scratch-older-than <days>; fleetq archives: --archives-older-than <days> (board storage candidates --scratch --archives lists them)");
+  if (!a.candidates.length && !a.allRemovable && !wantFq && !wantCaches.length && !wantScratch && !wantArchives) throw new BoardError("name what to remove", "invalid", "worktrees: --candidates ~/a,~/b or --all-removable; fleetq workspaces: --workspaces <names> or --older-than <days>; caches: --caches <paths>; CI scratch: --scratch-older-than <days>; fleetq archives: --archives-older-than <days> (chaos storage candidates --scratch --archives lists them)");
   const unknown = wantCaches.filter((p) => !CACHES.some((c) => c.path === p));
-  if (unknown.length) throw new BoardError(`not a known cache: ${unknown.slice(0, 3).join(", ")}`, "invalid", "board storage candidates --caches lists the known caches with their paths");
+  if (unknown.length) throw new BoardError(`not a known cache: ${unknown.slice(0, 3).join(", ")}`, "invalid", "chaos storage candidates --caches lists the known caches with their paths");
   // Measured now, on the machine; one that isn't there is left out.
   const caches = wantCaches.length ? await sizeCaches(db, host, wantCaches, run) : [];
   if (caches == null) throw new BoardError(`couldn't measure the caches on ${host}`, "conflict", "try again, or raise storage.scan_timeout_s");
@@ -311,14 +311,14 @@ export async function request(db: Database, ctx: Ctx, host: string, a: { candida
     const all = fq.candidates(r, host, a.olderThanD ?? a.minAgeD ?? Number(getSetting(db, "storage.candidate_min_age_d") ?? 7));
     const named = a.workspaces?.length ? all.filter((c) => a.workspaces!.includes(c.name)) : all;
     const missing = (a.workspaces ?? []).filter((n) => !all.some((c) => c.name === n));
-    if (missing.length) throw new BoardError(`fleetq has no workspace ${missing.slice(0, 3).join(", ")} on ${host}`, "not_found", "board storage candidates lists them");
+    if (missing.length) throw new BoardError(`fleetq has no workspace ${missing.slice(0, 3).join(", ")} on ${host}`, "not_found", "chaos storage candidates lists them");
     const go = named.filter((c) => c.action === "clean");
     fleetq = { clean: go, keep: a.workspaces?.length ? named.filter((c) => c.action === "keep") : [], call: `fleetq clean --json --host ${host} <${go.length} names>` };
   }
   let scratchRows: scratch.ScratchRow[] = [];
   if (wantScratch) {
     const roots = (getSetting(db, "storage.scratch_roots") as string[] | null) ?? [];
-    if (!roots.length) throw new BoardError("no scratch roots: the setting storage.scratch_roots is empty", "invalid", 'the owner sets it: board settings set storage.scratch_roots \'["~/build"]\'');
+    if (!roots.length) throw new BoardError("no scratch roots: the setting storage.scratch_roots is empty", "invalid", 'the owner sets it: chaos settings set storage.scratch_roots \'["~/build"]\'');
     const got = await scratch.auditScratch(run, (sc) => argvFor(host, sc).argv, roots, a.scratchOlderThanD ?? Number(getSetting(db, "storage.candidate_min_age_d") ?? 7), a.scratchPaths?.length ? a.scratchPaths : undefined);
     if (got == null) throw new BoardError(`couldn't audit the scratch folders on ${host}`, "conflict", "try again");
     scratchRows = got;
@@ -348,7 +348,7 @@ async function allRemovable(db: Database, host: string, a: { candidates: string[
   const full = await candidates(db, host, { roots: a.roots?.length ? a.roots : undefined, minAgeD: a.minAgeD, fleetq: false }, run);
   const named = new Set(a.candidates);
   const plan = full.candidates.filter((c) => c.action === "remove" || named.has(c.path) || named.has(c.display));
-  if (!plan.some((c) => c.action === "remove")) throw new BoardError(`no removable worktree on ${host} (${full.candidates.length} audited, each kept)`, "conflict", `board storage candidates ${host} says why each is kept`);
+  if (!plan.some((c) => c.action === "remove")) throw new BoardError(`no removable worktree on ${host} (${full.candidates.length} audited, each kept)`, "conflict", `chaos storage candidates ${host} says why each is kept`);
   return { candidates: plan, gone: [] as string[] };
 }
 
@@ -356,8 +356,8 @@ async function allRemovable(db: Database, host: string, a: { candidates: string[
 export async function refile(db: Database, ctx: Ctx, id: number, run: Exec = exec, now = Math.floor(Date.now() / 1000), o: { fleetq?: FqRead; fleetqRun?: Exec } = {}) {
   ensure(db);
   const row = db.query<any, [number]>("SELECT * FROM resource_requests WHERE id = ? AND kind = 'storage' AND verb = 'clean'").get(id);
-  if (!row) throw new BoardError(`no clean request ${id}`, "not_found", "board storage clean list shows them");
-  if (row.state === "applied") throw new BoardError(`clean request ${id} was applied`, "conflict", `ask afresh: board storage clean request ${row.host} --all-removable --reason "…"`);
+  if (!row) throw new BoardError(`no clean request ${id}`, "not_found", "chaos storage clean list shows them");
+  if (row.state === "applied") throw new BoardError(`clean request ${id} was applied`, "conflict", `ask afresh: chaos storage clean request ${row.host} --all-removable --reason "…"`);
   const r = out(row, now);
   const fqNames = r.fleetq ? [...r.fleetq.clean, ...r.fleetq.keep].map((c) => c.name) : [];
   const raw = JSON.parse(row.plan), minAgeD = Array.isArray(raw) ? undefined : raw.min_age_d ?? undefined;
@@ -402,8 +402,8 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
   ensure(db);
   const owner = ownerAtTerminal(ctx);
   const row = db.query<any, [number]>("SELECT * FROM resource_requests WHERE id = ? AND kind = 'storage' AND verb = 'clean'").get(id);
-  if (!row) throw new BoardError(`no clean request ${id}`, "not_found", "board needs lists the pending ones");
-  if (row.state !== "pending") throw new BoardError(`clean request ${id} is ${row.state}`, "conflict", "audit again: board storage candidates");
+  if (!row) throw new BoardError(`no clean request ${id}`, "not_found", "chaos needs lists the pending ones");
+  if (row.state !== "pending") throw new BoardError(`clean request ${id} is ${row.state}`, "conflict", "audit again: chaos storage candidates");
   const r = out(row, now);
   if (r.expired) throw new BoardError(`clean request ${id} expired`, "conflict", `audit it again under a new id: ${refileLine(id)}`);
   let under: grants.CleanGrant | null = null;
@@ -543,7 +543,7 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
     const evidence = [compactHead, ...notes].join("\n").slice(0, 2000);
     try { ledger.decide(db, ctx, { kind: "cleanup", project: "chaos-board", title: `Cleaned ${r.host} (request ${id})`.slice(0, 200), chosen: `${what.length} removed: ${what.slice(0, 8).join(", ")}${what.length > 8 ? ", …" : ""}`.slice(0, 500), basis: `grant:${under.name}`, evidence }); } catch (e) { notes.push(`ledger row not written: ${(e as Error).message}`); }
     const t = db.query("SELECT 1 FROM tables WHERE name = ?").get(CONFIG.importTable) ? CONFIG.importTable : INBOX;
-    store.itemAdd(db, { actor: "storage", role: "owner" }, t, `FYI: ${ctx.actor} cleaned ${r.host} under cleanup grant ${under.id}: ${gb(freedTotal)} by df`, { needs_you: 1, source: "auto:storage-fyi", key: `auto:storage-fyi:${id}`, meta: `${evidence}\nRemoved: ${what.join(", ").slice(0, 1500)}\nStop it: board storage clean revoke ${under.id}` });
+    store.itemAdd(db, { actor: "storage", role: "owner" }, t, `FYI: ${ctx.actor} cleaned ${r.host} under cleanup grant ${under.id}: ${gb(freedTotal)} by df`, { needs_you: 1, source: "auto:storage-fyi", key: `auto:storage-fyi:${id}`, meta: `${evidence}\nRemoved: ${what.join(", ").slice(0, 1500)}\nStop it: chaos storage clean revoke ${under.id}` });
   }
   return { ...result, rows: rows.map((x) => ({ path: x.c.display, owner: x.c.owner, action: x.action, batch: x.batch, freed: x.freed, recreate: x.c.recreate })),
     fleetq_rows: fqRows.map((x) => ({ name: x.c.name, kind: x.c.kind, owner: x.c.pane, action: x.action, freed: x.freed, recreate: x.c.recreate })), notices,
@@ -617,8 +617,8 @@ export const COMMANDS: Command[] = [
       const ar = a.archives ? await scratch.readArchives(fq.run, host) : null;
       const archives = ar?.ok ? scratch.archiveCandidates(ar.rows, host, minAgeD) : [];
       const extra = [
-        ...(a.scratch ? ["", roots.length ? `CI scratch under ${roots.join(", ")}:` : "CI scratch: storage.scratch_roots is empty", ...(sc ?? []).map((x) => `  ${x.action === "remove" ? "remove" : "keep  "}  ${x.path}  ${gb(x.bytes)}: ${x.why.join("; ")}`), ...(sc && sc.some((x) => x.action === "remove") ? [`  ask: board storage clean request ${host} --scratch-older-than ${minAgeD} --reason "…"`] : [])] : []),
-        ...(a.archives ? ["", ar?.ok ? `fleetq archives (${archives.length}, ${gb(archives.reduce((s, x) => s + x.bytes, 0))}):` : `fleetq archives: ${ar?.error}`, ...archives.slice(0, 20).map((x) => `  ${x.action === "purge" ? "purge " : "keep  "}  ${x.name}  ${gb(x.bytes)}  ${x.archive}: ${x.why}`), ...(archives.some((x) => x.action === "purge") ? [`  ask: board storage clean request ${host} --archives-older-than ${minAgeD} --reason "…"`] : [])] : []),
+        ...(a.scratch ? ["", roots.length ? `CI scratch under ${roots.join(", ")}:` : "CI scratch: storage.scratch_roots is empty", ...(sc ?? []).map((x) => `  ${x.action === "remove" ? "remove" : "keep  "}  ${x.path}  ${gb(x.bytes)}: ${x.why.join("; ")}`), ...(sc && sc.some((x) => x.action === "remove") ? [`  ask: chaos storage clean request ${host} --scratch-older-than ${minAgeD} --reason "…"`] : [])] : []),
+        ...(a.archives ? ["", ar?.ok ? `fleetq archives (${archives.length}, ${gb(archives.reduce((s, x) => s + x.bytes, 0))}):` : `fleetq archives: ${ar?.error}`, ...archives.slice(0, 20).map((x) => `  ${x.action === "purge" ? "purge " : "keep  "}  ${x.name}  ${gb(x.bytes)}  ${x.archive}: ${x.why}`), ...(archives.some((x) => x.action === "purge") ? [`  ask: chaos storage clean request ${host} --archives-older-than ${minAgeD} --reason "…"`] : [])] : []),
       ];
       cachePut(auditKey(host), { bytes: reclaimable(r, sc, archives), at: Math.floor(Date.now() / 1000) } satisfies AuditNote);
       return { ...r, scratch: sc, archives, compact: [candidatesText(r), ...extra].join("\n") };
@@ -657,7 +657,7 @@ export const COMMANDS: Command[] = [
       if (!ids.length) throw new BoardError("which request?", "invalid", "--request 4, or --request 4,5");
       if (a.apply) return ids.length === 1 ? apply(db, ctx, ids[0]) : applyMany(db, ctx, ids);
       const pending = pendingCleans(db);
-      const rs = ids.map((id) => pending.find((x) => x.id === id) ?? (() => { throw new BoardError(`no pending clean request ${id}`, "not_found", "board needs lists the pending ones"); })());
+      const rs = ids.map((id) => pending.find((x) => x.id === id) ?? (() => { throw new BoardError(`no pending clean request ${id}`, "not_found", "chaos needs lists the pending ones"); })());
       const one = (r: CleanRequest) => [`${cleanTitle(r)}: asked by ${r.by}: ${r.reason}`, ...((n) => (n ? [`  ${n}`] : []))(expiryNote(r)), ...planLines(r.plan), ...fqPlanLines(r.fleetq), ...scratchLines(r.scratch), ...archiveLines(r.archives), ...cacheLines(r.caches)];
       const line = applyAllLine(ids) ?? applyLine(ids[0]);
       return rs.length === 1 ? { request: rs[0], compact: [...one(rs[0]), "", `apply: ${line} (the owner, at a terminal)`].join("\n") } : { requests: rs, compact: [...rs.flatMap((r) => [`request ${r.id}:`, ...one(r), ""]), `apply all, in order: ${line} (the owner, at a terminal)`].join("\n") };
@@ -674,9 +674,9 @@ COMMANDS.push(
   },
   {
     name: "storage.clean.grants", tool: "storage_clean_grants",
-    summary: "The owner's cleanup grants: machine, kinds, age, expiry, whether each is live, and its revoke line. Read-only. The owner grants with board resources storage grant <machine> --kinds … --older-than N --until DATE.",
+    summary: "The owner's cleanup grants: machine, kinds, age, expiry, whether each is live, and its revoke line. Read-only. The owner grants with chaos resources storage grant <machine> --kinds … --older-than N --until DATE.",
     props: {},
-    run: (db) => { const g = grants.grantsView(db); return { grants: g.map((x) => ({ ...x, revoke: `board storage clean revoke ${x.id}` })), compact: g.length ? g.map((x) => `grant ${x.id} ${x.name}: ${x.host} ${x.kinds.join(",")} idle ≥ ${x.older_than_d} d until ${new Date(x.until * 1000).toLocaleString()} · ${x.live ? "live" : x.why || "not live"}`).join("\n") : "No cleanup grants." }; },
+    run: (db) => { const g = grants.grantsView(db); return { grants: g.map((x) => ({ ...x, revoke: `chaos storage clean revoke ${x.id}` })), compact: g.length ? g.map((x) => `grant ${x.id} ${x.name}: ${x.host} ${x.kinds.join(",")} idle ≥ ${x.older_than_d} d until ${new Date(x.until * 1000).toLocaleString()} · ${x.live ? "live" : x.why || "not live"}`).join("\n") : "No cleanup grants." }; },
   },
   {
     name: "storage.clean.revoke", tool: "storage_clean_revoke", write: true, positional: ["grant"],

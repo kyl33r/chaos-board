@@ -1,5 +1,5 @@
 // Runs (docs/runs.md): one record of the work running on each machine, whatever started it. A pane or a
-// launcher submits its own (`board run start|beat|end`, `board run exec -- <cmd>`, POST /api/runs/*), and
+// launcher submits its own (`chaos run start|beat|end`, `chaos run exec -- <cmd>`, POST /api/runs/*), and
 // adapters feed the same table: fleetq's running jobs (source fleetq) and long-running processes tagged to an
 // item (source process). The Compute page's counters read this table only. A running run with no heartbeat
 // for runs.stale_min minutes reads as stale. A heavy process (CPU and age over the thresholds) with no tag
@@ -96,7 +96,7 @@ const paneOf = (ctx: Ctx) => (ctx.role === "agent" ? ctx.actor.replace(/^[a-z]+:
 export function get(db: Database, id: number, t = now()): Run {
   ensure(db);
   const r = db.query("SELECT * FROM runs WHERE id = ?").get(id);
-  if (!r) throw new BoardError(`no run #${id}`, "not_found", "list them: board run list");
+  if (!r) throw new BoardError(`no run #${id}`, "not_found", "list them: chaos run list");
   return shape(r, t, staleAfter(db));
 }
 
@@ -107,7 +107,7 @@ export function start(db: Database, ctx: Ctx, a: { label: string; item?: number 
   ensure(db);
   const pane = a.pane ?? paneOf(ctx);
   const named = [...new Set([...(a.item != null ? [a.item] : []), ...(a.also ?? [])])];
-  for (const i of named) if (!Number.isInteger(i) || !db.query("SELECT 1 FROM live_items WHERE id = ?").get(i)) throw new BoardError(`no item #${i}`, "not_found", "find the id: board search <words>");
+  for (const i of named) if (!Number.isInteger(i) || !db.query("SELECT 1 FROM live_items WHERE id = ?").get(i)) throw new BoardError(`no item #${i}`, "not_found", "find the id: chaos search <words>");
   const items = named.length ? named : pane ? paneItems(db, pane) : [];
   const r = db.run("INSERT INTO runs (source, machine, pid, label, item, also, pane, started_at, last_beat, note) VALUES ('pane', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     [a.machine || here(), a.pid ?? null, cleanLabel(a.label), items[0] ?? null, alsoOf(items), pane, t, t, a.note ? cleanLabel(a.note) : ""]);
@@ -116,14 +116,14 @@ export function start(db: Database, ctx: Ctx, a: { label: string; item?: number 
 
 export function beat(db: Database, id: number, t = now()): Run {
   const r = get(db, id, t);
-  if (r.ended_at != null) throw new BoardError(`run #${id} has ended (${r.state})`, "conflict", "start a new one: board run start");
+  if (r.ended_at != null) throw new BoardError(`run #${id} has ended (${r.state})`, "conflict", "start a new one: chaos run start");
   db.run("UPDATE runs SET last_beat = ? WHERE id = ?", [t, id]);
   return get(db, id, t);
 }
 
 export function end(db: Database, ctx: Ctx, id: number, a: { state: string; note?: string | null; exit?: number | null }, t = now()): Run {
   const r = get(db, id, t);
-  if (a.state !== "done" && a.state !== "failed") throw new BoardError(`state is done or failed, not ${a.state}`, "invalid", "board run end <id> --state done");
+  if (a.state !== "done" && a.state !== "failed") throw new BoardError(`state is done or failed, not ${a.state}`, "invalid", "chaos run end <id> --state done");
   if (r.source !== "pane" && ctx.role !== "owner") throw new BoardError(`run #${id} comes from ${r.source}; it ends when that does`, "forbidden", "the owner can end it by hand");
   if (r.ended_at != null) return r; // ending twice is a no-op
   db.run("UPDATE runs SET state = ?, ended_at = ?, last_beat = ?, exit_code = ?, note = CASE WHEN ? = '' THEN note ELSE ? END WHERE id = ?",

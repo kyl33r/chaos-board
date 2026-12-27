@@ -1,6 +1,6 @@
 // Probe times per machine (docs/processes.md, "Probe times"): for each kind of read the board makes of a
 // machine, when it last ran, whether it worked (else why not), how often it runs and why, and when it runs
-// next. Kept in the database (table `probes`), so the page, `board procs|compute --json`, `board brief`
+// next. Kept in the database (table `probes`), so the page, `chaos procs|compute --json`, `chaos brief`
 // and PROCESSES.md all show the same times, whichever process made the read.
 //
 // The kinds and their cadence:
@@ -90,7 +90,7 @@ export function stamp(db: Database): string {
   try { ensure(db); const r = db.query<{ n: number; m: number | null }, []>("SELECT count(*) AS n, max(at + COALESCE(next_at, 0)) AS m FROM probes WHERE kind != 'page'").get()!; return `${r.n}.${r.m ?? 0}`; } catch { return "0"; }
 }
 
-/** The flat fields `board procs|compute --json` carry for a machine, from one kind of read. */
+/** The flat fields `chaos procs|compute --json` carry for a machine, from one kind of read. */
 export function fields(p: Probe | undefined) {
   return { last_probe_at: p?.at ?? null, last_probe_ok: p ? p.ok : null, last_probe_error: p?.error ?? null, next_probe_at: p?.next_at ?? null, cadence_s: p?.cadence_s ?? null, cadence_why: p?.why ?? null };
 }

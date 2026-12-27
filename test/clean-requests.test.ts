@@ -52,8 +52,8 @@ describe("expiry", () => {
   test("within 12 h of expiry: the Needs You row and the cleanup view warn, with the refile line", async () => {
     const r = (await request(db, agent, here, { candidates: [wt("c1")], reason: "soon", minAgeD: 0 }, undefined, now() - 20 * H)) as any;
     const row = needsList(db).find((x) => x.key === `clean:${r.request.id}`)!;
-    expect(row.brief).toMatch(/expires in 4 h \(\d{4}-\d\d-\d\d \d\d:\d\d\): apply before then, or board storage clean refile \d+/);
-    expect(row.clean?.refile).toBe(`board storage clean refile ${r.request.id}`);
+    expect(row.brief).toMatch(/expires in 4 h \(\d{4}-\d\d-\d\d \d\d:\d\d\): apply before then, or chaos storage clean refile \d+/);
+    expect(row.clean?.refile).toBe(`chaos storage clean refile ${r.request.id}`);
     expect(cleanupView(db).pending.find((p) => p.id === r.request.id)?.expiry).toContain("expires in 4 h");
   });
 
@@ -64,9 +64,9 @@ describe("expiry", () => {
 
   test("expired: the row offers refile; refile audits the same selection under a new id", async () => {
     const old = (await request(db, agent, here, { candidates: [wt("c1"), wt("c2")], reason: "reclaim", minAgeD: 0 }, undefined, now() - 25 * H)) as any;
-    expect(needsList(db).find((x) => x.key === `clean:${old.request.id}`)!.brief).toContain(`expired: board storage clean refile ${old.request.id}`);
+    expect(needsList(db).find((x) => x.key === `clean:${old.request.id}`)!.brief).toContain(`expired: chaos storage clean refile ${old.request.id}`);
     const apply = await call(db, "storage.clean", { request: old.request.id, apply: true }, OWNER).catch((e) => errorOut(e));
-    expect((apply as any).error.fix).toBe(`audit it again under a new id: board storage clean refile ${old.request.id}`);
+    expect((apply as any).error.fix).toBe(`audit it again under a new id: chaos storage clean refile ${old.request.id}`);
     const fresh = await refile(db, agent, old.request.id);
     expect(fresh.request.id).toBeGreaterThan(old.request.id);
     expect(fresh.refiled_from).toBe(old.request.id);

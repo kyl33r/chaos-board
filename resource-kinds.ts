@@ -1,8 +1,8 @@
-// `board resources`: allocating and releasing a machine's resources for fleet agents (docs/processes.md,
+// `chaos resources`: allocating and releasing a machine's resources for fleet agents (docs/processes.md,
 // "Resources: allocation"). Each kind (storage, memory, CPU, GPU) is a provider behind one interface:
 // capacity and headroom from the probes the board already runs, and allocations as leases
 // (resource-alloc.ts). Storage also keeps its cleanup (candidates, request, apply, history), the request
-// to free disk; `board storage …` still works. Requests of every kind and verb share one numbering, and
+// to free disk; `chaos storage …` still works. Requests of every kind and verb share one numbering, and
 // granting or applying is the owner's, typed at a terminal.
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
@@ -26,7 +26,7 @@ export function setFactsReader(r: FactsReader | null) { swapped = r; }
 const facts = (db: Database) => (swapped ?? readFacts)(db);
 const machineOf = (a: any, machines: string[]) => {
   const m = a.machine ? String(a.machine) : machines[0];
-  if (!m) throw new BoardError("no machine", "not_found", "board resources lists them");
+  if (!m) throw new BoardError("no machine", "not_found", "chaos resources lists them");
   return m;
 };
 
@@ -87,7 +87,7 @@ function allocCommands(k: Kind): Command[] {
         const ids = clean.requestIds(a.request);
         const one = async (id: number) => {
           const row = db.query<{ verb: string; kind: string }, [number]>("SELECT verb, kind FROM resource_requests WHERE id = ?").get(id);
-          if (!row || row.kind !== k) throw new BoardError(`no ${l} request ${id}`, "not_found", "board needs lists the pending ones");
+          if (!row || row.kind !== k) throw new BoardError(`no ${l} request ${id}`, "not_found", "chaos needs lists the pending ones");
           if (row.verb === "clean") return clean.apply(db, ctx, id) as Promise<any>;
           return applyAllocate(db, ctx, (await facts(db)).facts, k, id) as any;
         };
@@ -100,14 +100,14 @@ function allocCommands(k: Kind): Command[] {
         const total = `${results.filter((x) => x.ok).length} of ${ids.length} applied`;
         return { results, total, compact: [...results.map((x) => x.line), total].join("\n") };
       } },
-    { name: `resources.${k}.grant`, tool: `resources_${k}_grant`, write: true, summary: `A standing grant (the owner only, typed at a terminal): one holder may allocate up to --max of ${l} on one machine without asking, until --until (at most 14 days). Bound to its journal row; anyone can revoke it.${k === "storage" ? ` With --kinds (${CLEAN_KINDS.join(", ")}) and --older-than N instead: a cleanup grant, letting agents apply clean requests on that machine whose every row is of those kinds and idle N days (git worktrees never); board storage clean grants lists them.` : ""}`,
+    { name: `resources.${k}.grant`, tool: `resources_${k}_grant`, write: true, summary: `A standing grant (the owner only, typed at a terminal): one holder may allocate up to --max of ${l} on one machine without asking, until --until (at most 14 days). Bound to its journal row; anyone can revoke it.${k === "storage" ? ` With --kinds (${CLEAN_KINDS.join(", ")}) and --older-than N instead: a cleanup grant, letting agents apply clean requests on that machine whose every row is of those kinds and idle N days (git worktrees never); chaos storage clean grants lists them.` : ""}`,
       props: { machine, holder: { type: "string", description: "the one holder it covers" }, max: { type: "string", description: amountHelp[k] }, until: { type: "string", description: "YYYY-MM-DD, at most 14 days ahead" },
         ...(k === "storage" ? { kinds: { type: "array", items: { type: "string" }, description: `a cleanup grant: the kinds it covers, comma-separated (${CLEAN_KINDS.join(", ")})` }, older_than: { type: "integer", description: "a cleanup grant: the youngest age it covers, in days" } } : {}) },
       required: k === "storage" ? ["until"] : ["holder", "max", "until"], positional: ["machine"],
       run: async (db, a, ctx) => {
         const f = await facts(db);
         if (k === "storage" && a.kinds != null) return grantClean(db, ctx, machineOf(a, f.machines), { kinds: (Array.isArray(a.kinds) ? a.kinds : String(a.kinds).split(",")).map((x: unknown) => String(x).trim()).filter(Boolean), olderThanD: Number(a.older_than ?? 0), until: String(a.until) });
-        if (a.holder == null || a.max == null) throw new BoardError("a standing grant needs --holder and --max", "invalid", `board resources ${k} grant <machine> --holder <pane> --max <amount> --until YYYY-MM-DD${k === "storage" ? `; a cleanup grant: --kinds ${CLEAN_KINDS.join(",")} --older-than 7 --until YYYY-MM-DD` : ""}`);
+        if (a.holder == null || a.max == null) throw new BoardError("a standing grant needs --holder and --max", "invalid", `chaos resources ${k} grant <machine> --holder <pane> --max <amount> --until YYYY-MM-DD${k === "storage" ? `; a cleanup grant: --kinds ${CLEAN_KINDS.join(",")} --older-than 7 --until YYYY-MM-DD` : ""}`);
         return grant(db, ctx, k, machineOf(a, f.machines), { holder: String(a.holder), max: String(a.max), until: String(a.until) });
       } },
     { name: `resources.${k}.revoke`, tool: `resources_${k}_revoke`, write: true, summary: "Revoke a standing grant (anyone): no new allocations under it; the live ones stay until released or expired.",
@@ -120,7 +120,7 @@ function allocCommands(k: Kind): Command[] {
 export const COMMANDS: Command[] = [
   {
     name: "resources", tool: "resources",
-    summary: "Each machine's resources for allocation: per kind (storage, memory, CPU, GPU) the capacity, the host's reserve, what is allocated and what is free. Read-only. `board resources <kind> capacity|headroom|allocations|allocate|apply|grant|revoke|release`; storage also has candidates|request|history (freeing disk); `board storage …` still works.",
+    summary: "Each machine's resources for allocation: per kind (storage, memory, CPU, GPU) the capacity, the host's reserve, what is allocated and what is free. Read-only. `chaos resources <kind> capacity|headroom|allocations|allocate|apply|grant|revoke|release`; storage also has candidates|request|history (freeing disk); `chaos storage …` still works.",
     props: { machine }, positional: ["machine"],
     run: async (db, a) => {
       const f = await facts(db);

@@ -1,8 +1,8 @@
 # Identities
 
-`board identity` keeps track of every login your agents use: Claude and Codex accounts, API keys, GitHub,
+`chaos identity` keeps track of every login your agents use: Claude and Codex accounts, API keys, GitHub,
 GitLab, npm and ssh keys. The board stores **references and metadata only**. A credential stays in the tool's
-own login store (a config directory or the OS keychain) or in [`board secrets`](central-secrets.md).
+own login store (a config directory or the OS keychain) or in [`chaos secrets`](central-secrets.md).
 
 Each command runs as exactly one identity, set for that process alone. The shared "active account" of a tool
 is never switched. Logging in is the owner's, at a terminal, through the provider's own login flow. Agents
@@ -16,7 +16,7 @@ get a grant, never a login.
 | `provider` | `github`, `gitlab`, `claude`, `codex`, `npm`, `ssh` or `api` |
 | `handle` | the account as the provider reports it (read by the status check) |
 | `method` | `oauth`, `subscription`, `ssh-key`, `keychain-token` or `board-secret` |
-| `location` | where the login lives: its own config directory, `default` (the tool's normal home), an ssh alias, or a `board secrets` name |
+| `location` | where the login lives: its own config directory, `default` (the tool's normal home), an ssh alias, or a `chaos secrets` name |
 | `machine` | which machine the location is on |
 | `route` | billing: `subscription`, `api-key` or `none`; an API-key identity also has a spend cap |
 | `pool`, `seats` | optional pool tag, and how many holders may lease it at once |
@@ -27,7 +27,7 @@ New config-dir identities get their own directory (mode 0700) under `<data dir>/
 ## Running as an identity
 
 ```
-board identity run github/alt -- gh pr view 12
+chaos identity run github/alt -- gh pr view 12
 ```
 
 `identity run`:
@@ -50,13 +50,13 @@ It refuses, and logs the refusal, when:
 The perms hook (`chaos perms hook`, docs/permissions.md) also denies those commands to agent panes outside
 `identity run`, in any segment of a line. The owner's own terminal isn't hooked.
 
-An API-key identity runs through `board secrets run`, so its value stays in the secrets store and its output is
+An API-key identity runs through `chaos secrets run`, so its value stays in the secrets store and its output is
 redacted.
 
 ## Logging in
 
 ```
-board identity login github --name alt
+chaos identity login github --name alt
 ```
 
 The owner runs this at a terminal. It adds the identity if it is new, then starts the provider's own login
@@ -68,7 +68,7 @@ An ssh identity has no login: make the key, add it at the provider, and add a `H
 
 ## Checks and Approvals
 
-`board identity verify [id]` runs each provider's read-only status command in the identity's location:
+`chaos identity verify [id]` runs each provider's read-only status command in the identity's location:
 
 | Provider | Check |
 |---|---|
@@ -78,7 +78,7 @@ An ssh identity has no login: make the key, add it at the provider, and add a `H
 | codex | `codex login status` |
 | npm | `npm whoami` |
 | ssh | `ssh -T git@<alias>` (the "Hi <login>!" greeting) |
-| api | the secret is set in `board secrets` |
+| api | the secret is set in `chaos secrets` |
 
 Only the state, handle, plan and expiry are kept. Raw output is never stored. A handle other than the recorded
 one reads `mismatch`. The server checks each identity every `identity.check_h` hours. Identities on another
@@ -90,7 +90,7 @@ Any state other than `ok` or `unknown` raises a needs-you item on Approvals that
 ## Grants
 
 ```
-board identity grant github/alt --holder release-pane --scope "gh pr" --scope "git push" --until 2027-01-07
+chaos identity grant github/alt --holder release-pane --scope "gh pr" --scope "git push" --until 2027-01-07
 ```
 
 Only the owner at a terminal makes a grant:
@@ -100,28 +100,28 @@ Only the owner at a terminal makes a grant:
 - A grant lasts at most 14 days.
 - Each grant is bound to its row in the permission journal, so a row edited outside the board stops counting.
 - Under a grant, each use is logged and needs no further ask.
-- Anyone can revoke a grant: `board identity revoke <grant>`.
+- Anyone can revoke a grant: `chaos identity revoke <grant>`.
 
 A GitHub or GitLab identity in the shared default config can't be granted: give it its own directory first.
 
 ## Seats, pools and needs
 
-- `board identity lease <id>` or `board identity lease --pool <tag>` holds a seat for `--hours`. The lease is
+- `chaos identity lease <id>` or `chaos identity lease --pool <tag>` holds a seat for `--hours`. The lease is
   recorded in the resources ledger (`resource_allocations`, kind `identity`), so it expires and releases like
   any other allocation.
 - An agent leases only identities it holds a grant on.
 - A full pool is refused rather than over-committed.
-- `board identity need <item> <provider> [--handle H | --pool T]` declares what an item's work needs.
+- `chaos identity need <item> <provider> [--handle H | --pool T]` declares what an item's work needs.
 
 ## Repos
 
-`board identity repo <remote-url> <id>` binds a repo to the identity it pushes as. `scripts/hooks/account-check`
+`chaos identity repo <remote-url> <id>` binds a repo to the identity it pushes as. `scripts/hooks/account-check`
 reads that binding before `git config chaos.account`. The binding is found from any spelling of the remote:
 an ssh alias, https, or `ssh://`.
 
 ## Importing today's setup
 
-`board identity import` proposes lines for the owner to type. It never adds anything itself. It proposes:
+`chaos identity import` proposes lines for the owner to type. It never adds anything itself. It proposes:
 
 - one `identity login github --name <account>` for each account in the shared default `gh` config;
 - one `identity add ssh <alias>` for each ssh alias of a git host;
@@ -129,8 +129,8 @@ an ssh alias, https, or `ssh://`.
 
 ## Commands
 
-`board identity list|status|add|login|verify|run|env|grant|revoke|repo|retire|uses|lease|release|need|import`.
-`board help identity` shows each one's flags.
+`chaos identity list|status|add|login|verify|run|env|grant|revoke|repo|retire|uses|lease|release|need|import`.
+`chaos help identity` shows each one's flags.
 
 Audit mode classes:
 
