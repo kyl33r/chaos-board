@@ -23,6 +23,8 @@ export const DEFAULTS = {
   backupDir: "backups",
   /** Legacy JSON config files, migrated into settings once. */
   legacyConfig: [`${home}/.config/chaos-board/config.json`],
+  /** Names a source may use for the machine it runs on; the Resources page folds them into this machine. */
+  localNames: ["local", "localhost", "127.0.0.1", "::1", "this mac", "this machine"],
   /** The table a fresh board starts with. */
   firstTable: "Work",
 } as const;

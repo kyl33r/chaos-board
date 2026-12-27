@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, statfsSync } from "node:fs";
 import { basename } from "node:path";
 import { cpus, freemem, homedir, hostname, loadavg, totalmem } from "node:os";
 import type { Command } from "./api";
-import { gpuByHost, memoryByHost, TOP_K } from "./procs";
+import { gpuByHost, machinesByHost, memoryByHost, TOP_K, type MachineProcs } from "./procs";
 import { storageByHost, type StorageView } from "./storage";
 import { lastRequests, pendingRequests as pendingResourceRequests } from "./resource-kinds";
 import { capacity, factsFrom } from "./resource-alloc";
@@ -20,6 +20,7 @@ import { getSetting } from "./settings";
 import type { GpuRead } from "./gpu";
 import { withKill, type MemView } from "./memory";
 import { CONFIG } from "./config";
+import { DEFAULTS } from "./defaults";
 import { cacheGet, cachePut } from "./store";
 import * as probes from "./probes";
 import { FILTER_PROPS, fromFlags, keep, paneFacts } from "./filter";
@@ -44,7 +45,7 @@ export type Alert = "load" | "queued-while-free" | "needs-disk" | "probe" | "sto
 
 export interface HostOut {
   name: string;
-  role: "coordinator" | "runner";
+  role: "coordinator" | "runner" | "probe"; // probe: a machine only the process poller reads (fleetq does not manage it)
   runners: { active: number; slots: number; heavy_active: number; heavy_slots: number; queued_here: number };
   load: { l1: number | null; l5: number | null; l15: number | null; cores: number | null };
   memory: { mode: string | null; free_bytes: number | null; reserved_bytes: number | null; cap_bytes: number | null; available_bytes: number | null; physical_bytes: number | null; pressure: string | null };
@@ -56,6 +57,7 @@ export interface HostOut {
   mem: MemView | null; // the process poller's memory read (memory.ts): categories, pressure, top processes by memory
   storage?: StorageView | null; // volumes, containers, swap, trend, last scan (storage.ts)
   gpu?: GpuRead | null; // what the OS shows of its GPUs (gpu.ts)
+  machine?: MachineProcs | null; // the poller's view: reachable, process count, the configured services found (procs.ts)
   alerts: Alert[];
 }
 
@@ -66,6 +68,10 @@ export interface ComputeOut {
   hosts: HostOut[]; // the coordinator first, then fleetq's hosts in fleetq's order
   queue: JobOut[]; // every queued job, in expected dispatch order
   alerts: { host: string; alert: Alert }[];
+  here?: string; // this machine's short hostname (the coordinator's name)
+  local_names?: readonly string[]; // names a source may use for this machine (defaults.ts)
+  aliases?: Record<string, string>; // compute.machine_aliases: other name → machine
+  board?: { pid: number; up_s: number }; // this board server, as a service of this machine
 }
 
 // ---- parsing (pure) ----
@@ -437,7 +443,7 @@ export const COMMANDS: Command[] = [
       ...FILTER_PROPS,
     },
     run: async (db, a) => {
-      const raw = withResources(db, withProbes(db, withFacts(db, await snapshot({ probe: a.probe !== false }))));
+      const raw = withResources(db, withProbes(db, withFacts(db, withMachines(db, await snapshot({ probe: a.probe !== false })))));
       const st = fromFlags(a);
       const s = { ...raw, hosts: raw.hosts.map((h) => ({ ...h, jobs: keep("compute", h.jobs, st) })) };
       return a.host ? { ...s, hosts: s.hosts.filter((h) => h.name === a.host), alerts: s.alerts.filter((x) => x.host === a.host) } : s;
@@ -447,7 +453,39 @@ export const COMMANDS: Command[] = [
 
 export async function handle(db: Database, url: URL, _req: Request): Promise<Response | null> {
   if (url.pathname !== "/api/compute") return null;
-  return Response.json(withResources(db, withProbes(db, withFacts(db, await snapshot({ probe: url.searchParams.get("probe") !== "0" }))))); // the page applies the shared filter
+  return Response.json(withResources(db, withProbes(db, withFacts(db, withMachines(db, await snapshot({ probe: url.searchParams.get("probe") !== "0" })))))); // the page applies the shared filter
+}
+
+/** A machine the process poller reads that fleetq does not manage: no slots, no jobs; its facts come from the poller. */
+export function probeOnlyHost(name: string, m: MachineProcs | null, mem: MemView | null): HostOut {
+  const st = mem?.stats;
+  return {
+    name, role: "probe",
+    runners: { active: 0, slots: 0, heavy_active: 0, heavy_slots: 0, queued_here: 0 },
+    load: { l1: null, l5: null, l15: null, cores: null },
+    memory: { mode: null, free_bytes: st?.free ?? null, reserved_bytes: null, cap_bytes: null, available_bytes: st?.available ?? null, physical_bytes: st?.total ?? null, pressure: st?.pressure?.level ?? null },
+    disk: { free_bytes: null, high_water_bytes: null, min_free_bytes: null, needs_disk: false },
+    probe: { ok: m ? m.reachable : true, error: m && !m.reachable ? m.error ?? "no answer" : null },
+    jobs: [], queue: [],
+    procs: { list: [], at: m?.at ?? null, error: null, source: m?.local ? "ps" : "ssh" },
+    mem, alerts: [],
+  };
+}
+
+/**
+ * Every machine the board reads, not only fleetq's: each host gets the poller's view (services, process count),
+ * and a machine only the poller reads is added as a probe host. Names stay as each source spells them; the page
+ * folds aliases into one machine (public/machines.js), with compute.machine_aliases for names it can't fold.
+ */
+function withMachines(db: Database, s: ComputeOut): ComputeOut {
+  const mp = machinesByHost(), mem = memoryByHost(), st = storageByHost(db);
+  const known = new Set(s.hosts.map((h) => h.name.toLowerCase()));
+  const names = new Map<string, string>();
+  for (const m of Object.values(mp)) names.set(m.host.toLowerCase(), m.host);
+  for (const k of [...Object.keys(mem), ...Object.keys(st)]) if (!names.has(k)) names.set(k, k);
+  const extra = [...names].filter(([k]) => !known.has(k)).map(([k, name]) => probeOnlyHost(name, mp[k] ?? null, mem[k] ?? null));
+  const hosts = [...s.hosts.map((h) => ({ ...h, machine: mp[h.name.toLowerCase()] ?? null })), ...extra];
+  return { ...s, hosts, here: hostname().split(".")[0], local_names: DEFAULTS.localNames, aliases: CONFIG.machineAliases ?? {}, board: { pid: process.pid, up_s: Math.round(process.uptime()) } };
 }
 
 /** Each host with its storage and GPU reads (the process poller's), and a storage alert when its main disk is low. */

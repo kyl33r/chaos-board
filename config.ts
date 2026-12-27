@@ -35,7 +35,7 @@ const KEYS = {
   dataDir: "data.dir", trackerFile: "data.tracker_file", docDirs: "data.doc_dirs", statusFile: "data.status_file",
   statusLines: "data.status_lines", autocompactLog: "data.autocompact_log", repoAliases: "import.repo_aliases",
   masterSurface: "cmux.master_surface", masterSession: "cmux.master_session", hostProbe: "compute.host_probe", hostSsh: "compute.host_ssh",
-  probeTtl: "compute.probe_ttl_s", claudeDir: "stats.claude_dir", statsBackfillDays: "stats.backfill_days",
+  probeTtl: "compute.probe_ttl_s", machineAliases: "compute.machine_aliases", services: "compute.services", claudeDir: "stats.claude_dir", statsBackfillDays: "stats.backfill_days",
   runDirs: "stats.run_dirs", port: "server.port", bind: "server.bind", importTable: "board.import_table",
   needsLimit: "voice.needs_limit", requireReason: "agents.require_reason", localNames: "secrets.local_names",
 } as const;
@@ -44,6 +44,7 @@ export interface Config {
   dataDir: string; trackerFile: string | null; docDirs: string[]; statusFile: string | null;
   statusLines: { label: string; pattern: string }[]; autocompactLog: string | null; repoAliases: Record<string, string>;
   masterSurface: string | null; masterSession: string | null; hostProbe: string[] | null; hostSsh: Record<string, string>; probeTtl: number;
+  machineAliases: Record<string, string>; services: { label: string; pattern: string }[];
   claudeDir: string; statsBackfillDays: number; runDirs: string[]; port: number; bind: string; importTable: string;
   needsLimit: number; requireReason: boolean; localNames: string[];
 }

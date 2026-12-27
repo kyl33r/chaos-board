@@ -444,6 +444,37 @@ export function memoryByHost(): Record<string, MemView> {
   return cacheGet<Record<string, MemView>>("procs:memory", 3600) ?? {};
 }
 
+/** One configured service (compute.services) as found on one machine: how many processes match, their CPU and memory, the oldest's age. */
+export interface ServiceHit { name: string; expected: boolean; count: number; cpu: number; mem_bytes: number; elapsed_s: number | null; pids: number[] }
+/** What the poller knows of a machine beyond memory and GPU: is it reachable, how many processes, which services run. */
+export interface MachineProcs { host: string; local: boolean; reachable: boolean; error: string | null; at: number | null; processes: number; services: ServiceHit[] }
+
+/** Split "name@m1,m2" into the service name and the machines it is expected on (lower case). */
+export function serviceSpec(label: string): { name: string; on: string[] } {
+  const at = label.lastIndexOf("@");
+  return at > 0 ? { name: label.slice(0, at).trim(), on: label.slice(at + 1).split(",").map((x) => x.trim().toLowerCase()).filter(Boolean) } : { name: label.trim(), on: [] };
+}
+
+/** Each host's services from its process tree: a service shows where it runs, and where it is expected (then down when nothing matches). Pure. */
+export function machineProcs(vs: Pick<HostView, "host" | "local" | "reachable" | "error" | "at" | "roots">[], specs: { label: string; pattern: string }[]): MachineProcs[] {
+  const compiled = specs.flatMap((x) => { try { return [{ ...serviceSpec(x.label), re: new RegExp(x.pattern) }]; } catch { return []; } });
+  return vs.map((v) => {
+    const all = v.reachable ? flatten(v.roots) : [];
+    const services = compiled.flatMap((c): ServiceHit[] => {
+      const ns = all.filter((n) => c.re.test(n.cmd));
+      const expected = c.on.includes(v.host.toLowerCase());
+      if (!ns.length && !expected) return [];
+      return [{ name: c.name, expected, count: ns.length, cpu: ns.reduce((a, n) => a + n.cpu, 0), mem_bytes: ns.reduce((a, n) => a + n.mem_bytes, 0), elapsed_s: ns.length ? Math.max(...ns.map((n) => n.elapsed_s)) : null, pids: ns.map((n) => n.pid).slice(0, 8) }];
+    });
+    return { host: v.host, local: v.local, reachable: v.reachable, error: v.error, at: v.at, processes: all.length, services };
+  });
+}
+/** Each machine the poller reads, by lower-case name (the CLI reads it from the cache). */
+export function machinesByHost(): Record<string, MachineProcs> {
+  if (views) return Object.fromEntries(machineProcs(views, CONFIG.services ?? []).map((m) => [m.host.toLowerCase(), m]));
+  return cacheGet<Record<string, MachineProcs>>("procs:machines", 3600) ?? {};
+}
+
 /** The pane a process on a machine belongs to, from the poller's last pass (null when unknown). */
 export function paneOfPid(host: string, pid: number): string | null {
   const v = views?.find((x) => x.host.toLowerCase() === host.toLowerCase());
@@ -607,6 +638,7 @@ function afterPass(db: Database) {
   views = vs; version++;
   cachePut("procs:memory", memoryByHost());
   cachePut("procs:gpu", gpuByHost());
+  cachePut("procs:machines", machinesByHost());
   const path = mdPath(db);
   if (path) writeAtomic(path, markdown(vs, Date.now(), heavyNow().filter((x) => !x.tracked), runList(db), probes.view(db), notViaFleetq(heavyNow())));
 }
