@@ -84,8 +84,8 @@ describe("request and apply", () => {
     const rows = needsList(db).filter((x) => x.source === "clean");
     expect(rows).toHaveLength(1);
     expect(rows[0].title).toMatch(new RegExp(`^Clean ${here.toLowerCase()}: 6 worktrees, up to .+ \\(du upper bound; df measures each batch\\)$`));
-    expect((await refusal(call(db, "storage.clean", { request: id, apply: true }, agent))).message).toBe("only the owner, at a terminal, applies a cleanup");
-    expect((await refusal(call(db, "storage.clean", { request: id, apply: true }, { actor: "ui", role: "owner", browser: true }))).message).toBe("only the owner, at a terminal, applies a cleanup");
+    expect((await refusal(call(db, "storage.clean", { request: id, apply: true }, agent))).message).toStartWith("only the owner, at a terminal, applies a cleanup (no cleanup grant for");
+    expect((await refusal(call(db, "storage.clean", { request: id, apply: true }, { actor: "ui", role: "owner", browser: true }))).message).toStartWith("only the owner, at a terminal, applies a cleanup");
     const c = (await call(db, "cleanup", {}, agent)) as any; // Settings → Cleanup: the request with the owner's exact line
     expect(c.pending).toEqual([expect.objectContaining({ kind: "storage-clean", id, apply: `board storage clean --request ${id} --apply`, review: "/fleet/resources?res=storage" })]);
     expect(c.compact).toContain(`apply: board storage clean --request ${id} --apply`);

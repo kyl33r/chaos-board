@@ -84,7 +84,7 @@ describe("a request, and the owner's apply", () => {
     });
     expect(out.fleetq_rows.map((x: any) => [x.name, x.action])).toEqual([["lane/idle", "skipped: used since the plan"], ["cache/old", "refused by fleetq: its refs hold unpushed work"]]);
     expect(out.fleetq).toMatchObject({ cleaned: 0, refused: [{ name: "cache/old", reason: "its refs hold unpushed work" }], skipped: 1 });
-    expect(out.batches.at(-1)).toMatch(/^fleetq: 0\/1 cleaned, 1 refused, fleetq says 0 MB freed; df .+ → .+ free/);
+    expect(out.batches.at(-1)).toMatch(/^fleetq: 0\/1 cleaned, 1 refused: 0 deleted \(0 MB, gone\), 0 archived \(0 MB moved into fleetq's archives, still on disk until purged: --archives-older-than\); df .+ → .+ free \(.+; other writers on this disk move df too\)$/);
     const note = db.query<{ plain: string }, []>("SELECT plain FROM focus_close_notices WHERE kind = 'clean' AND pane = 'pane-a'").get()!.plain;
     expect(note).toContain("fleetq cache cache/old");
     expect(note).toContain("refused by fleetq: its refs hold unpushed work");

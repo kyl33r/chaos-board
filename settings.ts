@@ -72,6 +72,7 @@ export const SCHEMA: Record<string, Spec> = {
   "storage.candidate_roots": { kind: "string[]", default: ["~"], group: "integrations", help: "folders `storage candidates` searches for git worktrees and clones (~ is each machine's home folder)" },
   "storage.candidate_depth": { kind: "int", default: 4, min: 1, max: 8, group: "integrations", help: "how many folder levels below each root `storage candidates` searches" },
   "storage.candidate_min_age_d": { kind: "int", default: 7, min: 0, max: 3650, group: "integrations", help: "a worktree's last commit must be at least this many days old before a cleanup can remove it" },
+  "storage.scratch_roots": { kind: "string[]", default: [], group: "integrations", help: "folders whose target-*, fleetq-* and wt-* folders are CI scratch a clean request can remove (e.g. ~/build); empty = none" },
   "storage.clean_min_batch_mb": { kind: "int", default: 256, min: 0, max: 1048576, group: "integrations", help: "a cleanup stops when a batch of 5 worktree removals frees less than this (measured by df)" },
   "storage.warn_pct": { kind: "int", default: 15, min: 1, max: 99, group: "integrations", help: "the main disk below this percent free shows a warning on the Compute page" },
   "resources.reserve": { kind: "record", default: {}, group: "integrations", help: "kind → what each machine keeps for itself and never allocates, as a size, a count or a percent of capacity (defaults: memory 25%, storage 15%, cpu 2, gpu 0)" },

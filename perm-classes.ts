@@ -16,7 +16,7 @@ export const CLASSES: Klass[] = [
       "item", "step", "claim", "goal", "goals", "tag", "pane tag", "pane tags", "panes",
       "table new", "table rename", "table rank", "table park", "table unpark",
       "run", "compute", "procs", "proc tag", "proc untag", "schedules", "schedule sources", "schedule requests", "schedule drop",
-      "game", "focus close preview", "focus close request", "focus close notices", "focus close notify", "storage", "storage clean request", "resources", "version next", "jobs", "cleanup",
+      "game", "focus close preview", "focus close request", "focus close notices", "focus close notify", "storage", "storage clean request", "storage clean grants", "storage clean revoke", "resources", "version next", "jobs", "cleanup",
       "decide", "decide supersede", "decide kind", "decisions", "decision",
       "identity list", "identity status", "identity verify", "identity uses", "identity need", "identity lease", "identity release", "identity revoke", "identity env", "identity repo",
     ],

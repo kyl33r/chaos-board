@@ -1,0 +1,111 @@
+// Cleanup grants (docs/processes.md, "Cleanup grants"): the owner types one line, at a terminal, that lets
+// agents apply clean requests on one machine without asking each time:
+//   board resources storage grant mini --kinds fleetq-workspaces,fleetq-archives,ci-scratch --older-than 7 --until 2027-01-07
+// The grant names a machine, the kinds it covers and the youngest age it covers, and lasts at most 14 days.
+// It counts only while its row matches its journal row (the owner's, chain intact) and its scope digest.
+// A request is covered only when every row it would remove falls inside the scope; otherwise the whole apply
+// is refused with the owner's line. Git worktrees and clones are never covered, and the request's own audit
+// already keeps any scratch folder with changes, untracked files or unpushed commits. The grant is also a
+// ledger grant row (decisions.ts), so each apply under it is a ledger row with basis grant:<name>.
+import type { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
+import { append, verify as verifyJournal } from "./perm-journal";
+import { redact } from "./prompt";
+import { BoardError, type Ctx } from "./store";
+import { localDay, nowS } from "./clock";
+import * as ledger from "./decisions";
+
+export const CLEAN_KINDS = ["fleetq-workspaces", "fleetq-archives", "ci-scratch"] as const;
+export type CleanKind = (typeof CLEAN_KINDS)[number];
+const MAX_S = 14 * 86_400;
+
+export interface CleanGrant { id: number; host: string; kinds: CleanKind[]; older_than_d: number; until: number; digest: string; name: string; by: string; at: number; journal: number; revoked_at: number | null; revoked_by: string | null }
+
+export function ensureGrants(db: Database) {
+  db.exec(`CREATE TABLE IF NOT EXISTS storage_clean_grants (id INTEGER PRIMARY KEY, host TEXT NOT NULL, kinds TEXT NOT NULL, older_than_d INTEGER NOT NULL,
+    until INTEGER NOT NULL, digest TEXT NOT NULL, name TEXT NOT NULL, by TEXT NOT NULL, at INTEGER NOT NULL, journal INTEGER NOT NULL, revoked_at INTEGER, revoked_by TEXT)`);
+}
+const rowOf = (r: any): CleanGrant => ({ ...r, kinds: JSON.parse(r.kinds) });
+
+export const scopeDigest = (host: string, kinds: readonly string[], olderThanD: number) => createHash("sha256").update(`${host.toLowerCase()}\n${[...kinds].sort().join(",")}\n${olderThanD}`).digest("hex");
+const grantLine = (g: Pick<CleanGrant, "host" | "kinds" | "older_than_d" | "until" | "digest">) =>
+  `resources storage grant ${g.host} --kinds ${[...g.kinds].sort().join(",")} --older-than ${g.older_than_d} --until ${new Date(g.until * 1000).toISOString()} --digest ${g.digest.slice(0, 16)}`;
+export const ownerGrantLine = (host: string, kinds: readonly string[], olderThanD: number, now = nowS()) =>
+  `board resources storage grant ${host} --kinds ${[...kinds].sort().join(",")} --older-than ${olderThanD} --until ${localDay((now + 7 * 86_400) * 1000)}`;
+
+const ownerAtTerminal = (ctx: Ctx) => ctx.role === "owner" && !ctx.granted && !ctx.browser && ctx.actor === "cli:owner";
+
+/** --until as a local date (the end of that day) or a local date and time. */
+function parseUntil(s: string, now: number): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?$/.exec(s.trim());
+  if (!m) throw new BoardError(`--until is a date like 2027-01-07; got "${s}"`, "invalid", "--until 2027-01-07");
+  const t = Math.floor((m[4] ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) : new Date(+m[1], +m[2] - 1, +m[3], 23, 59, 59)).getTime() / 1000);
+  if (t <= now) throw new BoardError(`--until ${s} has passed`, "invalid", "a date in the future");
+  if (t - now > MAX_S) throw new BoardError(`--until ${s} is more than 14 days away`, "invalid", "a cleanup grant lasts at most 14 days; grant again when it ends");
+  return t;
+}
+
+export function grantClean(db: Database, ctx: Ctx, host: string, o: { kinds: string[]; olderThanD: number; until: string }, now = nowS()) {
+  ensureGrants(db);
+  const h = host.toLowerCase();
+  if (!ownerAtTerminal(ctx)) throw new BoardError("only the owner, at a terminal, grants cleanups", "forbidden", `the owner types: ${ownerGrantLine(h, o.kinds.length ? o.kinds : CLEAN_KINDS, o.olderThanD || 7, now)}`);
+  const kinds = [...new Set(o.kinds)].sort() as CleanKind[];
+  const bad = kinds.filter((k) => !CLEAN_KINDS.includes(k));
+  if (!kinds.length || bad.length) throw new BoardError(bad.length ? `not a cleanup kind: ${bad.join(", ")}` : "--kinds names what the grant covers", "invalid", `--kinds ${CLEAN_KINDS.join(",")} (git worktrees are never covered)`);
+  if (!Number.isInteger(o.olderThanD) || o.olderThanD < 1) throw new BoardError("--older-than is a whole number of days, at least 1", "invalid", "--older-than 7");
+  const until = parseUntil(o.until, now);
+  const digest = scopeDigest(h, kinds, o.olderThanD);
+  const g = { host: h, kinds, older_than_d: o.olderThanD, until, digest };
+  const journal = append(db, { actor: ctx.actor, session: ctx.session ?? null, pane: "", mode: "resources", command: grantLine(g), class: "resources", decision: "allowed", by: "owner", exit: 0 });
+  const id = Number(db.run("INSERT INTO storage_clean_grants (host, kinds, older_than_d, until, digest, name, by, at, journal) VALUES (?, ?, ?, ?, ?, '', ?, ?, ?)",
+    [h, JSON.stringify(kinds), o.olderThanD, until, digest, ctx.actor, now, journal]).lastInsertRowid);
+  const name = `storage-clean-${h}-${id}`.replace(/[^a-z0-9._-]/g, "-").slice(0, 40);
+  db.run("UPDATE storage_clean_grants SET name = ? WHERE id = ?", [name, id]);
+  const scope = `agents apply clean requests on ${h} whose every row is ${kinds.join(", ")} idle at least ${o.olderThanD} d, until ${localDay(until * 1000)}`;
+  ledger.recordGrant(db, ctx, { name, scope, exclude: "git worktrees and clones; scratch folders with tracked changes, untracked files or unpushed commits; anything a process has open; caches (the owner runs those)", project: "chaos-board" });
+  return { grant: { id, name, ...g }, compact: `cleanup grant ${id} (${name}): ${scope}. Revoke: board storage clean revoke ${id}` };
+}
+
+/** The live grant for a machine, or why there is none. */
+export function liveCleanGrant(db: Database, host: string, now = nowS()): { grant: CleanGrant } | { why: string } {
+  ensureGrants(db);
+  const h = host.toLowerCase();
+  const r = db.query<any, [string]>("SELECT * FROM storage_clean_grants WHERE host = ? AND revoked_at IS NULL ORDER BY id DESC LIMIT 1").get(h);
+  if (!r) return { why: `no cleanup grant for ${h}` };
+  const g = rowOf(r);
+  if (g.until <= now) return { why: `the cleanup grant for ${h} expired ${localDay(g.until * 1000)}` };
+  if (g.digest !== scopeDigest(g.host, g.kinds, g.older_than_d)) return { why: `cleanup grant ${g.id}'s scope doesn't match its digest: ignored` };
+  const j = db.query<{ actor: string; command: string }, [number]>("SELECT actor, command FROM perm_journal WHERE id = ?").get(g.journal);
+  if (!j || j.actor !== "cli:owner" || j.command !== redact(grantLine(g))) return { why: `cleanup grant ${g.id} has no matching owner entry in the journal: ignored` };
+  const chain = verifyJournal(db);
+  if (!chain.ok) return { why: `the review journal's chain is broken (${chain.why}): no grant counts until it's checked` };
+  return { grant: g };
+}
+
+export function revokeClean(db: Database, ctx: Ctx, id: number, now = nowS()) {
+  ensureGrants(db);
+  const n = db.run("UPDATE storage_clean_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL", [now, ctx.actor, id]).changes;
+  if (!n) throw new BoardError(`no live cleanup grant ${id}`, "not_found", "board storage clean grants");
+  return { revoked: id, compact: `cleanup grant ${id} revoked: the next apply under it is refused` };
+}
+
+export function grantsView(db: Database, now = nowS()) {
+  ensureGrants(db);
+  return db.query<any, []>("SELECT * FROM storage_clean_grants ORDER BY id DESC LIMIT 50").all().map(rowOf).map((g) => {
+    const live = liveCleanGrant(db, g.host, now);
+    return { ...g, live: "grant" in live && live.grant.id === g.id, why: "why" in live ? live.why : g.revoked_at ? "revoked" : "grant" in live && live.grant.id !== g.id ? "replaced" : "" };
+  });
+}
+
+/** One row a request would remove, by kind and age, for the coverage check. */
+export interface Removal { kind: CleanKind | "worktree"; what: string; age_d: number | null }
+
+/** Rows the grant doesn't cover, each with why. Empty: the grant covers the whole request. */
+export function uncovered(g: CleanGrant, rows: Removal[]): { what: string; why: string }[] {
+  return rows.flatMap((r) => {
+    if (r.kind === "worktree") return [{ what: r.what, why: "a git worktree or clone: a grant never covers one" }];
+    if (!g.kinds.includes(r.kind)) return [{ what: r.what, why: `${r.kind} isn't in the grant (${g.kinds.join(", ")})` }];
+    if (r.age_d == null || r.age_d < g.older_than_d) return [{ what: r.what, why: `idle ${r.age_d ?? "?"} d, under the grant's ${g.older_than_d} d` }];
+    return [];
+  });
+}

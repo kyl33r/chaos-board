@@ -216,8 +216,9 @@ every known cache start ticked on the machine's card; untick what should stay. *
 top bar, files one `storage clean request` per machine with what is ticked. The card also shows the machine's last request: its state, and for an
 applied one, what it removed and the space `df` measured as freed. No button on any page applies a cleanup.
 
-**Apply** is the owner's alone, typed at a terminal: an agent, the master, the board page and a command that
-audit mode lets through are all refused ("only the owner, at a terminal, applies a cleanup"). Audit mode classes `storage clean` as A7, and `storage clean
+**Apply** is the owner's, typed at a terminal, unless the owner's cleanup grant for that machine covers the
+whole request (see "Cleanup grants"). Otherwise an agent, the master, the board page and a command that audit
+mode lets through are all refused ("only the owner, at a terminal, applies a cleanup"). Audit mode classes `storage clean` as A7, and `storage clean
 request` as P2. Apply:
 
 1. audits each worktree in the plan again, and skips one that changed since the plan (new changes, untracked
@@ -230,6 +231,50 @@ request` as P2. Apply:
 5. notifies each pane that owned a worktree, once: a table of worktree, action, space freed by its batch, and
    the line that recreates it, such as `git -C ~/code/app worktree add ~/wt/feature-x feature-x`. The caller
    and the master get the whole table.
+
+### CI scratch and fleetq archives
+
+Two more kinds free disk for real:
+
+- **CI scratch** (`--scratch-older-than N`, or `--scratch <paths>`): folders named `target-*`, `fleetq-*`
+  or `wt-*` directly under the folders in the setting `storage.scratch_roots` (for example `~/build`).
+  Only folders, never a file or a symlink, and never one a process has open (`lsof +D` on each root; with
+  no `lsof` on the host, nothing is removed). A folder that is a git repository with tracked changes,
+  untracked files or commits on no remote is kept. Age is the newest change two levels down. Apply checks
+  each folder again and removes it with `rm -rf` in batches of 5, with `df` around each batch.
+- **fleetq archives** (`--archives-older-than N`, or `--archives <name@stamp>`): the archives `fleetq
+  clean` leaves when it archives a lane. They are purged with `fleetq clean --purge`. Purging a workspace's
+  current archive means it can no longer be restored.
+
+`chaos storage candidates --scratch --archives` lists both.
+
+**What freed space means.** `fleetq clean` deletes caches and job folders but archives lanes, so a lane's
+bytes move into fleetq's archives and stay on disk until purged. The apply output says deleted and archived
+bytes apart. `df` measures the whole disk: other jobs writing at the same time move it too, so a df delta
+is not the cleanup's effect alone.
+
+### Cleanup grants
+
+The owner can let agents apply cleanups on one machine without asking each time:
+
+```
+chaos resources storage grant mini --kinds fleetq-workspaces,fleetq-archives,ci-scratch --older-than 7 --until 2027-01-07
+chaos storage clean grants          # each grant, live or why not, and its revoke line
+chaos storage clean revoke <id>     # anyone
+```
+
+- Only the owner at a terminal grants. A grant names one machine, the kinds it covers, the youngest age it
+  covers, and lasts at most 14 days. It is bound to its row in the review journal and to a digest of its
+  scope: an edited row stops counting.
+- An agent may apply a request on that machine when **every** row the request removes is of a granted kind
+  and at least that old. Anything else refuses the whole apply, naming each row not covered and the owner's
+  line. A git worktree or clone is never covered.
+- The grant is also a grant row in the decision ledger (`storage-clean-<machine>-<id>`). Each apply under it
+  writes a ledger row (kind `cleanup`, basis `grant:<that name>`) and a Needs You FYI with what was
+  removed and the df change.
+- Revoking it, or its expiry, refuses the next apply.
+- `chaos resources storage grant` without `--kinds` is still the storage allocation grant (`--holder`,
+  `--max`).
 
 ## Resources: allocation
 

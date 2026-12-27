@@ -11,6 +11,7 @@ import { allocApplyLine, allocate, allocations, allocRequestView, applyAllocate,
 import { ensureRequests, KINDS, type Kind } from "./resource-requests";
 import { BoardError, type Ctx } from "./store";
 import * as clean from "./storage-clean";
+import { CLEAN_KINDS, grantClean } from "./storage-grants";
 
 const GB = 1024 ** 3;
 const gb = (b: number | null | undefined) => (b == null ? "?" : b >= 100 * GB ? `${Math.round(b / GB)} GB` : `${(b / GB).toFixed(1)} GB`);
@@ -87,10 +88,16 @@ function allocCommands(k: Kind): Command[] {
         if (row.verb === "clean") return storageCmd("storage.clean").run(db, { request: a.request, apply: true }, ctx);
         return applyAllocate(db, ctx, (await facts(db)).facts, k, Number(a.request));
       } },
-    { name: `resources.${k}.grant`, tool: `resources_${k}_grant`, write: true, summary: `A standing grant (the owner only, typed at a terminal): one holder may allocate up to --max of ${l} on one machine without asking, until --until (at most 14 days). Bound to its journal row; anyone can revoke it.`,
-      props: { machine, holder: { type: "string", description: "the one holder it covers" }, max: { type: "string", description: amountHelp[k] }, until: { type: "string", description: "YYYY-MM-DD, at most 14 days ahead" } },
-      required: ["holder", "max", "until"], positional: ["machine"],
-      run: async (db, a, ctx) => { const f = await facts(db); return grant(db, ctx, k, machineOf(a, f.machines), { holder: String(a.holder), max: String(a.max), until: String(a.until) }); } },
+    { name: `resources.${k}.grant`, tool: `resources_${k}_grant`, write: true, summary: `A standing grant (the owner only, typed at a terminal): one holder may allocate up to --max of ${l} on one machine without asking, until --until (at most 14 days). Bound to its journal row; anyone can revoke it.${k === "storage" ? ` With --kinds (${CLEAN_KINDS.join(", ")}) and --older-than N instead: a cleanup grant, letting agents apply clean requests on that machine whose every row is of those kinds and idle N days (git worktrees never); board storage clean grants lists them.` : ""}`,
+      props: { machine, holder: { type: "string", description: "the one holder it covers" }, max: { type: "string", description: amountHelp[k] }, until: { type: "string", description: "YYYY-MM-DD, at most 14 days ahead" },
+        ...(k === "storage" ? { kinds: { type: "array", items: { type: "string" }, description: `a cleanup grant: the kinds it covers, comma-separated (${CLEAN_KINDS.join(", ")})` }, older_than: { type: "integer", description: "a cleanup grant: the youngest age it covers, in days" } } : {}) },
+      required: k === "storage" ? ["until"] : ["holder", "max", "until"], positional: ["machine"],
+      run: async (db, a, ctx) => {
+        const f = await facts(db);
+        if (k === "storage" && a.kinds != null) return grantClean(db, ctx, machineOf(a, f.machines), { kinds: (Array.isArray(a.kinds) ? a.kinds : String(a.kinds).split(",")).map((x: unknown) => String(x).trim()).filter(Boolean), olderThanD: Number(a.older_than ?? 0), until: String(a.until) });
+        if (a.holder == null || a.max == null) throw new BoardError("a standing grant needs --holder and --max", "invalid", `board resources ${k} grant <machine> --holder <pane> --max <amount> --until YYYY-MM-DD${k === "storage" ? `; a cleanup grant: --kinds ${CLEAN_KINDS.join(",")} --older-than 7 --until YYYY-MM-DD` : ""}`);
+        return grant(db, ctx, k, machineOf(a, f.machines), { holder: String(a.holder), max: String(a.max), until: String(a.until) });
+      } },
     { name: `resources.${k}.revoke`, tool: `resources_${k}_revoke`, write: true, summary: "Revoke a standing grant (anyone): no new allocations under it; the live ones stay until released or expired.",
       props: { grant: { type: "integer", description: "the grant's number" } }, required: ["grant"], positional: ["grant"], run: (db, a, ctx) => revokeGrant(db, ctx, Number(a.grant)) },
     { name: `resources.${k}.release`, tool: `resources_${k}_release`, write: true, summary: `Release a ${l} allocation (its holder or the owner): free at once.`,
