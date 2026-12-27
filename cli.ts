@@ -42,6 +42,8 @@ const ALIASES: Alias[] = [
   { words: "goal show", command: "goal", positional: ["id"], summary: "Same as goal: goal show <id>." },
   { words: "step show", command: "show", positional: ["id"], summary: "Same as show: step show <id>." },
   { words: "table create", command: "table.new", positional: ["name"], summary: "Same as table new." },
+  { words: "storage clean list", command: "resources.storage.history", positional: ["machine"], summary: "Same as resources storage history: the last 20 clean and allocation requests with their state." },
+  { words: "storage clean requests", command: "resources.storage.history", positional: ["machine"], summary: "Same as storage clean list." },
 ];
 
 /** The first positional words that name a board record: --id is the same word, and --title finds an item's by title. */
