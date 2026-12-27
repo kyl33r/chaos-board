@@ -25,6 +25,8 @@ export const DEFAULTS = {
   legacyConfig: [`${home}/.config/chaos-board/config.json`],
   /** Names a source may use for the machine it runs on; the Resources page folds them into this machine. */
   localNames: ["local", "localhost", "127.0.0.1", "::1", "this mac", "this machine"],
+  /** Host names that reach this machine's loopback: a media capture stays on them (media.ts). */
+  loopbackHosts: ["localhost", "127.0.0.1", "[::1]", "::1"],
   /** The table a fresh board starts with. */
   firstTable: "Work",
 } as const;

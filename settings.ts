@@ -65,6 +65,7 @@ export const SCHEMA: Record<string, Spec> = {
   "procs.md_path": { kind: "string", default: "PROCESSES.md", group: "integrations", help: "the markdown the poller writes each pass (relative to data.dir); empty = none" },
   "media.max_image_mb": { kind: "int", default: 10, min: 1, max: 200, group: "data", help: "the largest image (png, jpg, webp, gif) an attachment may be, in MB (docs/media.md)" },
   "media.max_video_mb": { kind: "int", default: 25, min: 1, max: 500, group: "data", help: "the largest clip (mp4) an attachment may be, in MB" },
+  "media.shot_timeout_s": { kind: "int", default: 30, min: 5, max: 600, group: "data", help: "board shot gives up after this many seconds (start the browser, load the page, capture), with the stage it was in" },
   "media.max_pdf_mb": { kind: "int", default: 10, min: 1, max: 200, group: "data", help: "the largest PDF an attachment may be, in MB" },
   "runs.stale_min": { kind: "int", default: 10, min: 1, max: 1440, group: "integrations", help: "a running run with no heartbeat for this many minutes reads as stale" },
   "runs.heavy_cpu": { kind: "int", default: 80, min: 1, max: 10000, group: "integrations", help: "a process at or above this %CPU…" },

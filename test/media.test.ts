@@ -15,7 +15,7 @@ const db = open(`${dir}/t.db`);
 afterAll(() => { closeDb(db); rmSync(dir, { recursive: true, force: true }); });
 const OWNER: Ctx = { actor: "cli:owner", role: "owner" };
 const agent: Ctx = { actor: "cli:pane-a", role: "agent" };
-const refusal = async (p: () => unknown) => { try { await p(); } catch (e) { return errorOut(e).error as { code: string; message: string }; } throw new Error("not refused"); };
+const refusal = async (p: () => unknown) => { try { await p(); } catch (e) { return errorOut(e).error as { code: string; message: string; fix: string }; } throw new Error("not refused"); };
 
 // ---- tiny real images, built here ----
 const crc = (b: Uint8Array) => { let c = ~0; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
@@ -207,6 +207,22 @@ describe("the capture helper", () => {
     expect(await shotUrl("approvals#ledger", agent)).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/approvals#ledger$/);
     expect(await shotUrl("/item/12", agent)).toMatch(/\/item\/12$/);
     expect(await shotUrl("https://example.com/x", OWNER, true)).toBe("https://example.com/x");
+  });
+});
+
+describe("the capture driver fails fast", () => {
+  test("a browser that never answers: board shot gives up at its timeout, naming the stage", async () => {
+    const { capture } = await import("../media");
+    const fake = file("fake-browser.sh", new TextEncoder().encode("#!/bin/sh\nexec sleep 30\n"));
+    require("node:fs").chmodSync(fake, 0o755);
+    const was = process.env.CHAOS_BROWSER;
+    process.env.CHAOS_BROWSER = fake; // cdp.ts reads it on first import
+    const t0 = Date.now();
+    const e = await refusal(() => capture("http://127.0.0.1:9/", { out: `${dir}/never.png`, timeoutS: 1 }));
+    if (was === undefined) delete process.env.CHAOS_BROWSER; else process.env.CHAOS_BROWSER = was;
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(e).toMatchObject({ code: "conflict", message: expect.stringContaining("gave up after 1 s while starting the headless browser") });
+    expect(e.fix).toContain("media.shot_timeout_s");
   });
 });
 

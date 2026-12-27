@@ -15,6 +15,25 @@ const CANDIDATES = [
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Playwright's headless shell, when installed: built for screenshots. A full Chrome for Testing in headless=new
+ * mode can stall Page.captureScreenshot forever on some Macs (measured: never answers, even on a one-line page),
+ * where the shell answers in under a second. Newest build first; null when there is none.
+ */
+export function headlessShell(): string | null {
+  const { readdirSync } = require("node:fs") as typeof import("node:fs");
+  const cache = [process.env.HOME, "Library/Caches/ms-playwright"].join("/"), linux = [process.env.HOME, ".cache/ms-playwright"].join("/");
+  for (const root of [cache, linux]) {
+    let dirs: string[] = [];
+    try { dirs = readdirSync(root).filter((d) => d.startsWith("chromium_headless_shell-")).sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1])); } catch { continue; }
+    for (const d of dirs) for (const arch of ["chrome-headless-shell-mac-arm64", "chrome-headless-shell-mac-x64", "chrome-headless-shell-linux64"]) {
+      const bin = `${root}/${d}/${arch}/chrome-headless-shell`;
+      if (existsSync(bin)) return bin;
+    }
+  }
+  return null;
+}
+
 export type Rewrite = (path: string, body: string) => string | null;
 
 export class Page {
@@ -25,8 +44,9 @@ export class Page {
   proc!: ReturnType<typeof Bun.spawn>;
   width = 1600; height = 1000; scale = 2;
 
-  static async launch(opts: { width?: number; height?: number; scale?: number; port?: number } = {}) {
-    const bin = CANDIDATES.find((p) => existsSync(p));
+  /** `signal`: abort the launch (the browser is killed); a launch that fails also kills the browser it started. */
+  static async launch(opts: { width?: number; height?: number; scale?: number; port?: number; signal?: AbortSignal; bin?: string } = {}) {
+    const bin = opts.bin ?? CANDIDATES.find((p) => existsSync(p));
     if (!bin) throw new Error("no Chromium-family browser found; set CHAOS_BROWSER");
     const p = new Page();
     p.width = opts.width ?? 1600; p.height = opts.height ?? 1000; p.scale = opts.scale ?? 2;
@@ -36,14 +56,17 @@ export class Page {
     p.proc = Bun.spawn([bin, "--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run",
       "--no-default-browser-check", "--hide-scrollbars", "--force-color-profile=srgb", "--font-render-hinting=none",
       `--window-size=${p.width},${p.height}`, "about:blank"], { stdout: "ignore", stderr: "ignore" });
+    const kill = () => { try { p.ws?.close(); } catch {} p.proc.kill(); };
+    opts.signal?.addEventListener("abort", kill, { once: true });
+    try {
     let target: any;
-    for (let i = 0; i < 100 && !target; i++) {
+    for (let i = 0; i < 100 && !target && !opts.signal?.aborted; i++) {
       try { target = ((await (await fetch(`http://127.0.0.1:${port}/json`)).json()) as any[]).find((t) => t.type === "page"); } catch {}
       if (!target) await sleep(100);
     }
     if (!target) throw new Error("browser did not start");
     p.ws = new WebSocket(target.webSocketDebuggerUrl);
-    await new Promise((r) => (p.ws.onopen = r));
+    await new Promise((r, j) => { p.ws.onopen = r; p.ws.onerror = () => j(new Error("the browser's debugging socket refused the connection")); });
     p.ws.onmessage = (m) => {
       const d = JSON.parse(String(m.data));
       if (d.id && p.pending.has(d.id)) { p.pending.get(d.id)!(d); p.pending.delete(d.id); }
@@ -52,6 +75,7 @@ export class Page {
     await p.send("Page.enable");
     await p.send("Runtime.enable");
     await p.viewport(p.width, p.height, p.scale);
+    } catch (e) { kill(); throw e; }
     return p;
   }
 

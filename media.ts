@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import type { Command } from "./api";
 import { CONFIG } from "./config";
+import { DEFAULTS } from "./defaults";
 import { nowS } from "./clock";
 import { getSetting } from "./settings";
 import { BoardError, logEvent, type Ctx } from "./store";
@@ -297,6 +298,14 @@ export function forTarget(db: Database, kind: Target, id: number): Attachment[] 
   return live(db).filter((a) => a.links.some((l) => (l.kind === kind && l.target === id) || (kind === "item" && l.item === id)));
 }
 
+// ---- the local board's address ----
+
+/** A host that reaches this machine's loopback (DEFAULTS.loopbackHosts). */
+const isLoopback = (h: string) => (DEFAULTS.loopbackHosts as readonly string[]).includes(h.toLowerCase());
+const hostOf = (u: string) => { try { return new URL(u).hostname; } catch { return ""; } };
+/** The board's own address, as up.ts reaches it: a wildcard bind on the loopback. */
+const boardUrl = () => `http://${CONFIG.bind === "0.0.0.0" ? DEFAULTS.bind : CONFIG.bind}:${CONFIG.port}`;
+
 // ---- attaching ----
 
 /** Does the row exist? Throws not_found when it doesn't. */
@@ -314,7 +323,7 @@ export function outward(db: Database, kind: Target, id: number): string {
   if (item == null) return "";
   const i = db.query<{ key: string | null; link: string }, [number]>("SELECT key, link FROM items WHERE id = ?").get(item);
   if (!i) return "";
-  if (/^(pr|mr):/i.test(i.key ?? "") || /^https?:\/\/(?!(localhost|127\.0\.0\.1|\[::1\])[:/])/i.test(i.link ?? "")) return i.link || i.key || "";
+  if (/^(pr|mr):/i.test(i.key ?? "") || (/^https?:\/\//i.test(i.link ?? "") && !isLoopback(hostOf(i.link)))) return i.link || i.key || "";
   return "";
 }
 export const privacyWarning = (where: string) => `#private: attachments stay on this board; ${where} is outside it, so don't paste or push the file there`;
@@ -445,17 +454,16 @@ export function applyClean(db: Database, ctx: Ctx, id: number, now = nowS()) {
 
 // ---- capture: a screenshot of the local board ----
 
-const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\]|::1)$/i;
 
 /** The URL a page name, a path or a URL means; a remote URL is refused unless the owner allows it. */
 export async function shotUrl(page: string, ctx: Ctx, allowRemote = false): Promise<string> {
-  const base = `http://127.0.0.1:${CONFIG.port}`;
+  const base = boardUrl();
   const p = String(page ?? "").trim();
   if (/^[a-z][a-z0-9+.-]*:/i.test(p)) {
     let u: URL;
     try { u = new URL(p); } catch { throw new BoardError(`"${p}" is not a URL`, "invalid", "pass a page (approvals, board, item/12), a path (/approvals#ledger) or a local URL"); }
     if (!/^https?:$/.test(u.protocol)) throw new BoardError(`only http(s) pages, not ${u.protocol}`, "invalid", `board shot approvals`);
-    if (!LOCAL.test(u.hostname) && !(allowRemote && isOwner(ctx))) throw new BoardError(`board shot captures the local board, not ${u.hostname}`, "forbidden", "pass a page of this board (approvals, board, item/12); the owner can add --allow-remote");
+    if (!isLoopback(u.hostname) && !(allowRemote && isOwner(ctx))) throw new BoardError(`board shot captures the local board, not ${u.hostname}`, "forbidden", "pass a page of this board (approvals, board, item/12); the owner can add --allow-remote");
     return u.toString();
   }
   if (p.startsWith("/")) return `${base}${p}`;
@@ -464,12 +472,30 @@ export async function shotUrl(page: string, ctx: Ctx, allowRemote = false): Prom
   return `${base}${hit ? `${hit}${p.slice(p.split(/[?#]/)[0].length)}` : `/${p}`}`;
 }
 
-/** Screenshot a page with the headless capture driver (scripts/media/cdp.ts); the PNG's path. */
-export async function capture(url: string, o: { select?: string; out: string; width?: number; height?: number }): Promise<string> {
-  const { Page, sleep } = await import("./scripts/media/cdp");
-  const page = await Page.launch({ width: o.width ?? 1440, height: o.height ?? 900, scale: 2, port: 9400 + Math.floor(Math.random() * 400) });
-  try {
+/** The stages of a capture, with how long each took (ms); a timeout names the stage it was in. */
+export interface Timing { launch_ms?: number; load_ms?: number; capture_ms?: number }
+const STAGE_WORDS: Record<keyof Timing, string> = { launch_ms: "starting the headless browser", load_ms: "loading the page", capture_ms: "capturing" };
+
+/**
+ * Screenshot a page with the headless capture driver (scripts/media/cdp.ts) within `timeoutS` seconds
+ * (media.shot_timeout_s). Past it, the browser is killed and the error names the stage it was in.
+ */
+export async function capture(url: string, o: { select?: string; out: string; width?: number; height?: number; timeoutS: number }): Promise<{ path: string; timing: Timing }> {
+  const { Page, sleep, headlessShell } = await import("./scripts/media/cdp");
+  const timing: Timing = {}, stop = new AbortController();
+  let stage: keyof Timing = "launch_ms", t0 = Date.now(), page: InstanceType<typeof Page> | null = null;
+  const step = (next: keyof Timing) => { timing[stage] = Date.now() - t0; stage = next; t0 = Date.now(); };
+  const expired = new Promise<never>((_, reject) => {
+    const t = setTimeout(() => { stop.abort(); reject(new BoardError(`board shot gave up after ${o.timeoutS} s while ${STAGE_WORDS[stage]}`, "conflict",
+      stage === "launch_ms" ? "the browser didn't start: set CHAOS_BROWSER to a Chromium-family binary, or raise media.shot_timeout_s" : `is the board up at ${url}? Raise media.shot_timeout_s for a slow page`, { timing })); }, o.timeoutS * 1000);
+    stop.signal.addEventListener("abort", () => clearTimeout(t), { once: true });
+  });
+  const run = async () => {
+    const free = Bun.serve({ port: 0, fetch: () => new Response() }), cdpPort = free.port; free.stop(true); // a debugging port nobody holds
+    page = await Page.launch({ width: o.width ?? 1440, height: o.height ?? 900, scale: 2, port: cdpPort, signal: stop.signal, bin: process.env.CHAOS_BROWSER || headlessShell() || undefined });
+    step("load_ms");
     await page.goto(url, 1200);
+    step("capture_ms");
     let clip: object | undefined;
     if (o.select) {
       await page.until(`!!document.querySelector(${JSON.stringify(o.select)})`, 8000).catch(() => {});
@@ -478,10 +504,15 @@ export async function capture(url: string, o: { select?: string; out: string; wi
       await sleep(200);
       clip = { ...box, scale: 1 };
     }
-    const { data } = await page.send("Page.captureScreenshot", { format: "png", ...(clip ? { clip, captureBeyondViewport: true } : { captureBeyondViewport: false }) });
-    writeFileSync(o.out, Buffer.from(data, "base64"), { mode: 0o600 });
-    return o.out;
-  } finally { page.close(); }
+    const r = await page.send("Page.captureScreenshot", { format: "png", ...(clip ? { clip, captureBeyondViewport: true } : { captureBeyondViewport: false }) });
+    if (!r?.data) throw new BoardError("the browser returned no image", "conflict", "try again; raise media.shot_timeout_s for a slow page");
+    writeFileSync(o.out, Buffer.from(r.data, "base64"), { mode: 0o600 });
+    step("capture_ms");
+    return { path: o.out, timing };
+  };
+  try { return await Promise.race([run(), expired]); }
+  catch (e) { if (e instanceof BoardError) throw e; throw new BoardError(`board shot failed while ${STAGE_WORDS[stage]}: ${(e as Error).message}`, "conflict", "set CHAOS_BROWSER to a Chromium-family binary, or check that the board is up", { timing }); }
+  finally { stop.abort(); (page as any)?.close(); }
 }
 
 // ---- commands ----
@@ -520,13 +551,13 @@ export const COMMANDS: Command[] = [
   {
     name: "media.show", tool: "media_show", summary: "One attachment by its hash (or 8+ leading characters): its facts, its file path on this machine, and every row it is linked to.",
     props: { sha: s("the sha256 or its first 8+ characters") }, required: ["sha"], positional: ["sha"],
-    run: (db, a) => { const f = find(db, a.sha); const path = fileOf(db, f.sha256, f.mime as Mime); return { attachment: { ...f, path }, compact: `${lineOf(f)}\n  ${path}\n  http://127.0.0.1:${CONFIG.port}${f.url}` }; },
+    run: (db, a) => { const f = find(db, a.sha); const path = fileOf(db, f.sha256, f.mime as Mime); return { attachment: { ...f, path }, compact: `${lineOf(f)}\n  ${path}\n  ${boardUrl()}${f.url}` }; },
   },
   {
     name: "media.open", summary: "Where an attachment opens: the board URL and its file; --go opens it on this machine.",
     props: { sha: s("the sha256 or its first 8+ characters"), go: b("open it (default: just say where)") }, required: ["sha"], positional: ["sha"],
     run: async (db, a) => {
-      const f = find(db, a.sha), path = fileOf(db, f.sha256, f.mime as Mime), url = `http://127.0.0.1:${CONFIG.port}${f.url}`;
+      const f = find(db, a.sha), path = fileOf(db, f.sha256, f.mime as Mime), url = `${boardUrl()}${f.url}`;
       if (a.go) { try { await Bun.spawn([process.platform === "darwin" ? "open" : "xdg-open", path], { stdout: "ignore", stderr: "ignore" }).exited; } catch { throw new BoardError("no opener on this machine", "invalid", url); } }
       return { url, path, opened: !!a.go, compact: `${url}\n${path}` };
     },
@@ -578,11 +609,12 @@ export const COMMANDS: Command[] = [
         throw new BoardError("--attach takes a kind and an id", "invalid", "board shot approvals --attach item:12");
       const url = await shotUrl(page, ctx, !!a.allow_remote);
       const out = a.out ? resolve(a.out) : `${tmpdir()}/chaos-shot-${Date.now()}.png`;
-      await capture(url, { select: a.select, out });
-      if (!target.length) return { url, path: out, compact: `${url}\n  saved ${out} (attach it: board attach item <id> ${out})` };
+      const { timing } = await capture(url, { select: a.select, out, timeoutS: Number(getSetting(db, "media.shot_timeout_s")) });
+      const took = `took ${((timing.launch_ms ?? 0) + (timing.load_ms ?? 0) + (timing.capture_ms ?? 0)) / 1000} s (browser ${(timing.launch_ms ?? 0) / 1000} s, page ${(timing.load_ms ?? 0) / 1000} s)`;
+      if (!target.length) return { url, path: out, timing, compact: `${url} · ${took}\n  saved ${out} (attach it: board attach item <id> ${out})` };
       const x = db.transaction(() => attach(db, ctx, { kind: target[0], id: Number(target[1].replace(/^D/i, "")), file: out, caption: a.caption || `screenshot of ${url.replace(/^https?:\/\/[^/]+/, "")}` }))();
       if (!a.out) rmSync(out, { force: true });
-      return { url, attachment: shown(x), compact: `${url}\n${attachedLine(x)}` };
+      return { url, timing, attachment: shown(x), compact: `${url} · ${took}\n${attachedLine(x)}` };
     },
   },
 ];

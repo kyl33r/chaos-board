@@ -27,6 +27,12 @@ board shot approvals --out /tmp/a.png                    # keep the PNG, attach 
 `board shot` drives a headless Chromium (`scripts/media/cdp.ts`) against the local board at
 `server.port`. It refuses a URL on another host; only the owner can pass `--allow-remote`.
 
+It uses `CHAOS_BROWSER` when set, else Playwright's headless shell when installed, else a Chrome-family
+browser. A full Chrome for Testing in headless mode can stall on the capture on some Macs; the shell does
+not. A cold shot takes about 2 s, and its line says how long the browser and the page took. Past
+`media.shot_timeout_s` (default 30) it gives up, kills the browser and names the stage it was in: starting
+the browser, loading the page or capturing.
+
 ## What the store keeps
 
 | Rule | Value |
