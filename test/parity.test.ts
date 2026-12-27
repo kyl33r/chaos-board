@@ -22,6 +22,7 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/procs": ["procs"],
   "/api/runs": ["run.list"],
   "/api/jobs": ["jobs"],
+  "/api/fleet": ["fleet"],
   "/api/jobs/rollup": ["jobs.rollup"],
   "/api/decisions": ["decisions"],
   "/api/grants": ["grants"],

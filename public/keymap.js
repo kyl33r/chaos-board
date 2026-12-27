@@ -9,10 +9,11 @@
   const ACTIONS = [
     { id: "page.board", op: "focus", group: "Pages", label: "Board", key: "3", global: true },
     { id: "page.goals", op: "goals", group: "Pages", label: "Goals", key: "2", global: true },
-    { id: "page.compute", op: "compute", group: "Pages", label: "Resources", key: "5", global: true },
-    { id: "page.jobs", op: "jobs", group: "Pages", label: "Jobs: fleetq jobs and runs across machines", key: "6", global: true },
-    { id: "page.stats", op: "stats", group: "Pages", label: "Spend", key: "7", global: true },
-    { id: "page.secrets", op: "secret.list", group: "Pages", label: "Secrets", key: "8", global: true },
+    { id: "page.fleet", op: "fleet", group: "Pages", label: "Fleet: every agent, its item, jobs and last report", key: "5", global: true },
+    { id: "page.compute", op: "compute", group: "Pages", label: "Resources", key: "6", global: true },
+    { id: "page.jobs", op: "jobs", group: "Pages", label: "Jobs: fleetq jobs and runs across machines", key: "7", global: true },
+    { id: "page.stats", op: "stats", group: "Pages", label: "Spend", key: "8", global: true },
+    { id: "page.secrets", op: "secret.list", group: "Pages", label: "Secrets", key: "9", global: true },
     { id: "page.approvals", op: "needs", group: "Pages", label: "Approvals: decide, review, the ledger and the grants", key: "1", global: true },
     { id: "page.schedules", op: "schedules", group: "Pages", label: "Schedules", key: "4", global: true },
     { id: "page.map", op: "game.map", group: "Pages", label: "Map: game mode's map, quests and character (game mode on)", key: "M", global: true },
@@ -188,7 +189,7 @@
   const SECTIONS = [
     { id: "approvals", label: "Approvals", pages: ["approvals"] },
     { id: "work", label: "Work", pages: ["goals", "board", "schedules"] },
-    { id: "fleet", label: "Fleet", pages: ["compute", "jobs", "stats"] },
+    { id: "fleet", label: "Fleet", pages: ["fleet", "compute", "jobs", "stats"] },
     { id: "system", label: "System", pages: ["secrets", "settings"] },
     { id: "game", label: "Game", pages: ["map"] },
   ];

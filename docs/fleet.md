@@ -1,0 +1,20 @@
+# Fleet
+
+The Fleet page (`/fleet`, first in the Fleet section, key `5`) shows every agent on one screen, grouped by table.
+
+| Column | What it shows |
+|---|---|
+| mark | `◆` waiting on you, `⏸` usage limit, `⏳` stale, `▶` running, `□` idle or paused |
+| pane | the agent's pane |
+| item | the item it claimed, else the open item it owns |
+| jobs | its open executor jobs (by the job's `pane=` label) and the oldest wait |
+| reported | the age of its newest event on the board |
+
+An agent has one state, the one that most needs you first: waiting on you (or denied), usage limit, stale (a
+run of its missed its heartbeat), running, then idle or paused. Exited panes are not listed.
+
+On top: the plugin line (as on Jobs), the counts row, and the executor's queue strip. Until the owner grants
+`jobs.read queues.read` (docs/plugins.md), the jobs column is empty and the queue strip is absent.
+
+`chaos fleet --json` returns the page's data; `chaos fleet --short` prints the plugin line, the counts row and
+one line per agent.

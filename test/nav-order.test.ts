@@ -14,14 +14,14 @@ const flat = (lay: any[]) => lay.flatMap((x) => x.pages).filter((p: string) => K
 afterAll(() => { K.order(K.NUMBERED); K.use({}); });
 
 test("the built-in sections, and the numbered pages in their order (Settings and Map keep , and M)", () => {
-  expect(K.layout(null).map((x: any) => [x.id, x.pages])).toEqual([["approvals", ["approvals"]], ["work", ["goals", "board", "schedules"]], ["fleet", ["compute", "jobs", "stats"]], ["system", ["secrets", "settings"]], ["game", ["map"]]]);
-  expect(K.NUMBERED).toEqual(["approvals", "goals", "board", "schedules", "compute", "jobs", "stats", "secrets"]);
+  expect(K.layout(null).map((x: any) => [x.id, x.pages])).toEqual([["approvals", ["approvals"]], ["work", ["goals", "board", "schedules"]], ["fleet", ["fleet", "compute", "jobs", "stats"]], ["system", ["secrets", "settings"]], ["game", ["map"]]]);
+  expect(K.NUMBERED).toEqual(["approvals", "goals", "board", "schedules", "fleet", "compute", "jobs", "stats", "secrets"]);
 });
 
 test("a saved layout is made safe: unknown sections and pages ignored, new ones appended in their built-in place", () => {
   const lay = K.layout({ sections: ["fleet", "retired", "work"], pages: { work: ["schedules", "gone", "goals"], fleet: ["stats"] } });
   expect(lay.map((x: any) => x.id)).toEqual(["fleet", "work", "approvals", "system", "game"]);
-  expect(lay[0].pages).toEqual(["stats", "compute", "jobs"]);
+  expect(lay[0].pages).toEqual(["stats", "fleet", "compute", "jobs"]);
   expect(lay[1].pages).toEqual(["schedules", "goals", "board"]);
   expect(K.layout(["board", "goals"])[1].pages).toEqual(["board", "goals", "schedules"]); // the old flat list still orders pages
   expect(K.layout("junk").map((x: any) => x.id)).toEqual(["approvals", "work", "fleet", "system", "game"]);
@@ -33,7 +33,8 @@ test("after a reorder, each number key opens the page at that position", () => {
   expect(key("1")).toBe("page.stats");
   expect(key("2")).toBe("page.compute");
   expect(key("3")).toBe("page.jobs");
-  expect(key("4")).toBe("page.approvals");
+  expect(key("4")).toBe("page.fleet");
+  expect(key("5")).toBe("page.approvals");
   expect(K.keyFor("page.settings")).toBe(",");
 });
 
@@ -41,15 +42,15 @@ test("a hidden page loses its number and the ones after it close up; N is the co
   K.order(K.NUMBERED.filter((p: string) => p !== "goals"));
   expect(K.keyFor("page.goals")).toBeNull();
   expect(key("2")).toBe("page.board");
-  expect(key("7")).toBe("page.secrets");
-  expect(key("8")).toBeNull();
+  expect(key("8")).toBe("page.secrets");
+  expect(key("9")).toBeNull();
 });
 
 test("an owner's own key for a page still wins over its position", () => {
   K.order(K.NUMBERED);
   K.use({ "page.stats": "S" });
   expect(key("S")).toBe("page.stats");
-  expect(key("7")).toBeNull();
+  expect(key("8")).toBeNull();
   K.use({});
 });
 
@@ -58,7 +59,7 @@ test("moves: a page within its section, or its whole section, by one place; neve
   expect(K.moveInLayout(lay, "board", -1, false)[1].pages).toEqual(["board", "goals", "schedules"]);
   expect(K.moveInLayout(lay, "goals", -1, false)).toEqual(lay);
   expect(K.moveInLayout(lay, "compute", -1, true).map((x: any) => x.id)).toEqual(["approvals", "fleet", "work", "system", "game"]);
-  expect(K.toSaved(K.moveInLayout(lay, "compute", 1, false))).toMatchObject({ pages: { fleet: ["jobs", "compute", "stats"] } });
+  expect(K.toSaved(K.moveInLayout(lay, "compute", 1, false))).toMatchObject({ pages: { fleet: ["fleet", "jobs", "compute", "stats"] } });
   K.order(K.NUMBERED);
   expect(key("ArrowUp", { altKey: true, shiftKey: true })).toBe("nav.up");
   expect(key("ArrowDown", { ctrlKey: true, altKey: true, shiftKey: true })).toBe("nav.section_down");
@@ -105,7 +106,7 @@ test("the sidebar's labels are a setting: icons by default, or full names", asyn
 
 test("the top bar is one flat row: a tab dropped across a section boundary moves there, the keys follow, the sidebar's order is kept", () => {
   const side = { sections: ["work", "fleet"], pages: { fleet: ["stats", "compute", "jobs"] } };
-  expect(K.topOrder(side)).toEqual(["goals", "board", "schedules", "stats", "compute", "jobs", "approvals", "secrets", "map"]); // never dragged: the sidebar read flat
+  expect(K.topOrder(side)).toEqual(["goals", "board", "schedules", "stats", "compute", "jobs", "fleet", "approvals", "secrets", "map"]); // never dragged: the sidebar read flat
   const moved = K.dropInOrder(K.topOrder(side), "jobs", "goals", false); // Fleet's Jobs before Work's Goals
   expect(moved.slice(0, 2)).toEqual(["jobs", "goals"]);
   const saved = K.withTop(side, moved);
@@ -121,7 +122,7 @@ test("the top bar is one flat row: a tab dropped across a section boundary moves
 });
 
 test("a saved top-bar order is read safely: unknown pages dropped, Settings never a tab, a new page after the one it follows", () => {
-  expect(K.topOrder({ top: ["secrets", "gone", "settings", "approvals"] })).toEqual(["secrets", "map", "approvals", "goals", "board", "schedules", "compute", "jobs", "stats"]);
+  expect(K.topOrder({ top: ["secrets", "gone", "settings", "approvals"] })).toEqual(["secrets", "map", "approvals", "goals", "board", "schedules", "fleet", "compute", "jobs", "stats"]);
   const o = K.topOrder({ top: ["secrets", "approvals", "compute", "stats"] });
   expect(o).not.toContain("settings");
   expect(o.indexOf("secrets")).toBeLessThan(o.indexOf("approvals")); // the saved order holds
@@ -150,7 +151,7 @@ test("a saved order naming needs or ledger still resolves: each reads as Approva
   expect(named(["ledger", "jobs", "needs"])).toEqual(["jobs", "approvals"]); // Needs' place wins over the Ledger's
   expect(named(["jobs", "ledger"])).toEqual(["jobs", "approvals"]); // no Needs: the Ledger's place
   const old = { sections: ["fleet", "needs", "system"], pages: { needs: ["needs"], system: ["ledger", "settings", "secrets"] } };
-  expect(K.layout(old).map((x: any) => [x.id, x.pages])).toEqual([["fleet", ["compute", "jobs", "stats"]], ["approvals", ["approvals"]], ["system", ["settings", "secrets"]], ["work", ["goals", "board", "schedules"]], ["game", ["map"]]]);
+  expect(K.layout(old).map((x: any) => [x.id, x.pages])).toEqual([["fleet", ["fleet", "compute", "jobs", "stats"]], ["approvals", ["approvals"]], ["system", ["settings", "secrets"]], ["work", ["goals", "board", "schedules"]], ["game", ["map"]]]);
   expect(K.layout(["ledger", "board", "goals"])[0].pages).toEqual(["approvals"]); // an old flat list
   const o = K.topOrder({ top: ["jobs", "needs"] }).filter((p: string) => K.NUMBERED.includes(p));
   K.order(o);

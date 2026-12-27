@@ -52,7 +52,7 @@ test("Approvals is page 1; the Ledger's key 9 is free; Ctrl+J opens the jump pal
   expect(K.ACTIONS.some((a: any) => a.id === "page.ledger" || a.id === "page.needs")).toBe(false);
   K.order(K.NUMBERED);
   expect(K.action({ key: "1" })).toBe("page.approvals");
-  expect(K.action({ key: "8" })).toBe("page.secrets");
-  expect(K.action({ key: "9" })).toBeNull();
+  expect(K.action({ key: "9" })).toBe("page.secrets");
+  expect(K.action({ key: "0" })).toBeNull();
   expect(K.action({ key: "j", ctrlKey: true })).toBe("jump.palette");
 });

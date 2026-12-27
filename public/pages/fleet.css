@@ -1,0 +1,13 @@
+#page-fleet .fleet, #page-jobs .pstrip { overflow-x: auto; }
+.pstrip { margin: 2px 0 6px; font-size: 12px; font-family: var(--mono, monospace); }
+.pstrip.warn { color: var(--warn); }
+#page-fleet .fcounts { margin: 4px 0; font-weight: 600; }
+#page-fleet .fqueues { margin: 0 0 8px; font-variant-numeric: tabular-nums; }
+#page-fleet .ftable h3 { margin: 10px 0 2px; font-size: 13px; }
+#page-fleet .ctable { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+#page-fleet .ctable td { border-bottom: 1px solid var(--line); padding: 3px 8px 3px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px; }
+#page-fleet .ctable .n { text-align: right; }
+#page-fleet .fmark { width: 1.5em; }
+#page-fleet .fwarn { color: var(--warn); }
+#page-fleet .ichip { border: 1px solid var(--accent, var(--text)); border-radius: 4px; padding: 0 4px; text-decoration: none; }
+#page-fleet tr.f-waiting .fmark, #page-fleet tr.f-stale .fmark { color: var(--warn); }

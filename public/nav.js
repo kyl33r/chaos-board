@@ -1,7 +1,7 @@
 // Page router and the sidebar (docs/layout.md, "The sidebar"): the pages share one shell (sidebar, search,
 // help, toast). Each page file registers Pages.<name> = { mount(el), unmount() }; the board page is app.js +
 // keys.js and is always loaded. Pages sit in sections (keymap.js SECTIONS): Approvals; Work: Goals, Board,
-// Schedules; Fleet: Resources, Jobs, Spend; System: Secrets, Settings; Game: Map (game mode only).
+// Schedules; Fleet: Fleet, Resources, Jobs, Spend; System: Secrets, Settings; Game: Map (game mode only).
 // The sidebar is icons only by default; hover or focus shows the page's name, section, key and badge; b
 // widens it to icons and names. The number keys 1–9 follow the shown pages top to bottom. The old URLs
 // (/focus, /compute, /stats, /needs, /system/ledger, …) redirect to the new ones on the server; the router knows both.
@@ -12,6 +12,7 @@ const PAGE_META = {
   goals: { path: "/work/goals", label: "Goals", icon: "◎", op: "goals" },
   board: { path: "/work/board", label: "Board", icon: "▤", op: "focus" },
   schedules: { path: "/work/schedules", label: "Schedules", icon: "⏲", op: "schedules" },
+  fleet: { path: "/fleet", label: "Fleet", icon: "⛬", op: "fleet" },
   compute: { path: "/fleet/resources", label: "Resources", icon: "▣", op: "compute" },
   jobs: { path: "/fleet/jobs", label: "Jobs", icon: "⇶", op: "jobs" },
   stats: { path: "/fleet/spend", label: "Spend", icon: "∑", op: "stats" },

@@ -42,6 +42,7 @@ import * as identitiesPage from "./identities";
 import * as releasePage from "./release-plan";
 import * as jobsPage from "./jobs";
 import * as pluginsPage from "./plugins";
+import * as fleetPage from "./fleet";
 import * as cleanupPage from "./cleanup";
 import * as decisionsPage from "./decisions";
 import * as grantsPage from "./grants";
@@ -649,7 +650,7 @@ export const COMMANDS: Command[] = [
 ];
 
 /** Page modules add their own commands (and HTTP routes, see server.ts). */
-export const PAGES = [computePage, procsPage, runsPage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, nextPage, projectsPage, focusGroupsPage, actionsPage, minePage, briefPage, approvalsPage, schedulesPage, viewsPage, centralPage, guardPage, gamePage, focusClosePage, storagePage, storageCleanPage, resourceKindsPage, identitiesPage, releasePage, jobsPage, pluginsPage, cleanupPage, decisionsPage, grantsPage, mediaPage, deeplinkPage, ownerApprovalsPage, passkeyPage];
+export const PAGES = [computePage, procsPage, runsPage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, nextPage, projectsPage, focusGroupsPage, actionsPage, minePage, briefPage, approvalsPage, schedulesPage, viewsPage, centralPage, guardPage, gamePage, focusClosePage, storagePage, storageCleanPage, resourceKindsPage, identitiesPage, releasePage, jobsPage, pluginsPage, fleetPage, cleanupPage, decisionsPage, grantsPage, mediaPage, deeplinkPage, ownerApprovalsPage, passkeyPage];
 COMMANDS.push(...PAGES.flatMap((p) => p.COMMANDS));
 function commandNamed(name: string): Command { const c = COMMANDS.find((x) => x.name === name); if (!c) throw new Error(`no command ${name}`); return c; }
 // Compact reads (brief.ts): --short and --ids on the lists the master reads most.

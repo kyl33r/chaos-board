@@ -13,9 +13,9 @@ describe("defaults", () => {
   });
   test("page keys 1-8 in the built-in order (1 = Approvals, 2 = Goals), 9 free, and , for Settings", () => {
     const m = Keymap.resolve({});
-    expect([m["page.approvals"], m["page.goals"], m["page.board"], m["page.schedules"], m["page.compute"], m["page.jobs"], m["page.stats"], m["page.secrets"], m["page.settings"]]).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", ","]);
-    for (const k of ["1", "2", "3", "4", "5", "6", "7", "8"]) expect(Object.values(m).filter((x) => x === k).length).toBe(1);
-    expect(Object.values(m)).not.toContain("9");
+    expect([m["page.approvals"], m["page.goals"], m["page.board"], m["page.schedules"], m["page.fleet"], m["page.compute"], m["page.jobs"], m["page.stats"], m["page.secrets"], m["page.settings"]]).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", ","]);
+    for (const k of ["1", "2", "3", "4", "5", "6", "7", "8", "9"]) expect(Object.values(m).filter((x) => x === k).length).toBe(1);
+    expect(Object.values(m)).not.toContain("0");
   });
 });
 

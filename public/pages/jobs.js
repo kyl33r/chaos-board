@@ -66,6 +66,7 @@
     root.replaceChildren(h("section", { class: "jobs" },
       h("div", { class: "sect-head" }, h("h2", {}, "Jobs ", h("span", { class: "muted" }, `fleetq jobs and board runs, every machine · updated ${new Date(data.at).toLocaleTimeString()}`)),
         h("a", { "data-op": "open", href: "/fleet/spend#jobs", class: "small", title: "CPU and wall time per pane and per class, and the 7-day trend" }, "Cost per pane and class →")),
+      globalThis.FleetUI?.pluginLine(data.plugin),
       kind ? h("p", { class: "small" }, `class ${kind} `, h("button", { "data-op": "ui:view", class: "chip", type: "button", onclick: () => setParam("kind", "") }, "× show every class")) : null,
       f.ok ? null : h("p", { class: "cbad" }, `fleetq: ${f.error}${f.age_s != null ? ` · showing the last good read, ${age(f.age_s)} old` : " · no earlier read to show"}`),
       h("h3", {}, "Queues"), strip(data.strip),

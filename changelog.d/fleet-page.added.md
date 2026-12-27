@@ -1,0 +1,1 @@
+A Fleet page (`/fleet`, key `5`) lists every agent grouped by table: its state, item, open jobs with the oldest wait, and when it last reported, under the counts row, the queue strip and the plugin line. `chaos fleet --json|--short` returns the same data. Jobs shows the plugin line too (docs/fleet.md).
