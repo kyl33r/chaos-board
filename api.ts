@@ -43,6 +43,7 @@ import * as jobsPage from "./jobs";
 import * as cleanupPage from "./cleanup";
 import * as decisionsPage from "./decisions";
 import * as grantsPage from "./grants";
+import * as mediaPage from "./media";
 import { goalLinksOf } from "./views";
 import { admit, canonical, exitOf } from "./perms";
 import { CONFIG, PRODUCT } from "./config";
@@ -629,8 +630,9 @@ export const COMMANDS: Command[] = [
 ];
 
 /** Page modules add their own commands (and HTTP routes, see server.ts). */
-export const PAGES = [computePage, procsPage, runsPage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, nextPage, focusGroupsPage, actionsPage, minePage, briefPage, approvalsPage, schedulesPage, viewsPage, centralPage, guardPage, gamePage, focusClosePage, storagePage, storageCleanPage, resourceKindsPage, identitiesPage, releasePage, jobsPage, cleanupPage, decisionsPage, grantsPage];
+export const PAGES = [computePage, procsPage, runsPage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, nextPage, focusGroupsPage, actionsPage, minePage, briefPage, approvalsPage, schedulesPage, viewsPage, centralPage, guardPage, gamePage, focusClosePage, storagePage, storageCleanPage, resourceKindsPage, identitiesPage, releasePage, jobsPage, cleanupPage, decisionsPage, grantsPage, mediaPage];
 COMMANDS.push(...PAGES.flatMap((p) => p.COMMANDS));
+function commandNamed(name: string): Command { const c = COMMANDS.find((x) => x.name === name); if (!c) throw new Error(`no command ${name}`); return c; }
 // Compact reads (brief.ts): --short and --ids on the lists the master reads most.
 briefPage.withShort(COMMANDS.find((c) => c.name === "focus")!, async (_db, a, _ctx, run) => {
   const r = await run();
@@ -642,6 +644,18 @@ briefPage.withShort(COMMANDS.find((c) => c.name === "mine")!, async (_db, _a, _c
   return { ids: es.flatMap((e) => (e.id != null ? [e.id] : [])), head: es.filter((e) => e.id == null).map((e) => `pane ${e.pane ?? "?"} waiting | ${e.title.slice(0, 60)} | needs: ${e.ask}`) };
 });
 briefPage.withShort(COMMANDS.find((c) => c.name === "show")!, (db, a) => { item(db, a.id); return [a.id]; });
+// --attach <file> (repeatable) on the commands that report (media.ts, docs/media.md). A decision row carries the
+// files' hashes in its own chain, so they are stored before the row is written.
+mediaPage.withAttach(commandNamed("item.report"), (_a, out) => ({ kind: "report", id: out.report }));
+mediaPage.withAttach(commandNamed("item.done"), (a) => ({ kind: "item", id: a.id }));
+mediaPage.withAttach(commandNamed("decide"), (_a, out) => ({ kind: "decision", id: out.decision.id }), (a, shas) => { a.media = shas; });
+{
+  const exp = commandNamed("export"), run = exp.run;
+  exp.run = (db, a, ctx) => {
+    const out = run(db, a, ctx) as object, n = mediaPage.live(db).length;
+    return n ? { ...out, media_note: `${n} attachment${n === 1 ? "" : "s"} stay on this board: the export carries none of them` } : out;
+  };
+}
 
 /**
  * Published MCP tool name: `<PRODUCT.toolPrefix>_<id>`. Renaming the server renames every tool. Ids written

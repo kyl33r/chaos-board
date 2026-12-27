@@ -58,6 +58,8 @@ export interface Row {
   basis: Basis; basis_ref: string; grant_id: number | null; actor: string; status: Status; status_why: string;
   evidence: string; scope: string; excludes: string; links: string; supersedes: number | null; reverses: number | null;
   import_key: string | null; prev: string; hash: string;
+  /** The sha256 of each attachment (media.ts), comma-separated; empty for a row without any. */
+  media: string;
 }
 export interface Out extends Omit<Row, "links" | "excludes" | "prev" | "hash" | "import_key"> {
   links: number[]; excludes: string[]; current: boolean; shown_status: (typeof SHOWN_STATUSES)[number];
@@ -66,8 +68,10 @@ export interface Out extends Omit<Row, "links" | "excludes" | "prev" | "hash" | 
 
 const FIELDS = ["at", "project", "kind", "title", "recommended", "chosen", "basis", "basis_ref", "grant_id", "actor", "status", "status_why",
   "evidence", "scope", "excludes", "links", "supersedes", "reverses", "import_key"] as const;
-type Fields = { [K in (typeof FIELDS)[number]]: Row[K] };
-const digest = (prev: string, r: Record<string, unknown>) => createHash("sha256").update(`${prev}\n${JSON.stringify(FIELDS.map((f) => r[f] ?? null))}`).digest("hex");
+type Fields = { [K in (typeof FIELDS)[number]]: Row[K] } & { media?: string };
+// A row's attachment hashes join its digest only when it has some, so every row written before them hashes as it did.
+const digest = (prev: string, r: Record<string, unknown>) =>
+  createHash("sha256").update(`${prev}\n${JSON.stringify([...FIELDS.map((f) => r[f] ?? null), ...(r.media ? [r.media] : [])])}`).digest("hex");
 
 export function ensure(db: Database) {
   db.exec(`CREATE TABLE IF NOT EXISTS decisions (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, project TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL,
@@ -81,6 +85,8 @@ export function ensure(db: Database) {
     CREATE TRIGGER IF NOT EXISTS decision_kinds_no_update BEFORE UPDATE ON decision_kinds BEGIN SELECT RAISE(ABORT, 'decision kinds are append-only'); END;
     CREATE TRIGGER IF NOT EXISTS decision_kinds_no_delete BEFORE DELETE ON decision_kinds BEGIN SELECT RAISE(ABORT, 'decision kinds are append-only'); END;
     CREATE TABLE IF NOT EXISTS decision_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
+  if (!db.query<{ name: string }, []>("PRAGMA table_info(decisions)").all().some((c) => c.name === "media"))
+    db.exec("ALTER TABLE decisions ADD COLUMN media TEXT NOT NULL DEFAULT ''");
 }
 /** Reads create the tables when missing (a fresh board), nothing else. */
 const ready = (db: Database) => { if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'decisions'").get()) ensure(db); };
@@ -90,8 +96,8 @@ function append(db: Database, r: Fields): number {
   const write = () => {
     const prev = db.query<{ value: string }, []>("SELECT value FROM decision_meta WHERE key = 'head'").get()?.value ?? "";
     const hash = digest(prev, r);
-    const id = Number(db.run(`INSERT INTO decisions (${FIELDS.join(", ")}, prev, hash) VALUES (${FIELDS.map(() => "?").join(", ")}, ?, ?)`,
-      [...FIELDS.map((f) => r[f] ?? null), prev, hash] as any[]).lastInsertRowid);
+    const id = Number(db.run(`INSERT INTO decisions (${FIELDS.join(", ")}, media, prev, hash) VALUES (${FIELDS.map(() => "?").join(", ")}, ?, ?, ?)`,
+      [...FIELDS.map((f) => r[f] ?? null), r.media ?? "", prev, hash] as any[]).lastInsertRowid);
     db.run("INSERT INTO decision_meta (key, value) VALUES ('head', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [hash]);
     return id;
   };
@@ -243,6 +249,8 @@ function atOf(v: unknown): number {
 export interface DecideIn {
   title?: unknown; project?: unknown; kind?: unknown; recommended?: unknown; chosen?: unknown; basis?: unknown; status?: unknown;
   why?: unknown; evidence?: unknown; link?: unknown; at?: unknown;
+  /** Attachment hashes (media.ts withAttach), never a prop: the files are stored before the row is written. */
+  media?: string[];
 }
 
 function build(db: Database, ctx: Ctx, a: DecideIn, base?: Out): Fields {
@@ -269,6 +277,7 @@ function build(db: Database, ctx: Ctx, a: DecideIn, base?: Out): Fields {
     supersedes: base?.id ?? null,
     reverses: base && status === "reversed" ? base.id : null,
     import_key: null,
+    media: Array.isArray(a.media) ? a.media.filter((x) => /^[0-9a-f]{64}$/.test(x)).join(",") : "",
   };
 }
 

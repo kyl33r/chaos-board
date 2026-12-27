@@ -7,8 +7,9 @@ import { pendingRequests } from "./focus-close";
 import { cleanTitle, pendingCleans } from "./storage-clean";
 import { pendingRequests as pendingResourceRequests } from "./resource-kinds";
 import { storageByHost } from "./storage";
+import { pendingCleans as pendingMediaCleans } from "./media";
 
-export interface Pending { kind: "storage-clean" | "resource" | "focus-close"; id: number; title: string; by: string; reason: string; at: number; expired: boolean; apply: string; review: string }
+export interface Pending { kind: "storage-clean" | "resource" | "focus-close" | "media"; id: number; title: string; by: string; reason: string; at: number; expired: boolean; apply: string; review: string }
 
 export function cleanupView(db: Database, now = Math.floor(Date.now() / 1000)) {
   const pending: Pending[] = [
@@ -16,6 +17,8 @@ export function cleanupView(db: Database, now = Math.floor(Date.now() / 1000)) {
       apply: `board storage clean --request ${r.id} --apply`, review: "/fleet/resources?res=storage" })),
     ...pendingResourceRequests(db, now).filter((r) => r.verb === "allocate").map((r) => ({ kind: "resource" as const, id: r.id, title: r.title, by: r.by, reason: r.reason, at: r.at, expired: r.expired,
       apply: r.apply, review: `/fleet/resources?res=${r.kind}` })),
+    ...pendingMediaCleans(db, now).map((r) => ({ kind: "media" as const, id: r.id, title: `Remove ${r.plan.files.length} attachment${r.plan.files.length === 1 ? "" : "s"} older than ${r.plan.older_than_d} d`, by: r.by, reason: r.reason, at: r.at, expired: r.expired,
+      apply: `board media clean --request ${r.id} --apply`, review: "/system/ledger#ledger-media" })),
     ...pendingRequests(db, now).map((r) => ({ kind: "focus-close" as const, id: r.id, title: `Close ${r.title}: ${r.items} items`, by: r.by, reason: r.reason, at: r.at, expired: r.expired,
       apply: `board focus close ${r.tag} --request ${r.id} --apply`, review: `/work/goals?close=${encodeURIComponent(r.tag)}&request=${r.id}` })),
   ].sort((a, b) => a.at - b.at);
