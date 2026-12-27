@@ -1,0 +1,1 @@
+**`chaos storage clean request <machine> --all-removable`** asks for every worktree the audit marks removable (`--roots` to narrow it), with no path typed; nothing removable is a refusal pointing at `storage candidates`.

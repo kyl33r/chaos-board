@@ -11,7 +11,7 @@ import { askFor } from "./ask";
 import { approvalOf } from "./approvals";
 import { handoffFor } from "./jump";
 import { pendingRequests } from "./focus-close";
-import { applyAllLine, applyLine, cleanTitle, pendingCleans } from "./storage-clean";
+import { applyAllLine, applyLine, cleanTitle, expiryNote, pendingCleans, refileLine } from "./storage-clean";
 import { pendingRequests as pendingResourceRequests } from "./resource-kinds";
 import { viewFacts } from "./needs-view";
 import { pendingOwner } from "./decisions";
@@ -20,7 +20,7 @@ export interface NeedRow {
   source: "item" | "prompt" | "pane" | "close" | "clean" | "decision"; // decision: a ledger row pending the owner (decisions.ts); close: a request to close a focus (focus-close.ts); clean: a request to remove worktrees (storage-clean.ts)
   key?: string; // the row's key when it has no item id: close:<request>
   request?: { id: number; tag: string; goal: number | null; items: number; by: string; expired: boolean };
-  clean?: { id: number; host: string; remove: number; upper: number; by: string; expired: boolean; apply: string };
+  clean?: { id: number; host: string; remove: number; upper: number; by: string; expired: boolean; apply: string; expires_at?: number; expiry?: string | null; refile?: string };
   decision?: { id: number; project: string; kind: string; recommended: string; by: string; line: string }; // line: what the owner types to apply it
   goals?: number[]; // the goals a row with no item id belongs to (a decision's links)
   id: number | null; // item id (items and prompts)
@@ -75,10 +75,10 @@ export function needsList(db: Database, o: { sort?: string; desc?: boolean } = {
   // A cleanup request: one row; the owner applies it by typing the line at a terminal.
   for (const r of pendingCleans(db)) rows.push({
     source: "clean", key: `clean:${r.id}`, id: null, title: cleanTitle(r),
-    brief: `${r.by} asks: ${r.reason} · ${r.plan.length - r.remove} kept${r.expired ? " · expired: audit again" : ""}`,
+    brief: `${r.by} asks: ${r.reason} · ${r.plan.length - r.remove} kept${(n => (n ? ` · ${n}` : ""))(expiryNote(r))}`,
     pane: /^(?:cli|mcp):(.+)$/.exec(r.by)?.[1] ?? null, closed_owner: null, handoff: null, table: null, tags: [], link: `/fleet/resources?res=storage`,
     created_at: r.at, updated_at: r.at, status: "needs", pane_tags: [], pane_states: [],
-    clean: { id: r.id, host: r.host, remove: r.remove, upper: r.upper, by: r.by, expired: r.expired, apply: applyLine(r.id) },
+    clean: { id: r.id, host: r.host, remove: r.remove, upper: r.upper, by: r.by, expired: r.expired, apply: applyLine(r.id), expires_at: r.expires_at, expiry: expiryNote(r), refile: refileLine(r.id) },
   });
   for (const r of pendingResourceRequests(db).filter((x) => x.verb === "allocate")) rows.push({
     source: "clean", key: `clean:${r.id}`, id: null, title: r.title,

@@ -37,3 +37,9 @@ export function localDay(ms = nowMs()): string {
   const d = new Date(ms), p = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
+
+/** YYYY-MM-DD HH:MM in local time: how every date the board prints reads (it stores UTC epoch seconds). */
+export function localStamp(ms = nowMs()): string {
+  const d = new Date(ms), p = (n: number) => String(n).padStart(2, "0");
+  return `${localDay(ms)} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}

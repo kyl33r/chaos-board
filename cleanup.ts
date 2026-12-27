@@ -4,17 +4,17 @@
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
 import { pendingRequests } from "./focus-close";
-import { cleanTitle, pendingCleans } from "./storage-clean";
+import { cleanTitle, expiryNote, pendingCleans } from "./storage-clean";
 import { pendingRequests as pendingResourceRequests } from "./resource-kinds";
 import { storageByHost } from "./storage";
 import { pendingCleans as pendingMediaCleans } from "./media";
 
-export interface Pending { kind: "storage-clean" | "resource" | "focus-close" | "media"; id: number; title: string; by: string; reason: string; at: number; expired: boolean; apply: string; review: string }
+export interface Pending { kind: "storage-clean" | "resource" | "focus-close" | "media"; id: number; title: string; by: string; reason: string; at: number; expired: boolean; apply: string; review: string; expiry?: string | null }
 
 export function cleanupView(db: Database, now = Math.floor(Date.now() / 1000)) {
   const pending: Pending[] = [
     ...pendingCleans(db, now).map((r) => ({ kind: "storage-clean" as const, id: r.id, title: cleanTitle(r), by: r.by, reason: r.reason, at: r.at, expired: r.expired,
-      apply: `board storage clean --request ${r.id} --apply`, review: "/fleet/resources?res=storage" })),
+      apply: `board storage clean --request ${r.id} --apply`, review: "/fleet/resources?res=storage", expiry: expiryNote(r, now) })),
     ...pendingResourceRequests(db, now).filter((r) => r.verb === "allocate").map((r) => ({ kind: "resource" as const, id: r.id, title: r.title, by: r.by, reason: r.reason, at: r.at, expired: r.expired,
       apply: r.apply, review: `/fleet/resources?res=${r.kind}` })),
     ...pendingMediaCleans(db, now).map((r) => ({ kind: "media" as const, id: r.id, title: `Remove ${r.plan.files.length} attachment${r.plan.files.length === 1 ? "" : "s"} older than ${r.plan.older_than_d} d`, by: r.by, reason: r.reason, at: r.at, expired: r.expired,
@@ -38,7 +38,7 @@ export const COMMANDS: Command[] = [
       const v = cleanupView(db);
       const lines = [
         v.pending.length ? `${v.pending.length} request${v.pending.length === 1 ? "" : "s"} waiting on the owner:` : "no cleanup requests waiting",
-        ...v.pending.map((p) => `  ${p.kind} ${p.id}: ${p.title}${p.expired ? " (expired)" : ""} · from ${p.by}\n    apply: ${p.apply}`),
+        ...v.pending.map((p) => `  ${p.kind} ${p.id}: ${p.title}${p.expiry ? ` (${p.expiry})` : p.expired ? " (expired)" : ""} · from ${p.by}\n    apply: ${p.apply}`),
         "disk:", ...v.disk.map((d) => `  ${d.host}: ${gb(d.free)} free of ${gb(d.total)} (${d.free_pct ?? "?"}%) ${d.level}`),
       ];
       return { ...v, compact: lines.join("\n") };

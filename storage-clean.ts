@@ -33,6 +33,7 @@ import * as scratch from "./storage-scratch";
 import * as grants from "./storage-grants";
 import * as ledger from "./decisions";
 import { INBOX, ops as store } from "./store";
+import { localStamp } from "./clock";
 
 const here = () => hostname().split(".")[0];
 const GB = 1024 ** 3;
@@ -273,23 +274,34 @@ export function requestIds(...vs: unknown[]): number[] {
   if (bad.length) throw new BoardError(`a request is a number; got ${bad.slice(0, 3).map((b) => `"${b}"`).join(", ")}`, "invalid", "--request 4 5, or --request 4,5");
   return [...new Set(words.map((w) => Number(w.replace(/^#/, ""))))];
 }
+export const refileLine = (id: number) => `board storage clean refile ${id}`;
+/** A request this close to its expiry warns on Needs You, with the refile line. */
+export const EXPIRY_WARN_S = 12 * 3600;
+/** What a pending request's row says about its expiry: expired → refile it; within 12 h → when, and refile. Else null. */
+export function expiryNote(r: { id: number; expires_at: number }, now = Math.floor(Date.now() / 1000)): string | null {
+  const left = r.expires_at - now;
+  if (left < 0) return `expired: ${refileLine(r.id)} audits it again under a new id`;
+  if (left > EXPIRY_WARN_S) return null;
+  return `expires in ${left < 3600 ? `${Math.max(1, Math.round(left / 60))} min` : `${Math.round(left / 3600)} h`} (${localStamp(r.expires_at * 1000)}): apply before then, or ${refileLine(r.id)}`;
+}
 export const cleanTitle = (r: CleanRequest) => `Clean ${r.host}: ${[r.remove ? `${r.remove} worktree${r.remove === 1 ? "" : "s"}, up to ${gb(r.upper)} (du upper bound; df measures each batch)` : null, r.fq_count ? `${r.fq_count} fleetq workspace${r.fq_count === 1 ? "" : "s"}, about ${gb(r.fq_bytes)} (fleetq's measure)` : null, r.scratch_count ? `${r.scratch_count} CI scratch folder${r.scratch_count === 1 ? "" : "s"}, about ${gb(r.scratch_bytes)} (du)` : null, r.archive_count ? `${r.archive_count} fleetq archive${r.archive_count === 1 ? "" : "s"} purged, ${gb(r.archive_bytes)}` : null, r.caches.length ? `${r.caches.length} cache${r.caches.length === 1 ? "" : "s"} for the owner to clear, up to ${gb(r.cache_bytes)}` : null].filter(Boolean).join("; ") || "nothing to remove"}`;
 
 /** An agent (or anyone) asks: the chosen worktrees, audited now, frozen as one pending plan. */
-export async function request(db: Database, ctx: Ctx, host: string, a: { candidates: string[]; reason: string; minAgeD?: number; workspaces?: string[]; olderThanD?: number; caches?: string[]; fleetq?: FqRead; fleetqRun?: Exec; scratchOlderThanD?: number; scratchPaths?: string[]; archivesOlderThanD?: number; archiveNames?: string[] }, run: Exec = exec, now = Math.floor(Date.now() / 1000)) {
+export async function request(db: Database, ctx: Ctx, host: string, a: { candidates: string[]; reason: string; allRemovable?: boolean; roots?: string[]; minAgeD?: number; workspaces?: string[]; olderThanD?: number; caches?: string[]; fleetq?: FqRead; fleetqRun?: Exec; scratchOlderThanD?: number; scratchPaths?: string[]; archivesOlderThanD?: number; archiveNames?: string[] }, run: Exec = exec, now = Math.floor(Date.now() / 1000)) {
   ensure(db);
   const reason = a.reason.trim();
   if (!reason) throw new BoardError("a clean request needs a reason", "invalid", 'board storage clean request <machine> --candidates … --reason "why"');
   const wantFq = !!a.workspaces?.length || a.olderThanD != null;
   const wantCaches = a.caches ?? [];
   const wantScratch = a.scratchOlderThanD != null || !!a.scratchPaths?.length, wantArchives = a.archivesOlderThanD != null || !!a.archiveNames?.length;
-  if (!a.candidates.length && !wantFq && !wantCaches.length && !wantScratch && !wantArchives) throw new BoardError("name what to remove", "invalid", "worktrees: --candidates ~/a,~/b; fleetq workspaces: --workspaces <names> or --older-than <days>; caches: --caches <paths>; CI scratch: --scratch-older-than <days>; fleetq archives: --archives-older-than <days> (board storage candidates --scratch --archives lists them)");
+  if (!a.candidates.length && !a.allRemovable && !wantFq && !wantCaches.length && !wantScratch && !wantArchives) throw new BoardError("name what to remove", "invalid", "worktrees: --candidates ~/a,~/b or --all-removable; fleetq workspaces: --workspaces <names> or --older-than <days>; caches: --caches <paths>; CI scratch: --scratch-older-than <days>; fleetq archives: --archives-older-than <days> (board storage candidates --scratch --archives lists them)");
   const unknown = wantCaches.filter((p) => !CACHES.some((c) => c.path === p));
   if (unknown.length) throw new BoardError(`not a known cache: ${unknown.slice(0, 3).join(", ")}`, "invalid", "board storage candidates --caches lists the known caches with their paths");
   // Measured now, on the machine; one that isn't there is left out.
   const caches = wantCaches.length ? await sizeCaches(db, host, wantCaches, run) : [];
   if (caches == null) throw new BoardError(`couldn't measure the caches on ${host}`, "conflict", "try again, or raise storage.scan_timeout_s");
-  const audit = a.candidates.length ? await candidates(db, host, { only: a.candidates, minAgeD: a.minAgeD, fleetq: false }, run) : { candidates: [] as Candidate[], gone: [] as string[] }; // ~/… expands on the machine
+  const audit = a.allRemovable ? await allRemovable(db, host, a, run)
+    : a.candidates.length ? await candidates(db, host, { only: a.candidates, minAgeD: a.minAgeD, fleetq: false }, run) : { candidates: [] as Candidate[], gone: [] as string[] }; // ~/… expands on the machine
   const plan = audit.candidates;
   let fleetq: FqPlan | null = null;
   if (wantFq) {
@@ -323,7 +335,7 @@ export async function request(db: Database, ctx: Ctx, host: string, a: { candida
   for (const g of audit.gone) plan.push({ path: g, display: g, kind: "worktree", branch: "", dirty: 0, untracked: 0, unpushed: null, last_commit_at: null, common_dir: "", size: null, age_d: null, in_use: [], owner: null, action: "keep", why: ["not there (or not a repository)"], recreate: null });
   db.run("UPDATE resource_requests SET state = 'superseded' WHERE kind = 'storage' AND verb = 'clean' AND host = ? AND state = 'pending'", [host.toLowerCase()]);
   const id = Number(db.run("INSERT INTO resource_requests (kind, host, by, reason, plan, at, expires_at) VALUES ('storage', ?, ?, ?, ?, ?, ?)",
-    [host.toLowerCase(), ctx.actor, reason, JSON.stringify({ worktrees: plan, fleetq, caches, scratch: scratchRows, archives: archiveRows }), now, now + REQUEST_TTL_S]).lastInsertRowid);
+    [host.toLowerCase(), ctx.actor, reason, JSON.stringify({ worktrees: plan, fleetq, caches, scratch: scratchRows, archives: archiveRows, min_age_d: a.minAgeD ?? null }), now, now + REQUEST_TTL_S]).lastInsertRowid);
   const r = out(db.query<any, [number]>("SELECT * FROM resource_requests WHERE id = ?").get(id), now);
   const cover = coverage(db, r, now);
   return { request: r, apply: applyLine(id), grant: cover.grant ? { id: cover.grant.id, name: cover.grant.name, covers: !cover.missing.length, missing: cover.missing } : null,
@@ -331,6 +343,32 @@ export async function request(db: Database, ctx: Ctx, host: string, a: { candida
       ...(cover.grant && cover.missing.length ? [`not covered by cleanup grant ${cover.grant.id}: ${cover.missing.map((m) => `${m.what} (${m.why})`).slice(0, 5).join("; ")}`] : []),
       `the owner applies, at a terminal: ${applyLine(id)}`].join("\n") };
 }
+/** --all-removable: every worktree the audit under --roots marks removable, plus any named with --candidates. */
+async function allRemovable(db: Database, host: string, a: { candidates: string[]; roots?: string[]; minAgeD?: number }, run: Exec) {
+  const full = await candidates(db, host, { roots: a.roots?.length ? a.roots : undefined, minAgeD: a.minAgeD, fleetq: false }, run);
+  const named = new Set(a.candidates);
+  const plan = full.candidates.filter((c) => c.action === "remove" || named.has(c.path) || named.has(c.display));
+  if (!plan.some((c) => c.action === "remove")) throw new BoardError(`no removable worktree on ${host} (${full.candidates.length} audited, each kept)`, "conflict", `board storage candidates ${host} says why each is kept`);
+  return { candidates: plan, gone: [] as string[] };
+}
+
+/** Audit an expired (or any unapplied) request's own selection again: a new request, a new id, the same reason. */
+export async function refile(db: Database, ctx: Ctx, id: number, run: Exec = exec, now = Math.floor(Date.now() / 1000), o: { fleetq?: FqRead; fleetqRun?: Exec } = {}) {
+  ensure(db);
+  const row = db.query<any, [number]>("SELECT * FROM resource_requests WHERE id = ? AND kind = 'storage' AND verb = 'clean'").get(id);
+  if (!row) throw new BoardError(`no clean request ${id}`, "not_found", "board storage clean list shows them");
+  if (row.state === "applied") throw new BoardError(`clean request ${id} was applied`, "conflict", `ask afresh: board storage clean request ${row.host} --all-removable --reason "…"`);
+  const r = out(row, now);
+  const fqNames = r.fleetq ? [...r.fleetq.clean, ...r.fleetq.keep].map((c) => c.name) : [];
+  const raw = JSON.parse(row.plan), minAgeD = Array.isArray(raw) ? undefined : raw.min_age_d ?? undefined;
+  const got = await request(db, ctx, r.host, {
+    candidates: r.plan.map((c) => c.path), minAgeD, workspaces: fqNames, caches: r.caches.map((c) => c.path),
+    scratchPaths: r.scratch.map((x) => x.path), archiveNames: r.archives.map((x) => x.name),
+    reason: `${r.reason.replace(/ \(refiled from request \d+\)$/, "")} (refiled from request ${id})`, fleetq: o.fleetq, fleetqRun: o.fleetqRun,
+  }, run, now);
+  return { ...got, refiled_from: id, compact: `Refiled request ${id} as ${got.request.id}.\n${got.compact}` };
+}
+
 const scratchLines = (rows: scratch.ScratchRow[]) => rows.map((x) => `  ${x.action === "remove" ? "remove" : "keep  "}  ${x.path}  ${gb(x.bytes)}  ${x.age_d ?? "?"} d: ${x.why.join("; ")}`);
 const archiveLines = (rows: scratch.ArchiveRow[]) => rows.map((x) => `  ${x.action === "purge" ? "purge " : "keep  "}  fleetq archive ${x.name}  ${gb(x.bytes)}  ${x.archive}: ${x.why}`);
 
@@ -367,7 +405,7 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
   if (!row) throw new BoardError(`no clean request ${id}`, "not_found", "board needs lists the pending ones");
   if (row.state !== "pending") throw new BoardError(`clean request ${id} is ${row.state}`, "conflict", "audit again: board storage candidates");
   const r = out(row, now);
-  if (r.expired) throw new BoardError(`clean request ${id} expired`, "conflict", `audit again and ask again: board storage candidates ${r.host}`);
+  if (r.expired) throw new BoardError(`clean request ${id} expired`, "conflict", `audit it again under a new id: ${refileLine(id)}`);
   let under: grants.CleanGrant | null = null;
   if (!owner) {
     if (ctx.browser) throw new BoardError("only the owner, at a terminal, applies a cleanup (the page never does)", "forbidden", `the owner types: ${applyLine(id)}`);
@@ -601,10 +639,13 @@ export const COMMANDS: Command[] = [
       scratch: { type: "array", items: { type: "string" }, description: "CI scratch folders by path, comma-separated (from storage candidates --scratch)" },
       archives_older_than: { type: "integer", description: "every fleetq archive at least this many days old, purged (deleted: no restore)" },
       archives: { type: "array", items: { type: "string" }, description: "fleetq archives by name (name@stamp), comma-separated" },
+      all_removable: { type: "boolean", description: "every worktree the audit marks removable (storage candidates), none typed" },
+      roots: { type: "array", items: { type: "string" }, description: "with --all-removable: folders to audit, comma-separated (default storage.candidate_roots)" },
     },
     required: ["reason"], positional: ["machine"],
     run: (db, a, ctx) => request(db, ctx, String(a.machine ?? here()), { candidates: list(a.candidates), workspaces: list(a.workspaces), olderThanD: a.older_than as number | undefined, caches: list(a.caches), reason: String(a.reason ?? ""), minAgeD: a.min_age as number | undefined,
-      scratchOlderThanD: a.scratch_older_than as number | undefined, scratchPaths: list(a.scratch), archivesOlderThanD: a.archives_older_than as number | undefined, archiveNames: list(a.archives) }),
+      scratchOlderThanD: a.scratch_older_than as number | undefined, scratchPaths: list(a.scratch), archivesOlderThanD: a.archives_older_than as number | undefined, archiveNames: list(a.archives),
+      allRemovable: a.all_removable === true, roots: list(a.roots) }),
   },
   {
     name: "storage.clean", tool: "storage_clean", write: true, noTx: true,
@@ -617,7 +658,7 @@ export const COMMANDS: Command[] = [
       if (a.apply) return ids.length === 1 ? apply(db, ctx, ids[0]) : applyMany(db, ctx, ids);
       const pending = pendingCleans(db);
       const rs = ids.map((id) => pending.find((x) => x.id === id) ?? (() => { throw new BoardError(`no pending clean request ${id}`, "not_found", "board needs lists the pending ones"); })());
-      const one = (r: CleanRequest) => [`${cleanTitle(r)}: asked by ${r.by}: ${r.reason}`, ...planLines(r.plan), ...fqPlanLines(r.fleetq), ...scratchLines(r.scratch), ...archiveLines(r.archives), ...cacheLines(r.caches)];
+      const one = (r: CleanRequest) => [`${cleanTitle(r)}: asked by ${r.by}: ${r.reason}`, ...((n) => (n ? [`  ${n}`] : []))(expiryNote(r)), ...planLines(r.plan), ...fqPlanLines(r.fleetq), ...scratchLines(r.scratch), ...archiveLines(r.archives), ...cacheLines(r.caches)];
       const line = applyAllLine(ids) ?? applyLine(ids[0]);
       return rs.length === 1 ? { request: rs[0], compact: [...one(rs[0]), "", `apply: ${line} (the owner, at a terminal)`].join("\n") } : { requests: rs, compact: [...rs.flatMap((r) => [`request ${r.id}:`, ...one(r), ""]), `apply all, in order: ${line} (the owner, at a terminal)`].join("\n") };
     },
@@ -625,6 +666,12 @@ export const COMMANDS: Command[] = [
 ];
 
 COMMANDS.push(
+  {
+    name: "storage.clean.refile", tool: "storage_clean_refile", write: true, noTx: true, positional: ["request"],
+    summary: "File an expired (or any unapplied) clean request again: its own worktrees, workspaces, caches, scratch folders and archives audited now, under a new id with the same reason. The old one is superseded.",
+    props: { request: { type: "integer", description: "the old request's number" } }, required: ["request"],
+    run: (db, a, ctx) => refile(db, ctx, Number(a.request)),
+  },
   {
     name: "storage.clean.grants", tool: "storage_clean_grants",
     summary: "The owner's cleanup grants: machine, kinds, age, expiry, whether each is live, and its revoke line. Read-only. The owner grants with board resources storage grant <machine> --kinds … --older-than N --until DATE.",
