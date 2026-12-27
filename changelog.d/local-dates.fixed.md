@@ -1,0 +1,1 @@
+**Every date the board prints is local time.** The ledger, storage request history, allocations, grants, identity checks, focus close notes, the processes file and the scan line showed UTC, so a row written in the evening carried yesterday's date. They now show local dates and times; the stored times stay UTC. `decide --at 2026-12-28` (no zone) means local midnight.

@@ -17,7 +17,7 @@ import { getSetting } from "./settings";
 import { BoardError, type Ctx } from "./store";
 import { storageByHost } from "./storage";
 import { gpuByHost, memoryByHost } from "./procs";
-import { nowS } from "./clock";
+import { localStamp, nowS } from "./clock";
 
 const GB = 1024 ** 3;
 export type Unit = "bytes" | "cores" | "devices";
@@ -131,7 +131,7 @@ export function grant(db: Database, ctx: Ctx, kind: Kind, machine: string, o: { 
   const g = { holder, machine: machine.toLowerCase(), kind, max_amount: max, until };
   const journal = append(db, { actor: ctx.actor, session: ctx.session ?? null, pane: "", mode: "resources", command: grantLine(g), class: "resources", decision: "allowed", by: "owner", exit: 0 });
   const id = Number(db.run("INSERT INTO resource_grants (holder, machine, kind, max_amount, until, granted_by, at, journal) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [holder, g.machine, kind, max, until, ctx.actor, now, journal]).lastInsertRowid);
-  return { grant: { id, ...g }, compact: `standing grant ${id}: ${holder} may allocate up to ${fmt(kind, max)} of ${kind} on ${g.machine} until ${new Date(until * 1000).toISOString().slice(0, 16).replace("T", " ")} without asking` };
+  return { grant: { id, ...g }, compact: `standing grant ${id}: ${holder} may allocate up to ${fmt(kind, max)} of ${kind} on ${g.machine} until ${localStamp(until * 1000)} without asking` };
 }
 /** A grant counts only while live, unrevoked, and bound to the owner's journal row with the chain intact. */
 function liveGrant(db: Database, holder: string, machine: string, kind: Kind, now: number): Grant | null {
@@ -186,7 +186,7 @@ export function allocate(db: Database, ctx: Ctx, facts: Record<string, Facts>, k
     const id = Number(db.run("INSERT INTO resource_requests (kind, verb, host, by, reason, plan, at, expires_at, state) VALUES (?, 'allocate', ?, ?, ?, ?, ?, ?, 'applied')", [kind, key, ctx.actor, reason, plan, now, now]).lastInsertRowid);
     const until = Math.min(now + hours * 3600, g.until);
     const alloc = lease(db, { request: id, holder, machine: key, kind, amount, by: `grant ${g.id}`, until, now });
-    return { allocated: alloc, request: id, compact: `allocation ${alloc}: ${fmt(kind, amount)} of ${kind} on ${key} for ${holder} until ${new Date(until * 1000).toISOString().slice(0, 16).replace("T", " ")} (under standing grant ${g.id}; request ${id})` };
+    return { allocated: alloc, request: id, compact: `allocation ${alloc}: ${fmt(kind, amount)} of ${kind} on ${key} for ${holder} until ${localStamp(until * 1000)} (under standing grant ${g.id}; request ${id})` };
   }
   db.run("UPDATE resource_requests SET state = 'superseded' WHERE verb = 'allocate' AND kind = ? AND host = ? AND state = 'pending' AND plan LIKE ?", [kind, key, `{"holder":${JSON.stringify(holder)},%`]);
   const id = Number(db.run("INSERT INTO resource_requests (kind, verb, host, by, reason, plan, at, expires_at) VALUES (?, 'allocate', ?, ?, ?, ?, ?, ?)", [kind, key, ctx.actor, reason, plan, now, now + REQUEST_TTL_S]).lastInsertRowid);
@@ -207,7 +207,7 @@ export function applyAllocate(db: Database, ctx: Ctx, facts: Record<string, Fact
   const until = now + r.hours * 3600;
   const alloc = lease(db, { request: id, holder: r.holder, machine: r.host, kind, amount: r.amount, by: ctx.actor, until, now });
   db.run("UPDATE resource_requests SET state = 'applied', result = ? WHERE id = ?", [JSON.stringify({ allocation: alloc }), id]);
-  return { allocated: alloc, compact: `allocation ${alloc}: ${fmt(kind, r.amount)} of ${kind} on ${r.host} for ${r.holder} until ${new Date(until * 1000).toISOString().slice(0, 16).replace("T", " ")} (request ${id}); ${c.enforced}` };
+  return { allocated: alloc, compact: `allocation ${alloc}: ${fmt(kind, r.amount)} of ${kind} on ${r.host} for ${r.holder} until ${localStamp(until * 1000)} (request ${id}); ${c.enforced}` };
 }
 
 export function release(db: Database, ctx: Ctx, id: number, now = nowS()) {
@@ -225,7 +225,7 @@ export function allocations(db: Database, kind: Kind | null, machine: string | n
   const rows = db.query<Alloc, [string | null, string | null, string | null, string | null, string | null, string | null]>(
     "SELECT * FROM resource_allocations WHERE (? IS NULL OR kind = ?) AND (? IS NULL OR machine = lower(?)) AND (? IS NULL OR holder = ?) AND (state = 'active' OR released_at > unixepoch() - 86400) ORDER BY state, id DESC").all(kind, kind, machine, machine, holder, holder);
   const grants = db.query<Grant, [string | null, string | null, string | null, string | null, number]>("SELECT * FROM resource_grants WHERE (? IS NULL OR kind = ?) AND (? IS NULL OR machine = lower(?)) AND revoked_at IS NULL AND until > ? ORDER BY id").all(kind, kind, machine, machine, now);
-  const day = (t: number) => new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ");
+  const day = (t: number) => localStamp(t * 1000);
   return { allocations: rows, grants, compact: [
     ...(rows.length ? rows.map((a) => `  ${a.id}  ${a.state.padEnd(8)} ${a.holder}  ${fmt(a.kind, a.amount)} ${a.kind} on ${a.machine}  ${a.state === "active" ? `until ${day(a.expires_at)}` : `ended ${day(a.released_at!)}`}  (${a.granted_by})`) : ["  no allocations"]),
     ...(grants.length ? ["", "standing grants:", ...grants.map((g) => `  grant ${g.id}: ${g.holder} up to ${fmt(g.kind, g.max_amount)} of ${g.kind} on ${g.machine} until ${day(g.until)}`)] : []),
@@ -233,7 +233,7 @@ export function allocations(db: Database, kind: Kind | null, machine: string | n
 }
 
 export function capacityText(c: Capacity): string {
-  const day = (t: number) => new Date(t * 1000).toISOString().slice(5, 16).replace("T", " ");
+  const day = (t: number) => localStamp(t * 1000).slice(5);
   return [`${c.machine} ${c.kind}: ${c.capacity == null ? "not read yet" : `capacity ${fmt(c.kind, c.capacity)}, reserve ${fmt(c.kind, c.reserve)}, ceiling ${fmt(c.kind, c.ceiling)}, allocated ${fmt(c.kind, c.allocated)}, free ${fmt(c.kind, c.headroom)}`}`,
     ...(c.measured ? [`  now: ${c.measured}`] : []),
     ...c.holders.map((h) => `  ${h.holder}  ${fmt(c.kind, h.amount)} until ${day(h.expires_at)}  (allocation ${h.id}, ${h.granted_by})`),

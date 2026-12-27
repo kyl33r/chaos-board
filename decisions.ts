@@ -9,6 +9,7 @@ import type { Command } from "./api";
 import { BoardError, type Ctx } from "./store";
 import { redact } from "./prompt";
 import { parseSince } from "./perm-journal";
+import { localDay, parseNow } from "./clock";
 
 // ---- registries ----
 
@@ -239,7 +240,7 @@ const nowS = () => Math.floor(Date.now() / 1000);
 function atOf(v: unknown): number {
   if (v == null || v === "") return nowS();
   const s = String(v).trim();
-  const t = /^\d{4}-\d{2}-\d{2}$/.test(s) ? Date.parse(`${s}T00:00:00Z`) : Date.parse(s);
+  const t = parseNow(s) ?? Date.parse(s); // a date or a time without a zone is local, like every date the board prints
   if (Number.isNaN(t)) bad(`--at takes a date (YYYY-MM-DD) or a time; got "${s}"`, "--at 2026-01-31");
   return Math.floor(t / 1000);
 }
@@ -416,7 +417,7 @@ export function counts(rows: Out[]) {
   return { total: rows.length, basis, status, pending_owner: status["pending owner"] ?? 0 };
 }
 
-const day = (s: number) => new Date(s * 1000).toISOString().slice(0, 10);
+const day = (s: number) => localDay(s * 1000);
 const clip = (s: string, w: number) => (s.length > w ? `${s.slice(0, w - 1)}…` : s);
 export function lineOf(r: Out): string {
   const what = r.kind === "grant" ? `scope: ${r.scope}` : r.chosen ? `chose: ${r.chosen}` : r.recommended ? `recommends: ${r.recommended}` : "";

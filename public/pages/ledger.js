@@ -15,7 +15,7 @@
     history.replaceState(history.state, "", u);
     full ? render() : renderResults();
   }
-  const day = (s) => new Date(s * 1000).toISOString().slice(0, 10);
+  const day = (s) => { const d = new Date(s * 1000), p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; }; // local, like every date on the board
   const BASES = ["owner", "grant", "standing", "default", "judgment", "owner-only"];
   const STATUSES = ["applied", "in progress", "pending", "pending owner", "held", "reversed", "superseded"];
   const SORTS = [["at", "newest"], ["project", "project"], ["kind", "kind"], ["status", "status"]];

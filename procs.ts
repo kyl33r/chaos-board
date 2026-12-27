@@ -22,6 +22,7 @@ import { FOOT_MS, memView, parseFoot, parsePss, parseStats, type MemRaw, type Me
 import { cacheGet, cachePut } from "./store";
 import { GPU_SCRIPT, parseGpu, type GpuRead } from "./gpu";
 import * as storage from "./storage";
+import { localStamp } from "./clock";
 
 // ---- shapes ----
 
@@ -573,7 +574,7 @@ const chips = (tags: Tag[]) => tags.filter((t) => t.item != null).map((t) => `${
  * processes only, every item.
  */
 export function markdown(views: HostView[], at = Date.now(), untracked: Heavy[] = [], runs: Run[] = [], reads: probes.Probe[] = [], notFleetq: (Heavy & { resubmit: string })[] = []): string {
-  const lines = [`# Processes`, "", `Generated ${new Date(at).toISOString().slice(0, 19).replace("T", " ")} UTC by the board. Commands are redacted. Only processes the work needs: tagged to an item, under an open run, untracked heavy, or a Claude pane's (\`chaos procs --show all\` lists every one). **#N** is a process's primary item.`, ""];
+  const lines = [`# Processes`, "", `Generated ${localStamp(at)} by the board. Commands are redacted. Only processes the work needs: tagged to an item, under an open run, untracked heavy, or a Claude pane's (\`chaos procs --show all\` lists every one). **#N** is a process's primary item.`, ""];
   const items = byItem(views, runs, null, (i) => flatten(views.flatMap((h) => h.roots)).flatMap((n) => n.tags).find((t) => t.item === i)?.title ?? null);
   const hosts = views.map((h) => h.host);
   if (items.length) {

@@ -12,6 +12,7 @@ import { ensureRequests, KINDS, type Kind } from "./resource-requests";
 import { BoardError, type Ctx } from "./store";
 import * as clean from "./storage-clean";
 import { CLEAN_KINDS, grantClean } from "./storage-grants";
+import { localStamp } from "./clock";
 
 const GB = 1024 ** 3;
 const gb = (b: number | null | undefined) => (b == null ? "?" : b >= 100 * GB ? `${Math.round(b / GB)} GB` : `${(b / GB).toFixed(1)} GB`);
@@ -146,7 +147,7 @@ export const COMMANDS: Command[] = [
         return { id: row.id as number, verb: row.verb as string, host: row.host as string, by: row.by as string, reason: row.reason as string, at: row.at as number, state, title,
           note: !res ? null : row.verb === "clean" ? `${res.removed} removed, ${res.freed == null ? "freed not measured" : `${gb(res.freed)} freed`}` : `allocation ${res.allocation}` };
       });
-      return { requests: list, compact: list.length ? list.map((r) => `  ${r.id}  ${new Date(r.at * 1000).toISOString().slice(0, 16).replace("T", " ")}  ${r.state.padEnd(10)} ${r.title}${r.note ? ` · ${r.note}` : ""} · ${r.by}: ${r.reason}`).join("\n") : "no storage requests" };
+      return { requests: list, compact: list.length ? list.map((r) => `  ${r.id}  ${localStamp(r.at * 1000)}  ${r.state.padEnd(10)} ${r.title}${r.note ? ` · ${r.note}` : ""} · ${r.by}: ${r.reason}`).join("\n") : "no storage requests" };
     },
   },
 ];

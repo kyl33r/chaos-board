@@ -17,6 +17,7 @@ import { transition } from "./lifecycle";
 import { list as runList } from "./runs";
 import { blockedBy } from "./brief";
 import { goalLink, goalUnlink } from "./views";
+import { localDay, localStamp } from "./clock";
 
 export type Action = "carry" | "park" | "close" | "keep";
 const ACTIONS: Action[] = ["carry", "park", "close", "keep"];
@@ -207,7 +208,7 @@ export function apply(db: Database, ctx: Ctx, p: Preview, req?: { id: number; by
       }
     }
     for (const g of p.goals) transition(db, c, g, "done", `focus ${p.title} closed`);
-    const summary = `${p.title} closed ${new Date(at * 1000).toISOString().slice(0, 10)}: ${counts(p.done, p.rows, p.target, p.goals.length)}`;
+    const summary = `${p.title} closed ${localDay(at * 1000)}: ${counts(p.done, p.rows, p.target, p.goals.length)}`;
     const mark = lastEvent(db);
     const id = Number(db.run("INSERT INTO focus_closes (tag, title, goal, at, by, summary, plan, mark, request_id, caller) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       [p.tag, p.title, p.goal, at, ctx.actor, summary, JSON.stringify(plan), mark, req?.id ?? null, req?.by ?? null]).lastInsertRowid);
@@ -330,7 +331,7 @@ export function applyRequest(db: Database, ctx: Ctx, id: number, now = Math.floo
   const r = requestOut(row, now);
   const fresh = preview(db, r.tag, { ...asLists(r.overrides), to: row.target_tag ?? undefined }, now);
   const why: string[] = [];
-  if (r.expired) why.push(`it expired ${new Date(r.expires_at * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`);
+  if (r.expired) why.push(`it expired ${localStamp(r.expires_at * 1000)}`);
   const was = new Map(r.preview.rows.map((x) => [x.id, x.action]));
   const rowIds = [...new Set([...was.keys(), ...fresh.rows.map((x) => x.id)])];
   const moved = rowIds.length ? db.query<{ item_id: number }, []>(`SELECT DISTINCT item_id FROM events WHERE id > ${row.mark} AND item_id IN (${rowIds.join(",")}) AND what NOT LIKE 'report:%' ORDER BY item_id`).all().map((e) => e.item_id) : [];
@@ -372,7 +373,7 @@ export function notify(db: Database, ctx: Ctx, closeId: number, kind: "close" | 
   const live = (id: number) => db.query<{ title: string; owner: string; table_id: number }, [number]>("SELECT title, COALESCE(NULLIF(claimed_by, ''), owner_pane) AS owner, table_id FROM items WHERE id = ?").get(id);
   const tname = (id: number) => db.query<{ name: string }, [number]>("SELECT name FROM tables WHERE id = ?").get(id)?.name ?? "?";
   const to = plan.target?.title ?? "the next focus";
-  const day = new Date((kind === "close" ? c.at : c.reopened_at ?? c.at) * 1000).toISOString().slice(0, 10);
+  const day = localDay((kind === "close" ? c.at : c.reopened_at ?? c.at) * 1000);
   const rows: NoticeRow[] = plan.rows.map((r) => {
     const i = live(r.id);
     const action = kind === "reopen"

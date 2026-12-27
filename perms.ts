@@ -23,6 +23,7 @@ import { deps } from "./central";
 import { classify } from "./perm-classes";
 import * as journal from "./perm-journal";
 import { editExternal, externalLines, parseExternal, type ExtRule, type ExtSpec } from "./perms-external";
+import { localStamp } from "./clock";
 
 export interface Rules { allow: string[]; ask: string[]; deny: string[] }
 export type Mode = "explicit" | "audit";
@@ -232,7 +233,7 @@ export function listLines(db: Database) {
 
 // --- the review journal ---------------------------------------------------------------------------
 
-const hm = (ms: number) => { const d = new Date(ms); return `${d.toISOString().slice(5, 10)} ${d.toTimeString().slice(0, 5)}`; };
+const hm = (ms: number) => localStamp(ms).slice(5);
 
 /** chaos perms review [--since T] [--by P] [--denied] [--needs] [--short]: the journal, oldest first, and the chain's state. */
 export function reviewLines(db: Database, f: journal.Filter & { short?: boolean }) {

@@ -19,7 +19,7 @@ import { getSetting } from "./settings";
 import { BoardError, INBOX, ops, type Ctx } from "./store";
 import { transition } from "./lifecycle";
 import { here } from "./runs";
-import { nowS } from "./clock";
+import { localStamp, nowS } from "./clock";
 
 export const PROVIDERS = ["github", "gitlab", "claude", "codex", "npm", "ssh", "api"] as const;
 export type Provider = (typeof PROVIDERS)[number];
@@ -42,7 +42,7 @@ export type Exec = (argv: string[], env: Record<string, string>) => Promise<{ co
 const ownerAtTerminal = (ctx: Ctx) => ctx.role === "owner" && !ctx.granted && !ctx.browser && ctx.actor === "cli:owner";
 const paneOf = (ctx: Ctx) => (/^(?:cli|mcp):(.+)$/.exec(ctx.actor)?.[1] ?? null);
 const B = "board";
-const day = (t: number) => new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ");
+const day = (t: number) => localStamp(t * 1000);
 
 // ---- providers: one interface, one row each ----
 

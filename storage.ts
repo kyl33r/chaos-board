@@ -18,6 +18,7 @@ import { getSetting } from "./settings";
 import { BoardError, INBOX, cacheGet, cachePut, ops, type Ctx } from "./store";
 import { transition } from "./lifecycle";
 import { hostname } from "node:os";
+import { localStamp } from "./clock";
 
 const here = () => hostname().split(".")[0];
 
@@ -285,7 +286,7 @@ function alertBrief(db: Database, host: string, r: DiskRead): string {
   const lines = [`${m.label}: ${gb(m.free)} free of ${gb(m.total)} (${m.free_pct}%).`];
   if (!s || !s.ok) lines.push(`No folder scan yet: board storage scan ${host}`);
   else {
-    lines.push(`Biggest folders (scan ${new Date(s.at * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC; du sizes are upper bounds):`);
+    lines.push(`Biggest folders (scan ${localStamp(s.at * 1000)}; du sizes are upper bounds):`);
     for (const x of s.rows.slice(0, 5)) lines.push(`  ~/${x.path}  ${gb(x.bytes)}`);
     const hints = [...s.caches, ...s.rows.filter((x) => x.hint)].slice(0, 5);
     if (hints.length) { lines.push("To free space (you run these; the board never does):"); for (const x of hints) lines.push(`  ${gb(x.bytes)} ${x.hint!.what}: ${forHost(x.hint!.cmd, host)}`); }
