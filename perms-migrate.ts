@@ -5,6 +5,8 @@
 // its rule is in. It also prints the one settings allow the board needs, for `ops run`.
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { env, PRODUCT } from "./config";
 import { MAX_DAYS } from "./perms-external";
 import { normalizeGit, readPush } from "./perms-shell";
@@ -42,9 +44,37 @@ export function migrateOne(list: "allow" | "ask" | "deny", text: string): { line
   return { line: `${B} perms allow --external ${q(g.argv.join(" "))} ${flags.join(" ")}`, note: `${placeholder ? "fill in the <…> first; " : ""}then remove the settings allow` };
 }
 
+/** This board's own checkout: the repository the starter push rule is scoped to. */
+const BOARD_DIR = dirname(fileURLToPath(import.meta.url));
+const tilde = (p: string) => { const h = process.env.HOME || homedir(); return p === h || p.startsWith(`${h}/`) ? `~${p.slice(h.length)}` : p; };
+
+/**
+ * Starter rules for a new install, printed as suggestions (nothing is added): the hook itself when settings.json
+ * lacks it, a push of the board's own repository scoped to its checkout, origin and main, and a force-push deny.
+ */
+export function starterLines(o: { hook: boolean; boardDir?: string }): string[] {
+  const B = PRODUCT.cli, dir = o.boardDir ?? BOARD_DIR;
+  const origin = Bun.spawnSync(["git", "-C", dir, "remote", "get-url", "origin"], { stdout: "pipe", stderr: "ignore" }).exitCode === 0;
+  return [
+    "Starter rules for a new install (suggestions; type the ones you want, at a terminal):",
+    ...(o.hook ? [] : ["  the hook, in ~/.claude/settings.json (with chaos on your PATH: README, \"Install and run\"):",
+      `    "hooks": { "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "${B} perms hook", "timeout": 5, "onFailure": "block" } ] } ] }`]),
+    "  push this board's own repository, to main only, for 14 days:",
+    `    ${B} perms allow --external "git push origin *" --repo ${q(tilde(dir))} --remote ${origin ? "origin" : "<remote>"} --branch main --until ${MAX_DAYS}d`,
+    "  refuse a force push everywhere (rules never allow one; this also stops it where no rule matches):",
+    `    ${B} perms deny --external "git push ** --force* **"`,
+    `    ${B} perms deny --external "git push ** -f **"`,
+    `    then add the same denies to settings.json: "Bash(git push --force:*)", "Bash(git push -f:*)"`,
+  ];
+}
+
 export function migrateLines(path = env("CLAUDE_SETTINGS") ?? `${process.env.HOME || homedir()}/.claude/settings.json`): string[] {
-  let perms: Record<string, unknown> = {};
-  try { perms = JSON.parse(readFileSync(path, "utf8"))?.permissions ?? {}; } catch (e) { return [`Can't read ${path}: ${(e as Error).message}`]; }
+  let perms: Record<string, unknown> = {}, hooked = false;
+  try {
+    const j = JSON.parse(readFileSync(path, "utf8"));
+    perms = j?.permissions ?? {};
+    hooked = JSON.stringify(j?.hooks?.PreToolUse ?? []).includes("perms hook");
+  } catch (e) { return [`Can't read ${path}: ${(e as Error).message}`, "", ...starterLines({ hook: false })]; }
   const out: string[] = [];
   for (const list of ["deny", "ask", "allow"] as const) {
     for (const r of Array.isArray(perms[list]) ? (perms[list] as unknown[]) : []) {
@@ -57,5 +87,5 @@ export function migrateLines(path = env("CLAUDE_SETTINGS") ?? `${process.env.HOM
   const allow = Array.isArray(perms.allow) ? (perms.allow as unknown[]) : [];
   const ops = [...new Set([PRODUCT.cli, "board", "chaos"])].map((b) => `Bash(${b} ops run:*)`).filter((l) => !allow.includes(l));
   if (ops.length) out.push(`add to your settings allow list: ${ops.map((l) => `"${l}"`).join(", ")}`, "  ops run checks the op's grant, digest, version and class itself, so one line saves a prompt per op");
-  return [`From ${path} (nothing is changed; type each line at a terminal):`, ...(out.length ? out : ["No Bash rules there."])];
+  return [`From ${path} (nothing is changed; type each line at a terminal):`, ...(out.length ? out : ["No Bash rules there."]), "", ...starterLines({ hook: hooked })];
 }

@@ -1,0 +1,1 @@
+**`chaos perms migrate` also prints starter rules for a new install**, as suggestions it never adds: the hook line when settings.json has none, a push of the board's own repository scoped to its checkout, origin and main for 14 days, and force-push denies for the rules and for settings.json.
