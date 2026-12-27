@@ -3,7 +3,7 @@
 // implementation and one result shape. Writes go through store ops, which log the actor.
 import type { Database } from "bun:sqlite";
 import { hiddenItems, KINDS, STORED_KINDS, transition, type Verb } from "./lifecycle";
-import { BoardError, INBOX, auditTags, item, itemByKey, ops, state, table, tagsOf, type Ctx, type Item, type Kind, type Position } from "./store";
+import { BoardError, INBOX, auditTags, findTable, item, itemByKey, ops, state, table, tagsOf, type Ctx, type Item, type Kind, type Position } from "./store";
 import { itemDetail, searchIndex } from "./detail";
 import { askMaster, handoffFor, perform, resolveDoc, resolveItem, resolvePane, masterSurface } from "./jump";
 import { itemPrompt, redact } from "./prompt";
@@ -152,7 +152,7 @@ const int = (description: string): Prop => ({ type: "integer", description });
 const bool = (description: string): Prop => ({ type: "boolean", description });
 const P = {
   id: int("item id (from board search / board focus)"),
-  table: str('table name, e.g. "Roadmap" (chaos table list)'),
+  table: str('table name or id, e.g. "Roadmap" or 12 (chaos table list)'),
   reason: str("why (stored in history); quote the owner's or the master's ask when changing tables or items outside your own table"),
   fields: { type: "array", items: { type: "string" }, description: "item fields to return besides id (default: all)" } as Prop,
 };
@@ -185,7 +185,7 @@ function actorTable(db: Database, ctx: Ctx): number | null {
 const outsideOwnTable = (db: Database, a: any, ctx: Ctx) => {
   const own = actorTable(db, ctx);
   const from = db.query<{ table_id: number }, [number]>("SELECT table_id FROM items WHERE id = ?").get(a.id)?.table_id;
-  const to = a.table ? db.query<{ id: number }, [string]>("SELECT id FROM tables WHERE name = ?").get(a.table)?.id : from;
+  const to = a.table ? findTable(db, a.table)?.id : from;
   return own === null || from !== own || to !== own;
 };
 const always = () => true;
@@ -332,8 +332,7 @@ export const COMMANDS: Command[] = [
       let rows: Ev[];
       if (a.id !== undefined) rows = db.query<Ev, [number, number]>("SELECT id, at, what, actor, reason, item_id, table_id FROM events WHERE item_id = ? ORDER BY at DESC, id DESC LIMIT ?").all(a.id, lim);
       else if (a.table) {
-        const t = db.query<{ id: number }, [string]>("SELECT id FROM tables WHERE name = ?").get(a.table);
-        if (!t) throw new BoardError(`no table "${a.table}"`, "not_found", "chaos table list");
+        const t = table(db, a.table);
         rows = db.query<Ev, [number, number]>("SELECT id, at, what, actor, reason, item_id, table_id FROM events WHERE table_id = ? ORDER BY at DESC, id DESC LIMIT ?").all(t.id, lim);
       } else rows = db.query<Ev, [number]>("SELECT id, at, what, actor, reason, item_id, table_id FROM events ORDER BY at DESC, id DESC LIMIT ?").all(lim);
       const names = tableNames(db);
@@ -383,7 +382,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "item.move", tool: "item_move", summary: "Move an item to another table and/or position (top, bottom, or 1-based N; default bottom).",
-    props: { id: P.id, table: str("target table (default: its current table)"), position: str("top | bottom | N"), before: int("land above this item id (UI drag)"), reason: P.reason },
+    props: { id: P.id, table: str("target table, name or id (default: its current table)"), position: str("top | bottom | N"), before: int("land above this item id (UI drag)"), reason: P.reason },
     required: ["id"], positional: ["id", "table"], write: true, ownerCall: outsideOwnTable,
     run: (db, a, ctx) => {
       if (a.table === undefined && a.position === undefined && a.before === undefined)
@@ -503,39 +502,39 @@ export const COMMANDS: Command[] = [
   {
     name: "table.rename", tool: "table_rename", summary: "Rename a table.",
     props: { name: P.table, to: str("new name"), reason: P.reason }, required: ["name", "to"], positional: ["name", "to"], write: true,
-    run: (db, a, ctx) => (ops.tableRename(db, ctx, a.name, a.to), { id: table(db, a.to).id, name: a.to }),
+    run: (db, a, ctx) => { const id = table(db, a.name).id; ops.tableRename(db, ctx, a.name, a.to); return { id, name: a.to }; },
   },
   {
     name: "table.rank", tool: "table_rank", summary: "Set a table's priority: up, down or a 1-based rank. The owner's call: pass reason quoting the owner's or the master's ask.",
     props: { name: P.table, to: str("up | down | N"), reason: P.reason }, required: ["name", "to"], positional: ["name", "to"], write: true, ownerCall: always,
-    run: (db, a, ctx) => ({ id: table(db, a.name).id, name: a.name, rank: ops.tableRank(db, ctx, a.name, String(a.to)) }),
+    run: (db, a, ctx) => { const t = table(db, a.name); return { id: t.id, name: t.name, rank: ops.tableRank(db, ctx, a.name, String(a.to)) }; },
   },
   {
     name: "table.park", tool: "table_park", summary: "Park a table (off the ranked list, items kept). The owner's call: pass reason.",
     props: { name: P.table, reason: P.reason }, required: ["name"], positional: ["name"], write: true, ownerCall: always,
-    run: (db, a, ctx) => (ops.tablePark(db, ctx, a.name), { id: table(db, a.name).id, name: a.name, parked: true }),
+    run: (db, a, ctx) => { const t = table(db, a.name); ops.tablePark(db, ctx, a.name); return { id: t.id, name: t.name, parked: true }; },
   },
   {
     name: "table.unpark", tool: "table_unpark", summary: "Unpark a table; it comes back ranked last. The owner's call: pass reason.",
     props: { name: P.table, reason: P.reason }, required: ["name"], positional: ["name"], write: true, ownerCall: always,
-    run: (db, a, ctx) => (ops.tableUnpark(db, ctx, a.name), { id: table(db, a.name).id, name: a.name, parked: false }),
+    run: (db, a, ctx) => { const t = table(db, a.name); ops.tableUnpark(db, ctx, a.name); return { id: t.id, name: t.name, parked: false }; },
   },
   {
     name: "table.delete", tool: "table_delete", summary: "Delete a table with no open items (its done items go to Inbox, its panes are untagged).",
     props: { name: P.table, reason: P.reason }, required: ["name"], positional: ["name"], write: true,
     run: (db, a, ctx) => {
-      const id = table(db, a.name).id;
+      const t = table(db, a.name);
       ops.tableDelete(db, ctx, a.name);
-      return { id, name: a.name, deleted: true };
+      return { id: t.id, name: t.name, deleted: true };
     },
   },
   {
     name: "pane.tag", tool: "pane_tag", summary: 'Tag a pane to the table it works for (table "-" or omitted untags).',
-    props: { pane: str("pane title"), table: str("table name, or - to untag"), reason: P.reason }, required: ["pane"], positional: ["pane", "table"], write: true,
+    props: { pane: str("pane title"), table: str("table name or id, or - to untag"), reason: P.reason }, required: ["pane"], positional: ["pane", "table"], write: true,
     run: (db, a, ctx) => {
-      const t = !a.table || a.table === "-" ? null : a.table;
-      ops.paneTag(db, ctx, a.pane, t);
-      return { pane: a.pane, table: t, table_id: t ? table(db, t).id : null };
+      const t = !a.table || a.table === "-" ? null : table(db, a.table);
+      ops.paneTag(db, ctx, a.pane, t?.name ?? null);
+      return { pane: a.pane, table: t?.name ?? null, table_id: t?.id ?? null };
     },
   },
   {
@@ -573,11 +572,11 @@ export const COMMANDS: Command[] = [
       table: str("only this table"), filter: str("filter grammar"), sort: str("sort key"), desc: bool("reverse the sort"),
       group: str("none or tag", ["none", "tag"]), view: str("list, columns or split", ["list", "columns", "split"]), item: int("an item's own page instead"),
     },
-    run: (_db, a) => {
+    run: (db, a) => {
       const base = `http://${CONFIG.bind}:${CONFIG.port}`;
       if (a.item !== undefined) return { url: `${base}/item/${a.item}` };
       const q = new URLSearchParams();
-      if (a.table) q.set("table", a.table);
+      if (a.table) q.set("table", findTable(db, a.table)?.name ?? a.table);
       if (a.filter) q.set("f", a.filter);
       if (a.sort) q.set("sort", a.sort);
       if (a.desc) q.set("desc", "1");

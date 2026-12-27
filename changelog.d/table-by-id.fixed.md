@@ -1,0 +1,1 @@
+**A table is taken by its id as well as its name.** `chaos item add 12 "…"`, `item move`, `history --table`, `pane tag` and the `table` verbs accept the id the board prints (`12` or `#12`); a table whose name is all digits still wins. An unknown table names each table with its id.

@@ -248,11 +248,20 @@ export function open(path = DB_PATH): Database {
   return db;
 }
 
-export function table(db: Database, name: string): Table {
-  const t = db.query<Table, [string]>("SELECT * FROM tables WHERE name = ?").get(name);
+/** A table by name, or by the id the board prints (12 or #12) when no table has that name. Null when neither. */
+export function findTable(db: Database, ref: string): Table | null {
+  const byName = db.query<Table, [string]>("SELECT * FROM tables WHERE name = ?").get(ref);
+  if (byName) return byName;
+  const m = /^#?(\d+)$/.exec(String(ref).trim());
+  return m ? db.query<Table, [number]>("SELECT * FROM tables WHERE id = ?").get(Number(m[1])) : null;
+}
+
+/** A table by name or id; not_found names the tables (with their ids) otherwise. */
+export function table(db: Database, ref: string): Table {
+  const t = findTable(db, ref);
   if (!t) {
-    const names = db.query<{ name: string }, []>("SELECT name FROM tables ORDER BY parked, rank").all().map((r) => r.name);
-    throw new BoardError(`no table "${name}"`, "not_found", `use one of: ${names.join(", ")} (chaos table list)`);
+    const names = db.query<{ id: number; name: string }, []>("SELECT id, name FROM tables ORDER BY parked, rank").all().map((r) => `${r.name} (${r.id})`);
+    throw new BoardError(`no table "${ref}"`, "not_found", `use a name or id: ${names.join(", ")} (chaos table list)`);
   }
   return t;
 }
