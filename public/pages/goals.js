@@ -86,6 +86,8 @@
 
   // ---- group pills: one shortcut per visible group, sticky; the current group's pill follows the scroll ----
   const short = (t) => (t.length > 22 ? `${t.slice(0, 21)}…` : t);
+  /** The pill's go-mode keys ("g 1"), or null past group 5 or when unbound. */
+  const goKey = (i) => (i < 5 && Keymap.keyFor(`go.group${i + 1}`) && Keymap.keyFor("go.mode") ? Keymap.displayFor(`go.group${i + 1}`) : null);
   function pills(groups, hidden = []) {
     if (groups.length + hidden.length < 2) return null;
     // The groups past the limit: one "+N more" pill that opens their list (each is also in Ctrl+J).
@@ -94,9 +96,9 @@
     return h("nav", { class: "gpills", "aria-label": "Task groups" }, ...groups.map(([g], i) => {
       const n = needsIn(g), land = g.landing ?? { done: g.progress.done, total: g.progress.total };
       return h("a", { "data-op": "goals", class: `gpill${active === g.id ? " on" : ""}`, href: `#g-${g.id}`, "data-goal": g.id, ...(active === g.id ? { "aria-current": "true" } : {}),
-        title: `${g.title}: ${g.landing?.text ?? ""}${n ? ` · ${n} need${n === 1 ? "s" : ""} you` : ""} (key ${i + 1})`,
+        title: `${g.title}: ${g.landing?.text ?? ""}${n ? ` · ${n} need${n === 1 ? "s" : ""} you` : ""}${goKey(i) ? ` (keys ${goKey(i)})` : ""}`,
         onclick: (e) => { e.preventDefault(); jumpTo(g.id); } },
-        h("kbd", {}, String(i + 1)), h("span", { class: "gpname" }, short(g.title)),
+        goKey(i) ? h("kbd", { class: "gpkey" }, goKey(i)) : null, h("span", { class: "gpname" }, short(g.title)),
         n ? h("span", { class: "gpneeds", title: `${n} need${n === 1 ? "s" : ""} you` }, String(n)) : null,
         h("span", { class: "gpprog muted" }, `${land.done}/${land.total}`));
     }), more);
@@ -351,17 +353,8 @@
     el?.scrollIntoView({ block: "start" });
     el?.classList.add("jump-flash");
   }
-  // The number keys 1–5 jump to group N on this page (before the page-switch keys, which they shadow here).
-  function onKey(e) {
-    if (!root || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !/^[1-9]$/.test(e.key)) return;
-    if (e.target.closest?.("input, textarea, select, [contenteditable]") || document.querySelector("#jump.open, #help.open, #palette.open")) return;
-    if (viewNow() !== "cards") return;
-    const g = visibleGroups()[Number(e.key) - 1];
-    if (!g || Number(e.key) > 5) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    jumpTo(g[0].id);
-  }
+  // Go mode (public/gomode.js): g then 1–5 jumps to group N, in pill order.
+  const goTargets = () => (root && viewNow() === "cards" ? visibleGroups().slice(0, 5).map(([g]) => ({ label: g.title, run: () => jumpTo(g.id) })) : []);
   const narrow = typeof matchMedia === "function" ? matchMedia("(max-width: 640px)") : null;
   // The palette's targets on this page: each group, its next 3 steps, the other sections, the folded groups.
   function jumpTargets() {
@@ -397,10 +390,10 @@
   }
 
   globalThis.Jump?.register("goals", jumpTargets);
+  globalThis.GoMode?.register("goals", goTargets);
   (globalThis.Pages ??= {}).goals = {
     mount(el) {
       root = el;
-      addEventListener("keydown", onKey, true);
       narrow?.addEventListener?.("change", render);
       addEventListener("resize", stickBelowBars);
       addEventListener("scroll", onScroll, true);
@@ -410,6 +403,6 @@
       unsubscribe = Filter.subscribe("goals", render);
     },
     reload: () => load(),
-    unmount() { clearInterval(timer); unsubscribe?.(); removeEventListener("keydown", onKey, true); removeEventListener("resize", stickBelowBars); removeEventListener("scroll", onScroll, true); narrow?.removeEventListener?.("change", render); root = null; },
+    unmount() { clearInterval(timer); unsubscribe?.(); removeEventListener("resize", stickBelowBars); removeEventListener("scroll", onScroll, true); narrow?.removeEventListener?.("change", render); root = null; },
   };
 })();

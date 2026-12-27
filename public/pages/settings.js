@@ -161,7 +161,7 @@ function renderKeys() {
   for (const b of root.querySelectorAll("[data-preset]")) b.classList.toggle("on", JSON.stringify(Keymap.normalize(Keymap.PRESETS[b.dataset.preset].overrides)) === JSON.stringify(Keymap.normalize(ov)));
   const groups = [...new Set(Keymap.ACTIONS.map((a) => a.group))];
   box.replaceChildren(...groups.map((g) => h("table", { class: "ktbl" },
-    h("caption", {}, g),
+    h("caption", {}, g === "Go to" ? `Go to (after ${Keymap.display(map["go.mode"] ?? "") || "the go key"})` : g),
     ...Keymap.ACTIONS.filter((a) => a.group === g).map((a) => {
       const custom = Object.prototype.hasOwnProperty.call(ov, a.id);
       const rec = recording === a.id;

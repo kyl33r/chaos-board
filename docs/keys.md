@@ -33,6 +33,7 @@ bottom (docs/layout.md, "Order"). The numbers below are the built-in order.
 | `Ctrl-j` | `jump.palette` | jump to: a group, item or section on this page, or another page (type, ↑ ↓, Enter) |
 | `?` | `help` | this help (also Settings → Help) |
 | `W` | `view.popout` | open this view in a new window (also Settings → Window) |
+| `g` | `go.mode` | go mode: then a key below (Groups, Pages); Esc cancels |
 
 ## Move
 
@@ -76,4 +77,28 @@ bottom (docs/layout.md, "Order"). The numbers below are the built-in order.
 | `v` | `view.cycle` | cycle the view: list, columns, split |
 | `\` | `drawer.pin` | pin the detail drawer (split view) |
 | `f` | `board.filter` | filter the board (tag:a tag:b, tag:a,b, -tag:x) |
-| `g` | `tags.manage` | tags: list, rename, merge, colour |
+
+## Go to
+
+| Key | Action | What it does |
+|---|---|---|
+| `g 1` | `go.group1` | Focus: task group 1 |
+| `g 2` | `go.group2` | Focus: task group 2 |
+| `g 3` | `go.group3` | Focus: task group 3 |
+| `g 4` | `go.group4` | Focus: task group 4 |
+| `g 5` | `go.group5` | Focus: task group 5 |
+| `g a` | `go.approvals` | Approvals |
+| `g d` | `go.decide` | Approvals: Decide lane |
+| `g v` | `go.review` | Approvals: Review lane |
+| `g l` | `go.ledger` | Approvals: Ledger lane |
+| `g G` | `go.grants` | Approvals: Grants lane |
+| `g g` | `go.goals` | Focus |
+| `g b` | `go.board` | Board |
+| `g s` | `go.schedules` | Schedules |
+| `g r` | `go.compute` | Resources |
+| `g j` | `go.jobs` | Jobs |
+| `g $` | `go.stats` | Spend |
+| `g k` | `go.secrets` | Secrets |
+| `g m` | `go.map` | Map (game mode on) |
+| `g ,` | `go.settings` | Settings |
+| `g t` | `tags.manage` | Tags: list, rename, merge, colour |

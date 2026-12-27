@@ -25,7 +25,7 @@ export function keysDoc(): string {
   for (const [g, all] of groups) {
     const acts = [...all].sort((a, b) => num(a) - num(b)); // the numbered pages first, in key order; the rest as declared
     out.push("", `## ${g}`, "", "| Key | Action | What it does |", "|---|---|---|");
-    for (const a of acts) out.push(`| ${K.keyFor(a.id) ? `\`${cell(K.display(K.keyFor(a.id)))}\`` : "none"} | \`${a.id}\` | ${cell(a.label)} |`);
+    for (const a of acts) out.push(`| ${K.keyFor(a.id) ? `\`${cell(K.displayFor(a.id))}\`` : "none"} | \`${a.id}\` | ${cell(a.label)} |`);
   }
   return `${out.join("\n")}\n`;
 }

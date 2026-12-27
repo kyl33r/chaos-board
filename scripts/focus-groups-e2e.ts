@@ -105,7 +105,7 @@ try {
 
   const pills = (await ev("[...document.querySelectorAll('#page-goals .gpill[data-goal]')].map(p => ({ id: Number(p.dataset.goal), text: p.textContent }))")) as { id: number; text: string }[];
   check("one pill per visible group, in order", JSON.stringify(pills.map((p) => p.id)) === JSON.stringify(cards), pills);
-  check("a pill shows its key, short name, needs-you count and progress", pills[0]?.text === "1Launch11/3", pills[0]);
+  check("a pill shows its go keys (g 1), short name, needs-you count and progress", pills[0]?.text === "g 1Launch11/3", pills[0]);
   check("the folded groups get one \"+2 more\" pill", (await ev("document.querySelector('#page-goals .gpmore')?.textContent")) === "+2 more");
   check("the pills stay visible under the top bar after a jump", (await ev("Math.round(document.querySelector('#page-goals .gpills').getBoundingClientRect().top) >= Math.round(document.getElementById('top').getBoundingClientRect().bottom) - 1")) === true);
   check("the pills row is sticky", (await ev("getComputedStyle(document.querySelector('#page-goals .gpills')).position")) === "sticky");
@@ -116,9 +116,42 @@ try {
   await shot("pill-jump");
   check("and its pill is the current one", (await ev(`document.querySelector('#page-goals .gpill.on')?.dataset.goal`)) === String(cards[3]));
 
+  // Go mode: g, then a key. The which-key hint lists the targets; Esc, a pause or an unknown key cancels.
+  const goOn = () => ev("!!document.querySelector('#gomode:not([hidden])')");
+  await key("g", "KeyG", 71);
+  const hint = (await ev("[...document.querySelectorAll('#gomode .gmrow')].map(r => r.textContent)")) as string[];
+  check("g opens go mode with a which-key hint (Groups, Pages, Approvals lanes)", (await goOn()) === true && hint.includes("1Launch") && hint.includes("bBoard") && hint.includes("aApprovals") && hint.includes("dDecide") && (await ev("[...document.querySelectorAll('#gomode h4')].map(x => x.textContent).join()")) === "Groups,Pages,Approvals,Tools", hint);
+  await shot("go-mode");
+  await key("3", "Digit3", 51);
+  await sleep(700);
+  check("g then 3 jumps to the third group (not another page)", (await ev("location.pathname")) === "/work/goals" && (await ev("location.hash")) === `#g-${cards[2]}` && (await goOn()) === false, { path: await ev("location.pathname"), hash: await ev("location.hash") });
+  await key("g", "KeyG", 71);
+  await key("Escape", "Escape", 27);
+  check("Esc cancels go mode and goes nowhere", (await goOn()) === false && (await ev("location.hash")) === `#g-${cards[2]}`);
+  await key("g", "KeyG", 71);
+  await sleep(1700);
+  check("a 1.5 s pause cancels go mode", (await goOn()) === false);
+  await key("g", "KeyG", 71);
+  await key("q", "KeyQ", 81);
+  check("an unknown key cancels with a short hint", (await goOn()) === false && String(await ev("document.getElementById('toast').textContent")).includes("g q: no target"), await ev("document.getElementById('toast').textContent"));
+  await ev("(() => { const i = document.createElement('input'); i.id = 'e2e-field'; document.body.append(i); i.focus(); })(), 1");
+  await key("g", "KeyG", 71);
+  check("g in a field types a g", (await ev("document.getElementById('e2e-field').value")) === "g" && (await goOn()) === false, await ev("document.getElementById('e2e-field').value"));
+  await ev("document.getElementById('e2e-field').remove(), document.body.focus(), 1");
+  const third = (await ev("Object.keys(PAGE_META).find(p => Keymap.keyFor('page.' + p) === '3')")) as string;
+  await key("3", "Digit3", 51);
+  await sleep(500);
+  check("plain 3 still opens nav page 3", (await ev("currentPage()")) === third && third !== "goals", { third, now: await ev("currentPage()") });
+  await open("/focus");
+  await key("g", "KeyG", 71);
+  await key("l", "KeyL", 76);
+  await sleep(700);
+  check("g then l opens the Approvals page's Ledger lane", (await ev("currentPage()")) === "approvals" && (await ev("location.hash")) === "#ledger", { page: await ev("currentPage()"), hash: await ev("location.hash") });
+  await open("/focus");
+  await key("g", "KeyG", 71);
   await key("2", "Digit2", 50);
   await sleep(700);
-  check("key 2 jumps to the second group (not another page)", (await ev("location.pathname")) === "/work/goals" && (await ev("location.hash")) === `#g-${cards[1]}`, { path: await ev("location.pathname"), hash: await ev("location.hash") });
+  check("g then 2 jumps to the second group", (await ev("location.hash")) === `#g-${cards[1]}`, await ev("location.hash"));
 
   await ev(`document.getElementById('g-${cards[4]}').scrollIntoView({ block: 'start' }); 1`);
   await sleep(500);

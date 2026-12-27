@@ -14,8 +14,8 @@ describe("defaults", () => {
   test("page keys 1-8 in the built-in order (1 = Approvals, 2 = Goals), 9 free, and , for Settings", () => {
     const m = Keymap.resolve({});
     expect([m["page.approvals"], m["page.goals"], m["page.board"], m["page.schedules"], m["page.fleet"], m["page.compute"], m["page.jobs"], m["page.stats"], m["page.secrets"], m["page.settings"]]).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", ","]);
-    for (const k of ["1", "2", "3", "4", "5", "6", "7", "8", "9"]) expect(Object.values(m).filter((x) => x === k).length).toBe(1);
-    expect(Object.values(m)).not.toContain("0");
+    for (const k of ["1", "2", "3", "4", "5", "6", "7", "8", "9"]) expect(Object.entries(m).filter(([id, x]) => x === k && !Keymap.scopeOf(id)).length).toBe(1); // go-mode keys are their own scope
+    expect(Object.entries(m).filter(([id]) => !Keymap.scopeOf(id)).map(([, x]) => x)).not.toContain("0");
   });
 });
 
@@ -88,3 +88,22 @@ describe("presets and validation", () => {
     expect(Keymap.action(ev("d"))).toBe("item.done");
   });
 });
+
+describe("go mode", () => {
+  test("g is the go key; go keys are their own scope, so g 3 and the page key 3 never clash", () => {
+    Keymap.use({});
+    expect(Keymap.action(ev("g"))).toBe("go.mode");
+    expect(Keymap.goAction(ev("3"))).toBe("go.group3");
+    expect(Keymap.action(ev("3"))).not.toBe("go.group3");
+    expect(Keymap.goAction(ev("t"))).toBe("tags.manage");
+    expect(Keymap.goAction(ev("$", { shiftKey: true }))).toBe("go.stats");
+    expect(Keymap.displayFor("go.group1")).toBe("g 1");
+  });
+  test("a go key clashes only with another go key", () => {
+    expect(Keymap.rebind({}, "go.group1", "j").ok).toBe(false); // j is go.jobs
+    expect(Keymap.rebind({}, "go.group1", "x")).toEqual({ ok: true, overrides: { "go.group1": "x" } });
+    expect(Keymap.rebind({}, "go.mode", "x").ok).toBe(true);
+    expect(Keymap.rebind({}, "go.mode", "j").conflict).toBe("row.next");
+  });
+});
+

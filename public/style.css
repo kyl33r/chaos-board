@@ -695,3 +695,13 @@ body.sb-wide #sidebar .sblabel kbd { margin-top: 1px; }
 .view-banner > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .view-follow { position: fixed; bottom: 10px; right: 12px; z-index: 55; display: flex; gap: 6px; align-items: center; padding: 4px 6px 4px 10px; font-size: 12px;
   border: 1px solid var(--accent); border-radius: 999px; background: var(--surface); }
+
+/* Go mode's which-key hint (public/gomode.js): bottom right, out of the way, gone after a key or 1.5 s. */
+#gomode { position: fixed; right: 16px; bottom: 16px; z-index: 61; display: flex; flex-wrap: wrap; gap: 4px 18px; max-width: min(520px, 92vw); padding: 10px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 28px rgb(0 0 0 / 0.22); font-size: 0.88em; }
+#gomode[hidden] { display: none; }
+#gomode .gmhead, #gomode .gmfoot { flex-basis: 100%; }
+#gomode .gmhead { font-weight: 600; }
+#gomode h4 { margin: 2px 0 4px; font-size: 0.8em; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+#gomode .gmrow { display: flex; gap: 8px; align-items: baseline; white-space: nowrap; }
+#gomode .gmrow span { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+#gomode kbd { min-width: 1.4em; text-align: center; }

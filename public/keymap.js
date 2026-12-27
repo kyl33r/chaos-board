@@ -5,7 +5,7 @@
 // space bar, with Ctrl-, Alt-, Shift- (named keys and modified keys only) and Meta- prefixes in that
 // order. "none" unbinds an action.
 (() => {
-  /** @type {{ id: string, group: string, label: string, key: string, global?: boolean }[]} */
+  /** @type {{ id: string, group: string, label: string, key: string, global?: boolean, scope?: "go", page?: string, anchor?: string }[]} */
   const ACTIONS = [
     { id: "page.board", op: "focus", group: "Pages", label: "Board", key: "3", global: true },
     { id: "page.goals", op: "goals", group: "Pages", label: "Goals", key: "2", global: true },
@@ -57,7 +57,25 @@
     { id: "view.cycle", op: "view.url", group: "Tables", label: "cycle the view: list, columns, split", key: "v" },
     { id: "drawer.pin", op: "show", group: "Tables", label: "pin the detail drawer (split view)", key: "\\" },
     { id: "board.filter", op: "focus", group: "Tables", label: "filter the board (tag:a tag:b, tag:a,b, -tag:x)", key: "f" },
-    { id: "tags.manage", op: "tag.list", group: "Tables", label: "tags: list, rename, merge, colour", key: "g" },
+    // Go mode: the go.mode key, then one of these. They live in their own scope, so "g 3" never clashes with the
+    // page key 3, and a go key may reuse any single key (public/gomode.js runs them; the which-key hint lists them).
+    { id: "go.mode", op: "ui:go", group: "Pages", label: "go mode: then a key below (Groups, Pages); Esc cancels", key: "g", global: true },
+    ...[1, 2, 3, 4, 5].map((n) => ({ id: `go.group${n}`, op: "goals", group: "Go to", scope: "go", label: `Focus: task group ${n}`, key: String(n) })),
+    { id: "go.approvals", op: "needs", group: "Go to", scope: "go", label: "Approvals", key: "a" },
+    { id: "go.decide", op: "needs", group: "Go to", scope: "go", label: "Approvals: Decide lane", key: "d", page: "approvals", anchor: "decide" },
+    { id: "go.review", op: "needs", group: "Go to", scope: "go", label: "Approvals: Review lane", key: "v", page: "approvals", anchor: "review" },
+    { id: "go.ledger", op: "decisions", group: "Go to", scope: "go", label: "Approvals: Ledger lane", key: "l", page: "approvals", anchor: "ledger" },
+    { id: "go.grants", op: "needs", group: "Go to", scope: "go", label: "Approvals: Grants lane", key: "G", page: "approvals", anchor: "grants" },
+    { id: "go.goals", op: "goals", group: "Go to", scope: "go", label: "Focus", key: "g" },
+    { id: "go.board", op: "focus", group: "Go to", scope: "go", label: "Board", key: "b" },
+    { id: "go.schedules", op: "schedules", group: "Go to", scope: "go", label: "Schedules", key: "s" },
+    { id: "go.compute", op: "compute", group: "Go to", scope: "go", label: "Resources", key: "r" },
+    { id: "go.jobs", op: "jobs", group: "Go to", scope: "go", label: "Jobs", key: "j" },
+    { id: "go.stats", op: "stats", group: "Go to", scope: "go", label: "Spend", key: "$" },
+    { id: "go.secrets", op: "secret.list", group: "Go to", scope: "go", label: "Secrets", key: "k" },
+    { id: "go.map", op: "game.map", group: "Go to", scope: "go", label: "Map (game mode on)", key: "m" },
+    { id: "go.settings", op: "settings.list", group: "Go to", scope: "go", label: "Settings", key: "," },
+    { id: "tags.manage", op: "tag.list", group: "Go to", scope: "go", label: "Tags: list, rename, merge, colour", key: "t" },
   ];
   /**
    * Pages and sections folded into another, read through when a saved order or keymap names them: Needs and the
@@ -117,11 +135,12 @@
     return out;
   }
 
-  /** Keys bound to more than one action: [{ key, actions: [id, …] }]. */
+  const scopeOf = (id) => BY_ID.get(id)?.scope ?? "";
+  /** Keys bound to more than one action in the same scope (go-mode keys are their own): [{ key, actions: [id, …] }]. */
   function conflicts(map) {
     const by = new Map();
-    for (const [id, k] of Object.entries(map)) if (k) (by.get(k) ?? by.set(k, []).get(k)).push(id);
-    return [...by].filter(([, ids]) => ids.length > 1).map(([key, actions]) => ({ key, actions }));
+    for (const [id, k] of Object.entries(map)) if (k) { const s = `${scopeOf(id)}\0${k}`; (by.get(s) ?? by.set(s, []).get(s)).push(id); }
+    return [...by].filter(([, ids]) => ids.length > 1).map(([s, actions]) => ({ key: s.slice(s.indexOf("\0") + 1), actions }));
   }
 
   /** Problems with an override map, as messages (empty = fine). */
@@ -153,7 +172,7 @@
     if (!validKey(key)) return { ok: false, error: `"${key}" is not a key name` };
     if (key !== NONE) {
       const map = resolve(overrides);
-      const other = Object.keys(map).find((id) => id !== action && map[id] === key);
+      const other = Object.keys(map).find((id) => id !== action && map[id] === key && scopeOf(id) === scopeOf(action));
       if (other) return { ok: false, conflict: other, error: `"${display(key)}" is already bound to ${label(other)}` };
     }
     return { ok: true, overrides: normalize({ ...overrides, [action]: key }) };
@@ -180,8 +199,12 @@
 
   // The live map for this page (browser): set from the ui.keymap setting.
   let current = resolve({});
-  let reverse = new Map();
-  const index = () => { reverse = new Map(Object.entries(current).filter(([, k]) => k).map(([id, k]) => [k, id])); };
+  let reverse = new Map(), goReverse = new Map();
+  const index = () => {
+    const bound = Object.entries(current).filter(([, k]) => k);
+    reverse = new Map(bound.filter(([id]) => !scopeOf(id)).map(([id, k]) => [k, id]));
+    goReverse = new Map(bound.filter(([id]) => scopeOf(id) === "go").map(([id, k]) => [k, id]));
+  };
   index();
 
   // ---- the sidebar's sections and pages: the number keys 1–9 follow the shown pages, top to bottom ----
@@ -306,8 +329,13 @@
     validKey, keyOf, resolve, conflicts, check, normalize, rebind, reset, label, display,
     /** Use these overrides from now on. */
     use(overrides) { lastOverrides = overrides ?? {}; current = resolve(lastOverrides); index(); },
-    /** The action bound to this keydown event, or null. */
+    /** The action bound to this keydown event, or null. Go-mode keys answer only goAction. */
     action(e) { const k = keyOf(e); return (k && reverse.get(k)) ?? null; },
+    /** The go-mode action bound to this keydown event (the key after the go.mode key), or null. */
+    goAction(e) { const k = keyOf(e); return (k && goReverse.get(k)) ?? null; },
+    scopeOf,
+    /** How an action's key reads, a go-mode key with the go.mode key before it ("g 3"). */
+    displayFor(id, k = current[id]) { return k && scopeOf(id) === "go" ? `${display(current["go.mode"] ?? "")} ${display(k)}` : display(k); },
     /** The key now bound to an action (null when unbound). */
     keyFor(id) { return current[id] ?? null; },
     isGlobal(id) { return !!BY_ID.get(id)?.global; },

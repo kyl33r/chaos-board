@@ -207,7 +207,7 @@ function helpSections() {
     if (!k) continue;
     const rows = groups.get(a.group) ?? groups.set(a.group, []).get(a.group);
     const same = rows.find((r) => r[1] === a.label.replace(/ \(second key\)$/, ""));
-    if (same) same[0].push(Keymap.display(k)); else rows.push([[Keymap.display(k)], a.label.replace(/ \(second key\)$/, "")]);
+    if (same) same[0].push(Keymap.displayFor(a.id)); else rows.push([[Keymap.displayFor(a.id)], a.label.replace(/ \(second key\)$/, "")]);
   }
   // Approvals (page 1) reuses the [ and ] keys (table.rank_up/down) and j/k, so rebinding follows.
   const kd = (id) => Keymap.display(Keymap.keyFor(id) ?? "") || "—";
@@ -219,9 +219,9 @@ function helpSections() {
     [[kd("item.details")], "open the selected choice's pane"],
     [["✓", "✗", "reply"], "✓ approve (its pane, else the master, hears \"Approved: …\"); ✗ delete (nothing sent; Undo, or Restore under Deleted); reply: your words, naming what they answer"],
   ]);
-  // The Focus page's group pills (pages/goals.js): the number keys jump between its groups there.
+  // The Focus page's group pills (pages/goals.js): go mode's 1–5 jump between its groups.
   groups.set("Focus", [
-    [["1–5"], "on Focus: jump to task group N (its pill); the number keys switch pages everywhere else"],
+    [[`${kd("go.mode")} 1–5`], "on Focus: jump to task group N (its pill shows its keys); plain 1–9 still switch pages"],
     [["pill"], "click a group's pill to jump to it; #g-<id> in the URL opens that group"],
   ]);
   groups.set("Filter bar", [
@@ -316,7 +316,6 @@ document.addEventListener("keydown", (e) => {
       if (f) { f.focus(); f.scrollIntoView({ block: "nearest" }); } else toast(`can't add to ${t} here`);
     },
     "item.tags": () => need() && openTagPicker(it),
-    "tags.manage": () => openTagManager(),
     "board.filter": () => { const el = document.getElementById("filter-input"); el.focus(); el.select(); },
     help: () => help.classList.toggle("open"),
   }[action];
