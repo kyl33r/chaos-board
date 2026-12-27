@@ -126,6 +126,7 @@
           processes: fact(mach ? mach.processes : null, mach ? (mach.local ? "local ps" : "ssh probe") : null),
           runs: fact(runsM.reduce((a, x) => a + x.running, 0), "run record"),
         },
+        cleanup: hs.map((h) => h.cleanup).find((c) => c && (c.id != null || c.audit)) ?? hs.find((h) => h.cleanup)?.cleanup ?? null,
         storage: stor?.storage ?? null, mem: memH?.mem ?? hs.find((h) => h.mem)?.mem ?? null, gpu: pick(hs, (h) => h.gpu), procs: fq?.procs ?? null,
         cleans: hs.flatMap((h) => h.cleans ?? []), last: Object.assign({}, ...hs.map((h) => h.last ?? {})),
         alloc: pick(hs, (h) => (h.alloc && Object.values(h.alloc).some(Boolean) ? h.alloc : null)) ?? hs[0]?.alloc ?? {},
@@ -142,6 +143,34 @@
     return out.sort((a, b) => (order.get(a.key) ?? 1e9) - (order.get(b.key) ?? 1e9) || a.key.localeCompare(b.key));
   }
 
+  // ---- cleanup: one state per machine, each with its own words (never colour alone) ----
+  const GB = (b) => (b == null ? "?" : `${(b / 2 ** 30).toFixed(b >= 100 * 2 ** 30 ? 0 : 1)} GB`);
+  /** The free-disk state in words: the storage poller's ok / warn / low read as ok / low / critical. */
+  const DISK = { ok: "ok", warn: "low", low: "critical" };
+  const diskState = (m) => (m.storage ? DISK[m.storage.level] ?? "ok" : null);
+  /**
+   * The cleanup state of one machine for the top bar. `ui`: { finding, filing, picked: {n, bytes} } from the page.
+   * Returns { state, label, line, who, audit }: the label says the state in words; line is the owner's apply line
+   * (Copy); who says who applies it. `now` is in seconds.
+   */
+  function cleanupState(m, ui = {}, now = Math.floor(Date.now() / 1000)) {
+    const c = m.cleanup ?? {};
+    const audit = c.audit ? { bytes: c.audit.bytes, age_s: Math.max(0, now - c.audit.at) } : null;
+    const out = (state, label, extra = {}) => ({ state, label, line: null, who: null, audit, ...extra });
+    if (ui.finding) return out("finding", "finding…");
+    if (ui.filing) return out("filing", "filing the request…");
+    if (ui.picked?.n) return out("picked", `${ui.picked.n} picked, ${GB(ui.picked.bytes)}`);
+    switch (c.state) {
+      case "waiting": return out("waiting", `request #${c.id} filed, waiting for you`, { line: c.apply,
+        who: c.covered && c.grant ? `covered by grant ${c.grant.name}, I can apply it (an agent under the grant ${c.grant.by} set, or you at a terminal)` : "you apply it, at a terminal" });
+      case "applying": return out("applying", `applying request #${c.id}…`);
+      case "applied": return out("applied", c.freed == null ? `request #${c.id} applied, freed space not measured` : `applied, freed ${GB(Math.max(0, c.freed))} (df)`);
+      case "refused": return out("refused", `refused (${c.why ?? "no reason given"})`);
+      case "expired": return out("expired", `request #${c.id} expired (refile: Find cleanup)`);
+      default: return out("idle", "idle");
+    }
+  }
+
   /** The machines a selection shows: all of them, or the one whose key (or any spelling) it names. */
   function select(ms, sel) {
     if (!sel) return ms;
@@ -156,5 +185,5 @@
     return out === n ? `${what} outside fleetq` : un === n ? `${what} with no run` : `${what}: ${out} outside fleetq, ${un} with no run`;
   }
 
-  globalThis.Machines = { resolver, merge, select, heavyLine, registerKind, kinds: () => kinds.map((k) => k.kind) };
+  globalThis.Machines = { resolver, merge, select, heavyLine, registerKind, kinds: () => kinds.map((k) => k.kind), cleanupState, diskState, GB };
 })();

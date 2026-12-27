@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { CSS_PATH, THEMES, contrast, themeCss } from "../themes";
 
-const BODY: [string, string][] = [["text", "bg"], ["text", "surface"], ["muted", "surface"]];
+const BODY: [string, string][] = [["text", "bg"], ["text", "surface"], ["muted", "surface"], ["on-accent", "accent"]]; // on-accent: primary buttons' text
 const UI: [string, string][] = [
   ["accent", "surface"], ["ok", "surface"], ["warn", "surface"], ["err", "surface"],
   ...Array.from({ length: 8 }, (_, i): [string, string] => [`tag-${i + 1}`, "surface"]),

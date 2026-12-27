@@ -22,11 +22,11 @@ import type { Command } from "./api";
 import { CONFIG } from "./config";
 import { exec, hostArgv, reach, type Exec } from "./compute";
 import { getSetting } from "./settings";
-import { BoardError, cachePut, type Ctx } from "./store";
+import { BoardError, cacheGet, cachePut, type Ctx } from "./store";
 import { CACHES, DISK_SCRIPT, cacheSizeScript, forHost, parseDisk, parseScan, record, storageByHost } from "./storage";
 import { sendNotice, tables } from "./focus-close";
 import { paneOfPid } from "./procs";
-import { end as runEnd, paneItems, start as runStart } from "./runs";
+import { end as runEnd, list as runList, paneItems, start as runStart } from "./runs";
 import * as fq from "./storage-fleetq";
 import { ensureRequests } from "./resource-requests";
 import * as scratch from "./storage-scratch";
@@ -219,6 +219,49 @@ export function lastCleans(db: Database, now = Math.floor(Date.now() / 1000)): R
     const r = out(row, now), res = row.result ? JSON.parse(row.result) : null;
     return [r.host, { id: r.id, state: row.state === "pending" && r.expired ? "expired" : row.state, at: r.at, by: r.by, title: cleanTitle(r), removed: res?.removed ?? null, freed: res?.freed ?? null, caches: r.caches.length }];
   }));
+}
+/** What the last audit (storage candidates) found removable on a machine, kept so the Resources page shows it before anyone clicks. */
+export interface AuditNote { bytes: number; at: number }
+const auditKey = (host: string) => `storage:audit:${host.toLowerCase()}`;
+export const lastAudit = (host: string): AuditNote | null => cacheGet<AuditNote>(auditKey(host), 30 * 86400);
+/** Removable worktrees, fleetq's reclaim, requestable caches, CI scratch and archives: upper bounds, like the audit's own sizes. */
+export function reclaimable(r: { candidates: { action: string; size: number | null }[]; fleetq?: { managed?: boolean; reclaim?: number } | null; caches: { requestable?: boolean; bytes: number }[] }, sc: { action: string; bytes: number | null }[] | null = null, ar: { action: string; bytes: number }[] = []) {
+  return r.candidates.filter((c) => c.action === "remove").reduce((s, c) => s + (c.size ?? 0), 0) + (r.fleetq?.managed ? r.fleetq.reclaim ?? 0 : 0)
+    + r.caches.filter((c) => c.requestable).reduce((s, c) => s + c.bytes, 0) + (sc ?? []).filter((x) => x.action === "remove").reduce((s, x) => s + (x.bytes ?? 0), 0)
+    + ar.filter((x) => x.action === "purge").reduce((s, x) => s + x.bytes, 0);
+}
+
+/**
+ * Cleanup on one machine for the Resources page, as one state with what it needs to say: the newest request
+ * (waiting for the owner with its apply line, applying while its run is open, applied with df's freed space,
+ * refused with why, expired), whether a live cleanup grant covers a waiting one, and the last audit's size.
+ */
+export interface CleanupView {
+  state: "idle" | "waiting" | "applying" | "applied" | "refused" | "expired" | "superseded";
+  id: number | null; at: number | null; by: string | null; apply: string | null;
+  freed: number | null; removed: number | null; why: string | null;
+  grant: { id: number; name: string; by: string } | null; covered: boolean; audit: AuditNote | null;
+}
+export function cleanupView(db: Database, host: string, now = Math.floor(Date.now() / 1000)): CleanupView {
+  ensure(db);
+  const h = host.toLowerCase();
+  const g = grants.liveCleanGrant(db, h, now);
+  const grant = "grant" in g ? { id: g.grant.id, name: g.grant.name, by: g.grant.by } : null;
+  const base: CleanupView = { state: "idle", id: null, at: null, by: null, apply: null, freed: null, removed: null, why: null, grant, covered: false, audit: lastAudit(h) };
+  const row = db.query<any, [string]>("SELECT * FROM resource_requests WHERE kind = 'storage' AND verb = 'clean' AND host = ? ORDER BY id DESC LIMIT 1").get(h);
+  if (!row) return base;
+  const r = out(row, now), res = row.result ? JSON.parse(row.result) : null;
+  const v: CleanupView = { ...base, id: r.id, at: r.at, by: r.by };
+  if (row.state === "applied") {
+    const refused = (res?.fleetq?.refused ?? []).map((x: { name: string; reason: string }) => `${x.name}: ${x.reason}`);
+    if (!res?.removed && !(res?.freed > 0) && (refused.length || res?.stopped)) return { ...v, state: "refused", why: [res?.stopped, ...refused].filter(Boolean).join("; ").slice(0, 200) };
+    return { ...v, state: "applied", freed: res?.freed ?? null, removed: res?.removed ?? null };
+  }
+  if (row.state !== "pending") return { ...v, state: row.state === "superseded" ? "superseded" : "refused", why: row.state === "superseded" ? null : row.state };
+  if (r.expired) return { ...v, state: "expired" };
+  if (runList(db, { state: "running", machine: h }).some((x) => x.label.includes(`(request ${r.id}`))) return { ...v, state: "applying" };
+  const c = coverage(db, r, now);
+  return { ...v, state: "waiting", apply: applyLine(r.id), covered: !!c.grant && !c.missing.length };
 }
 export const applyLine = (id: number) => `board storage clean --request ${id} --apply`;
 /** One line that applies several requests in order; null for fewer than two. */
@@ -539,6 +582,7 @@ export const COMMANDS: Command[] = [
         ...(a.scratch ? ["", roots.length ? `CI scratch under ${roots.join(", ")}:` : "CI scratch: storage.scratch_roots is empty", ...(sc ?? []).map((x) => `  ${x.action === "remove" ? "remove" : "keep  "}  ${x.path}  ${gb(x.bytes)}: ${x.why.join("; ")}`), ...(sc && sc.some((x) => x.action === "remove") ? [`  ask: board storage clean request ${host} --scratch-older-than ${minAgeD} --reason "…"`] : [])] : []),
         ...(a.archives ? ["", ar?.ok ? `fleetq archives (${archives.length}, ${gb(archives.reduce((s, x) => s + x.bytes, 0))}):` : `fleetq archives: ${ar?.error}`, ...archives.slice(0, 20).map((x) => `  ${x.action === "purge" ? "purge " : "keep  "}  ${x.name}  ${gb(x.bytes)}  ${x.archive}: ${x.why}`), ...(archives.some((x) => x.action === "purge") ? [`  ask: board storage clean request ${host} --archives-older-than ${minAgeD} --reason "…"`] : [])] : []),
       ];
+      cachePut(auditKey(host), { bytes: reclaimable(r, sc, archives), at: Math.floor(Date.now() / 1000) } satisfies AuditNote);
       return { ...r, scratch: sc, archives, compact: [candidatesText(r), ...extra].join("\n") };
     },
   },

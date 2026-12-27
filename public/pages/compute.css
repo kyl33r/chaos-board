@@ -142,3 +142,21 @@
 #page-compute .heavy-row summary { cursor: pointer; }
 #page-compute .cfold summary, #page-compute details.procs > summary { cursor: pointer; }
 #page-compute details.procs > summary h2 { display: inline; }
+
+/* The cleanup flow is the bar's primary action: filled from the theme's accent (on-accent text, >= 4.5:1 in every
+   theme, test/themes.test.ts), the other actions outlined. Every bar control shows the theme's focus ring. */
+#page-compute .cbar button.primary { background: var(--accent); color: var(--on-accent); border: 1px solid var(--accent); font-weight: 700; padding: 4px 14px; border-radius: 6px; cursor: pointer; }
+#page-compute .cbar button.primary:hover:not([disabled]) { filter: brightness(1.08); }
+#page-compute .cbar button.secondary { background: var(--surface); color: var(--text); border: 1px solid var(--border); padding: 4px 12px; border-radius: 6px; cursor: pointer; }
+#page-compute .cbar button[disabled] { opacity: 0.55; cursor: default; }
+#page-compute .cbar button:focus-visible, #page-compute .cbar input:focus-visible, #page-compute .cstates button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+#page-compute .cbar .bbadge { margin-left: 8px; padding: 0 6px; border-radius: 4px; border: 1px solid currentColor; font-weight: 500; font-size: 0.85em; }
+#page-compute .ccleanup { margin-left: 0; }
+#page-compute .cdevs .creclaim, #page-compute .cdevs .cdisk { margin-left: 6px; font-size: 0.8em; padding: 0 5px; border-radius: 4px; border: 1px solid var(--border); }
+#page-compute .cdisk.ok { color: var(--ok); } #page-compute .cdisk.warn { color: var(--warn); border-color: var(--warn); } #page-compute .cdisk.bad { color: var(--err); border-color: var(--err); font-weight: 700; }
+#page-compute .cstates { display: grid; gap: 2px; font-size: 13px; }
+#page-compute .cstaterow .cstate { font-weight: 600; }
+#page-compute .cstaterow.s-waiting .cstate, #page-compute .cstaterow.s-picked .cstate { color: var(--accent); }
+#page-compute .cstaterow.s-applied .cstate { color: var(--ok); }
+#page-compute .cstaterow.s-refused .cstate, #page-compute .cstaterow.s-expired .cstate { color: var(--err); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

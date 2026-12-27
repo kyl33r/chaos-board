@@ -41,6 +41,8 @@ function host(o: any) {
 }
 const job = (id: string, repo: string, check: string, pane: string, age: number, mem: number) =>
   ({ id, repo, check, label: null, pane, heavy: false, priority: "normal", age_s: age, memory_bytes: mem * G, pane_tags: [], started_at: S - age });
+/** A machine's cleanup summary (storage-clean.ts cleanupView): the newest request's state and the last audit. */
+const cleanup = (o: any = {}) => ({ state: "idle", id: null, at: null, by: null, apply: null, freed: null, removed: null, why: null, grant: null, covered: false, audit: null, ...o });
 const svc = (name: string, count: number, cpu: number, gb: number, up: number, expected = false) =>
   ({ name, expected, count, cpu, mem_bytes: gb * G, elapsed_s: count ? up : null, pids: count ? [3001] : [] });
 const machine = (h: string, local: boolean, processes: number, services: any[], reachable = true, error: string | null = null) =>
@@ -57,6 +59,7 @@ export function compute(o: { legacy?: boolean } = {}) {
       procs: { list: [{ comm: "node", cpu: 88, age_s: 3600 }, { comm: "chromium", cpu: 31, age_s: 900 }], at: NOW, error: null, source: "ps" },
       queue: [job("0a9b8c7d", "skyline-api", "loadtest", "push-alerts", 8 * MIN, 8)],
       mem: mem(32, 11, [["node", 3.1], ["chromium", 1.8]]), storage: storage(460, 212), reads: [read("fleetq", "build-mac", true, null, 3), read("health", "build-mac", true, null, 3), read("process", "build-mac")],
+      cleanup: cleanup({ state: "expired", id: 9, at: S - 3 * 86400, by: "web-ui", audit: { bytes: 23 * G, at: S - 3 * 86400 } }),
       machine: machine("build-mac", true, 412, [svc("tile renderer", 1, 42, 1.2, 5 * 3600), svc("keep-awake ticker", 1, 0, 0.01, 26 * 3600, true)]),
     }),
     host({
@@ -66,6 +69,7 @@ export function compute(o: { legacy?: boolean } = {}) {
       disk: { free_bytes: 180 * G, high_water_bytes: 40 * G, min_free_bytes: null, needs_disk: false },
       jobs: [job("a1b2c3d4", "skyline-web", "e2e", "web-ui", 14 * MIN, 3), job("b2c3d4e5", "skyline-api", "test", "forecast-api", 6 * MIN, 2), job("c3d4e5f6", "skyline-ios", "build", "ios-app", 22 * MIN, 5)],
       reads: [read("health", "build-1", true, null, 40)], machine: null,
+      cleanup: cleanup({ state: "waiting", id: 12, at: S - 20 * MIN, by: "forecast-api", apply: "board storage clean --request 12 --apply", grant: { id: 3, name: "nightly-scratch", by: "the owner" }, covered: true, audit: { bytes: 64 * G, at: S - 25 * MIN } }),
     }),
     host({
       name: "gpu-box", runners: { active: 0, slots: 2, heavy_active: 0, heavy_slots: 2, queued_here: 0 },
@@ -73,6 +77,7 @@ export function compute(o: { legacy?: boolean } = {}) {
       memory: { mode: "admission", free_bytes: 88 * G, reserved_bytes: 0, cap_bytes: 96 * G, available_bytes: 90 * G, physical_bytes: 128 * G, pressure: "normal" },
       disk: { free_bytes: 31 * G, high_water_bytes: null, min_free_bytes: null, needs_disk: false },
       mem: mem(128, 90, [["python3", 6.4]]), storage: storage(500, 31, "warn"), alerts: ["storage-warn"],
+      cleanup: cleanup({ state: "applied", id: 11, at: S - 2 * 3600, by: "the owner", freed: 18 * G, removed: 7, audit: { bytes: 41 * G, at: S - 3 * 3600 } }),
       gpu: { source: "nvidia-smi", note: "nvidia-smi", devices: [{ name: "RTX 6000", util_pct: 12, mem_used: 4 * G, mem_total: 48 * G }], procs: [] },
       reads: [read("health", "gpu-box", true, null, 40), read("process", "gpu-box")],
       machine: machine("gpu-box", false, 188, [svc("tile renderer", 0, 0, 0, 0, true)]),
@@ -81,18 +86,18 @@ export function compute(o: { legacy?: boolean } = {}) {
     host({
       name: "ci-build-1", role: "probe", runners: { active: 0, slots: 0, heavy_active: 0, heavy_slots: 0, queued_here: 0 },
       memory: { mode: null, free_bytes: 2 * G, reserved_bytes: null, cap_bytes: null, available_bytes: 24 * G, physical_bytes: 64 * G, pressure: "normal" },
-      mem: mem(64, 24, [["java", 9.5], ["node", 2.2]]), storage: storage(1000, 180), reads: [read("process", "ci-build-1")],
+      mem: mem(64, 24, [["java", 9.5], ["node", 2.2]]), storage: storage(1000, 180), cleanup: cleanup(), reads: [read("process", "ci-build-1")],
       machine: machine("ci-build-1", false, 301, []),
     }),
     host({
       name: "nas", role: "probe", memory: { mode: null, free_bytes: 1 * G, reserved_bytes: null, cap_bytes: null, available_bytes: 5 * G, physical_bytes: 16 * G, pressure: "normal" },
-      mem: mem(16, 5, [["rsync", 1.1]]), storage: storage(8000, 2100), reads: [read("process", "nas", true, null, 25)],
+      mem: mem(16, 5, [["rsync", 1.1]]), storage: storage(8000, 2100), cleanup: cleanup({ audit: { bytes: 6 * G, at: S - 26 * 3600 } }), reads: [read("process", "nas", true, null, 25)],
       machine: machine("nas", false, 97, [svc("backup sync", 1, 18, 0.4, 3 * 3600)]),
     }),
   ];
   const out: any = { at: NOW, ok: true, error: null, hosts, queue: hosts[0].queue, alerts: [{ host: "gpu-box", alert: "storage-warn" }], here: "build-mac", local_names: ["local", "localhost", "127.0.0.1", "::1", "this mac", "this machine"], aliases: {}, board: { pid: 4242, up_s: 3 * 3600 + 600 } };
   if (o.legacy) {
-    out.hosts = hosts.filter((h) => h.role !== "probe").map(({ machine: _m, ...h }) => h);
+    out.hosts = hosts.filter((h) => h.role !== "probe").map(({ machine: _m, cleanup: _c, ...h }) => h);
     delete out.here; delete out.local_names; delete out.aliases; delete out.board;
   }
   return out;

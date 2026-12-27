@@ -418,6 +418,17 @@ Nothing below repeats a selector or an action. The selection is one state for ev
 runs, the heavy rows and the Processes section all show only the selected machine. It is in the URL
 (`?m=build-1`; any of the machine's names works, and the old `?dev=` still does) and remembered per browser.
 
+**Cleanup is the bar's primary action.** Find cleanup is the filled button (the theme's accent with its
+on-accent text, at least 4.5:1 in every theme); once Find has ticked something, Request cleanup takes that
+place. Before anyone clicks, the button and each machine pill show the last audit's reclaimable space with its
+age (`storage candidates` records it), and each pill shows the disk state in words: ok, low or critical. Under
+the buttons, one row per machine says where its cleanup stands, in words: idle, finding…, N picked and how
+much, request #N filed and waiting for you (with the apply line and Copy, and who applies: you at a terminal,
+or "covered by grant <name>, I can apply it"), applying, applied with the space `df` measured as freed,
+refused with why, or expired (find again and refile). `storage-clean.ts` `cleanupView` reads the newest
+request; one live region announces a change. The bar's controls keep keyboard focus across refreshes and show
+the theme's focus ring; `ResourcesCleanup.go()` opens the page with Find cleanup focused (go mode's `g c`).
+
 **A machine's card** shows its role badges (coordinator, fleetq runner, not in fleetq, this machine), its
 other names, its worst state with each cause, four gauges, and its facts: load, memory, disk, jobs, slots,
 fleetq workspaces, processes and runs, each with its source as a small note (local ps, ssh probe, fleetq

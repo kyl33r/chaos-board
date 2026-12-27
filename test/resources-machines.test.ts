@@ -126,7 +126,7 @@ test("selecting one machine filters every section to it: cards, services, runs, 
   expect(cards(page)).toEqual(["build-1"]);
   expect(all(page, cls("overview"))).toEqual([]);
   expect(all(page, (n) => n.tag === "tr" && "data-run" in n.attrs).map((r) => r.attrs["data-machine"])).toEqual(["build-1"]);
-  const below = page.kids[0].kids.filter((n) => !cls("cbar")(n)).map(text).join(" "); // the top bar's pills name every machine
+  const below = page.kids.find(cls("ccards"))!.kids.filter((n) => !cls("cbar")(n)).map(text).join(" "); // the top bar's pills name every machine
   expect(below).not.toContain("nas");
   expect(below).not.toContain("gpu-box");
   expect(below).toContain("build-1");
@@ -162,4 +162,52 @@ test("a pending request keeps its apply line and Copy on the machine's card", as
   const row = all(page, cls("cclean"))[0];
   expect(text(row)).toContain("the owner applies, at a terminal: chaos storage clean apply 9");
   expect(all(row, (n) => n.attrs["data-op"] === "ui:copy-text").map(text)).toEqual(["Copy"]);
+});
+
+// ---- cleanup: the bar's primary action, what is at stake, and every state in words ----
+test("every cleanup state renders its own label, not only a colour", () => {
+  const G = 2 ** 30, now = 1_000_000;
+  const m = (c: any) => ({ cleanup: { state: "idle", id: null, grant: null, covered: false, audit: null, ...c } });
+  const label = (c: any, ui: any = {}) => M.cleanupState(m(c), ui, now).label;
+  expect(label({})).toBe("idle");
+  expect(label({}, { finding: true })).toBe("finding…");
+  expect(label({}, { picked: { n: 3, bytes: 12 * G } })).toBe("3 picked, 12.0 GB");
+  expect(label({}, { filing: true, picked: { n: 3, bytes: 12 * G } })).toBe("filing the request…");
+  expect(label({ state: "waiting", id: 12, apply: "board storage clean --request 12 --apply" })).toBe("request #12 filed, waiting for you");
+  expect(label({ state: "applying", id: 12 })).toBe("applying request #12…");
+  expect(label({ state: "applied", id: 12, freed: 18 * G })).toBe("applied, freed 18.0 GB (df)");
+  expect(label({ state: "refused", id: 12, why: "fleetq: in use" })).toBe("refused (fleetq: in use)");
+  expect(label({ state: "expired", id: 9 })).toBe("request #9 expired (refile: Find cleanup)");
+  const waiting = M.cleanupState(m({ state: "waiting", id: 12, apply: "board storage clean --request 12 --apply" }), {}, now);
+  expect([waiting.line, waiting.who]).toEqual(["board storage clean --request 12 --apply", "you apply it, at a terminal"]);
+  const covered = M.cleanupState(m({ state: "waiting", id: 12, apply: "x", covered: true, grant: { id: 3, name: "nightly-scratch", by: "the owner" } }), {}, now);
+  expect(covered.who).toStartWith("covered by grant nightly-scratch, I can apply it");
+  expect(M.cleanupState(m({ audit: { bytes: 6 * G, at: now - 3600 } }), {}, now).audit).toEqual({ bytes: 6 * G, age_s: 3600 });
+});
+
+test("the bar: Find cleanup is the filled primary button with what is at stake; each machine pill shows reclaimable space and its disk state in words", async () => {
+  const { page } = await renderPage("");
+  const bar = all(page, cls("cbar"))[0];
+  const find = all(bar, (n) => n.attrs.id === "cleanup-find")[0];
+  expect(find.attrs.class).toBe("primary");
+  expect(text(find)).toBe("Find cleanupreclaimable 134 GB · 3d ago");
+  const pill = (k: string) => text(all(bar, (n) => n.tag === "button" && n.attrs["data-machine"] === k)[0]);
+  expect(pill("build-1")).toContain("disk okreclaimable 64.0 GB");
+  expect(pill("gpu-box")).toContain("disk low");
+  for (const b of all(bar, (n) => n.tag === "button")) expect(b.attrs.class === "primary" ? b.attrs.id : null).toBeOneOf([null, "cleanup-find"]);
+});
+
+test("a filed request shows its Copy line and who applies it right in the bar, and state changes go to one live region", async () => {
+  const { page } = await renderPage("");
+  const rows = all(page, cls("cstaterow"));
+  expect(rows.map((r) => [r.attrs["data-machine"], r.attrs["data-state"]])).toEqual([["build-mac", "expired"], ["build-1", "waiting"], ["gpu-box", "applied"]]);
+  const b1 = rows[1];
+  expect(text(b1)).toContain("request #12 filed, waiting for you board storage clean --request 12 --apply Copy");
+  expect(text(b1)).toContain("covered by grant nightly-scratch, I can apply it");
+  expect(all(b1, (n) => n.attrs["data-op"] === "ui:copy-text")).toHaveLength(1);
+  const live = page.kids.find((n) => n.attrs["aria-live"] === "polite")!;
+  expect(live.attrs.role).toBe("status");
+  expect((live as any).textContent).toContain("build-1: request #12 filed, waiting for you");
+  const one = await renderPage("?m=nas");
+  expect(all(one.page, cls("cstaterow")).map(text)).toEqual(["nas idle · last audit 26.0h ago"]);
 });

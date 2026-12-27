@@ -413,7 +413,23 @@
     }
     poll();
   }
-  /** The top bar: which machines, which resource, and the actions on the selected machines. Nothing below repeats them. */
+  /** One machine's cleanup state for the bar (Machines.cleanupState), from this page's Find and Request. */
+  const stateOf = (m) => { const f = found.get(m.key); return Machines.cleanupState(m, { finding: finding.has(m.key), filing: requesting && !!f, picked: f ? picked(f) : null }, Math.floor((data?.at ?? Date.now()) / 1000)); };
+  const DISKCLS = { ok: "ok", low: "warn", critical: "bad" };
+  /** The disk state in words with its colour, and the last audit's reclaimable space with its age. */
+  const atStake = (m, st) => [
+    Machines.diskState(m) ? h("span", { class: `cdisk ${DISKCLS[Machines.diskState(m)]}`, title: m.storage?.main ? `${gb(m.storage.main.free)} free of ${gb(m.storage.main.total)}` : "" }, `disk ${Machines.diskState(m)}`) : null,
+    st.audit ? h("span", { class: "creclaim", title: `the last Find cleanup found this much it could remove, ${age(st.audit.age_s)} ago (upper bound)` }, `reclaimable ${Machines.GB(st.audit.bytes)}`) : null];
+  /** The cleanup state rows for the selection: every machine with something to say, and the selected one always. */
+  function stateRows(shown, all) {
+    const rows = shown.map((m) => [m, stateOf(m)]).filter(([, st]) => !all || st.state !== "idle");
+    return h("div", { class: "cstates" }, rows.map(([m, st]) => h("div", { class: `cstaterow s-${st.state}`, "data-machine": m.key, "data-state": st.state },
+      h("b", {}, m.name), " ", h("span", { class: "cstate" }, st.label),
+      st.state === "idle" ? h("span", { class: "muted small" }, st.audit ? ` · last audit ${age(st.audit.age_s)} ago` : " · not audited yet: Find cleanup") : null,
+      st.line ? h("span", { class: "capply" }, " ", h("code", { class: "ckill" }, st.line), " ", copyBtn(st.line)) : null,
+      st.who ? h("span", { class: "muted small cwho" }, ` · ${st.who}`) : null)));
+  }
+  /** The top bar: which machines, which resource, the cleanup flow first, and the cleanup state. Nothing below repeats them. */
   function controlBar(ms, shown, sel) {
     const all = !sel || shown.length !== 1;
     const storageOn = shown.filter((m) => m.storage || m.here);
@@ -421,25 +437,31 @@
     const asks = shown.map((m) => found.get(m.key)).filter(Boolean).map(picked);
     const n = asks.reduce((a, x) => a + x.n, 0), bytes = asks.reduce((a, x) => a + x.bytes, 0);
     const where = all ? `${storageOn.length} machine${storageOn.length === 1 ? "" : "s"}` : shown[0].name;
+    const audits = storageOn.map((m) => stateOf(m).audit).filter(Boolean);
+    const stake = audits.length ? `reclaimable ${Machines.GB(audits.reduce((a, x) => a + x.bytes, 0))} · ${age(Math.max(...audits.map((x) => x.age_s)))} ago` : null;
+    const picks = n > 0;
     return h("div", { class: "cbar", role: "toolbar", "aria-label": "Machines and actions" },
       h("div", { class: "cviews cdevs", role: "tablist", "aria-label": "Machines" },
-        h("button", { "data-op": "ui:view", class: `chip${all ? " on" : ""}`, role: "tab", "aria-selected": String(all), onclick: () => setSel(null) }, "All"),
+        h("button", { "data-op": "ui:view", "data-fk": "m:", class: `chip${all ? " on" : ""}`, role: "tab", "aria-selected": String(all), onclick: () => setSel(null) }, "All"),
         ...ms.map((m) => {
           const y = FleetHealth.of({ probe: m.probe, storage: m.storage, mem: m.mem, load: m.facts.load.value ?? {}, alerts: m.alerts }, gb, num), on = !all && shown[0].key === m.key;
-          return h("button", { "data-op": "ui:view", "data-machine": m.key, class: `chip${on ? " on" : ""}`, role: "tab", "aria-selected": String(on), title: y.causes.join(" · ") || "ok", onclick: () => setSel(m.key) },
-            h("span", { class: `cprobe ${DOT[y.level]}` }, "● "), m.name, y.causes.length ? h("span", { class: "nbadge" }, String(y.causes.length)) : null);
+          return h("button", { "data-op": "ui:view", "data-machine": m.key, "data-fk": `m:${m.key}`, class: `chip${on ? " on" : ""}`, role: "tab", "aria-selected": String(on), title: y.causes.join(" · ") || "ok", onclick: () => setSel(m.key) },
+            h("span", { class: `cprobe ${DOT[y.level]}` }, "● "), m.name, y.causes.length ? h("span", { class: "nbadge" }, String(y.causes.length)) : null, ...atStake(m, stateOf(m)));
         })),
       h("div", { class: "cbarrow" },
-        pills(),
+        h("span", { class: "cactions ccleanup", role: "group", "aria-label": "Cleanup" },
+          h("button", { id: "cleanup-find", "data-fk": "find", "data-op": "resources.storage.candidates", class: picks ? "secondary" : "primary", disabled: busy || !storageOn.length ? "" : null,
+            title: `audit ${where} for removable worktrees, idle fleetq workspaces and caches (only asks; the owner applies)`, onclick: () => findCleanup(storageOn) },
+            finding.size ? "Finding…" : asks.length ? "Find again" : "Find cleanup", stake && !finding.size ? h("span", { class: "bbadge" }, stake) : null),
+          asks.length ? h("input", { type: "text", "data-fk": "reason", "data-op": "ui:pick", class: "creason", value: reason, placeholder: "reason (default: free disk on <machine>)", "aria-label": "reason", onchange: (e) => { reason = e.target.value; } }) : null,
+          asks.length ? h("button", { "data-fk": "request", "data-op": "resources.storage.request", class: picks ? "primary" : "secondary", disabled: picks && !busy ? null : "", title: "files a request; the owner applies it at a terminal", onclick: () => requestCleanup(shown) },
+            requesting ? "Requesting…" : `Request cleanup (${n} picked, up to ${Machines.GB(bytes)})`) : null,
+          h("span", { class: "muted small" }, `for ${where}`)),
         h("span", { class: "cactions" },
-          h("button", { "data-op": "compute", title: "read fleetq and probe the machines now", onclick: () => { lastKey = ""; poll(); } }, "Refresh"),
-          h("button", { "data-op": "resources.storage.candidates", disabled: busy || !storageOn.length ? "" : null, title: `audit ${where} for removable worktrees, idle fleetq workspaces and caches`, onclick: () => findCleanup(storageOn) },
-            finding.size ? "Finding…" : asks.length ? "Find again" : "Find cleanup"),
-          h("button", { "data-op": "storage.scan", disabled: busy || !storageOn.length ? "" : null, title: `the biggest folders on ${where}`, onclick: () => scanFolders(storageOn) }, scanning.size ? "Scanning…" : "Scan folders"),
-          asks.length ? h("input", { type: "text", "data-op": "ui:pick", class: "creason", value: reason, placeholder: "reason (default: free disk on <machine>)", "aria-label": "reason", onchange: (e) => { reason = e.target.value; } }) : null,
-          asks.length ? h("button", { "data-op": "resources.storage.request", class: "primary", disabled: n && !busy ? null : "", title: "files a request; the owner applies it at a terminal", onclick: () => requestCleanup(shown) },
-            requesting ? "Requesting…" : `Request cleanup (${n} picked, up to ${gb(bytes)})`) : null,
-          h("span", { class: "muted small" }, `for ${where}`))));
+          h("button", { "data-fk": "scan", "data-op": "storage.scan", class: "secondary", disabled: busy || !storageOn.length ? "" : null, title: `the biggest folders on ${where}`, onclick: () => scanFolders(storageOn) }, scanning.size ? "Scanning…" : "Scan folders"),
+          h("button", { "data-fk": "refresh", "data-op": "compute", class: "secondary", title: "read fleetq and probe the machines now", onclick: () => { lastKey = ""; poll(); } }, "Refresh"))),
+      stateRows(shown, all),
+      h("div", { class: "cbarrow" }, pills()));
   }
 
   /** The fleet in numbers over the selected machines. */
@@ -478,6 +500,7 @@
     machines = Machines.merge(s, runs);
     const shown = Machines.select(machines, sel);
     Procs.only(shown.length === machines.length ? null : shown.flatMap((m) => [m.key, ...m.names]));
+    const fk = document.activeElement?.closest?.("[data-fk]")?.getAttribute("data-fk");
     root.replaceChildren(...[
       h("div", { class: "sect-head" },
         h("h2", {}, "Resources ", h("span", { class: "muted" }, `updated ${new Date(s.at).toLocaleTimeString()}`)),
@@ -487,7 +510,12 @@
       shown.length > 1 ? overview(shown) : null,
       ...shown.map(card),
       runs ? runsSection(shown) : null].filter(Boolean));
+    if (fk) root.querySelector(`[data-fk="${CSS.escape(fk)}"]`)?.focus();
+    announce(shown.map((m) => [m, stateOf(m)]).filter(([, st]) => st.state !== "idle").map(([m, st]) => `${m.name}: ${st.label}`).join(". "));
   }
+  // State changes are spoken once: one live region outside the redrawn cards, its text set only when it changes.
+  let live = null, said = "";
+  function announce(text) { if (live && text !== said) { said = text; live.textContent = text; } }
 
   const rerender = () => { if (root && data) { lastKey = ""; render(data); } };
   let unsubscribe = null;
@@ -507,15 +535,22 @@
   // Ctrl+J: every machine (it selects it), then the sections.
   globalThis.Jump?.register("compute", () => [
     ...machines.map((m) => ({ label: m.name, group: "Machine", badge: m.names.join(", ") || undefined, anchor: () => { setSel(m.key); document.getElementById(`host-${m.key}`)?.scrollIntoView({ block: "start" }); } })),
+    { label: "Cleanup: Find cleanup", anchor: () => document.getElementById("cleanup-find")?.focus(), group: "Section" },
     { label: "Runs", anchor: "runs", group: "Section" },
     { label: "Processes by item", anchor: () => Procs.open(), group: "Section" },
   ]);
+
+  // Jump to the cleanup flow: open this page and focus Find cleanup (the go-mode key "g c" calls this).
+  globalThis.ResourcesCleanup = { go() { if (typeof showPage === "function") showPage("compute", true); setTimeout(() => document.getElementById("cleanup-find")?.focus(), 400); } };
 
   const page = ((globalThis.Pages ??= {}).compute = {
     mount(el) {
       root = h("div", { class: "ccards" }, h("section", {}, h("h2", {}, "Resources"), h("p", { class: "muted" }, "Loading…")));
       lastKey = "";
-      el.replaceChildren(root);
+      live = h("div", { class: "sr-only", role: "status", "aria-live": "polite", id: "cleanup-live" });
+      said = "";
+      el.replaceChildren(live, root);
+      if (location.hash === "#cleanup") setTimeout(() => document.getElementById("cleanup-find")?.focus(), 600);
       Procs.mount(el);
       poll();
       timer = setInterval(poll, POLL_MS);
