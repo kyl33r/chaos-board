@@ -77,7 +77,7 @@ function rowsOf(db: Database, now: number) {
       id: r.id, key, title: r.title, ask: r.ask || r.title, line: r.clean ? r.clean.apply : v.line, kind: v.ask_kind, owner_only,
       unblocks_n: v.unblocks_n, unblocks: v.unblocks, pinned: v.pinned, pane: r.pane, link: r.link, age_s, live: v.live, why,
     };
-    return { row, r, created_at: r.created_at, goals: r.id != null ? links.get(r.id) ?? [] : [] };
+    return { row, r, created_at: r.created_at, goals: r.id != null ? links.get(r.id) ?? [] : r.goals ?? [] };
   });
 }
 

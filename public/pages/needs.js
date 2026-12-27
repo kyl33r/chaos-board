@@ -33,7 +33,15 @@
   }
 
   const ago = (t) => { const s = Math.floor(Date.now() / 1000) - t; return s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : s < 129600 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
-  const SRC = { item: "item", prompt: "prompt", pane: "pane waiting", close: "close request", clean: "clean request" };
+  const SRC = { item: "item", prompt: "prompt", pane: "pane waiting", close: "close request", clean: "clean request", decision: "decision" };
+  // A ledger row pending the owner (decisions.ts): decided on the Ledger page, recorded with board decide supersede.
+  const decisionRow = (r) => Row({
+    ref: null, cls: "nrow needs ndecisionrow", attrs: { "data-key": r.key, "data-n": shown.indexOf(r) },
+    title: [h("span", { class: "nsrc src-decision" }, SRC.decision), " ", r.title],
+    brief: r.brief,
+    pills: [h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)), r.pane ? h("span", { class: "muted small" }, `from ${r.pane}`) : null],
+    cta: [h("a", { "data-op": "decisions", href: r.link }, "Open in Ledger")],
+  });
   // An agent's clean request (storage-clean.ts): the owner applies it by typing the line at a terminal.
   const cleanRow = (r) => Row({
     ref: null, cls: "nrow needs ncleanrow", attrs: { "data-key": r.key, "data-n": shown.indexOf(r) },
@@ -111,6 +119,7 @@
   function fullRow(r, n) {
     if (r.source === "close") return closeRow(r);
     if (r.source === "clean") return cleanRow(r);
+    if (r.source === "decision") return decisionRow(r);
     const ref = r.id !== null ? { kind: "item", id: r.id, rev: r.revision } : { kind: "pane", pane: r.pane };
     // ✓ approves (its pane is told, or the master when it has none), ✗ deletes (nothing sent; Undo), and the
     // reply box answers in words. Only the owner can run it (a password, a login, sudo): Copy command and
@@ -158,6 +167,7 @@
     const toggle = () => { isOpen ? opened.delete(key) : opened.add(key); renderChoice(); };
     const cta = r.source === "close" ? h("button", { class: "primary", "data-op": "focus.close", onclick: async () => { const x = await op("focus.close", { tag: r.request.tag, request: r.request.id, apply: true }); if (x.ok) toast(x.result.applied.summary); else if (x.code === "conflict") location.href = `/work/goals?close=${encodeURIComponent(r.request.tag)}`; load(); } }, "Apply defaults")
       : r.source === "clean" ? h("button", { "data-op": "ui:copy-text", type: "button", title: "the owner types it at a terminal", onclick: () => navigator.clipboard?.writeText(r.clean.apply).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, "Copy")
+      : r.source === "decision" ? h("a", { "data-op": "decisions", href: r.link }, "Ledger")
       : v.ask_kind === "type" ? h("button", { "data-op": "ui:copy-text", type: "button", title: "copy the line", onclick: () => navigator.clipboard?.writeText(v.line).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, "Copy")
       : null;
     return [h("div", { class: `nline k-${v.ask_kind}${v.focus ? " infocus" : ""}${isOpen ? " open" : ""}`, "data-key": key, "data-n": n },
@@ -168,7 +178,7 @@
       v.unblocks ? h("span", { class: "nunb muted", title: `unblocks ${v.unblocks}` }, `→ ${clip(v.unblocks, 40)}`) : h("span", { class: "nunb" }),
       cta,
       h("button", { class: "nmore", "data-op": "ui:view", type: "button", "aria-expanded": String(isOpen), title: isOpen ? "hide the actions" : "all its actions", onclick: toggle }, isOpen ? "▾" : "▸")),
-      isOpen ? (r.source === "close" ? closeRow(r) : r.source === "clean" ? cleanRow(r) : fullRow(r, n)) : null];
+      isOpen ? (r.source === "close" ? closeRow(r) : r.source === "clean" ? cleanRow(r) : r.source === "decision" ? decisionRow(r) : fullRow(r, n)) : null];
   }
   function grouped() {
     const live = shown.filter((r) => r.view?.live).sort(rank), older = shown.filter((r) => !r.view?.live).sort((a, b) => b.created_at - a.created_at);

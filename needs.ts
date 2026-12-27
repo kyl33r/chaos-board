@@ -13,12 +13,15 @@ import { pendingRequests } from "./focus-close";
 import { applyLine, cleanTitle, pendingCleans } from "./storage-clean";
 import { pendingRequests as pendingResourceRequests } from "./resource-kinds";
 import { viewFacts } from "./needs-view";
+import { pendingOwner } from "./decisions";
 
 export interface NeedRow {
-  source: "item" | "prompt" | "pane" | "close" | "clean"; // close: a request to close a focus (focus-close.ts); clean: a request to remove worktrees (storage-clean.ts)
+  source: "item" | "prompt" | "pane" | "close" | "clean" | "decision"; // decision: a ledger row pending the owner (decisions.ts); close: a request to close a focus (focus-close.ts); clean: a request to remove worktrees (storage-clean.ts)
   key?: string; // the row's key when it has no item id: close:<request>
   request?: { id: number; tag: string; goal: number | null; items: number; by: string; expired: boolean };
   clean?: { id: number; host: string; remove: number; upper: number; by: string; expired: boolean; apply: string };
+  decision?: { id: number; project: string; kind: string; recommended: string; by: string };
+  goals?: number[]; // the goals a row with no item id belongs to (a decision's links)
   id: number | null; // item id (items and prompts)
   title: string;
   brief: string;
@@ -82,6 +85,16 @@ export function needsList(db: Database, o: { sort?: string; desc?: boolean } = {
     pane: /^(?:cli|mcp):(.+)$/.exec(r.by)?.[1] ?? null, closed_owner: null, handoff: null, table: null, tags: [], link: `/fleet/resources?res=${r.kind}`,
     created_at: r.at, updated_at: r.at, status: "needs", pane_tags: [], pane_states: [],
     clean: { id: r.id, host: r.host, remove: 0, upper: 0, by: r.by, expired: r.expired, apply: r.apply },
+  });
+  // A ledger row pending the owner (docs/decisions.md): decided on the Ledger page or with board decide supersede.
+  const isGoal = db.query<{ kind: string }, [number]>("SELECT kind FROM items WHERE id = ?");
+  for (const d of pendingOwner(db)) rows.push({
+    source: "decision", key: `decision:${d.id}`, id: null, title: `Decide: ${d.title}`,
+    brief: [d.recommended ? `recommended: ${d.recommended}` : null, d.status_why || null, `${d.by} · ${d.project} · ${d.kind}`].filter(Boolean).join(" · "),
+    pane: d.by === "owner" ? null : d.by, closed_owner: null, handoff: null, table: null, tags: /^[a-z0-9]+(?:[-_.][a-z0-9]+)*$/.test(d.project) ? [d.project] : [],
+    link: `/system/ledger?d=${d.id}`, created_at: d.at, updated_at: d.at, status: "needs", pane_tags: [], pane_states: [],
+    goals: d.links.filter((x) => isGoal.get(x)?.kind === "goal"),
+    decision: { id: d.id, project: d.project, kind: d.kind, recommended: d.recommended, by: d.by },
   });
   const key = o.sort === "updated" ? "updated_at" : "created_at";
   return rows.sort((a, b) => (o.desc === false ? a[key] - b[key] : b[key] - a[key]) || (b.id ?? 0) - (a.id ?? 0));
