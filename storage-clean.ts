@@ -4,7 +4,7 @@
 //     age, and whether a process has it as its working folder (lsof -d cwd), with the pane that owns that
 //     process. A linked worktree with none of those, older than --min-age, can be removed; anything else is
 //     kept, with why. Sizes come from du and are upper bounds (APFS clones count in full).
-//   storage clean request: freezes that plan for chosen worktrees as one pending request: one row on Needs
+//   storage clean request: freezes that plan for chosen worktrees as one pending request: one row on Approvals
 //     You and the Compute page. An agent can never apply it.
 //     A request can also name known caches (storage.ts CACHES): those the owner clears with the printed
 //     command; the board never runs it.
@@ -544,7 +544,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "storage.clean.request", tool: "storage_clean_request", write: true, noTx: true,
-    summary: "Ask the owner to remove worktrees, clean fleetq workspaces or clear known caches: audits the chosen ones now and freezes the plan (what goes, what stays and why, the pane working in each) as one row on Needs You and the Compute page. Only the owner applies it; it expires in 24 h.",
+    summary: "Ask the owner to remove worktrees, clean fleetq workspaces or clear known caches: audits the chosen ones now and freezes the plan (what goes, what stays and why, the pane working in each) as one row on Approvals and the Compute page. Only the owner applies it; it expires in 24 h.",
     props: {
       machine: { type: "string", description: "the machine (default: this one)" },
       candidates: { type: "array", items: { type: "string" }, description: "the worktree folders, comma-separated (from storage candidates)" },

@@ -2,7 +2,7 @@
 // permission rules: `allow`, `ask` and `deny` lists of command patterns. Deny beats ask beats allow.
 // The person at a terminal is the owner and is never held by the rules; an agent gets only what they say:
 //   deny   refused, even what agents may do anyway
-//   ask    refused, and put on the owner's Needs You list with the exact command to run
+//   ask    refused, and put on the owner's Approvals page with the exact command to run
 //   allow  runs as the owner (an owner-only command too), recorded as granted
 //   none   explicit mode (the default): the command's own checks apply (owner-only commands refuse agents);
 //          audit mode: its class decides (perm-classes.ts): a go class runs as the owner, a gate class and
@@ -188,7 +188,7 @@ export function admit(db: Database, ctx: Ctx, cmd: string, names: string[] = [])
     if (v.ask) {
       const { call } = require("./api") as typeof import("./api");
       call(db, "item.add", { table: INBOX, key: `perm-ask:${sha(cmd).slice(0, 12)}`, title: `${paneOf(ctx)} asks to run: ${cmd}`.slice(0, 200), needs_you: true, ask: `${PRODUCT.cli} ${cmd}` }, { actor: "perms", role: "owner" });
-      throw new BoardError(`${cmd}: needs the owner's OK (${v.by}); it's on their Needs You list`, "forbidden", "wait for the owner to run it, or ask them to allow it");
+      throw new BoardError(`${cmd}: needs the owner's OK (${v.by}); it's on their Approvals page`, "forbidden", "wait for the owner to run it, or ask them to allow it");
     }
     const deny = /^rule deny: (.*)$/.exec(v.by);
     throw new BoardError(deny ? `${cmd}: denied by the owner's rule "${deny[1]}"` : `${cmd}: refused (${v.by})`, "forbidden", `${PRODUCT.cli} perms check ${cmd}`);
@@ -209,7 +209,7 @@ export function checkLines(db: Database, ctx: Ctx, cmd: string) {
   const what = v.decision === "passed"
     ? (/^secrets run \S.* --host \S+/.test(cmd) ? "no rule: refused (a secret on a host needs an exact allow rule)" : "no rule: the command's own checks apply (owner-only commands refuse agents)")
     : v.by.startsWith("rule deny") ? `deny, by "${rule}" (deny beats ask and allow)`
-    : v.ask ? `ask, by "${rule}": refused, and put on the owner's Needs You list`
+    : v.ask ? `ask, by "${rule}": refused, and put on the owner's Approvals page`
     : v.by.startsWith("rule allow") ? `allow, by "${rule}": an agent runs it as the owner`
     : v.decision === "allowed" ? `${v.by}: an agent runs it as the owner`
     : `refused, ${v.by}`;

@@ -208,9 +208,9 @@ function helpSections() {
     const same = rows.find((r) => r[1] === a.label.replace(/ \(second key\)$/, ""));
     if (same) same[0].push(Keymap.display(k)); else rows.push([[Keymap.display(k)], a.label.replace(/ \(second key\)$/, "")]);
   }
-  // Needs You (page 5) reuses the [ and ] keys (table.rank_up/down) and j/k, so rebinding follows.
+  // Approvals (page 1) reuses the [ and ] keys (table.rank_up/down) and j/k, so rebinding follows.
   const kd = (id) => Keymap.display(Keymap.keyFor(id) ?? "") || "—";
-  groups.set("Needs", [
+  groups.set("Approvals", [
     [[kd("table.rank_up")], "focus Waiting on you"],
     [[kd("table.rank_down")], "focus Denied calls"],
     [["Tab"], "switch between the two"],

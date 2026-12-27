@@ -35,7 +35,7 @@ source shows the first time is the baseline. The owner labels a row with
 
 ## Agents ask, the owner applies
 
-An agent never adds a schedule. `chaos schedule add` from an agent records a request and puts a Needs You
+An agent never adds a schedule. `chaos schedule add` from an agent records a request and puts a needs-you
 item with the line to type:
 
 ```

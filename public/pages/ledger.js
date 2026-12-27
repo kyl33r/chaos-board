@@ -1,8 +1,10 @@
-// Ledger (System; docs/decisions.md): the decision ledger from /api/decisions. What was decided or done, the
-// recommended path, what was chosen, on what basis (the owner's word, his grant, a standing grant, the default,
-// an agent's judgment, a step only he takes), by whom, and the status. Filter pills by project and kind, status
-// and basis, a search, sort, group by project, and history (superseded rows) in the URL. The grants sit on top
-// with the rows that cite each. Read-only: rows are added with board decide; ?d=<id> opens one row.
+// The Ledger lane of Approvals (docs/decisions.md; docs/permissions.md, "The Approvals page"): the decision
+// ledger from /api/decisions. What was decided or done, the recommended path, what was chosen, on what basis (the
+// owner's word, his grant, a standing grant, the default, an agent's judgment, a step only he takes), by whom, and
+// the status. Append-only: filter pills by project, kind and actor, status and basis, counts per basis, a search, sort,
+// group by project, and history (superseded rows) in the URL. The grants themselves are the Grants lane's
+// (public/pages/approvals.js); ?grant=<name> keeps the rows that cite one. Read-only: rows are added with board
+// decide; ?d=<id> opens one row. approvals.js mounts it with LedgerLane.mount(el).
 (() => {
   const POLL_MS = 30_000;
   let root = null, timer = null, data = null, resultsEl = null, searchEl = null;
@@ -22,12 +24,13 @@
 
   /** The rows the URL's filters keep; `skip` leaves one filter out (for that filter's own counts). */
   function kept(skip) {
-    const p = q(), proj = p.get("project"), kind = p.get("kind"), basis = p.get("basis"), status = p.get("status"), grant = p.get("grant");
+    const p = q(), proj = p.get("project"), kind = p.get("kind"), basis = p.get("basis"), status = p.get("status"), grant = p.get("grant"), actor = p.get("actor");
     const text = (skip === "text" ? "" : searchEl?.value ?? p.get("q") ?? "").trim().toLowerCase();
     const hist = p.get("all") === "1" || STATUSES.slice(5).includes(status ?? "");
     return data.rows.filter((r) => (hist || r.current || String(r.id) === p.get("d"))
       && (skip === "project" || !proj || r.project === proj) && (skip === "kind" || !kind || r.kind === kind)
       && (skip === "basis" || !basis || r.basis === basis) && (skip === "status" || !status || r.shown_status === status)
+      && (skip === "actor" || !actor || r.by === actor)
       && (!grant || (r.basis === "grant" && r.basis_ref === grant))
       && (!text || [r.title, r.recommended, r.chosen, r.evidence, r.basis_ref, r.status_why, r.by].some((s) => s.toLowerCase().includes(text))));
   }
@@ -39,18 +42,6 @@
 
   const pills = (key, opts, counts) => h("div", { class: "cviews", role: "tablist", "aria-label": key }, opts.map(([v, label]) =>
     h("button", { "data-op": "ui:view", class: `chip${(q().get(key) ?? "") === v ? " on" : ""}`, role: "tab", type: "button", onclick: () => setParam(key, v) }, label, counts?.get(v) != null || !v ? h("b", {}, ` ${v ? counts.get(v) : [...(counts?.values() ?? [])].reduce((a, b) => a + b, 0)}`) : null)));
-
-  function grantsView() {
-    if (!data.grants.length) return h("p", { class: "muted small" }, "No grant recorded. The owner records one at a terminal: ", h("code", {}, 'board decide grant <name> --scope "…" --exclude "…; …"'));
-    return h("div", { class: "lgrants" }, data.grants.map((g) => {
-      const n = data.rows.filter((r) => r.current && r.basis === "grant" && r.basis_ref === g.title).length;
-      return h("div", { class: "lgrant", id: `ledger-grant-${slug(g.title)}` },
-        h("div", { class: "lgname" }, h("b", {}, g.title), h("span", { class: "muted small" }, ` D${g.id} · ${day(g.at)} · ${g.project}`)),
-        h("div", {}, h("span", { class: "muted" }, "Scope: "), g.scope),
-        g.excludes.length ? h("div", {}, h("span", { class: "muted" }, "Not covered: "), g.excludes.join(" · ")) : null,
-        h("button", { "data-op": "ui:view", class: "chip", type: "button", onclick: () => setParam("grant", q().get("grant") === g.title ? "" : g.title) }, `${n} row${n === 1 ? "" : "s"} under it`));
-    }));
-  }
 
   function strip(rows) {
     const cur = rows.filter((r) => r.current);
@@ -103,22 +94,22 @@
 
   function render() {
     if (!root) return;
-    if (!data) { root.replaceChildren(h("section", {}, h("h2", {}, "Ledger"), h("p", { class: "muted" }, "Loading…"))); return; }
+    if (!data) { root.replaceChildren(h("p", { class: "muted" }, "Loading…")); return; }
     const p = q();
-    const projects = countBy(kept("project").filter((r) => r.kind !== "grant"), (r) => r.project), kinds = countBy(kept("kind"), (r) => r.kind);
+    const projects = countBy(kept("project").filter((r) => r.kind !== "grant"), (r) => r.project), kinds = countBy(kept("kind"), (r) => r.kind), actors = countBy(kept("actor"), (r) => r.by);
     searchEl = h("input", { type: "search", "data-op": "decisions", placeholder: "Search titles, choices, evidence…", "aria-label": "Search the ledger", value: p.get("q") ?? "",
       oninput: (e) => setParam("q", e.target.value.trim(), false) });
     const c = data.chain;
     resultsEl = h("div", { class: "lresults" });
-    root.replaceChildren(h("section", { class: "ledger" },
-      h("div", { class: "sect-head" }, h("h2", {}, "Ledger ", h("span", { class: "muted" }, "what was decided, on what basis, and what followed")),
+    root.replaceChildren(h("div", { class: "ledger" },
+      h("p", { class: "small" }, h("span", { class: "muted" }, "What was decided, on what basis, and what followed. "),
         h("span", { class: c.ok ? "muted small" : "chip hot" }, c.ok ? `chain intact (${c.rows} rows)` : `chain broken: ${c.why}`)),
-      h("div", { id: "ledger-grants" }, h("h3", {}, "Grants"), grantsView()),
-      h("div", { id: "ledger-basis" }, h("h3", {}, "By basis"), strip(data.rows)),
+      h("div", { id: "ledger-basis" }, h("h4", {}, "By basis"), strip(data.rows)),
       p.get("grant") ? h("p", { class: "small" }, `under grant ${p.get("grant")} `, h("button", { "data-op": "ui:view", class: "chip", type: "button", onclick: () => setParam("grant", "") }, "× every basis")) : null,
       h("div", { class: "lfilters", id: "ledger-rows" },
         pills("project", [["", "All projects"], ...[...projects.keys()].sort().map((x) => [x, x])], projects),
         pills("kind", [["", "All kinds"], ...[...kinds.keys()].sort().map((x) => [x, x])], kinds),
+        pills("actor", [["", "Anyone"], ...[...actors.keys()].sort().map((x) => [x, `by ${x}`])], actors),
         h("div", { class: "lctl" }, searchEl,
           h("select", { "data-op": "decisions", "aria-label": "status", onchange: (e) => setParam("status", e.target.value) }, h("option", { value: "" }, "status: current"),
             ...STATUSES.map((s) => h("option", { value: s, ...(p.get("status") === s ? { selected: true } : {}) }, s))),
@@ -131,21 +122,37 @@
   }
 
   async function load() {
-    try { const r = await fetch("/api/decisions"); if (r.ok) { data = await r.json(); render(); } } catch (e) { if (root) toast(`ledger: ${e.message}`); }
+    try { const r = await fetch("/api/decisions"); if (r.ok) { data = await r.json(); render(); root?.dispatchEvent(new CustomEvent("ledgerload", { bubbles: true })); } } catch (e) { if (root) toast(`ledger: ${e.message}`); }
   }
-  globalThis.Jump?.register("ledger", () => {
+  /** The jump palette's targets in this lane (approvals.js adds them to the page's). */
+  function jumpTargets() {
     if (!data) return [];
     const rows = sorted(kept());
     return [
-      { label: "Grants", anchor: "ledger-grants", group: "Section" },
-      { label: "By basis", anchor: "ledger-basis", group: "Section" },
+      { label: "Ledger: by basis", anchor: "ledger-basis", group: "Section" },
       { label: "Pending owner", anchor: () => setParam("status", "pending owner"), group: "Filter", badge: String(data.counts.pending_owner) },
       ...[...new Set(data.rows.map((r) => r.project))].sort().map((p) => ({ label: `Project ${p}`, anchor: () => { setParam("project", p); }, group: "Filter" })),
       ...rows.slice(0, 200).map((r) => ({ label: `D${r.id} ${r.title}`, anchor: () => setParam("d", String(r.id)), group: r.project, badge: r.shown_status })),
     ];
-  });
-  (globalThis.Pages ??= {}).ledger = {
-    mount(el) { root = el; render(); load(); timer = setInterval(load, POLL_MS); },
+  }
+  globalThis.LedgerLane = {
+    mount(el) { root = el; el.classList.add("ledger-lane"); render(); load(); timer = setInterval(load, POLL_MS); },
     unmount() { clearInterval(timer); timer = null; root = null; resultsEl = null; searchEl = null; },
+    jumpTargets,
+    /** Open one row (D<id>), history shown if it was superseded, and bring it into view. */
+    open(id) {
+      const r = data?.rows.find((x) => x.id === Number(id));
+      const u = new URL(location.href);
+      u.searchParams.set("d", String(id));
+      if (r && !r.current) u.searchParams.set("all", "1");
+      history.replaceState(history.state, "", u);
+      render();
+      document.getElementById(`ledger-d${id}`)?.scrollIntoView({ block: "center" });
+    },
+    /** Keep only the rows that cite this grant (the Grants lane's "rows under it"); the same name again clears it. */
+    filterGrant(name) { setParam("grant", q().get("grant") === name ? "" : name); document.getElementById("ledger")?.scrollIntoView({ block: "start" }); },
+    /** Rows that cite a grant by name (current rows only). */
+    rowsUnder(name) { return data ? data.rows.filter((r) => r.current && r.basis === "grant" && r.basis_ref === name).length : null; },
+    counts() { return data ? { rows: data.rows.filter((r) => r.current).length, pending_owner: data.counts.pending_owner } : null; },
   };
 })();

@@ -131,7 +131,7 @@ function render() {
   root.replaceChildren(h("section", { class: "denied" }, head, body));
 }
 
-/** The denied table's sort lives in the URL (?dsort=last:desc) so the Needs You page is bookmarkable. */
+/** The denied table's sort lives in the URL (?dsort=last:desc) so the Approvals page is bookmarkable. */
 function syncUrl() {
   const u = new URL(location.href);
   const v = `${f.sort}:${f.desc ? "desc" : "asc"}`;

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { closeDb, open, type Ctx } from "../store";
 import { call } from "../api";
 import { handle } from "../needs";
-import { askKind, lineOf } from "../needs-view";
+import { askKind, laneOf, lineOf } from "../needs-view";
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-nview-`);
 const db = open(`${dir}/t.db`);
@@ -55,8 +55,24 @@ test("focus first: the top-ranked table's items and its goals' steps; what each 
 });
 
 test("the page groups by kind, shows at most 5 live rows with +N more, folds the rest, and can show full rows", () => {
-  const js = readFileSync(`${import.meta.dir}/../public/pages/needs.js`, "utf8");
+  const js = readFileSync(`${import.meta.dir}/../public/pages/approvals.js`, "utf8");
   expect(js).toContain('const KIND = { type: "Type this line", decide: "Decide", fyi: "FYI" }, ORDER = ["type", "decide", "fyi"], LIVE_MAX = 5;');
   expect(js).toContain("`Older, not this focus (${older.length})`");
   expect(js).toContain('get("nview") !== "list"');
+});
+
+// The Approvals page's lanes (docs/permissions.md, "The Approvals page"): Review holds what to read, Decide the rest.
+test("the lane: an FYI, a report or an ask to review or read is Review; a line to type, a question or a request is Decide; an owner tag wins", () => {
+  const lane = (r: { source?: string; title: string; ask?: string; tags?: string[] }) => { const x = { source: "item", ...r }; return laneOf(askKind(x), x); };
+  expect(lane({ title: "Review !123" })).toBe("review");
+  expect(lane({ title: "eval results", ask: "read the eval report in the item's link" })).toBe("review");
+  expect(lane({ title: "Weekly report is up" })).toBe("review");
+  expect(lane({ title: "optional: the perms audit" })).toBe("review");
+  expect(lane({ title: "which report format: csv or json?" })).toBe("decide"); // a question about a report is a decision
+  expect(lane({ title: "merge 41 then 42" })).toBe("decide");
+  expect(lane({ title: "Review the merge", ask: "run: git merge --ff-only pay" })).toBe("decide"); // a line to type
+  expect(lane({ source: "decision", title: "Decide: Review cadence" })).toBe("decide");
+  expect(lane({ source: "pane", title: "api is waiting for your input" })).toBe("decide");
+  expect(lane({ title: "Review !123", tags: ["ask-decide"] })).toBe("decide");
+  expect(lane({ title: "pick a region?", tags: ["ask-review"] })).toBe("review");
 });

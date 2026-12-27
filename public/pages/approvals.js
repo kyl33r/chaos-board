@@ -1,13 +1,19 @@
-// Needs You (page 5): everything waiting on the owner, side by side.
-//   left  "Permission denied": the Denied list (public/pages/denied.js), mounted as it is;
-//   right "Your choice": needs-you items, imported prompts, and panes waiting for input (chaos needs).
-// Stacked (narrow screens, zoom), Permission denied comes first. Shared filters (pane, tag, time) apply
-// to both; each table has its own sort, and Your choice a text filter. The filters live in the URL.
-// [ focuses the left table and ] the right one (the keymap's table.rank_up/down keys, so rebinding
-// follows), Tab toggles; j/k move inside the focused table; Enter or i opens its details. Left is focused first.
+// Approvals (key 1; docs/permissions.md, "The Approvals page"): everything the owner approves, reads or has
+// granted, in four lanes that scroll in one view, each with an anchor and a pill at the top:
+//   Decide  (#decide)  what waits on the owner now: Next 3 per focus (public/next.js), Waiting on you (needs-you
+//                      items, prompts, panes waiting, close and clean requests, ledger rows pending the owner; each
+//                      with its exact line and Copy), and the denied tool calls (public/pages/denied.js);
+//   Review  (#review)  what to read: the rows whose lane is review (needs-view.ts laneOf: an FYI, a report, an ask
+//                      to review or read);
+//   Ledger  (#ledger)  the decision trail (public/pages/ledger.js, mounted as it is);
+//   Grants  (#grants)  every grant in force with its end and the line that revokes it (/api/grants, grants.ts),
+//                      and the allow rules (#rules).
+// Shared filters (pane, tag, time) apply to Decide, Review and the denied calls; Waiting on you has its own sort.
+// [ focuses Waiting on you and ] the denied calls (the keymap's table.rank_up/down keys, so rebinding follows),
+// Tab toggles; j/k move inside the focused table; Enter or i opens its details.
 (() => {
   let unsubscribe = null;
-  let root = null, choice = null, denied = null, deletedEl = null, timer = null, rows = [], focusSide = "denied", selChoice = 0, selDenied = 0;
+  let root = null, choice = null, denied = null, deletedEl = null, cleanAllEl = null, reviewEl = null, ledgerEl = null, grantsEl = null, grants = null, timer = null, rows = [], focusSide = "denied", selChoice = 0, selDenied = 0;
   const q = new URLSearchParams(location.search);
   // Sort is this page's own (a view, not a filter); every filter is the bar's under the nav.
   const st = { sort: q.get("nsort") ?? "", desc: q.get("ndesc") !== "0" };
@@ -28,19 +34,23 @@
     renderChoice();
     renderTop();
     if (nextEl) NextView.cards(nextEl);
+    if (ledgerEl && !ledgerEl.dataset.mounted) { ledgerEl.dataset.mounted = "1"; LedgerLane.mount(ledgerEl); }
     Actions.deleted(deletedEl, { needs: true, after: load });
     if (typeof refreshNeedsBadge === "function") refreshNeedsBadge();
   }
 
   const ago = (t) => { const s = Math.floor(Date.now() / 1000) - t; return s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : s < 129600 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
   const SRC = { item: "item", prompt: "prompt", pane: "pane waiting", close: "close request", clean: "clean request", decision: "decision" };
-  // A ledger row pending the owner (decisions.ts): decided on the Ledger page, recorded with board decide supersede.
+  const copyBtn = (line, title = "the owner types it at a terminal", label = "Copy") => h("button", { "data-op": "ui:copy-text", type: "button", title, onclick: () => navigator.clipboard?.writeText(line).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, label);
+  /** Open a ledger row in the Ledger lane, on this page. */
+  const openLedger = (e, r) => { e.preventDefault(); LedgerLane.open(r.decision.id); };
+  // A ledger row pending the owner (decisions.ts): the line to type, or open it in the Ledger lane.
   const decisionRow = (r) => Row({
     ref: null, cls: "nrow needs ndecisionrow", attrs: { "data-key": r.key, "data-n": shown.indexOf(r) },
     title: [h("span", { class: "nsrc src-decision" }, SRC.decision), " ", r.title],
     brief: r.brief,
     pills: [h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)), r.pane ? h("span", { class: "muted small" }, `from ${r.pane}`) : null],
-    cta: [h("a", { "data-op": "decisions", href: r.link }, "Open in Ledger")],
+    cta: [h("code", { class: "nlinetext" }, r.decision.line), copyBtn(r.decision.line), h("a", { "data-op": "decisions", href: r.link, onclick: (e) => openLedger(e, r) }, "Open in Ledger")],
   });
   // An agent's clean request (storage-clean.ts): the owner applies it by typing the line at a terminal.
   const cleanRow = (r) => Row({
@@ -50,7 +60,7 @@
     pills: [h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)), r.pane ? h("span", { class: "muted small" }, `from ${r.pane}`) : null],
     cta: [
       h("code", { class: "nlinetext" }, r.clean.apply),
-      h("button", { "data-op": "ui:copy-text", type: "button", title: "the owner types it at a terminal", onclick: () => navigator.clipboard?.writeText(r.clean.apply).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, "Copy"),
+      copyBtn(r.clean.apply),
       h("a", { "data-op": "open", href: "/fleet/resources?res=storage" }, "Review"),
     ],
   });
@@ -75,14 +85,15 @@
 
   function title() {
     return h("div", { class: "sect-head nhead" },
-      h("h2", {}, "Needs ", h("span", { class: "muted" }, "what waits on you, denied tool calls, and the rules for agents")));
+      h("h2", {}, "Approvals ", h("span", { class: "muted" }, "decide, review, the decision ledger, and what you have granted")));
   }
 
-  // ---- one page, four sections (docs/permissions.md, "The Needs page"): Next 3 per focus (public/next.js),
-  // Waiting on you, Denied calls, Allow rules. A summary line and pills at the top jump to each (#next, #waiting,
-  // #denied, #rules). ----
+  // ---- one page, four lanes (docs/permissions.md, "The Approvals page"): Decide (Next 3, Waiting on you, Denied
+  // calls), Review, Ledger, Grants (and the Allow rules). A summary line and pills at the top jump to each lane
+  // (#decide, #review, #ledger, #grants); the sections keep their own anchors (#next, #waiting, #denied, #rules). ----
   let summaryEl = null, pillsEl = null, rulesEl = null, nextEl = null, perms = null, deniedCount = 0;
-  const SECTIONS = [["next", "Next 3"], ["waiting", "Waiting on you"], ["denied", "Denied calls"], ["rules", "Allow rules"]];
+  const LANES = [["decide", "Decide"], ["review", "Review"], ["ledger", "Ledger"], ["grants", "Grants"]];
+  const laneOf = (r) => r.view?.lane ?? "decide";
   function jump(id) {
     document.getElementById(id)?.scrollIntoView({ block: "start" });
     history.replaceState(history.state, "", `${location.pathname}${location.search}#${id}`);
@@ -90,19 +101,41 @@
   function renderTop() {
     if (!summaryEl) return;
     // Every pending clean request in one line, applied in order (each re-checked; a refused one doesn't stop the rest).
-    summaryEl.parentElement?.querySelector(".ncleanall")?.remove();
-    if (cleanAll) summaryEl.after(h("p", { class: "ncleanall" }, "All clean requests: ", h("code", { class: "nlinetext" }, cleanAll), " ",
-      h("button", { "data-op": "ui:copy-text", type: "button", title: "the owner types it at a terminal", onclick: () => navigator.clipboard?.writeText(cleanAll).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, "Copy all")));
-    const waiting = rows.length, audit = perms?.mode === "audit";
-    summaryEl.textContent = `${waiting} waiting, ${deniedCount} denied, audit mode ${audit ? "on" : "off"}${perms?.journal?.needs_review ? `, ${perms.journal.needs_review} journal entr${perms.journal.needs_review === 1 ? "y" : "ies"} to review` : ""}`;
-    const count = { waiting, denied: deniedCount, rules: perms ? perms.rules.allow.length + perms.rules.ask.length + perms.rules.deny.length : null };
-    pillsEl.replaceChildren(...SECTIONS.map(([id, label]) => h("button", { "data-op": "ui:view", class: "chip", type: "button", onclick: () => jump(id) }, label, count[id] != null ? h("b", {}, ` ${count[id]}`) : null)));
+    if (cleanAllEl) cleanAllEl.replaceChildren(...(cleanAll ? [h("p", { class: "ncleanall" }, "All clean requests: ", h("code", { class: "nlinetext" }, cleanAll), " ", copyBtn(cleanAll, undefined, "Copy all"))] : []));
+    const waiting = rows.filter((r) => laneOf(r) === "decide").length, toRead = rows.length - waiting, audit = perms?.mode === "audit";
+    const ledger = globalThis.LedgerLane?.counts?.();
+    summaryEl.textContent = `${waiting} to decide, ${toRead} to review, ${deniedCount} denied, ${grants ? `${grants.length} grant${grants.length === 1 ? "" : "s"} in force, ` : ""}audit mode ${audit ? "on" : "off"}${perms?.journal?.needs_review ? `, ${perms.journal.needs_review} journal entr${perms.journal.needs_review === 1 ? "y" : "ies"} to review` : ""}`;
+    const count = { decide: waiting + deniedCount, review: toRead, ledger: ledger?.rows ?? null, grants: grants?.length ?? null };
+    pillsEl.replaceChildren(...LANES.map(([id, label]) => h("button", { "data-op": "ui:view", class: "chip", type: "button", onclick: () => jump(id) }, label, count[id] != null ? h("b", {}, ` ${count[id]}`) : null)));
   }
   async function loadRules() {
     try { perms = await (await fetch("/api/perms")).json(); } catch { perms = null; }
     try { deniedCount = (await (await fetch("/api/denials?count=1")).json()).new ?? 0; } catch {}
     renderRules();
     renderTop();
+  }
+  async function loadGrants() {
+    try { grants = (await (await fetch("/api/grants")).json()).grants ?? []; } catch { grants = null; }
+    renderGrants();
+    renderTop();
+  }
+  const SOURCE = { ops: "op", external: "external rule", identity: "identity", resource: "resources", ledger: "ledger grant", "storage-clean": "cleanup" };
+  const left = (t) => { const s = t - Math.floor(Date.now() / 1000); return s <= 0 ? "ended" : s < 5400 ? `${Math.max(1, Math.round(s / 60))}m left` : s < 129600 ? `${Math.round(s / 3600)}h left` : `${Math.round(s / 86400)}d left`; };
+  /** Every grant in force (grants.ts): what it allows, for whom, until when, and the exact line that revokes it. */
+  function renderGrants() {
+    if (!grantsEl) return;
+    if (!grants) { grantsEl.replaceChildren(h("p", { class: "muted" }, "couldn't read the grants")); return; }
+    if (!grants.length) { grantsEl.replaceChildren(h("p", { class: "muted" }, "No grant in force. The owner grants at a terminal: ", h("code", {}, "chaos ops grant …"), ", ", h("code", {}, "chaos perms allow --external … --until 7d"), ", ", h("code", {}, "chaos identity grant …"), ", ", h("code", {}, "chaos resources <kind> grant …"), ", ", h("code", {}, "chaos decide grant …"))); return; }
+    grantsEl.replaceChildren(h("div", { class: "glist" }, ...grants.map((g) => {
+      const under = g.source === "ledger" ? globalThis.LedgerLane?.rowsUnder?.(g.title) : null;
+      return h("div", { class: `grow g-${g.source}${g.until != null && g.until - Date.now() / 1000 < 86400 ? " soon" : ""}`, "data-source": g.source, "data-id": g.id },
+        h("span", { class: "nsrc" }, SOURCE[g.source] ?? g.source),
+        h("span", { class: "gwhat" }, h("b", {}, g.title), g.holder ? h("span", { class: "muted small" }, ` · ${g.holder}`) : null, g.scope ? h("span", { class: "muted small" }, ` · ${g.scope}`) : null,
+          g.note ? h("span", { class: "chip hot" }, g.note) : null),
+        h("span", { class: "guntil", title: g.until != null ? new Date(g.until * 1000).toLocaleString() : "no end: until revoked" }, g.until_text, g.until != null ? h("span", { class: "muted small" }, ` (${left(g.until)})`) : null),
+        h("span", { class: "grevoke" }, h("code", {}, g.revoke), copyBtn(g.revoke, "revoke it: type this at a terminal"),
+          g.source === "ledger" ? h("button", { "data-op": "ui:view", class: "chip", type: "button", onclick: () => LedgerLane.filterGrant(g.title) }, under != null ? `${under} row${under === 1 ? "" : "s"} under it` : "rows under it") : null));
+    })));
   }
   /** The allowlist, the mode and the review journal. Only the owner at a terminal changes them (chaos perms …). */
   function renderRules() {
@@ -114,7 +147,7 @@
     rulesEl.replaceChildren(
       h("p", {}, h("b", {}, `Mode: ${perms.mode}`), h("span", { class: "muted" }, perms.mode === "audit" ? " · an agent's command with no rule goes by its class" : " · each command's own checks apply; owner-only commands refuse agents"),
         perms.trusted ? null : h("span", { class: "chip hot" }, "the file changed outside the board: only deny counts until chaos perms accept")),
-      h("div", { class: "nrgrid" }, list("allow", "runs as the owner"), list("ask", "refused, and put on Needs with the command"), list("deny", "refused, always")),
+      h("div", { class: "nrgrid" }, list("allow", "runs as the owner"), list("ask", "refused, and put on Approvals with the command"), list("deny", "refused, always")),
       h("p", {}, h("b", {}, "Review journal: "), `${perms.journal.needs_review} to review`, " · ", chain.ok ? `chain intact (${chain.rows} entries)` : h("span", { class: "chip hot" }, `chain broken: ${chain.why}`)),
       h("p", { class: "muted small" }, "Change them at a terminal (the owner only): ", h("code", {}, "chaos perms allow \"<command>\""), ", ", h("code", {}, "chaos perms deny …"), ", ", h("code", {}, "chaos perms mode audit|explicit"), ", ", h("code", {}, "chaos perms review"), ". File: ", h("code", {}, perms.path)));
   }
@@ -169,10 +202,11 @@
     const ref = r.id !== null ? { kind: "item", id: r.id, rev: r.revision } : r.request?.goal != null ? { kind: "item", id: r.request.goal } : null;
     const isOpen = opened.has(key);
     const toggle = () => { isOpen ? opened.delete(key) : opened.add(key); renderChoice(); };
+    // n: the row's place in Waiting on you (j/k); a Review row has none.
     const cta = r.source === "close" ? h("button", { class: "primary", "data-op": "focus.close", onclick: async () => { const x = await op("focus.close", { tag: r.request.tag, request: r.request.id, apply: true }); if (x.ok) toast(x.result.applied.summary); else if (x.code === "conflict") location.href = `/work/goals?close=${encodeURIComponent(r.request.tag)}`; load(); } }, "Apply defaults")
-      : r.source === "clean" ? h("button", { "data-op": "ui:copy-text", type: "button", title: "the owner types it at a terminal", onclick: () => navigator.clipboard?.writeText(r.clean.apply).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, "Copy")
-      : r.source === "decision" ? h("a", { "data-op": "decisions", href: r.link }, "Ledger")
-      : v.ask_kind === "type" ? h("button", { "data-op": "ui:copy-text", type: "button", title: "copy the line", onclick: () => navigator.clipboard?.writeText(v.line).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, "Copy")
+      : r.source === "clean" ? h("span", { class: "ncta" }, h("code", { class: "nlinecmd", title: r.clean.apply }, clip(r.clean.apply, 60)), copyBtn(r.clean.apply))
+      : r.source === "decision" ? h("span", { class: "ncta" }, h("code", { class: "nlinecmd", title: r.decision.line }, clip(r.decision.line, 60)), copyBtn(r.decision.line), h("a", { "data-op": "decisions", href: r.link, onclick: (e) => openLedger(e, r) }, "Ledger"))
+      : v.ask_kind === "type" ? copyBtn(v.line, "copy the line")
       : null;
     return [h("div", { class: `nline k-${v.ask_kind}${v.focus ? " infocus" : ""}${isOpen ? " open" : ""}`, "data-key": key, "data-n": n },
       h("input", { "data-op": "ui:quick-reply", type: "checkbox", "aria-label": `Select ${r.title}`, checked: picked.has(key), onchange: (e) => { e.target.checked ? picked.add(key) : picked.delete(key); renderChoice(); } }),
@@ -215,10 +249,11 @@
   function renderChoice() {
     if (!choice) return;
     const ids = new Set(Filter.view("needs", rows).visible);
-    shown = rows.filter((r) => ids.has(keyOf(r)));
+    shown = rows.filter((r) => ids.has(keyOf(r)) && laneOf(r) === "decide");
+    const lane = rows.filter((r) => laneOf(r) === "decide");
     selChoice = Math.min(selChoice, Math.max(0, shown.length - 1));
     const head = h("div", { class: "thead" },
-      h("span", { class: "tname" }, "Your choice"), h("span", { class: "count" }, shown.length === rows.length ? String(rows.length) : `${shown.length} of ${rows.length}`),
+      h("span", { class: "tname" }, "Your choice"), h("span", { class: "count" }, shown.length === lane.length ? String(lane.length) : `${shown.length} of ${lane.length}`),
       ...bulkBar(),
       h("span", { class: "spacer" }),
       h("div", { class: "cviews", role: "tablist", "aria-label": "How the choices show" },
@@ -227,11 +262,23 @@
       h("select", { "data-op": "needs", "aria-label": "Sort your choices", onchange: (e) => { const [k, d] = e.target.value.split(":"); st.sort = k; st.desc = d === "desc"; syncUrl(); load(); } },
         ...[["created:desc", "newest first"], ["created:asc", "oldest first"], ["updated:desc", "recently updated"], ["updated:asc", "least recently updated"]].map(([v, t]) => h("option", { value: v, ...(v === `${st.sort}:${st.desc ? "desc" : "asc"}` ? { selected: true } : {}) }, t))));
     // Each choice is the one Row; its buttons are its declared pane actions (rows.js / actions.ts).
-    const empty = [h("p", { class: "muted pad" }, rows.length ? "Nothing matches the filters." : "Nothing waits on you.")];
+    const empty = [h("p", { class: "muted pad" }, lane.length ? "Nothing matches the filters." : "Nothing waits on you.")];
     const body = !shown.length ? empty : byKind() ? grouped() : shown.map((r, n) => fullRow(r, n));
 
     choice.replaceChildren(h("div", { class: `table ntable${focusSide === "choice" ? " focused" : ""}` }, head, h("div", { class: "items" }, body)));
     if (byKind()) choice.querySelectorAll(".nline").forEach((el, n) => el.classList.toggle("sel", focusSide === "choice" && n === selChoice));
+    renderReview();
+  }
+
+  // ---- Review: what to read (needs-view.ts laneOf), one line each, the same row as Waiting on you ----
+  function renderReview() {
+    if (!reviewEl) return;
+    const ids = new Set(Filter.view("needs", rows).visible);
+    const lane = rows.filter((r) => laneOf(r) === "review"), vis = lane.filter((r) => ids.has(keyOf(r))).sort(rank);
+    reviewEl.replaceChildren(h("div", { class: "table ntable nreview" },
+      h("div", { class: "thead" }, h("span", { class: "tname" }, "To read"), h("span", { class: "count" }, vis.length === lane.length ? String(lane.length) : `${vis.length} of ${lane.length}`),
+        h("span", { class: "muted small" }, "FYIs, reports and asks to review: read, then Done from ▸")),
+      h("div", { class: "items" }, vis.length ? vis.flatMap(lineRow) : [h("p", { class: "muted pad" }, lane.length ? "Nothing matches the filters." : "Nothing to read.")])));
   }
 
   // ---- the selection: every row can be ticked; the bar counts what each action would do ----
@@ -302,7 +349,12 @@
     (focusSide === "choice" ? choice?.querySelectorAll(choiceSel())[selChoice] : denied?.querySelectorAll(".drow")[selDenied])?.scrollIntoView({ block: "nearest" });
   }
 
-  (globalThis.Pages ??= {}).needs = {
+  globalThis.Jump?.register("approvals", () => [
+    ...LANES.map(([id, label]) => ({ label, anchor: id, group: "Lane" })),
+    ...[["next", "Next 3 per focus"], ["waiting", "Waiting on you"], ["denied", "Denied calls"], ["rules", "Allow rules"]].map(([id, label]) => ({ label, anchor: id, group: "Section" })),
+    ...(globalThis.LedgerLane?.jumpTargets?.() ?? []),
+  ]);
+  (globalThis.Pages ??= {}).approvals = {
     mount(el) {
       root = el;
       if (!st.sort) st.sort = S?.prefs?.needs_sort ?? "created";
@@ -314,25 +366,36 @@
       pillsEl = h("div", { class: "cviews njump", role: "navigation", "aria-label": "Sections" });
       rulesEl = h("div", { class: "nrules" });
       nextEl = h("div", { class: "x3cards" });
+      cleanAllEl = h("div", { class: "ncleanallbox" });
+      reviewEl = h("div", { class: "nreviewlane" });
+      ledgerEl = h("div", {});
+      grantsEl = h("div", { class: "ngrants" });
       const sec = (id, label, body) => h("section", { id, class: "nsec", "aria-label": label }, h("h3", { class: "nsech" }, label), body);
-      el.replaceChildren(h("section", { class: "needs" }, title(), summaryEl, pillsEl,
-        sec("next", "Next 3 per focus", nextEl), sec("waiting", "Waiting on you", choice), sec("denied", "Denied calls", denied), sec("rules", "Allow rules", rulesEl), deletedEl));
+      const lane = (id, label, why, ...body) => h("section", { id, class: `nlane lane-${id}`, "aria-label": label }, h("h2", { class: "nlaneh" }, `${label} `, h("span", { class: "muted" }, why)), ...body);
+      el.replaceChildren(h("section", { class: "needs approvals" }, title(), summaryEl, pillsEl,
+        lane("decide", "Decide", "what waits on you now", cleanAllEl, sec("next", "Next 3 per focus", nextEl), sec("waiting", "Waiting on you", choice), sec("denied", "Denied calls", denied)),
+        lane("review", "Review", "things to read", reviewEl),
+        lane("ledger", "Ledger", "the decision trail", ledgerEl),
+        lane("grants", "Grants", "what you have granted, until when, and how to revoke it", grantsEl, sec("rules", "Allow rules", rulesEl)),
+        deletedEl));
       Pages.denied?.mount(denied);
+      el.addEventListener("ledgerload", () => { renderGrants(); renderTop(); });
       load();
       loadRules();
-      timer = { i: setInterval(() => { load(); loadRules(); }, 30_000) };
+      loadGrants();
+      timer = { i: setInterval(() => { load(); loadRules(); loadGrants(); }, 30_000) };
       if (location.hash) requestAnimationFrame(() => jump(location.hash.slice(1)));
       addEventListener("keydown", onKey, true);
       unsubscribe = Filter.subscribe("needs", () => renderChoice());
     },
-    reload() { load(); Pages.denied?.reload?.(); },
     unmount() {
       clearInterval(timer?.i);
       Pages.denied?.unmount();
+      if (ledgerEl?.dataset.mounted) LedgerLane.unmount();
       removeEventListener("keydown", onKey, true);
       unsubscribe?.();
-      root = choice = denied = deletedEl = summaryEl = pillsEl = rulesEl = nextEl = null;
+      root = choice = denied = deletedEl = cleanAllEl = summaryEl = pillsEl = rulesEl = nextEl = reviewEl = ledgerEl = grantsEl = null;
     },
-    reload: () => load(),
+    reload() { load(); loadGrants(); Pages.denied?.reload?.(); },
   };
 })();

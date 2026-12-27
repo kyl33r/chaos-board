@@ -48,8 +48,8 @@ export function mineList(db: Database, a: Record<string, unknown> = {}, ctx?: Ct
       : `needs you · ${p.inbox ? "Inbox" : `${r.table} (table rank ${p.trank})`}${p.pinned ? " · pinned" : ""}${p.priority != null ? ` · P${p.priority}` : ""} · position ${p.pos}`;
     // A waiting pane: what it waits on (the board never reads a pane's screen, so: answer it there).
     const ask = r.source === "pane" ? `answer ${r.pane}'s question in its pane (Open ${r.pane})`
-      : r.request ? `Apply defaults on Needs You or the Focus page, or: board focus close ${r.request.tag} --request ${r.request.id} --apply`
-      : r.decision ? `decide on the Ledger page${r.decision.recommended ? ` (recommended: ${r.decision.recommended})` : ""}, then: board decide supersede ${r.decision.id} --status applied --basis owner`
+      : r.request ? `Apply defaults on Approvals or the Focus page, or: board focus close ${r.request.tag} --request ${r.request.id} --apply`
+      : r.decision ? `decide on Approvals → Ledger${r.decision.recommended ? ` (recommended: ${r.decision.recommended})` : ""}, then: ${r.decision.line}`
       : r.clean ? `the owner types, at a terminal: board storage clean --request ${r.clean.id} --apply` : (p?.ask ?? null) || askOf(r.brief) || askOf(r.title) || r.title;
     return { key, e: { id: r.id, kind: r.source === "pane" ? "pane" : r.source === "prompt" ? "prompt" : r.source === "close" ? "close" : r.source === "clean" ? "clean" : r.source === "decision" ? "decision" : "item", title: r.title, ask, link: r.link || null, pane: r.pane, age_s: now - r.created_at, why } as Omit<MineEntry, "rank"> };
   });

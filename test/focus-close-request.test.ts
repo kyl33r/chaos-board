@@ -73,7 +73,7 @@ describe("a request", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ title: "Close Demo A: the old focus: 4 items, defaults pre-selected", pane: "pane-z", key: `close:${ids.req}` });
     expect(rows[0].brief).toBe("mcp:pane-z asks: alpha shipped · 1 row changed by the caller");
-    expect(mineList(db).entries[0]).toMatchObject({ kind: "close", ask: `Apply defaults on Needs You or the Focus page, or: board focus close alpha --request ${ids.req} --apply` });
+    expect(mineList(db).entries[0]).toMatchObject({ kind: "close", ask: `Apply defaults on Approvals or the Focus page, or: board focus close alpha --request ${ids.req} --apply` });
     expect(goalsView(db).requests.map((q: any) => q.id)).toEqual([ids.req]);
     for (const who of [caller, MASTER]) expect((await refusal(call(db, "focus.close", { tag: "alpha", request: ids.req, apply: true }, who))).message).toBe("only the owner applies a close");
     expect(await refusal(call(db, "focus.close.request", { tag: "alpha" }, caller))).toMatchObject({ code: "invalid" });

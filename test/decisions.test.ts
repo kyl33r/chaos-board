@@ -181,7 +181,7 @@ describe("rows pending the owner feed Needs, Next 3 and mine", () => {
     const rows = needsList(db).filter((r) => r.source === "decision");
     expect(rows.map((r) => r.key).sort()).toEqual(pend.map((d) => `decision:${d.id}`).sort());
     const cut = rows.find((r) => r.title === "Decide: Cut 1.4.0")!;
-    expect(cut).toMatchObject({ tags: ["launch"], link: `/system/ledger?d=${cut.decision!.id}` });
+    expect(cut).toMatchObject({ tags: ["launch"], link: `/approvals?d=${cut.decision!.id}#ledger`, decision: { line: `board decide supersede ${cut.decision!.id} --status applied --basis owner` } });
     const launch = nextList(db, { focus: "launch", n: 0 })[0];
     expect(launch.next.map((x) => x.title)).toContain("Decide: Cut 1.4.0");
     const mine = mineList(db, { k: 10 }).entries.find((e) => e.kind === "decision" && e.title === "Decide: Cut 1.4.0")!;

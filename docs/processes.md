@@ -153,7 +153,7 @@ it.
 | Free space | What happens |
 |---|---|
 | Below `storage.warn_pct` (15%) | The card shows a warning, and the Storage gauge turns amber. |
-| Below `storage.alert_pct` (10%) | A Needs You item opens: "Storage low on <machine>: N GB free". Its brief lists the biggest folders from the last scan, and the commands. |
+| Below `storage.alert_pct` (10%) | A needs-you item opens on Approvals: "Storage low on <machine>: N GB free". Its brief lists the biggest folders from the last scan, and the commands. |
 | Back above `storage.clear_pct` (12%) | The item closes itself, with "recovered: N GB free" as its evidence. |
 
 The gap between 10% and 12% stops the item from flapping. If the disk fills again, the same item reopens.
@@ -199,14 +199,14 @@ free much less. Space freed is measured by `df` on the APFS container (or the `/
 each batch.
 
 **The request** names the worktrees and a reason. The board audits them again and freezes the plan: what
-goes, what stays and why, and the pane working in each. The plan shows as one row on Needs You, in `chaos
+goes, what stays and why, and the pane working in each. The plan shows as one row on Approvals, in `chaos
 mine`, and on the machine's Compute card: "Clean <machine>: N worktrees, up to X GB (du upper bound; df
 measures each batch)", with the exact line the owner types to apply it and a Copy button. A new request for
 the same machine replaces the old one, and a request expires after 24 hours.
 
 **Caches.** A request can also name known caches (`--caches <path>,<path>`, the paths `chaos storage
 candidates --caches` shows; the list is `CACHES` in `storage.ts`, an allowlist). Each is measured with `du`
-when the request is made. The board never clears a cache: the request, Needs You and the apply output show
+when the request is made. The board never clears a cache: the request, Approvals and the apply output show
 the owner's command for each ("npm cache clean --force", "docker image prune -a").
 
 **On the Resources page.** **Find cleanup**, in the top bar, runs `storage candidates --caches` on each
@@ -275,7 +275,7 @@ chaos storage clean revoke <id>     # anyone
   and at least that old. Anything else refuses the whole apply, naming each row not covered and the owner's
   line. A git worktree or clone is never covered.
 - The grant is also a grant row in the decision ledger (`storage-clean-<machine>-<id>`). Each apply under it
-  writes a ledger row (kind `cleanup`, basis `grant:<that name>`) and a Needs You FYI with what was
+  writes a ledger row (kind `cleanup`, basis `grant:<that name>`) and a needs-you FYI on Approvals (Review) with what was
   removed and the df change.
 - Revoking it, or its expiry, refuses the next apply.
 - `chaos resources storage grant` without `--kinds` is still the storage allocation grant (`--holder`,
@@ -308,7 +308,7 @@ board resources <kind> revoke <grant>                                 # anyone
 board resources <kind> release <allocation>                           # the holder or the owner
 ```
 
-- **Asking.** An agent's `allocate` is a request, numbered with every other request, and it shows on Needs
+- **Asking.** An agent's `allocate` is a request, numbered with every other request, and it shows on Approvals
   You and the Resources page with the owner's line. A request over the headroom is refused, so nothing
   over-commits.
 - **Granting.** The owner grants at a terminal. A **standing grant** lets one holder allocate up to a cap of
@@ -364,7 +364,7 @@ unpushed work. The board can't see refs ahead of time, so it shows each refusal 
   size, age, pinned, in use, its action (clean or keep, with why), what clean does to it, and how it comes
   back.
 - **`chaos storage clean request <machine> --older-than D`** (or `--workspaces <names>`) freezes the
-  workspaces to clean into the same plan as any worktrees. It is one row on Needs You, and only the owner
+  workspaces to clean into the same plan as any worktrees. It is one row on Approvals, and only the owner
   applies it. Apply checks each workspace again, and skips one that is gone, now pinned, in use, or used since
   the plan. It then runs `fleetq clean --json --host <host> <names>` in chunks of 50, with `df` on the host
   before and after, written to the run record. Each pane that owned a workspace gets one notice with its

@@ -11,7 +11,7 @@ bottom (docs/layout.md, "Order"). The numbers below are the built-in order.
 
 | Key | Action | What it does |
 |---|---|---|
-| `1` | `page.needs` | Needs: waiting, denied calls, allow rules |
+| `1` | `page.approvals` | Approvals: decide, review, the ledger and the grants |
 | `2` | `page.goals` | Goals |
 | `3` | `page.board` | Board |
 | `4` | `page.schedules` | Schedules |
@@ -19,7 +19,6 @@ bottom (docs/layout.md, "Order"). The numbers below are the built-in order.
 | `6` | `page.jobs` | Jobs: fleetq jobs and runs across machines |
 | `7` | `page.stats` | Spend |
 | `8` | `page.secrets` | Secrets |
-| `9` | `page.ledger` | Ledger: decisions, their basis and what followed |
 | `M` | `page.map` | Map: game mode's map, quests and character (game mode on) |
 | `,` | `page.settings` | Settings |
 | `Alt-Shift-↑` | `nav.up` | move this page up (left in the top bar, up in its sidebar section; the number keys follow) |

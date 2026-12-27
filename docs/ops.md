@@ -140,8 +140,8 @@ checks → dry run → record → apply → verify ─ ok
 
 A failed apply, a failed verify, the timeout, a halt or the spend cap all roll back. A rollback that fails
 leaves the op `rollback-failed`; it refuses to run until the owner checks the machine and types
-`chaos ops clear <op>`. Failures add a Needs You row and a cmux notification. A refusal for want of a
-grant adds a Needs You row with the exact grant line, and prints the same line on the refusal
+`chaos ops clear <op>`. Failures add a needs-you row on Approvals and a cmux notification. A refusal for want of a
+grant adds a needs-you row on Approvals with the exact grant line, and prints the same line on the refusal
 (`run: chaos ops grant <op> --until <a week out>`), so the pane can pass it to the owner.
 
 Remote machines are reached over ssh (setting `compute.host_ssh`), each argument quoted. With `fleetq`
@@ -163,7 +163,7 @@ chaos ops list                              # ops, class, grant, last run; refus
 chaos ops describe <op>
 chaos ops dry-run <op> [--arg value…]       # checks and the dry-run step; nothing changes
 chaos ops run <op> [--arg value…]
-chaos ops request <op> [--arg value…]       # a dry run that asks the owner for a grant on Needs You
+chaos ops request <op> [--arg value…]       # a dry run that asks the owner for a grant on Approvals
 chaos ops grant <op> --until YYYY-MM-DD [--cap USD]   # the owner, at a terminal
 chaos ops revoke <op>                       # anyone
 chaos ops halt                              # anyone: stop running ops, revoke every grant

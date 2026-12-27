@@ -116,7 +116,7 @@ interface ViewPolicy {
   base: FilterState;                 // kinds, states, flags (in the shared filter's model)
   groupBy: "table" | "tag" | "kind" | "pane" | null;
   sort: SortKey;
-  split?: { by: "kind"; columns: Kind[][] };  // Needs You: [permission] vs the rest
+  split?: { by: "kind"; columns: Kind[][] };  // Approvals: [permission] vs the rest
   parts: RowPart[];                  // which Row parts this page shows
   bulk: ActionId[];                  // the selection bar's actions
 }
@@ -125,9 +125,9 @@ interface ViewPolicy {
 | Page | Base | Group | Split | Bulk |
 | --- | --- | --- | --- | --- |
 | Board | kinds task, decision, pr, prompt; state open or claimed | table | – | done, archive, move, tag |
-| Needs You | `needs_you` or kind permission or pane-wait; state open | – | [permission] \| [the rest] | approve, continue, done, dismiss |
+| Approvals | `needs_you` or kind permission or pane-wait; state open | – | [permission] \| [the rest] | approve, continue, done, dismiss |
 | Approvals | items with an approved or declined event | – | – | resend |
-| Deleted (a collapsed section at the bottom of Board and Needs You, not a page) | trashed | – | – | restore |
+| Deleted (a collapsed section at the bottom of Board and Approvals, not a page) | trashed | – | – | restore |
 
 - One `view(name, filter)` function answers every page and the CLI (`chaos view needs --json`). Pages hold
   no queries of their own. The shared filter applies on top of the base.
@@ -150,8 +150,8 @@ taken until we get there."
   evidence and date from `item_events`), then by run state (running, queued, blocked, needs you, unowned).
 - Steps are work items like any other: the same run state, status mark and filter facts as Board rows
   (filter adapter `steps` shares the Board's `itemFacts`), so the status pills count, filter and look the same
-  on Board, Needs You and Focus. A page's policy only picks what is hidden by default (`hide`: the Board and
-  Needs You hide done; Focus hides nothing). An item handed to a live pane (a ✓ or reply claims it) runs
+  on Board, Approvals and Focus. A page's policy only picks what is hidden by default (`hide`: the Board and
+  Approvals hide done; Focus hides nothing). An item handed to a live pane (a ✓ or reply claims it) runs
   like any other, needs-you or not: running, queued or blocked with that pane.
 - Goals are not Board rows. Hidden goals and steps (archived, deleted) leave the page.
 - Two views (2026-12-18). **List**: one row per step (a step in several goals shows once), each with its
@@ -244,7 +244,7 @@ A request records:
 - the panes the close affects;
 - the caller's name and reason.
 
-The request shows as one row on Needs You, on the Focus page and in `board mine`. The row reads "Close
+The request shows as one row on Approvals, on the Focus page and in `board mine`. The row reads "Close
 <focus>: N items, defaults pre-selected", followed by the caller's name and reason. **Apply defaults** applies
 the request as asked, and **Review** opens its preview with the caller's rows marked. A new request for the same
 focus replaces the old one, and any close of the focus answers the request.
@@ -291,7 +291,7 @@ changed since the close", and its last column is the line that closes the focus 
 
 Each focus shows the three things that most need the owner, one row each: the item, a one-line ask, and the
 exact line to type or the button to press. Everything else in the focus folds under "N more (k blocking)",
-which opens in place. `next.ts` owns it; the Needs page's cards, the Board page's needs view and `board next`
+which opens in place. `next.ts` owns it; the Approvals page's cards (Decide lane), the Board page's needs view and `board next`
 all read the same `nextList`, so they agree.
 
 **Focuses.** A focus is an open goal on a ranked table, named by its focus tag (the first tag that is not a
@@ -310,7 +310,7 @@ in no focus goes under "No focus", last.
 3. A line only the owner types (ask kind "type", or an owner-runs item), then a decision, then an FYI.
 4. The oldest first.
 
-Needs You uses the same function with steps 2 and 3 swapped: the ask kind before what waits on it. Nobody fills
+Approvals uses the same function with steps 2 and 3 swapped: the ask kind before what waits on it. Nobody fills
 in anything: an item with no priority ranks by what waits on it and its age.
 
 **Full list.** "Full list →" opens the Board page's needs view, `/work/board?view=needs&focus=<tag>`, with the
@@ -373,13 +373,13 @@ Every work-item row has ✓, ✗ and the reply box:
   and the Yes / No quick replies.
 - ✗ deletes: nothing is sent to any pane; the item leaves every view and count (the trash flag), the top
   note offers Undo, and re-imports never bring it back. "Deleted (N)", collapsed at the bottom of the Board
-  and Needs You, restores any of them.
+  and Approvals, restores any of them.
 - The reply box sends `Re {what}: {reply}` (replies.template).
 - Both end with one track line (approvals.agent_footer): `— track: board item report {id} "<progress>" · board
   item done {id} "<evidence>"`, since panes in other repos never read this repo's AGENTS.md. Sending hands the
   item to that pane: the ledger records a `sent` event, the pane claims it (it shows as doing under that
   pane), any pane may report on it, and the session it was sent to may close it with evidence (needs-you
-  items too). Every row (Board, Needs You, Focus steps) shows its latest report and its age.
+  items too). Every row (Board, Approvals, Focus steps) shows its latest report and its age.
 
 ## CLI
 

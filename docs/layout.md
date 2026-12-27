@@ -96,16 +96,18 @@ The pages sit in sections:
 
 | Section | Pages | URL |
 |---|---|---|
-| Needs | Needs You | `/needs` |
+| Approvals | Approvals | `/approvals` |
 | Work | Goals, Board, Schedules | `/work/goals`, `/work/board`, `/work/schedules` |
 | Fleet | Resources, Jobs, Spend | `/fleet/resources`, `/fleet/jobs`, `/fleet/spend` |
-| System | Secrets, Ledger, Settings | `/system/secrets`, `/system/ledger`, `/system/settings` |
+| System | Secrets, Settings | `/system/secrets`, `/system/settings` |
 | Game | Map, while game mode is on | `/game/map` |
 
-Machines is the old Compute page, and Spend the old Stats page. Needs holds the denied tool calls and the
-allowlist too (docs/permissions.md, "The Needs page"). The old URLs (`/focus`, `/compute`, `/stats`,
-`/secrets`, `/settings`, `/schedules`, `/map`, `/board`) redirect to the new ones with their query;
-`/denied` and `/system/permissions` go to `/needs#denied`. `/` stays the Board. The CLI is unchanged.
+Machines is the old Compute page, and Spend the old Stats page. Approvals is the old Needs and Ledger pages in
+one: its lanes are Decide, Review, Ledger and Grants, and it holds the denied tool calls and the allowlist too
+(docs/permissions.md, "The Approvals page"). The old URLs (`/focus`, `/compute`, `/stats`, `/secrets`,
+`/settings`, `/schedules`, `/map`, `/board`) redirect to the new ones with their query; `/needs` goes to
+`/approvals`, `/system/ledger` to `/approvals#ledger`, and `/denied` and `/system/permissions` to
+`/approvals#denied`. `/` stays the Board. The CLI is unchanged.
 
 **Icons first.** The sidebar shows icons only by default, about 48 px wide. Hovering an icon, or tabbing to
 it, shows a label beside it: the section and page, its number key, and the reason for any badge. The
@@ -177,7 +179,7 @@ Settings has a **Cleanup** section (`#set-cleanup`) for the requests that only t
   and focus close request (`board focus close request`): what it does, who asked, when, why, and the exact
   line to type, with Copy and a Review link (Machines → Storage, or the Focus page's close preview). For
   example `board storage clean --request 3 --apply`. An expired request says to review it again first. The
-  same requests show on Needs with an Apply button.
+  same requests show on Approvals with an Apply button.
 - **Disk.** One line per machine: free space, its share of the disk, and the time to full when the disk is
   filling. A machine below `storage.warn_pct` is red. The link goes to Machines → Storage, which has the
   volumes, the biggest folders and the suggested removals.

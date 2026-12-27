@@ -334,7 +334,7 @@ function itemRow(i, tableName, hideTag) {
     ],
     brief: i.kind === "pr" ? "" : i.meta,
     pills: [h("span", { class: "tagpills" }, orderTags(i.tags ?? []).filter((t) => t !== hideTag).map((t) => tagLink(t))), ...statePills(i)],
-    cta: Actions.buttons(ref, i.actions, i.owner_runs ? ["copy", "terminal", "open", "trash"] : ["approve", "trash", "submit", "open", "paste", "copy", "ask-master"], { compact: true, reason: false, queued: i.queued, pane: i.owner_pane || undefined, kind: i.kind, labels: { open: i.open ?? "Open", ...(i.owner_runs ? { copy: "📋 Copy command" } : {}) } }), // Board rows: reasons on hover and click (inline on Needs You)
+    cta: Actions.buttons(ref, i.actions, i.owner_runs ? ["copy", "terminal", "open", "trash"] : ["approve", "trash", "submit", "open", "paste", "copy", "ask-master"], { compact: true, reason: false, queued: i.queued, pane: i.owner_pane || undefined, kind: i.kind, labels: { open: i.open ?? "Open", ...(i.owner_runs ? { copy: "📋 Copy command" } : {}) } }), // Board rows: reasons on hover and click (inline on Approvals)
   });
   return row;
 }
@@ -577,7 +577,7 @@ const ago2 = (t) => {
 const PSTATE = {
   moving: { icon: "▶", label: "moving: working now" },
   waiting: { icon: "⚠", label: "waiting on you" },
-  denied: { icon: "⛔", label: "denied: tool calls refused recently (see Needs You)" },
+  denied: { icon: "⛔", label: "denied: tool calls refused recently (see Approvals)" },
   idle: { icon: "●", label: "idle: finished its turn" },
   paused: { icon: "⏸", label: "paused: idle, and its table is parked" },
   exited: { icon: "⏏", label: "exited: no Claude session" },

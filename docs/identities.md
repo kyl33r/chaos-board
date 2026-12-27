@@ -66,7 +66,7 @@ afterwards.
 
 An ssh identity has no login: make the key, add it at the provider, and add a `Host` alias in `~/.ssh/config`.
 
-## Checks and Needs You
+## Checks and Approvals
 
 `board identity verify [id]` runs each provider's read-only status command in the identity's location:
 
@@ -84,7 +84,7 @@ Only the state, handle, plan and expiry are kept. Raw output is never stored. A 
 one reads `mismatch`. The server checks each identity every `identity.check_h` hours. Identities on another
 machine are checked over ssh (`compute.host_ssh`).
 
-Any state other than `ok` or `unknown` raises a Needs You item that carries the exact login line. So does
+Any state other than `ok` or `unknown` raises a needs-you item on Approvals that carries the exact login line. So does
 `unreachable` twice in a row, or expiry within `identity.warn_d` days. The next `ok` check closes the item.
 
 ## Grants

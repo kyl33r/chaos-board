@@ -4,7 +4,7 @@
 // that one login's directory for one process and strips every other credential variable, so no shared
 // active account is ever switched and no run falls back to an API key. Logging in is the owner's, at a
 // terminal, through the provider's own flow. Agents get an exact, expiring grant bound to the journal, never
-// a login. Status checks only read; a login that needs the owner raises a Needs You item with the line.
+// a login. Status checks only read; a login that needs the owner raises an Approvals item with the line.
 // Same OS user: this is audit, isolation and consent, not a security boundary.
 import type { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, chmodSync, readFileSync } from "node:fs";
@@ -353,7 +353,7 @@ export async function verifyIdentities(db: Database, f: { id?: string; provider?
 const ALERT_KEY = (id: string) => `auto:identity:${id}`;
 const SYSTEM: Ctx = { actor: "board:identity", role: "master", reason: "identity health" };
 export const loginLine = (i: Identity) => SPECS[i.provider].login(i) ? `${B} identity login ${i.provider} --name ${i.name}${isLocal(i.machine) ? "" : ` --machine ${i.machine}`}` : i.provider === "ssh" ? `check the key for ${i.location.ref} (ssh -T git@${i.location.ref})` : `${B} identity verify ${i.id}`;
-/** Open, update or resolve the identity's Needs You item: anything but ok, unreachable twice in a row, or expiry close. */
+/** Open, update or resolve the identity's needs-you item: anything but ok, unreachable twice in a row, or expiry close. */
 export function healthAlert(db: Database, i: Identity, now = nowS()): number | null {
   const warnD = Number(getSetting(db, "identity.warn_d") ?? 3);
   const soon = i.expires_at != null && i.expires_at - now < warnD * 86_400;
@@ -591,7 +591,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "identity.verify", tool: "identity_verify", write: true,
-    summary: "Run the read-only status checks (gh/glab auth status in the identity's directory, claude auth status, codex login status, npm whoami, ssh -T, the secret's fingerprint): state, handle, plan and expiry are kept; raw output never is. A wrong account reads mismatch; a login that needs the owner raises Needs You. Agents may run it.",
+    summary: "Run the read-only status checks (gh/glab auth status in the identity's directory, claude auth status, codex login status, npm whoami, ssh -T, the secret's fingerprint): state, handle, plan and expiry are kept; raw output never is. A wrong account reads mismatch; a login that needs the owner raises a needs-you item on Approvals. Agents may run it.",
     props: { id: idProp, provider: { type: "string", description: "only this provider" }, due: { type: "boolean", description: "only those not checked within identity.check_h" } }, positional: ["id"],
     run: (db, a) => verifyIdentities(db, { id: a.id ? String(a.id) : undefined, provider: a.provider, due: !!a.due }),
   },

@@ -13,8 +13,7 @@
     { id: "page.jobs", op: "jobs", group: "Pages", label: "Jobs: fleetq jobs and runs across machines", key: "6", global: true },
     { id: "page.stats", op: "stats", group: "Pages", label: "Spend", key: "7", global: true },
     { id: "page.secrets", op: "secret.list", group: "Pages", label: "Secrets", key: "8", global: true },
-    { id: "page.ledger", op: "decisions", group: "Pages", label: "Ledger: decisions, their basis and what followed", key: "9", global: true },
-    { id: "page.needs", op: "needs", group: "Pages", label: "Needs: waiting, denied calls, allow rules", key: "1", global: true },
+    { id: "page.approvals", op: "needs", group: "Pages", label: "Approvals: decide, review, the ledger and the grants", key: "1", global: true },
     { id: "page.schedules", op: "schedules", group: "Pages", label: "Schedules", key: "4", global: true },
     { id: "page.map", op: "game.map", group: "Pages", label: "Map: game mode's map, quests and character (game mode on)", key: "M", global: true },
     { id: "page.settings", op: "settings.list", group: "Pages", label: "Settings", key: ",", global: true },
@@ -58,6 +57,11 @@
     { id: "board.filter", op: "focus", group: "Tables", label: "filter the board (tag:a tag:b, tag:a,b, -tag:x)", key: "f" },
     { id: "tags.manage", op: "tag.list", group: "Tables", label: "tags: list, rename, merge, colour", key: "g" },
   ];
+  /**
+   * Pages and sections folded into another, read through when a saved order or keymap names them: Needs and the
+   * Ledger are Approvals now (docs/permissions.md, "The Approvals page"). Nothing stored is rewritten.
+   */
+  const ALIASES = { needs: "approvals", ledger: "approvals" };
   const BY_ID = new Map(ACTIONS.map((a) => [a.id, a]));
   const DEFAULTS = Object.fromEntries(ACTIONS.map((a) => [a.id, a.key]));
   const NONE = "none";
@@ -102,6 +106,7 @@
 
   /** Defaults plus overrides: action → key, or null when unbound. Unknown actions are ignored. */
   function resolve(overrides = {}) {
+    overrides = unaliasKeys(overrides);
     const out = {};
     for (const a of ACTIONS) {
       const k = Object.prototype.hasOwnProperty.call(overrides ?? {}, a.id) ? overrides[a.id] : a.key;
@@ -121,6 +126,7 @@
   function check(overrides) {
     const errs = [];
     if (!overrides || typeof overrides !== "object" || Array.isArray(overrides)) return ["must be an object of action → key"];
+    overrides = unaliasKeys(overrides);
     for (const [id, k] of Object.entries(overrides)) {
       if (!BY_ID.has(id)) errs.push(`unknown action "${id}"`);
       else if (!validKey(k)) errs.push(`"${k}" is not a key name (e.g. j, J, ?, Enter, Ctrl-k, or none)`);
@@ -132,7 +138,7 @@
   /** Overrides with only the entries that differ from the defaults. */
   function normalize(overrides) {
     const out = {};
-    for (const [id, k] of Object.entries(overrides ?? {})) if (BY_ID.has(id) && DEFAULTS[id] !== k) out[id] = k;
+    for (const [id, k] of Object.entries(unaliasKeys(overrides) ?? {})) if (BY_ID.has(id) && DEFAULTS[id] !== k) out[id] = k;
     return out;
   }
 
@@ -179,13 +185,30 @@
   // ---- the sidebar's sections and pages: the number keys 1–9 follow the shown pages, top to bottom ----
   /** Sections in their built-in order, each with its pages. Settings (,) and Map (M) keep their own keys. */
   const SECTIONS = [
-    { id: "needs", label: "Needs", pages: ["needs"] },
+    { id: "approvals", label: "Approvals", pages: ["approvals"] },
     { id: "work", label: "Work", pages: ["goals", "board", "schedules"] },
     { id: "fleet", label: "Fleet", pages: ["compute", "jobs", "stats"] },
-    { id: "system", label: "System", pages: ["secrets", "ledger", "settings"] },
+    { id: "system", label: "System", pages: ["secrets", "settings"] },
     { id: "game", label: "Game", pages: ["map"] },
   ];
   const UNNUMBERED = ["settings", "map"];
+  /** A stored list of page or section ids with the old ids read as their new one (the first place wins; Needs before the Ledger). */
+  function unalias(list) {
+    if (!Array.isArray(list)) return list;
+    const hasNeeds = list.includes("needs") || list.includes("approvals");
+    return list.filter((p) => !(p === "ledger" && hasNeeds)).map((p) => ALIASES[p] ?? p);
+  }
+  /** A stored keymap with page.needs read as page.approvals (page.ledger only when nothing else names Approvals). */
+  function unaliasKeys(overrides) {
+    if (!overrides || typeof overrides !== "object" || Array.isArray(overrides)) return overrides;
+    const out = {};
+    for (const [id, k] of Object.entries(overrides)) {
+      const p = /^page\.(.+)$/.exec(id)?.[1], to = p && ALIASES[p] ? `page.${ALIASES[p]}` : id;
+      if (to !== id && (Object.prototype.hasOwnProperty.call(overrides, to) || (p === "ledger" && Object.prototype.hasOwnProperty.call(overrides, "page.needs")))) continue;
+      out[to] = k;
+    }
+    return out;
+  }
   const NUMBERED = SECTIONS.flatMap((x) => x.pages).filter((p) => !UNNUMBERED.includes(p));
   /** A list made safe against a known set: its known ids in its order, unknown and repeated ones dropped, new ones appended. */
   function pageOrder(stored, available = NUMBERED) {
@@ -201,10 +224,11 @@
    */
   function layout(saved) {
     const s = saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
-    const flat = Array.isArray(saved) ? saved : null;
-    return pageOrder(s.sections, SECTIONS.map((x) => x.id)).map((id) => {
+    const flat = Array.isArray(saved) ? unalias(saved) : null;
+    const pagesOf = (id) => unalias([...(s.pages?.[id] ?? []), ...Object.entries(ALIASES).filter(([, to]) => to === id).flatMap(([from]) => s.pages?.[from] ?? [])]);
+    return pageOrder(unalias(s.sections), SECTIONS.map((x) => x.id)).map((id) => {
       const sec = SECTIONS.find((x) => x.id === id);
-      return { id, label: sec.label, pages: pageOrder(flat ? flat.filter((p) => sec.pages.includes(p)) : s.pages?.[id], sec.pages) };
+      return { id, label: sec.label, pages: pageOrder(flat ? flat.filter((p) => sec.pages.includes(p)) : pagesOf(id), sec.pages) };
     });
   }
   /** The layout after moving a page within its section, or its whole section, by one place. */
@@ -223,7 +247,7 @@
     if (tabLeft + tabWidth + pad > scrollLeft + clientWidth) return tabLeft + tabWidth + pad - clientWidth;
     return scrollLeft;
   }
-  /** The Needs tab's one badge: what waits on you plus the denied calls awaiting a decision, the split in its tooltip. */
+  /** The Approvals tab's one badge: what waits on you plus the denied calls awaiting a decision, the split in its tooltip. */
   const needsBadge = (waiting, denied, risky) => ({ n: waiting + denied, risky, title: `${waiting} waiting on you · ${denied} denied call${denied === 1 ? "" : "s"} awaiting a decision` });
   /** What is saved for the sidebar's layout; the top bar's own order (top) is kept as it was. */
   const toSaved = (lay, saved) => ({ ...(saved && typeof saved === "object" && !Array.isArray(saved) && Array.isArray(saved.top) ? { top: saved.top } : {}),
@@ -236,7 +260,7 @@
    * page it follows in the built-in order.
    */
   function topOrder(saved) {
-    const own = saved && typeof saved === "object" && !Array.isArray(saved) && Array.isArray(saved.top) ? saved.top : null;
+    const own = saved && typeof saved === "object" && !Array.isArray(saved) && Array.isArray(saved.top) ? unalias(saved.top) : null;
     const base = own ?? layout(saved).flatMap((x) => x.pages);
     const out = [];
     for (const p of base) if (TOP_PAGES.includes(p) && !out.includes(p)) out.push(p);
@@ -274,7 +298,7 @@
   let lastOverrides = {};
 
   globalThis.Keymap = {
-    ACTIONS, DEFAULTS, PRESETS, NONE, NUMBERED, SECTIONS, pageOrder, movePage, layout, moveInLayout, toSaved, topOrder, dropInOrder, withTop, stripEdges, stripScrollTo, needsBadge,
+    ACTIONS, DEFAULTS, PRESETS, NONE, NUMBERED, SECTIONS, ALIASES, unalias, pageOrder, movePage, layout, moveInLayout, toSaved, topOrder, dropInOrder, withTop, stripEdges, stripScrollTo, needsBadge,
     /** Number the shown pages in this order, then re-apply the owner's overrides. */
     order(shown) { numberPages(shown); this.use(lastOverrides); },
     validKey, keyOf, resolve, conflicts, check, normalize, rebind, reset, label, display,

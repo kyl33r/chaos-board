@@ -88,7 +88,7 @@ describe("matcher, per field", () => {
 
 describe("contract", () => {
   test("every page has its adapters; each adapter names its page and only known fields", () => {
-    const pages = readdirSync(`${ROOT}/public/pages`).filter((f) => f.endsWith(".js")).map((f) => f.replace(/\.js$/, "")).filter((p) => p !== "denied");
+    const pages = readdirSync(`${ROOT}/public/pages`).filter((f) => f.endsWith(".js")).map((f) => f.replace(/\.js$/, "")).filter((p) => p !== "denied" && p !== "ledger"); // lanes Approvals mounts, not pages
     for (const p of ["board", ...pages]) expect([p, Array.isArray(PAGES[p])]).toEqual([p, true]);
     for (const [name, a] of Object.entries(ADAPTERS)) {
       expect(PAGES[a.page]).toContain(name);

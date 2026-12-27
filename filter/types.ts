@@ -46,9 +46,9 @@ export interface RowFacts {
   risk?: string[];
 }
 
-export type PageName = "board" | "needs" | "stats" | "compute" | "secrets" | "settings";
+export type PageName = "board" | "approvals" | "stats" | "compute" | "secrets" | "settings";
 
-/** One kind of row a page shows (Needs You has two: choices and denials). */
+/** One kind of row a page shows (Approvals has two: choices and denials). */
 export interface Adapter<Row = unknown> {
   page: PageName;
   source: string;

@@ -452,7 +452,7 @@ const CLI_ONLY: Record<string, string[]> = {
     `${B} ops describe <op>\n      Its arguments, checks, steps, undo, digest and grant.`,
     `${B} ops dry-run <op> [--arg value…]\n      The checks and the dry-run step only. Nothing changes; no grant needed.`,
     `${B} ops run <op> [--arg value…]\n      Run it: checks, dry run, then apply, verify, and the rollback when verify fails. An agent needs a live grant; destructive, merge, release and publish ops only prepare and print the owner's line.`,
-    `${B} ops request <op> [--arg value…]\n      A dry run that also asks the owner for a grant on Needs You, with the exact line to type.`,
+    `${B} ops request <op> [--arg value…]\n      A dry run that also asks the owner for a grant on Approvals, with the exact line to type.`,
     `${B} ops grant <op> --until YYYY-MM-DD [--cap USD]\n      The owner, at a terminal: a grant of at most 14 days, bound to the op's digest (an edit voids it). --cap for spend ops.`,
     `${B} ops revoke <op>\n      Anyone: end its grant.`,
     `${B} ops halt\n      Anyone: stop running ops (they roll back), revoke every grant, refuse runs until resume.`,

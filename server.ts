@@ -27,12 +27,14 @@ const BUILD = buildId();
 const NO_CACHE = { "cache-control": "no-cache" };
 
 /** The page URLs (public/nav.js PAGE_META), and the old ones that redirect to them. */
-export const PAGE_URLS = ["/", "/needs", "/work/goals", "/work/board", "/work/schedules", "/fleet/resources", "/fleet/jobs", "/fleet/spend", "/system/secrets", "/system/ledger", "/system/settings", "/game/map"];
+export const PAGE_URLS = ["/", "/approvals", "/work/goals", "/work/board", "/work/schedules", "/fleet/resources", "/fleet/jobs", "/fleet/spend", "/system/secrets", "/system/settings", "/game/map"];
 export const OLD_URLS: Record<string, string> = {
   "/board": "/work/board", "/focus": "/work/goals", "/schedules": "/work/schedules", "/compute": "/fleet/resources", "/fleet/machines": "/fleet/resources", "/stats": "/fleet/spend",
   "/secrets": "/system/secrets", "/settings": "/system/settings", "/map": "/game/map",
-  // Denied calls and the allowlist are sections of Needs now.
-  "/denied": "/needs#denied", "/system/permissions": "/needs#denied", "/permissions": "/needs#denied",
+  // Needs and the Ledger are one page, Approvals (docs/permissions.md, "The Approvals page"); denied calls and
+  // the allowlist are sections of it.
+  "/needs": "/approvals", "/system/ledger": "/approvals#ledger", "/ledger": "/approvals#ledger",
+  "/denied": "/approvals#denied", "/system/permissions": "/approvals#denied", "/permissions": "/approvals#denied",
 };
 
 export function serve(port: number) {
@@ -72,7 +74,7 @@ export function serve(port: number) {
       // The page's token, again (after a restart or a daily rotation): same-origin pages only.
       if (url.pathname === "/api/ui-nonce") return req.headers.get("sec-fetch-site") === "same-origin" ? Response.json({ nonce: uiToken() }, { headers: NO_CACHE }) : Response.json({ error: "not found" }, { status: 404 });
       // chaos up / status: is this the board, and is it well?
-      // Needs → Allow rules: the allowlist, the mode and the review journal, read-only (edits stay `chaos perms`, owner, CLI).
+      // Approvals → Allow rules: the allowlist, the mode and the review journal, read-only (edits stay `chaos perms`, owner, CLI).
       if (url.pathname === "/api/perms") {
         const { loadRules } = await import("./perms");
         const journal = await import("./perm-journal");

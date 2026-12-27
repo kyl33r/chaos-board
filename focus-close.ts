@@ -316,7 +316,7 @@ export function request(db: Database, ctx: Ctx, tag: string, a: { overrides?: un
   return {
     request: { ...r, preview: undefined }, preview: p,
     compact: [`Request ${id}: close focus "${p.title}" (${p.rows.length} items), waiting on the owner. Nothing changed yet.`,
-      `The owner sees one row on Needs You and the Focus page. It expires in 24 h; a request for the same focus replaces it.`, "", previewText(p, id)].join("\n"),
+      `The owner sees one row on Approvals and the Focus page. It expires in 24 h; a request for the same focus replaces it.`, "", previewText(p, id)].join("\n"),
   };
 }
 
@@ -469,7 +469,7 @@ export function previewText(p: Preview, request?: number): string {
     `GOALS (${p.goals.length})  close with the focus: ${p.goals.map((g) => `#${g}`).join(" ")}`,
     "",
     `Result: ${p.summary.slice(p.title.length + 2)}`,
-    request != null ? `apply:  board focus close ${p.tag} --request ${request} --apply      (the owner only; Needs You or the Focus page: Apply defaults)`
+    request != null ? `apply:  board focus close ${p.tag} --request ${request} --apply      (the owner only; Approvals or the Focus page: Apply defaults)`
       : `apply:  board focus close ${p.tag} --apply      (the owner only; the Focus page: Apply defaults)`,
     `change: board focus close ${p.tag} --park <ids> --carry <ids> --close <ids> --keep <ids> [--to <tag>]`,
   ].filter((l): l is string => l != null).join("\n");

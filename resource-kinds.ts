@@ -33,7 +33,7 @@ const machineOf = (a: any, machines: string[]) => {
 
 export interface ResourceRequest { id: number; kind: Kind; verb: "clean" | "allocate"; host: string; by: string; reason: string; at: number; expires_at: number; expired: boolean; state: string; title: string; apply: string; lines: string[] }
 export const applyLine = (kind: Kind, id: number, verb: "clean" | "allocate") => (verb === "clean" ? clean.applyLine(id) : allocApplyLine(kind, id));
-/** Every pending request, any kind or verb: Needs You, the Resources page and Settings → Cleanup list them. */
+/** Every pending request, any kind or verb: Approvals, the Resources page and Settings → Cleanup list them. */
 export function pendingRequests(db: Database, now = nowS()): ResourceRequest[] {
   ensureRequests(db);
   const cleans = clean.pendingCleans(db, now).map((r): ResourceRequest => ({ id: r.id, kind: "storage", verb: "clean", host: r.host, by: r.by, reason: r.reason, at: r.at, expires_at: r.expires_at, expired: r.expired,

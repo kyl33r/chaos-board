@@ -524,7 +524,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "schedule.add", write: true,
-    summary: "Add a manual schedule, for one the board can't discover (a cloud routine). The owner's is added; an agent's is a request on Needs You that the owner applies (schedule apply <id>).",
+    summary: "Add a manual schedule, for one the board can't discover (a cloud routine). The owner's is added; an agent's is a request on Approvals that the owner applies (schedule apply <id>).",
     props: { name: { type: "string", description: "what it is" }, where: { type: "string", description: "where it runs" }, cron: { type: "string", description: 'a five-field cron expression, e.g. "0 19 * * *"' },
       tz: { type: "string", description: "the cron's time zone (IANA, e.g. UTC); default this Mac's" }, owner: { type: "string", description: "a pane or a person" }, note: { type: "string", description: "a note" }, link: { type: "string", description: "a page with its runs" } },
     required: ["name", "cron"],

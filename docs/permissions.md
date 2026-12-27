@@ -20,7 +20,7 @@ allowlist grants. It works like Claude Code's permission rules.
 | Rule | An agent's command that matches it |
 | --- | --- |
 | `deny` | Refused, even a command agents may run anyway. |
-| `ask` | Refused, and added to the owner's Needs You list with the exact command to run. |
+| `ask` | Refused, and added to the owner's Approvals page with the exact command to run. |
 | `allow` | Runs as the owner, an owner-only command too. Logged as granted. |
 | none | Unchanged: the command's own checks apply. Owner-only commands refuse agents. |
 
@@ -276,7 +276,7 @@ a value taken out or holds a `*`. Review actions are the owner's, at a terminal,
 
 ## Denied actions page (design)
 
-Status: built (denials.ts, public/pages/denied.js, public/denials-core.js, gate.ts; shown on the Needs You page, needs.ts and public/pages/needs.js). The owner approved both open decisions below.
+Status: built (denials.ts, public/pages/denied.js, public/denials-core.js, gate.ts; shown on the Approvals page, needs.ts and public/pages/approvals.js). The owner approved both open decisions below.
 
 ### Goal
 
@@ -351,8 +351,8 @@ Hard rules:
 
 ### Page
 
-- Its place: the "Denied calls" section of the **Needs** page (key 1, keymap action `page.needs`, route
-  `/needs#denied`; `/denied` redirects there; see "The Needs page" below). The "Waiting on you" section lists
+- Its place: the "Denied calls" section of the **Approvals** page's Decide lane (key 1, keymap action
+  `page.approvals`, route `/approvals#denied`; `/denied` redirects there; see "The Approvals page" below). The "Waiting on you" section lists
   needs-you items, imported prompts and panes waiting for input (`chaos needs --json`, read-only; clearing
   an item is the owner's). The nav badge counts both: your choices plus new denied rows, red when a denied
   one is high risk. Shared filters (pane, tag, time) apply to both tables; each has its own sort (kept in the
@@ -401,25 +401,48 @@ for a risk confirmation; high risk is a label.
 - Send to pane is one click; bulk Send N has no batches (2026-12-10).
 - No Allow rule option: the page gets a denied call to its pane, nothing else (2026-12-10).
 
-## The Needs page (the owner, 2026-12-23)
+## The Approvals page (the owner, 2026-12-28)
 
-Needs (key 1) is one page with four sections that scroll in one view. Each has an anchor, and pills at the
-top jump to it:
+Approvals (key 1, `/approvals`) is the old Needs and Ledger pages folded into one. It has four lanes that scroll
+in one view, in this order. Each lane has an anchor, and pills at the top jump to it:
 
-| Section | Anchor | What it holds |
+| Lane | Anchor | What it holds |
 |---|---|---|
-| Next 3 per focus | `#next` | Per focus, the three asks that most need you, blocking alerts pinned, the rest folded (docs/work-items.md, "Next 3 per focus"). |
-| Waiting on you | `#waiting` | The needs-you queue, including an agent's close-focus or storage-clean request. |
-| Denied calls | `#denied` | Agents' denied tool calls, with Send to pane, Copy, Dismiss and the bulk approve. |
-| Allow rules | `#rules` | The allowlist (allow, ask, deny), the mode (explicit or audit), and the review journal: how many entries to review, and whether the hash chain is intact. |
+| Decide | `#decide` | What waits on you now. **Next 3 per focus** (`#next`; docs/work-items.md, "Next 3 per focus"), **Waiting on you** (`#waiting`: needs-you items, imported prompts, panes waiting, close and clean requests, and ledger rows pending you, each with the exact line to type and Copy), and **Denied calls** (`#denied`: agents' denied tool calls, with Send to pane, Copy, Dismiss and the bulk approve). |
+| Review | `#review` | Things to read: the rows whose lane is Review (below). Read, then Done from the row's ▸. |
+| Ledger | `#ledger` | The decision trail (docs/decisions.md, "The Ledger lane"): the append-only list with filter pills by project, kind and actor, a status filter, a count per basis (each a filter), a search, sort and history. |
+| Grants | `#grants` | Every grant in force, soonest to end first, each with its end and the exact line that revokes it (Copy), then **Allow rules** (`#rules`: the allowlist, the mode and the review journal). |
 
-A summary line at the top reads, for example, "3 waiting, 2 denied, audit mode off". The page reads the rules
-from `/api/perms`, read-only; they still change only through `chaos perms …`, by the owner at a terminal. Every
-action and every owner-only gate is as before, and the CLI and MCP are unchanged.
+The Grants lane reads one endpoint, `GET /api/grants` (`grants.ts`; the CLI is `chaos grants [--source]`,
+read-only). It lists:
 
-Permissions is no longer a page of its own. `/denied`, `/system/permissions` and `/permissions` redirect to
-`/needs#denied`, with their query. The number keys close up: Secrets moves from 8 to 7. `[` focuses Waiting
-on you and `]` focuses Denied calls; Tab switches between them.
+| Kind | Store | Revoke line |
+|---|---|---|
+| ops grant | `ops_grants` (docs/ops.md) | `chaos ops revoke <op>` |
+| external allow rule with an expiry | the allowlist's `[external]` section | `chaos perms rm --external <id>` |
+| identity grant | `identity_grants` (docs/identities.md) | `chaos identity revoke <grant>` |
+| resource allocation grant | `resource_grants` (docs/processes.md) | `chaos resources <kind> revoke <grant>` |
+| cleanup grant | `storage_clean_grants`, read only when the board has that table | `chaos storage clean revoke <id>` |
+| ledger grant (for example full-autonomy) | the decision ledger, kind `grant` | `chaos decide supersede <id> --status reversed` |
+
+A revoked or ended grant, and a deny or ask rule, is left out. A ledger grant has no end and shows "until revoked".
+
+**Review or Decide.** Each row keeps its kind of ask (below), so Next 3 and its kind filter rank exactly as
+before; the lane is a separate fact, `view.lane` on `/api/needs` (`needs-view.ts` `laneOf`). A row is Review when
+it is an FYI, or when its ask or title starts with "review" or "read", or it names a report without asking a
+question. A line to type, a question, a pane waiting, and a close, clean or ledger request are Decide. An owner tag
+`ask-review` puts a row in Review; `ask-type` or `ask-decide` keeps it in Decide.
+
+A summary line at the top reads, for example, "3 to decide, 1 to review, 2 denied, 4 grants in force, audit mode
+off". The page reads the rules from `/api/perms`, read-only; they still change only through `chaos perms …`, by
+the owner at a terminal. Every action and every owner-only gate is as before, and the CLI and MCP are unchanged
+except for the new read-only `chaos grants`.
+
+`/needs` redirects to `/approvals`, `/system/ledger` to `/approvals#ledger`, and `/denied`, `/system/permissions`
+and `/permissions` to `/approvals#denied`, each with its query. The Ledger's key 9 is free: the number keys follow
+the pages shown. A saved page order or keymap that still names `needs` or `ledger` (or `page.needs`,
+`page.ledger`) is read as Approvals; nothing stored is rewritten. `[` focuses Waiting on you and `]` focuses
+Denied calls; Tab switches between them. Ctrl+J lists the lanes, their sections and the ledger's rows.
 
 ### Waiting on you, by kind of ask (the owner, 2026-12-23)
 
@@ -459,14 +482,14 @@ FYI (1)
 
 ### What reaches you, and how
 
-Everything that waits on the owner shows on Needs and counts in its tab's badge. Only two events also raise a
+Everything that waits on the owner shows on Approvals and counts in its tab's badge. Only two events also raise a
 desktop notification. The table lists each event, where it shows, and what else happens.
 
 | Event | Where it shows | Notification | Afterwards |
 |---|---|---|---|
-| An agent marks an item needs-you, or a prompt is imported | Needs → Waiting on you (by kind of ask); the badge | none | Approve, reply, Done or delete it from its row |
+| An agent marks an item needs-you, or a prompt is imported | Approvals → Decide → Waiting on you (by kind of ask), or Review when it is something to read; the badge | none | Approve, reply, Done or delete it from its row |
 | A pane waits for input (a question, a dialog) | Waiting on you, "pane waiting"; the badge | none | Open the pane and answer |
-| An agent's tool call is denied | Needs → Denied calls; the badge, red when high risk | none | Send to the pane, Copy, Dismiss, or approve in bulk |
+| An agent's tool call is denied | Approvals → Decide → Denied calls; the badge, red when high risk | none | Send to the pane, Copy, Dismiss, or approve in bulk |
 | A secret use is refused or blocked (docs/secret-guardrails.md) | the secret's history and the board's history | yes, a macOS notification "Chaos Board: secret refused" | none needed; the agent was told why |
 | A machine's main disk falls below `storage.alert_pct` (10%) | an Inbox needs-you item; Machines → Storage; Settings → Cleanup | none | Clears itself above `storage.clear_pct` (12%) |
 | An agent asks to clean worktrees or close a focus | Waiting on you with the exact line (a cleanup is applied only by typing it at a terminal; a focus close has Apply); Settings → Cleanup | none | On apply, each affected pane gets one notice: a report on its item and in `board mine` |

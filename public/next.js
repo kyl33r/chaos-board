@@ -1,6 +1,6 @@
 // Next 3 per focus (next.ts, docs/work-items.md): the server ranks (/api/next, the same nextList as `board next`);
 // this file only draws it, in two places:
-//   NextView.cards(el): one card per focus on the Needs page, its top 3 and a fold ("N more (k blocking)") that
+//   NextView.cards(el): one card per focus on the Approvals page (Decide lane), its top 3 and a fold ("N more (k blocking)") that
 //     opens in place; whether a focus is open is this viewer's own (localStorage, one key per focus);
 //   NextView.table(el): the Full list, the Board page's needs view (/work/board?view=needs&focus=…&state=…&kind=…
 //     &owner=…&sort=…): every row of one focus (or all), its filters and sort in the URL.
@@ -53,7 +53,7 @@
       h("div", { class: "x3more" }, tog, h("a", { href: fullUrl(f.focus), "data-op": "ui:view" }, "Full list →")));
   }
 
-  /** The Needs page's cards: the top 3 per focus, the rest of each focus fetched once so the fold opens in place. */
+  /** The Approvals page's cards: the top 3 per focus, the rest of each focus fetched once so the fold opens in place. */
   async function cards(el) {
     let top, all;
     try { [top, all] = await Promise.all([fetch("/api/next").then((r) => r.json()), fetch("/api/next?n=0").then((r) => r.json())]); }

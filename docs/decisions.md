@@ -3,7 +3,7 @@
 When agents work on their own under the owner's grant, the owner needs to see what they decided and why. The
 ledger is that trail: one row per decision, recommendation or action, with the recommended path, what was
 chosen, the basis it ran on, who recorded it, its status and the evidence. It lives in `decisions.ts`; the CLI,
-MCP and the Ledger page read the same rows.
+MCP and the Ledger lane of the Approvals page read the same rows.
 
 ## A row
 
@@ -54,8 +54,8 @@ board decide grant full-autonomy --scope "project development" \
 ```
 
 Action rows cite it with `--basis grant:full-autonomy`. Recording the same name again supersedes the old grant,
-and the owner revokes one with `board decide supersede <id> --status reversed`. The page lists the current grants
-with how many rows ran under each.
+and the owner revokes one with `board decide supersede <id> --status reversed`. The Grants lane of Approvals lists
+the current grants with that line and how many rows ran under each.
 
 ## Kinds
 
@@ -117,16 +117,17 @@ date, project and title, so importing the same file again skips every line it al
 
 `test/fixtures/decisions-seed.tsv` is a small example.
 
-## The Ledger page
+## The Ledger lane
 
-System → Ledger (`/system/ledger`, key `9`). On top, the grants with their scope, exclusions and the rows under
-each; then a count per basis and how many rows wait on the owner (each a filter). Below, pills by project and
-kind with counts, a search, a status filter, sort, group by project and a History box, all kept in the URL.
-A row opens to its full record and the line that supersedes it. `?d=<id>` opens one row. Ctrl+J jumps to the
-grants, the counts, each project and each row.
+The ledger is the Ledger lane of the Approvals page (`/approvals#ledger`; docs/permissions.md, "The Approvals
+page"). `/system/ledger` redirects there with its query, and key `9` is free. On top, a count per basis and how
+many rows wait on the owner (each a filter). Below, pills by project, kind and actor with counts, a search, a status
+filter, sort, group by project and a History box, all kept in the URL. A row opens to its full record and the
+line that supersedes it. `?d=<id>` opens one row. The grants themselves, with their scope, exclusions and the
+rows under each, are in the Grants lane beside it. Ctrl+J jumps to the counts, each project and each row.
 
 ## Pending owner
 
-A current row with status `pending owner` is a decision on Needs and in Next 3 (its focus is the tag its project
+A current row with status `pending owner` is a decision in the Decide lane of Approvals and in Next 3 (its focus is the tag its project
 names, or a goal it links to), and in `board mine`. Its ask is the line that records the owner's call:
 `board decide supersede <id> --status applied --basis owner`. Once a later row supersedes it, it leaves the queue.

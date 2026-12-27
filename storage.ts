@@ -8,7 +8,7 @@
 //     in full, so its sizes are upper bounds. Known regenerable caches come with the command that clears
 //     them, printed for the owner to run; the board never runs it.
 //   - the alert: the main disk below storage.warn_pct (15) free is a warning on the card; below
-//     storage.alert_pct (10) it is a Needs You item that resolves itself once free space is back above
+//     storage.alert_pct (10) it is a needs-you item that resolves itself once free space is back above
 //     storage.clear_pct (12).
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
@@ -311,7 +311,7 @@ export function storageByHost(db: Database, nowMs = Date.now()): Record<string, 
 
 /**
  * Start a folder scan in the background when one is due: every storage.scan_s, or once when the disk is low
- * and the last scan is over an hour old (so the Needs You item can name the biggest folders). Never awaited.
+ * and the last scan is over an hour old (so the needs-you item can name the biggest folders). Never awaited.
  */
 export function scanIfDue(db: Database, host: string, r: DiskRead, now = Date.now()) {
   if (scanning) return;

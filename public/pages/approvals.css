@@ -1,0 +1,46 @@
+/* Approvals: four lanes in one view (Decide, Review, Ledger, Grants). Colors come from style.css variables, so
+   every theme works. */
+.needs .nhead { flex-wrap: wrap; gap: 0.5rem; }
+.needs .nhead h2 { min-width: 0; overflow-wrap: anywhere; }
+.needs .dbar { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; min-width: 0; }
+.needs .dfilter { display: inline-flex; align-items: center; gap: 0.25rem; min-width: 0; }
+.needs .dfilter select { max-width: 11rem; min-width: 0; }
+.ngrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+@media (max-width: 1100px) { .ngrid { grid-template-columns: minmax(0, 1fr); } }
+.ncol { min-width: 0; border-radius: 8px; }
+.ncol.focused, .ntable.focused { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ntable .thead { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.ntable .thead .spacer { flex: 1; }
+.ntable .ntext { min-width: 0; width: 9rem; max-width: 100%; }
+.ntable .thead select { max-width: 12rem; min-width: 0; }
+.nrow:last-child { border-bottom: 0; }
+.nrow.sel, .denied .drow.sel { background: var(--select); }
+.nrow .nage { font-variant-numeric: tabular-nums; font-size: 0.75rem; color: var(--muted); }
+.nsrc { flex: none; display: inline-block; border-radius: 999px; padding: 0 0.5rem; font-size: 0.6875rem; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.nsrc.src-pane { color: var(--warn); border-color: var(--warn); }
+.nsrc.src-item { color: var(--accent); border-color: var(--accent); }
+.needs .pad { padding: 0.75rem; }
+
+/* quick replies on Approvals */
+
+.nbulk { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; min-width: 0; }
+
+/* the lanes */
+.approvals .nlane { margin: 0 0 28px; padding-top: 4px; border-top: 1px solid var(--line); scroll-margin-top: 110px; }
+.approvals .nlaneh { margin: 10px 0 8px; font-size: 1.05rem; }
+.approvals .nlaneh .muted { font-weight: 400; font-size: 0.85rem; }
+.approvals .ncta { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.approvals .ncta .nlinecmd { max-width: 28em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+/* Grants: one row per grant: kind, what and for whom, until, and the revoke line with Copy */
+.approvals .glist { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-bottom: 12px; }
+.approvals .grow { display: grid; grid-template-columns: 7.5em minmax(12em, 1fr) 11em minmax(0, 30em); gap: 10px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); min-width: 0; }
+.approvals .grow > .nsrc { justify-self: start; }
+.approvals .grow:last-child { border-bottom: 0; }
+.approvals .grow.soon .guntil { color: var(--warn); }
+.approvals .grow .gwhat { min-width: 0; overflow-wrap: anywhere; }
+.approvals .grow .grevoke { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.approvals .grow .grevoke code { overflow-wrap: anywhere; font-size: 12px; }
+@media (max-width: 760px) {
+  .approvals .grow { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .approvals .ncta .nlinecmd { max-width: 14em; }
+}

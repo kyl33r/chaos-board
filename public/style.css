@@ -437,7 +437,7 @@ button.spill.handoff { cursor: pointer; background: none; color: var(--accent); 
 .item .nqr { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; min-width: 0; }
 .item .nreply { width: 9rem; max-width: 100%; min-width: 0; }
 
-/* the action group wraps inside narrow rows (Needs You columns, phones) */
+/* the action group wraps inside narrow rows (Approvals columns, phones) */
 .item > .foot > .cta { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.25rem; min-width: 0; max-width: 100%; }
 .item > .foot > .cta > * { min-width: 0; }
 .item .rwhy { overflow-wrap: anywhere; }
@@ -465,7 +465,7 @@ button.off { opacity: 0.45; cursor: not-allowed; }
 .item .dbtn { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0 0.25rem; }
 .spill.ownrun { background: var(--warn-bg, #fff4d6); color: var(--warn-fg, #7a5200); }
 
-/* Deleted (✗) items: one collapsed section at the bottom of the Board and Needs You */
+/* Deleted (✗) items: one collapsed section at the bottom of the Board and Approvals */
 details.deleted { margin: 1rem 0; border-top: 1px solid var(--line, var(--border)); padding-top: 0.5rem; }
 details.deleted > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
 details.deleted .item { opacity: 0.8; }
@@ -631,7 +631,7 @@ body.sb-wide #sidebar .sblabel { white-space: normal; align-items: flex-start; }
 body.sb-wide #sidebar .sblabel .sbname { overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.25; }
 body.sb-wide #sidebar .sblabel kbd { margin-top: 1px; }
 
-/* ---- Needs: one page, three sections (Waiting on you, Denied calls, Allow rules) ---- */
+/* ---- Approvals (public/pages/approvals.js): the sections of its lanes ---- */
 .needs .nsummary { margin: 2px 0 6px; font-weight: 600; }
 .needs .njump { margin: 0 0 10px; }
 .needs .nsec { margin: 0 0 18px; scroll-margin-top: 120px; }

@@ -1,5 +1,6 @@
-// "Needs You": everything waiting on the owner's choice, in one list: board items flagged needs-you
-// (including prompts imported from the data folder) and panes whose session waits on input.
+// Everything waiting on the owner's choice, in one list (the Approvals page's Decide and Review lanes, Next 3,
+// board mine): board items flagged needs-you (including prompts imported from the data folder) and panes whose
+// session waits on input.
 // Read-only for agents (chaos needs); clearing an item stays the owner's (the board's done button).
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
@@ -20,7 +21,7 @@ export interface NeedRow {
   key?: string; // the row's key when it has no item id: close:<request>
   request?: { id: number; tag: string; goal: number | null; items: number; by: string; expired: boolean };
   clean?: { id: number; host: string; remove: number; upper: number; by: string; expired: boolean; apply: string };
-  decision?: { id: number; project: string; kind: string; recommended: string; by: string };
+  decision?: { id: number; project: string; kind: string; recommended: string; by: string; line: string }; // line: what the owner types to apply it
   goals?: number[]; // the goals a row with no item id belongs to (a decision's links)
   id: number | null; // item id (items and prompts)
   title: string;
@@ -60,7 +61,7 @@ export function needsList(db: Database, o: { sort?: string; desc?: boolean } = {
     const at = p.status_at ? Math.floor(p.status_at / 1000) : p.seen_at;
     rows.push({ source: "pane", id: null, title: `${p.name} is waiting for your input`, brief: "a question, dialog or prompt is open in the pane", pane: p.name, closed_owner: null, handoff: null, table: null, tags: [], link: "", created_at: at, updated_at: at, status: "needs", ...pf(p.name) });
   }
-  // An agent's close request: one row, applied by the owner (Needs You or the Focus page).
+  // An agent's close request: one row, applied by the owner (Approvals or the Focus page).
   for (const r of pendingRequests(db)) {
     const changed = Object.keys(r.overrides).length;
     rows.push({
@@ -86,15 +87,15 @@ export function needsList(db: Database, o: { sort?: string; desc?: boolean } = {
     created_at: r.at, updated_at: r.at, status: "needs", pane_tags: [], pane_states: [],
     clean: { id: r.id, host: r.host, remove: 0, upper: 0, by: r.by, expired: r.expired, apply: r.apply },
   });
-  // A ledger row pending the owner (docs/decisions.md): decided on the Ledger page or with board decide supersede.
+  // A ledger row pending the owner (docs/decisions.md): decided on Approvals → Ledger, with board decide supersede.
   const isGoal = db.query<{ kind: string }, [number]>("SELECT kind FROM items WHERE id = ?");
   for (const d of pendingOwner(db)) rows.push({
     source: "decision", key: `decision:${d.id}`, id: null, title: `Decide: ${d.title}`,
     brief: [d.recommended ? `recommended: ${d.recommended}` : null, d.status_why || null, `${d.by} · ${d.project} · ${d.kind}`].filter(Boolean).join(" · "),
     pane: d.by === "owner" ? null : d.by, closed_owner: null, handoff: null, table: null, tags: /^[a-z0-9]+(?:[-_.][a-z0-9]+)*$/.test(d.project) ? [d.project] : [],
-    link: `/system/ledger?d=${d.id}`, created_at: d.at, updated_at: d.at, status: "needs", pane_tags: [], pane_states: [],
+    link: `/approvals?d=${d.id}#ledger`, created_at: d.at, updated_at: d.at, status: "needs", pane_tags: [], pane_states: [],
     goals: d.links.filter((x) => isGoal.get(x)?.kind === "goal"),
-    decision: { id: d.id, project: d.project, kind: d.kind, recommended: d.recommended, by: d.by },
+    decision: { id: d.id, project: d.project, kind: d.kind, recommended: d.recommended, by: d.by, line: `board decide supersede ${d.id} --status applied --basis owner` },
   });
   const key = o.sort === "updated" ? "updated_at" : "created_at";
   return rows.sort((a, b) => (o.desc === false ? a[key] - b[key] : b[key] - a[key]) || (b.id ?? 0) - (a.id ?? 0));

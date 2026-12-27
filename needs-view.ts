@@ -9,6 +9,13 @@ import type { NeedRow } from "./needs";
 
 export type AskKind = "type" | "decide" | "fyi";
 export const KINDS: AskKind[] = ["type", "decide", "fyi"];
+/**
+ * The Approvals lane a row shows in (docs/permissions.md, "The Approvals page"): Decide (a line to type, a
+ * question, a request) or Review (something to read: an FYI, a report, an ask to review or read). The ask kind
+ * stays as it is, so Next 3 and its kind filter rank exactly as before.
+ */
+export type Lane = "decide" | "review";
+export const LANES: Lane[] = ["decide", "review"];
 export const LIVE_DAYS = 7;
 
 /** An owner's own tag (ask-type, ask-decide, ask-fyi) wins; else the kind the ask's wording shows. */
@@ -22,6 +29,17 @@ export function askKind(r: { source: string; title: string; ask?: string; owner_
   if (/\?|\b(decide|which|whether|answer|choose|pick|call:)\b/i.test(text)) return "decide";
   if (/^(merge|go|apply|hold|approve|type|paste)\b/i.test(ask || r.title)) return "type";
   return "decide";
+}
+
+/** An owner tag ask-review, ask-type or ask-decide wins; else an FYI, or an item whose ask or title starts "review" or "read", or names a report without asking a question, is Review. */
+export function laneOf(kind: AskKind, r: { source: string; title: string; ask?: string; tags?: string[] }): Lane {
+  const tags = r.tags ?? [];
+  if (tags.includes("ask-review")) return "review";
+  if (tags.includes("ask-type") || tags.includes("ask-decide")) return "decide";
+  if (kind === "fyi") return "review";
+  if (kind === "type" || (r.source !== "item" && r.source !== "prompt")) return "decide";
+  const ask = (r.ask ?? "").trim(), text = `${ask} ${r.title}`;
+  return /^(review|read)\b/i.test(ask || r.title) || (/\breports?\b/i.test(text) && !text.includes("?")) ? "review" : "decide";
 }
 
 /** The exact line to type (a run: or say ask unwrapped), else the question or title. */
@@ -57,7 +75,7 @@ export function grantEnds(db: Database, now: number): (op: string) => number | n
 }
 
 /**
- * The one ranking, for Next 3 (next.ts, board next), the Board page's needs view and Needs You. A pinned row
+ * The one ranking, for Next 3 (next.ts, board next), the Board page's needs view and Approvals. A pinned row
  * first, whatever the order; then "next" puts what waits on it (unblocks_n) before the ask kind (a line only the
  * owner types, a decision, an FYI), and "needs" the ask kind before what waits on it; then the oldest.
  */
@@ -78,7 +96,7 @@ export function waitsOnMap(db: Database): Map<number, number[]> {
   return waitsOn;
 }
 
-export interface ViewFacts { ask_kind: AskKind; line: string; unblocks: string | null; unblocks_n: number; focus: boolean; live: boolean; pinned: Pin | null; rank: number }
+export interface ViewFacts { ask_kind: AskKind; lane: Lane; line: string; unblocks: string | null; unblocks_n: number; focus: boolean; live: boolean; pinned: Pin | null; rank: number }
 export interface Focus { table: string | null; goals: { id: number; title: string }[] }
 
 /** The focus: the top-ranked table that isn't parked or the Inbox, and its open goals. */
@@ -110,11 +128,11 @@ export function viewFacts(db: Database, rows: (NeedRow & { ask?: string; owner_r
     const waiting = r.id != null ? waitsOn.get(r.id) ?? [] : [];
     const goal = goals.find((g) => g.open);
     const unblocks = waiting.length ? waiting.map((x) => `#${x}`).join(", ") : goal ? (goal.contributes || goal.title) : r.source === "pane" ? null : r.pane;
-    out[key] = { ask_kind: kind, line: lineOf(kind, r), unblocks: unblocks || null, unblocks_n: waiting.length, focus: inFocus,
+    out[key] = { ask_kind: kind, lane: laneOf(kind, r), line: lineOf(kind, r), unblocks: unblocks || null, unblocks_n: waiting.length, focus: inFocus,
       live: fresh(r) && (r.id == null || inFocus || ranked || goals.some((g) => g.open)),
       pinned: pinOf({ key: it?.key ?? r.key, tags: r.tags }, ends, now), rank: 0 };
   }
-  // Each row's place in the Needs You order (compareNeeds "needs"): the page sorts by it after focus.
+  // Each row's place in the Approvals order (compareNeeds "needs"): the page sorts by it after focus.
   const order = rows.map((r) => ({ k: String(r.key ?? r.id ?? `pane:${r.pane}`), r })).filter((x) => out[x.k])
     .sort((x, y) => compareNeeds("needs")({ ...out[x.k], created_at: x.r.created_at, id: x.r.id }, { ...out[y.k], created_at: y.r.created_at, id: y.r.id }));
   order.forEach((x, n) => { out[x.k].rank = n + 1; });

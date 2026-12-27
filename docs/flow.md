@@ -99,7 +99,7 @@ An item is **ready** when all of these are true:
 `unowned` but has an undone blocker becomes **`held`**. This is a separate state from `blocked`,
 which today means "the owner pane is waiting for input", and the board needs to tell the two apart. It is
 named `held`, not `waiting`, because `waiting` is already a pane state (a session waiting for input,
-`pstate:waiting`, listed on the Needs You page).
+`pstate:waiting`, listed on the Approvals page).
 
 ### `chaos next`
 

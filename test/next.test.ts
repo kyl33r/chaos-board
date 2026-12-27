@@ -125,7 +125,7 @@ test("board next as text: a header per focus, ! for a pin, the line to type, and
   expect(text).toContain("Release 2.4: 0 need you\n  nothing waits on you");
 });
 
-test("Needs You gets the same pins and its own order: the ask kind before what waits on it", async () => {
+test("Approvals gets the same pins and its own order: the ask kind before what waits on it", async () => {
   const r = (await (await needsHandle(db, new URL("http://x/api/needs")))!.json()) as any;
   const v = (id: number) => r.needs.find((x: any) => x.id === id).view;
   expect(v(ids.red)).toMatchObject({ pinned: "red check", rank: 1 });
@@ -133,7 +133,7 @@ test("Needs You gets the same pins and its own order: the ask kind before what w
   expect(v(ids.old).rank).toBeLessThan(v(ids.fyi).rank);
 });
 
-test("the page: cards on Needs with a per-viewer fold, a Full list link that carries its filters, the Board's needs view", () => {
+test("the page: cards on Approvals (Decide lane) with a per-viewer fold, a Full list link that carries its filters, the Board's needs view", () => {
   const root = `${import.meta.dir}/..`, read = (f: string) => readFileSync(`${root}/${f}`, "utf8");
   const ctx: any = vm.createContext({ URL, location: { origin: "http://x", search: "" }, globalThis: {} });
   ctx.globalThis = ctx;
@@ -145,7 +145,22 @@ test("the page: cards on Needs with a per-viewer fold, a Full list link that car
   expect(js).toContain('fetch("/api/next")');
   const html = read("public/index.html");
   expect(html.indexOf('src="/next.js"')).toBeGreaterThan(-1);
-  expect(html.indexOf('src="/next.js"')).toBeLessThan(html.indexOf('src="/pages/needs.js"'));
-  expect(read("public/pages/needs.js")).toContain('sec("next", "Next 3 per focus", nextEl)');
+  expect(html.indexOf('src="/next.js"')).toBeLessThan(html.indexOf('src="/pages/approvals.js"'));
+  expect(read("public/pages/approvals.js")).toContain('sec("next", "Next 3 per focus", nextEl), sec("waiting"');
   expect(read("public/app.js")).toContain('if (viewKey() === "needs") NextView.table(document.getElementById("focus"));');
+});
+
+// Approvals (docs/permissions.md, "The Approvals page"): Next 3 reads the same rows the Decide lane shows; the lane
+// a row goes to never changes its ask kind, so Next 3 ranks as before.
+test("Next 3 reads the Decide lane's rows: every decide row of a focus is in its Next 3 list, ask kinds unchanged", async () => {
+  const r = (await (await needsHandle(db, new URL("http://x/api/needs")))!.json()) as any;
+  const decide = r.needs.filter((x: any) => x.view.lane === "decide" && x.id != null);
+  expect(decide.length).toBeGreaterThan(3);
+  const listed = new Map((await next({ n: 0 })).flatMap((f: any) => f.next).map((x: any) => [x.id, x]));
+  for (const row of decide) {
+    expect(listed.has(row.id)).toBe(true);
+    expect(listed.get(row.id).kind).toBe(row.view.ask_kind);
+  }
+  expect(r.needs.find((x: any) => x.id === ids.fyi).view).toMatchObject({ ask_kind: "fyi", lane: "review" }); // an FYI reads under Review, and stays an FYI in Next 3
+  expect(listed.get(ids.fyi)?.kind).toBe("fyi");
 });

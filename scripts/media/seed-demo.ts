@@ -212,7 +212,7 @@ export function seed(dir: string, port = 4797) {
   writeTree(dir, PANES);
   fleetq(dir);
   claudeDir(dir);
-  // One imported prompt for the Needs page (needs.d rows are another tool's asks for the owner).
+  // One imported prompt for the Approvals page (needs.d rows are another tool's asks for the owner).
   writeFileSync(`${dir}/data/needs.d/release.tsv`, "high\t-\tNEEDS YOU · sign the App Store export compliance form\trelease checklist\tthe build is waiting on it\n");
   const env = demoEnv(dir, port);
   const cli = makeCli(env);

@@ -1,4 +1,4 @@
-/* Next 3 per focus (public/next.js): cards on the Needs page, the Full list on the Board page's needs
+/* Next 3 per focus (public/next.js): cards on the Approvals page (Decide lane), the Full list on the Board page's needs
    view. Colours come from style.css variables, so every theme works. */
 .x3cards { display: grid; gap: 0.75rem; }
 .x3card { border: 1px solid var(--line); border-radius: 10px; padding: 0.75rem 1rem; min-width: 0; }

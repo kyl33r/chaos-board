@@ -50,6 +50,6 @@ test("the smoke passes on a board running the expected code, and names what fail
   expect(ok.map((c) => c.name)).toEqual(expect.arrayContaining(["health", "page /fleet/resources", "script /nav.js", "page scripts load together"]));
   const old = await smoke("http://board/", "abc", board({ code: "old" }));
   expect(old.find((c) => c.name === "health")).toMatchObject({ ok: false, detail: "code old, expected abc" });
-  const broken = await smoke("http://board/", "abc", board({ brokenPage: "/needs" }));
-  expect(broken.filter((c) => !c.ok).map((c) => c.name)).toEqual(["page /needs"]);
+  const broken = await smoke("http://board/", "abc", board({ brokenPage: "/approvals" }));
+  expect(broken.filter((c) => !c.ok).map((c) => c.name)).toEqual(["page /approvals"]);
 });

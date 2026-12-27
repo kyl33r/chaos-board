@@ -1,14 +1,14 @@
 // Page router and the sidebar (docs/layout.md, "The sidebar"): the pages share one shell (sidebar, search,
 // help, toast). Each page file registers Pages.<name> = { mount(el), unmount() }; the board page is app.js +
-// keys.js and is always loaded. Pages sit in sections (keymap.js SECTIONS): Needs; Work: Goals, Board,
-// Schedules; Fleet: Machines, Spend; System: Secrets, Permissions, Settings; Game: Map (game mode only).
+// keys.js and is always loaded. Pages sit in sections (keymap.js SECTIONS): Approvals; Work: Goals, Board,
+// Schedules; Fleet: Resources, Jobs, Spend; System: Secrets, Settings; Game: Map (game mode only).
 // The sidebar is icons only by default; hover or focus shows the page's name, section, key and badge; b
 // widens it to icons and names. The number keys 1–9 follow the shown pages top to bottom. The old URLs
-// (/focus, /compute, /stats, …) redirect to the new ones on the server; the router knows both.
+// (/focus, /compute, /stats, /needs, /system/ledger, …) redirect to the new ones on the server; the router knows both.
 const Pages = (globalThis.Pages ??= {});
 /** Each page: its URL, its name in the sidebar, and its icon (the icon registry's page.<name>, overridable by ui.icons). */
 const PAGE_META = {
-  needs: { path: "/needs", label: "Needs", icon: "⚠", op: "needs" },
+  approvals: { path: "/approvals", label: "Approvals", icon: "⚠", op: "needs" },
   goals: { path: "/work/goals", label: "Goals", icon: "◎", op: "goals" },
   board: { path: "/work/board", label: "Board", icon: "▤", op: "focus" },
   schedules: { path: "/work/schedules", label: "Schedules", icon: "⏲", op: "schedules" },
@@ -16,14 +16,13 @@ const PAGE_META = {
   jobs: { path: "/fleet/jobs", label: "Jobs", icon: "⇶", op: "jobs" },
   stats: { path: "/fleet/spend", label: "Spend", icon: "∑", op: "stats" },
   secrets: { path: "/system/secrets", label: "Secrets", icon: "⚿", op: "secret.list" },
-  ledger: { path: "/system/ledger", label: "Ledger", icon: "⚖", op: "decisions" },
   settings: { path: "/system/settings", label: "Settings", icon: "⚙", op: "settings.list" },
   map: { path: "/game/map", label: "Map", icon: "⚑", op: "game.map" },
 };
 const ROUTES = {
   ...Object.fromEntries(Object.entries(PAGE_META).map(([name, m]) => [m.path, name])),
   "/": "board", "/board": "board", "/compute": "compute", "/stats": "stats", "/secrets": "secrets", "/settings": "settings",
-  "/schedules": "schedules", "/focus": "goals", "/map": "map",
+  "/schedules": "schedules", "/focus": "goals", "/map": "map", "/needs": "approvals", "/system/ledger": "approvals",
 };
 let page = null;
 const PRODUCT_NAME = document.querySelector("title").textContent;
@@ -77,10 +76,10 @@ const NavBar = (() => {
     topSig = sig;
     const tab = (p) => {
       const m = PAGE_META[p], k = Keymap.keyFor(`page.${p}`), b = badges[p];
-      return h("a", { "data-op": m.op, href: m.path, "data-page": p, id: p === "needs" ? "needs-link" : p === "map" ? "map-link" : undefined, class: `tab${p === page ? " on" : ""}`, draggable: "true",
+      return h("a", { "data-op": m.op, href: m.path, "data-page": p, id: p === "approvals" ? "needs-link" : p === "map" ? "map-link" : undefined, class: `tab${p === page ? " on" : ""}`, draggable: "true",
         title: b?.title ? `${m.label}: ${b.title}` : m.label, "aria-label": `${m.label}${k ? `, key ${Keymap.display(k)}` : ""}${b?.n ? `, ${b.n}` : ""}`, ...(p === page ? { "aria-current": "page" } : {}) },
         k ? h("kbd", {}, Keymap.display(k)) : null, h("span", { class: "tlabel" }, m.label),
-        b?.n ? h("span", { class: `nbadge${b.risky ? " risky" : ""}`, id: p === "needs" ? "needs-badge" : undefined, "data-v": `${b.n > 99 ? "99+" : b.n}|${b.risky ? 1 : 0}` }, b.n > 99 ? "99+" : String(b.n)) : b?.dot ? h("span", { class: "sbdot", "data-v": "dot" }) : null);
+        b?.n ? h("span", { class: `nbadge${b.risky ? " risky" : ""}`, id: p === "approvals" ? "needs-badge" : undefined, "data-v": `${b.n > 99 ? "99+" : b.n}|${b.risky ? 1 : 0}` }, b.n > 99 ? "99+" : String(b.n)) : b?.dot ? h("span", { class: "sbdot", "data-v": "dot" }) : null);
     };
     const strip = h("div", { class: "tstrip" }, h("nav", { id: "nav", "aria-label": "Pages" },
       ...l.map(tab)));
@@ -110,7 +109,7 @@ const NavBar = (() => {
       const cur = a.querySelector(".nbadge, .sbdot");
       if ((cur?.dataset.v ?? "") === want) continue;
       cur?.remove();
-      if (want) a.append(b?.n ? h("span", { class: `nbadge${b.risky ? " risky" : ""}`, id: p === "needs" ? "needs-badge" : undefined, "data-v": want }, b.n > 99 ? "99+" : String(b.n)) : h("span", { class: "sbdot", "data-v": want }));
+      if (want) a.append(b?.n ? h("span", { class: `nbadge${b.risky ? " risky" : ""}`, id: p === "approvals" ? "needs-badge" : undefined, "data-v": want }, b.n > 99 ? "99+" : String(b.n)) : h("span", { class: "sbdot", "data-v": want }));
     }
   }
   let stripResize = null;
@@ -135,10 +134,10 @@ const NavBar = (() => {
     const item = (sec, p) => {
       const m = PAGE_META[p], k = Keymap.keyFor(`page.${p}`), b = badges[p];
       const pre = sec.pages.length > 1 || sec.id !== p ? `${sec.label} · ` : "", label = `${pre}${m.label}`;
-      return h("a", { "data-op": m.op, href: m.path, "data-page": p, id: p === "needs" ? "needs-link" : p === "map" ? "map-link" : null, class: `sbitem${p === page ? " on" : ""}`, draggable: "true",
+      return h("a", { "data-op": m.op, href: m.path, "data-page": p, id: p === "approvals" ? "needs-link" : p === "map" ? "map-link" : null, class: `sbitem${p === page ? " on" : ""}`, draggable: "true",
         "aria-label": `${label}${k ? `, key ${Keymap.display(k)}` : ""}${b?.n ? `, ${b.n}` : ""}`, ...(p === page ? { "aria-current": "page" } : {}), hidden: shown(p) ? null : "" },
         h("span", { class: "sbicon", "aria-hidden": "true" }, icon(p)),
-        b?.n ? h("span", { class: `sbbadge${b.risky ? " risky" : ""}`, id: p === "needs" ? "needs-badge" : null, title: b.title ?? "" }, b.n > 99 ? "99+" : String(b.n)) : b?.dot ? h("span", { class: "sbdot", title: b.title ?? "" }) : null,
+        b?.n ? h("span", { class: `sbbadge${b.risky ? " risky" : ""}`, id: p === "approvals" ? "needs-badge" : null, title: b.title ?? "" }, b.n > 99 ? "99+" : String(b.n)) : b?.dot ? h("span", { class: "sbdot", title: b.title ?? "" }) : null,
         h("span", { class: "sblabel" }, h("span", { class: "sbname" }, pre ? h("span", { class: "sbpre" }, pre) : null, m.label), k ? h("kbd", {}, Keymap.display(k)) : null, b?.title ? h("span", { class: "sbwhy muted" }, b.title) : null));
     };
     bar.replaceChildren(h("nav", { id: "nav", "aria-label": "Pages" },
@@ -292,13 +291,12 @@ NavBar.render();
 showPage(ROUTES[location.pathname] ?? (/^\/item\/\d+$/.test(location.pathname) ? "board" : "board"), false);
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-/** The Needs You link's badge: your choices plus new (unreviewed) denied calls; red when a denied one is high risk. */
-/** One badge on Needs: what waits on you plus the denied calls awaiting a decision, the split in its tooltip. */
+/** One badge on Approvals: what waits on you plus the denied calls awaiting a decision (red when one is high risk), the split in its tooltip. */
 async function refreshNeedsBadge() {
   try {
     const [c, n] = await Promise.all([(await fetch("/api/denials?count=1")).json(), (await fetch("/api/needs?since=")).json()]);
     const b = Keymap.needsBadge(n.total ?? 0, c.new ?? 0, !!c.new_risky);
-    NavBar.badge("needs", b);
+    NavBar.badge("approvals", b);
   } catch {}
 }
 

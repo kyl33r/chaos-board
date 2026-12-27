@@ -62,7 +62,7 @@ const shots: Record<string, () => Promise<void>> = {
   async "07-stats"() { await go("/stats", 2200); await shot("07-stats"); },
   async "08-secrets"() { await go(`/secrets?f=${encodeURIComponent("tag:radar,maps")}`, 1800); await shot("08-secrets"); },
   async "09-needs-you"() {
-    await go("/needs", 1800);
+    await go("/approvals", 1800);
     await shot("09-needs-you");
   },
   async "10-settings"() { await go("/settings", 1500); await shot("10-settings"); },

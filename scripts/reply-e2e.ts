@@ -55,12 +55,12 @@ try {
   ws = new WebSocket(t.webSocketDebuggerUrl);
   ws.onmessage = (m) => { const d = JSON.parse(String(m.data)); pending.get(d.id)?.(d); pending.delete(d.id); };
   await new Promise((r) => (ws.onopen = r));
-  await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/needs` });
+  await send("Page.navigate", { url: `http://127.0.0.1:${PORT}/approvals` });
   await until(async () => (await ev(`!!document.querySelector('${BOX}') && !document.querySelector('${BOX}').disabled`)) === true);
 
   await ev(`document.querySelector('${BOX}').focus()`);
   await send("Input.insertText", { text: "no" });
-  await sleep(31_500); // the Needs page reloads its rows every 30 s
+  await sleep(31_500); // the Approvals page reloads its rows every 30 s
   check("a typed reply survives the page's 30 s reload", (await ev(`document.querySelector('${BOX}').value`)) === "no");
   check("the cursor stays in the reply box across the reload", (await ev(`document.activeElement === document.querySelector('${BOX}')`)) === true);
   await pressEnter();

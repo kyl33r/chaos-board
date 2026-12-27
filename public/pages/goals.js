@@ -215,7 +215,7 @@
         h("button", { class: "primary", "data-op": "focus.close", disabled: blocked ? "" : null, onclick: apply }, yours.length ? `Apply (${yours.length} yours)` : closing.request ? "Apply as asked" : "Apply defaults"),
         h("button", { "data-op": "focus.close", onclick: () => { closing = null; render(); } }, "Cancel")));
   }
-  // Agents' close requests (focus close request): one row each, applied by the owner here or on Needs You.
+  // Agents' close requests (focus close request): one row each, applied by the owner here or on Approvals.
   const requestLines = () => {
     const reqs = data.requests ?? [];
     if (!reqs.length && !(closing && closing.goal === null)) return null;

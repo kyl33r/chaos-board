@@ -537,7 +537,7 @@ export function resultLines(r: RunResult): string[] {
   if (r.line) out.push(`  type this to apply: ${r.line}`);
   if (r.ask) out.push(`  run: ${r.ask}   (the owner, at a terminal)`);
   const df = r.before && r.after ? ` · df ${r.before.free != null ? (r.before.free / GIB).toFixed(0) : "?"}→${r.after.free != null ? (r.after.free / GIB).toFixed(0) : "?"} GiB · load ${r.before.load ?? "?"}→${r.after.load ?? "?"}` : "";
-  out.push(`${r.outcome}: ${r.why}${r.id ? ` · op run ${r.id}` : ""}${r.run_record ? ` · run #${r.run_record}` : ""}${df}${r.needs ? ` · Needs You #${r.needs}` : ""}${r.journal ? ` · journal #${r.journal}` : ""}`);
+  out.push(`${r.outcome}: ${r.why}${r.id ? ` · op run ${r.id}` : ""}${r.run_record ? ` · run #${r.run_record}` : ""}${df}${r.needs ? ` · Approvals #${r.needs}` : ""}${r.journal ? ` · journal #${r.journal}` : ""}`);
   return out;
 }
 

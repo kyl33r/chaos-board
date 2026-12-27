@@ -1,6 +1,6 @@
 // Next 3 (docs/work-items.md, "Next 3 per focus"): per focus, the few things that need the owner, ranked by the
 // one ranking (needs-view.ts compareNeeds "next"): a pinned blocking alert first, then the most items waiting
-// on it, then a line only the owner types before a decision before an FYI, then the oldest. The Needs page's
+// on it, then a line only the owner types before a decision before an FYI, then the oldest. The Approvals page's
 // cards, the Board page's needs view (/work/board?view=needs) and `board next` all read nextList, so they agree.
 //
 // A focus is an open goal on a ranked table, named by its focus tag (focus-close.ts: the first tag that isn't a

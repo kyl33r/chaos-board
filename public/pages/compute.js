@@ -125,7 +125,7 @@
     return [
       h("h3", {}, "Storage ", h("span", { class: "muted" }, m ? m.label : "no main disk")),
       m ? h("p", { class: `cstoreline${s.level !== "ok" ? " hot" : ""}` },
-        h("b", {}, `${gb(m.free)} free of ${gb(m.total)} (${m.free_pct}%)`), s.level === "low" ? h("span", { class: "chip hot" }, "low: on Needs You") : s.level === "warn" ? h("span", { class: "chip hot" }, "warning") : null, " ",
+        h("b", {}, `${gb(m.free)} free of ${gb(m.total)} (${m.free_pct}%)`), s.level === "low" ? h("span", { class: "chip hot" }, "low: on Approvals") : s.level === "warn" ? h("span", { class: "chip hot" }, "warning") : null, " ",
         sparkline(t.points), " ", h("span", { class: "muted" }, rate), t.full_in_s != null ? h("span", { class: "hotText" }, ` · full in about ${age(t.full_in_s)}`) : null) : null,
       h("table", { class: "ctable" },
         h("thead", {}, h("tr", {}, h("th", {}, "volume"), h("th", { class: "n" }, "size"), h("th", { class: "n" }, "used"), h("th", { class: "n" }, "free"), h("th", { class: "n" }, "used %"), h("th", {}, "container"))),
