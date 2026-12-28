@@ -267,6 +267,11 @@ care in each session doesn't fix that race. Never switching does:
 Putting `gh auth token` into `GH_TOKEN` per command would also avoid the race, but it moves a token
 through the environment; the SSH aliases make it unnecessary.
 
+## Merge trains
+
+A batch of merges under one owner approval is a merge train, not an op: `chaos train run <name>`
+(docs/merge-train.md).
+
 ## What ops will not do
 
 - Handle a credential. An op never reads, passes or stores a key; a step that needs one calls

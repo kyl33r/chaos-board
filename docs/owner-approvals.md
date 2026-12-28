@@ -50,6 +50,7 @@ The action grammar, one action per approval:
 | Kind | Text |
 | --- | --- |
 | merge | `merge <ref> at <sha>` |
+| merge train | `merge train <name> at <digest>` (docs/merge-train.md: the whole list, one approval) |
 | go, hold | `go #<item>`, `hold #<item>` |
 | release | `release <version> at <sha>` |
 | paid run | `paid run <what> via <billing route> cap $<n>` |
