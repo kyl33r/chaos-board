@@ -3,9 +3,10 @@
 Status: built and in use: approval records, requests, `chaos approve` at a terminal, `chaos approval check`
 and `--use`, revoke, and enforcement in `chaos ops run` for merge and release ops. **The passkey (Face ID on the
 phone) is parked, off**: the owner approves by typing in panes, or with `chaos approve` at a terminal. The passkey
-code and its tests stay; the `approvals.passkey` setting turns it on (off by default). The HTTP API with per-agent
-tokens and the approval checks in `chaos identity run` and paid runs are dropped from the plan unless asked for.
-A mock is in `docs/mocks/owner-approvals.html`.
+code and its tests stay; the `approvals.passkey` setting turns it on (off by default). Built too: per-agent
+tokens, and approvals **relayed by the master** (below), so a pane needn't wait for the owner to type in it. The
+approval checks in `chaos identity run` and paid runs are dropped from the plan unless asked for. A mock is in
+`docs/mocks/owner-approvals.html`.
 
 ## Every grant goes to the ledger
 
@@ -174,7 +175,8 @@ pane. The board's owner-only commands need the owner at a real terminal. From th
 so every approval waits until they are back at a desk.
 
 This design lets the owner approve one exact action for one pane from the phone, and lets that pane check the
-approval before it acts, without letting any agent, the master included, create an approval.
+approval before it acts. No agent creates an approval, with one exception the owner chose: the master may relay
+the owner's quoted words as a single-use approval ("Relayed by the master").
 
 ## What the board can and cannot tell apart today
 
@@ -299,7 +301,8 @@ Revoking works from the terminal (`chaos approval revoke A12`) and from the phon
 | An agent writes an approval row into the database | Rows count only with a journal entry by an owner channel and a signature that verifies; the check re-verifies both every time. |
 | An agent replays an old phone approval | Each signature covers a one-time nonce and the row's exact fields; single use; expiry. |
 | An agent asks for a vague approval ("merge everything") | One action per row; merges and releases must name a commit; the owner sees the exact text before Face ID. |
-| A prompt-injected master pane | The master can file requests like any pane. It can't approve. |
+| A prompt-injected master pane | It can relay: write a single-use approval quoting words the owner never said. Every relay shows in Grants with its quote, is in the journal and the ledger, and dies with the master's token (`chaos token revoke <master>`). Publishes, settings, logins, secrets, grants and applies can't be relayed. |
+| A pane claims another's name | The calls that matter take the caller from its token. Without one, it is an unknown agent. |
 | The phone is lost | The passkey needs the owner's biometric; `chaos owner passkey revoke` at the terminal. |
 | An agent edits the board's code to skip the check | The check runs from the installed release (`~/.local/bin/board`), not a worktree. Residual risk: an agent with write access to the release tree. A release-tree integrity check is a separate item. |
 | The board is reachable on the tailnet | Approve needs a passkey signature, not the page token; the rest of the page stays as it is today. Tailnet ACLs limit who reaches it. |
@@ -329,8 +332,57 @@ script. Nothing here depends on one harness.
 Harness hooks, such as Claude Code's PreToolUse hook through `chaos perms hook`, give an early warning. They are
 never the only gate.
 
-**Identity today.** A pane is who its environment says it is (`OM_PANE`, or its cmux surface). That is enough to
-keep honest agents apart, not to stop one agent from claiming another's name.
+**Identity.** For most calls a pane is who its environment says it is (`OM_PANE`, or its cmux surface). For the
+calls that matter (approval request, check and relay, `ops run`, `decide`) it is the pane its agent token names;
+see "Agent tokens".
+
+## Agent tokens
+
+The board issues each agent (pane) a token and keeps only its sha256 in `agent_tokens`. A process carries it in
+`CHAOS_AGENT_TOKEN`, or in a file named by `CHAOS_AGENT_TOKEN_FILE`. The value is never journaled, listed or
+logged.
+
+```
+chaos token mint <pane> [--master]          the owner, at a terminal of their own: shows it once, as an export line
+chaos token mint <pane> -- <command…>       the owner, or the master by its own token: runs the command with it in its env
+chaos token mint <pane> --out <new file>    the owner, or the master: writes a new 0600 file
+chaos token list                            live tokens: pane, role, who minted it, last used (never the value)
+chaos token revoke <pane | T<id>>           anyone: it only takes a permission away
+```
+
+- Only the owner mints the master's token (`--master`). The master mints agent tokens for the panes it starts,
+  never into its own output.
+- A new token for a pane replaces the old one.
+- In approval request, check and relay, `ops run`, `decide` and `decide supersede`, a caller whose pane comes only
+  from its environment is `unknown`. Its requests and checks fail. A token that isn't live gives `unknown` too,
+  never the owner.
+- The owner at a terminal, and a plain shell with no pane, stay the owner as before.
+
+A token keeps honest agents apart and names who asked. It does not protect against a process of the same user
+that reads another process's environment or files.
+
+## Relayed by the master
+
+The owner often talks only to the master session. The master relays the owner's words as an approval:
+
+```
+chaos approval relay "<exact action>" --for <pane> --quote "<the owner's exact words>" [--sha …] [--cap-usd …] [--until 12h]
+```
+
+- Only a caller carrying the master's token may relay. A plain script with that token can; one without can't.
+- The row's channel is `relayed:master`. It quotes the owner verbatim and names the master and its token. The
+  quote is in the row's digest and its journal line, so an edit afterwards makes it stop counting.
+- Single use. 24 hours unless `--until` (at most 7 days). One exact action for one pane, in the same grammar.
+- The pane uses it exactly like a terminal approval: `chaos approval check --use`, and `chaos ops run` for merge
+  and release ops with `approves`.
+- Never for publishes, settings, logins, secrets, permissions or grants, and not for `apply request`: those stay
+  the owner's own line at a terminal.
+- Revoking the master's token, or minting a new one, makes its unused relays stop counting.
+- Each live relay shows in Approvals → Grants with the quote, and its ledger row says who relayed it.
+- With passkeys on and a key enrolled (phone-only), nothing can be relayed.
+
+This trusts the master to quote the owner faithfully. The board can't check that the owner said the words. It
+records who claimed they did, and makes each relay visible and revocable.
 
 ## Build plan
 
@@ -338,6 +390,6 @@ keep honest agents apart, not to stop one agent from claiming another's name.
    `list`, `revoke`, journal and ledger rows, tests.
 2. Built: enforcement in `chaos ops run` for merge and release ops with `approves`.
 3. Built, parked (off): passkey enrolment and Face ID approvals, behind the `approvals.passkey` setting.
-4. Dropped unless asked: the HTTP API with per-agent tokens; approval checks in `chaos identity run` and in the
-   paid-run executor seam.
-5. The R9 wording in the pane rules.
+4. Built: per-agent tokens and approvals relayed by the master.
+5. Dropped unless asked: approval checks in `chaos identity run` and in the paid-run executor seam.
+6. The R9 wording in the pane rules.

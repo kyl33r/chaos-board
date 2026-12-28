@@ -79,6 +79,10 @@ export interface Ctx {
   browser?: boolean;
   /** Set when an agent runs a command as the owner because an allow rule matched (perms.ts). */
   granted?: string;
+  /** The agent token the caller carried (agent-tokens.ts): its id, when it is live. */
+  token?: number;
+  /** Set by actorFor when the pane was read from the environment (OM_PANE, cmux) with no token: the calls that matter see an unknown agent. */
+  guessed?: boolean;
 }
 export const UI: Ctx = { actor: "ui", role: "owner" };
 export const IMPORT: Ctx = { actor: "import", role: "import" };

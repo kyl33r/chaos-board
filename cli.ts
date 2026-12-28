@@ -327,6 +327,51 @@ async function ownerCommand(argv: string[]) {
   } catch (e) { failPlain(e); }
 }
 
+/**
+ * chaos token mint <pane> [--master] [--out <file>] [-- <command…>]: issue a pane its agent token (agent-tokens.ts).
+ * The owner, at a terminal of their own, may mint any (the master's with --master) and see it once; the master, by
+ * its own token, mints agent tokens for panes it starts, only into a child's env or a new 0600 file, never printed.
+ */
+async function tokenMintCommand(argv: string[]) {
+  const dash = argv.indexOf("--");
+  const head = dash < 0 ? argv : argv.slice(0, dash), child = dash < 0 ? [] : argv.slice(dash + 1);
+  const words: string[] = [];
+  let master = false, out: string | null = null;
+  for (let i = 2; i < head.length; i++) {
+    if (head[i] === "--master") master = true;
+    else if (head[i] === "--out") { out = head[++i] ?? null; if (!out) return failPlain(new BoardError("--out needs a file", "invalid", `${B} token mint <pane> --out /path/to/new-file`)); }
+    else if (head[i].startsWith("--")) return failPlain(new BoardError(`token mint doesn't take ${head[i]}`, "invalid", `${B} token mint --help`));
+    else words.push(head[i]);
+  }
+  if (dash >= 0 && !child.length) return failPlain(new BoardError("-- needs the command to run", "invalid", `${B} token mint <pane> -- <command…>`));
+  const oa = await import("./owner-approvals");
+  const at = await import("./agent-tokens");
+  const db = open();
+  try {
+    const { ctx, done } = admit(db, await actorFor(db, "cli", { tty: TTY }), `token mint ${words.join(" ")}${master ? " --master" : ""}`);
+    try {
+      const ownerAtTerminal = ctx.role === "owner" && !ctx.granted && !ctx.browser && ctx.actor === "cli:owner" && !oa.terminal.check();
+      if (!ownerAtTerminal && !out && !child.length) throw new BoardError("the token is printed only to the owner at a terminal", "forbidden", `${B} token mint <pane> --out <new file> or ${B} token mint <pane> -- <command…>`);
+      if (out && !out.startsWith("/")) throw new BoardError("--out is an absolute path", "invalid", "--out /path/to/new-file");
+      const { token, row } = at.mint(db, ctx, { pane: words[0], master, ownerAtTerminal });
+      done(0);
+      const what = `T${row.id}: ${row.role} token for ${row.pane}`;
+      if (out) {
+        (require("node:fs") as typeof import("node:fs")).writeFileSync(out, token + "\n", { flag: "wx", mode: 0o600 });
+        return say(`${what}, written to ${out} (0600). Start the pane with ${at.ENV_FILE}=${out}. Revoke: ${B} token revoke ${row.pane}`);
+      }
+      if (child.length) {
+        const env: Record<string, string | undefined> = { ...process.env, [at.ENV]: token, OM_PANE: row.pane };
+        delete env[at.ENV_FILE];
+        const p = Bun.spawn(child, { env, stdio: ["inherit", "inherit", "inherit"] });
+        process.exitCode = await p.exited;
+        return;
+      }
+      return say(`${what}. It is shown once; the board keeps only its hash. Start the pane with:\n  export ${at.ENV}=${token}\nRevoke: ${B} token revoke ${row.pane}`);
+    } catch (e) { done(exitOf(e)); throw e; }
+  } catch (e) { failPlain(e); }
+}
+
 /** The board's tailnet name (tailscale status), for the one-time serve line; null when Tailscale isn't there. */
 function tailnetName(): string | null {
   try {
@@ -460,8 +505,9 @@ async function opsCommand(argv: string[]) {
   const { words, flags } = parse(argv);
   const db = open();
   try {
-    const ctx = await actorFor(db, "cli", { tty: TTY });
     const verb = words[1], name = words[2];
+    const who = await actorFor(db, "cli", { tty: TTY });
+    const ctx = verb === "run" || verb === "request" || verb === "dry-run" ? (await import("./agent-tokens")).verified(who) : who; // the pane its token names
     const need = (what: string) => { if (!name) throw new BoardError(`${what} which op?`, "invalid", `${B} ops list`); return name; };
     const json = flags.json !== undefined && flags.json !== false;
     const show = (lines: string[], data?: unknown) => say(json ? JSON.stringify({ ok: true, ...(data as object) }) : lines.join("\n"));
@@ -713,6 +759,7 @@ const BUILTIN: Record<string, string> = {
   "owner login": `${B} owner login [--no-open]\n      The owner, in a terminal of their own: a one-time link that starts your owner session in the browser, so Approve, Reject and Hold on a move count as you (docs/your-moves.md).`,
   "owner sessions": `${B} owner sessions\n      Your browser sessions on this board, live and ended.`,
   "owner logout": `${B} owner logout [id]\n      End one owner session, or every one.`,
+  "token mint": `${B} token mint <pane> [--master] [--out <new file>] [-- <command…>]\n      Issue a pane its agent token. The owner, at a terminal, sees it once (--master for the master's); the master mints agent tokens only into --out or a command's env. docs/owner-approvals.md`,
   approve: `${B} approve <request> | ${B} approve --what "<action>" --for <pane> [--until 12h] [--uses N]\n      The owner, in a terminal of their own: approve one exact action for one pane (single use, 24 h). docs/owner-approvals.md`,
 };
 
@@ -758,6 +805,7 @@ async function main(argv: string[]) {
   if (argv[0] === "approve" && !argv.includes("--help") && !argv.includes("-h")) return approveCommand(argv);
   if (argv[0] === "owner" && ["login", "sessions", "logout"].includes(argv[1] ?? "") && !argv.includes("--help")) return ownerCommand(argv);
   if (argv[0] === "approval" && (argv[1] === "enroll" || argv[1] === "passkey") && !argv.includes("--help")) return passkeyCommand(argv);
+  if (argv[0] === "token" && argv[1] === "mint" && !argv.slice(0, argv.includes("--") ? argv.indexOf("--") : undefined).some((x) => x === "--help" || x === "-h")) return tokenMintCommand(argv);
   if (argv[0] === "perms") return permsCommand(argv);
   if (argv[0] === "ops") return opsCommand(argv);
   if (argv[0] === "service") return serviceCommand(argv);

@@ -52,6 +52,7 @@ import * as grantLedgerPage from "./grant-ledger";
 import * as mediaPage from "./media";
 import * as deeplinkPage from "./deeplink";
 import * as ownerApprovalsPage from "./owner-approvals";
+import * as agentTokensPage from "./agent-tokens";
 import * as passkeyPage from "./passkey";
 import * as trainPage from "./train";
 import * as spawnPage from "./spawn";
@@ -695,7 +696,7 @@ export const COMMANDS: Command[] = [
 ];
 
 /** Page modules add their own commands (and HTTP routes, see server.ts). */
-export const PAGES = [computePage, procsPage, runsPage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, resolvedPage, nextPage, projectsPage, focusGroupsPage, actionsPage, minePage, briefPage, approvalsPage, schedulesPage, viewsPage, centralPage, guardPage, gamePage, focusClosePage, storagePage, storageCleanPage, resourceKindsPage, identitiesPage, releasePage, jobsPage, pluginsPage, fleetPage, cleanupPage, decisionsPage, reviewPage, grantsPage, grantLedgerPage, mediaPage, deeplinkPage, ownerApprovalsPage, passkeyPage, trainPage, spawnPage, followPage, movesPage, snapshotsPage, canvasPage, panesAuditPage, moveDetailPage, layoutsPage, moveActionsPage, ownerSessionPage];
+export const PAGES = [computePage, procsPage, runsPage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, resolvedPage, nextPage, projectsPage, focusGroupsPage, actionsPage, minePage, briefPage, approvalsPage, schedulesPage, viewsPage, centralPage, guardPage, gamePage, focusClosePage, storagePage, storageCleanPage, resourceKindsPage, identitiesPage, releasePage, jobsPage, pluginsPage, fleetPage, cleanupPage, decisionsPage, reviewPage, grantsPage, grantLedgerPage, mediaPage, deeplinkPage, ownerApprovalsPage, passkeyPage, trainPage, spawnPage, followPage, movesPage, snapshotsPage, canvasPage, panesAuditPage, moveDetailPage, layoutsPage, moveActionsPage, ownerSessionPage, agentTokensPage];
 COMMANDS.push(...PAGES.flatMap((p) => p.COMMANDS));
 function commandNamed(name: string): Command { const c = COMMANDS.find((x) => x.name === name); if (!c) throw new Error(`no command ${name}`); return c; }
 // Compact reads (brief.ts): --short and --ids on the lists the master reads most.
@@ -789,6 +790,7 @@ export async function call(db: Database, name: string, input: Record<string, unk
   const c = BY_NAME.get(name);
   if (!c) throw new BoardError(`unknown command "${name}"`, "invalid", "chaos help");
   const a = validate(c, input);
+  if (agentTokensPage.TOKEN_OPS.has(name)) ctx = agentTokensPage.verified(ctx);
   const g = admit(db, ctx, canonical(name, a), name.startsWith("secrets.") && typeof a.name === "string" ? [a.name] : []);
   ctx = g.ctx;
   try {
@@ -838,6 +840,8 @@ async function cmuxSurface(): Promise<string | null> {
  * plain shell (scripts) counts as the owner too; an MCP client without a pane is "mcp:unknown", an agent.
  * The master pane (config masterSurface) has role "master". Agents get more only from the owner's rules
  * (perms.ts); there is no flag that makes a caller the owner.
+ * A carried agent token (agent-tokens.ts) names the caller instead: its pane and role. A token that isn't live
+ * makes the caller an unknown agent, never the owner.
  */
 export async function actorFor(db: Database, via: "cli" | "mcp", opts: { env?: Record<string, string | undefined>; tty?: boolean } = {}): Promise<Ctx> {
   if (via === "cli" && opts.tty) return { actor: "cli:owner", role: "owner" };
@@ -845,6 +849,13 @@ export async function actorFor(db: Database, via: "cli" | "mcp", opts: { env?: R
 }
 
 async function callerOf(db: Database, via: "cli" | "mcp", env: Record<string, string | undefined>): Promise<Ctx> {
+  const carried = agentTokensPage.carried(env);
+  if (carried) {
+    const t = agentTokensPage.resolve(db, carried);
+    if (!t) return { actor: `${via}:unknown`, role: "agent", session: null };
+    const session = db.query<{ session_id: string | null }, [string]>("SELECT session_id FROM panes WHERE name = ?").get(t.pane)?.session_id ?? null;
+    return { actor: `${via}:${t.pane}`, role: t.role, session, token: t.id };
+  }
   const MASTER_SURFACE = masterSurface();
   const masterName = MASTER_SURFACE ? db.query<{ name: string }, [string]>("SELECT name FROM panes WHERE surface = ?").get(MASTER_SURFACE)?.name : undefined;
   let pane = env.OM_PANE || "";
@@ -859,12 +870,12 @@ async function callerOf(db: Database, via: "cli" | "mcp", env: Record<string, st
     }
   }
   // A plain shell is the human owner; an MCP client is always an agent session, named or not.
-  if (!pane) return via === "mcp" ? { actor: "mcp:unknown", role: "agent" } : { actor: via, role: "owner" };
+  if (!pane) return via === "mcp" ? { actor: "mcp:unknown", role: "agent", guessed: true } : { actor: via, role: "owner" };
   // The master: the pane on the master's surface, or the pane running the master's session.
   const masterSession = CONFIG.masterSession;
   const session = db.query<{ session_id: string | null }, [string]>("SELECT session_id FROM panes WHERE name = ?").get(pane)?.session_id ?? null;
   const master = (!!MASTER_SURFACE && surface === MASTER_SURFACE) || (!!masterName && pane === masterName) || (!!masterSession && session === masterSession);
-  return { actor: `${via}:${pane}`, role: master ? "master" : "agent", session };
+  return { actor: `${via}:${pane}`, role: master ? "master" : "agent", session, guessed: true };
 }
 
 /** The ops list for AGENTS.md and `chaos help agents`, generated from the registry so it can't drift. */

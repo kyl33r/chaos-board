@@ -7,6 +7,7 @@
 //   chaos approve <request> | --what "…" --for <pane>             the owner, at a terminal (a CLI built-in): single use, 24 h
 //   chaos approval check --pane <me> --what "…" [--use]           the pane, before acting; --use consumes it
 //   chaos approval revoke <id> | decline <request> | list
+//   chaos approval relay "<action>" --for <pane> --quote "<the owner's exact words>"   the master, by its token only
 //
 // One action per row, in a fixed grammar, so "the exact action" means one string:
 //   merge <ref> at <sha>                     go #<item> | hold #<item>
@@ -14,6 +15,11 @@
 //   release <version> at <sha>               paid run <what> via <billing route> cap $<n>
 //   apply request <id>
 // Publishing, settings, logins, secrets, permissions and grants are never approvable: they stay terminal-only.
+//
+// Relayed by the master: the owner says it in the master's session, and the master writes the row (by
+// "relayed:master") quoting the owner's words verbatim. Only a caller carrying the master's agent token
+// (agent-tokens.ts) may; the row is single use, and it stops counting if that token is revoked. A relay can't
+// cover "apply request": destructive cleanups stay the owner's own line.
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import type { Command } from "./api";
@@ -23,11 +29,16 @@ import { redact } from "./prompt";
 import { localDay, nowS } from "./clock";
 import * as ledger from "./decisions";
 import * as gl from "./grant-ledger";
+import { live as liveToken } from "./agent-tokens";
 
 const DAY_S = 86_400;
 export const DEFAULT_S = DAY_S, MAX_S = 7 * DAY_S, MAX_USES = 5;
 /** Who may write an approval row: the owner at a terminal (until a passkey is enrolled), or a passkey on the owner's phone. */
 export const OWNER_CHANNELS = ["cli:owner", "passkey:owner", "page:owner"] as const;
+/** Every channel an approval row may be written by: the owner's, and the master relaying the owner's quoted words. */
+export const CHANNELS = [...OWNER_CHANNELS, "relayed:master"] as const;
+export type Channel = (typeof CHANNELS)[number];
+const QUOTE_MAX = 2000;
 
 // ---- the action grammar ----
 
@@ -93,18 +104,21 @@ export function ensure(db: Database) {
       binding TEXT NOT NULL, pane TEXT NOT NULL, why TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', approval_id INTEGER, expires_at INTEGER NOT NULL,
       decided_at INTEGER, decided_by TEXT);
     CREATE TABLE IF NOT EXISTS approval_uses (id INTEGER PRIMARY KEY, approval_id INTEGER NOT NULL, at INTEGER NOT NULL, pane TEXT NOT NULL, ledger_id INTEGER);`);
+  const cols = new Set(db.query<{ name: string }, []>("PRAGMA table_info(owner_approvals)").all().map((c) => c.name));
+  for (const [c, t] of [["quote", "TEXT"], ["relayed_by", "TEXT"], ["token_id", "INTEGER"]]) if (!cols.has(c)) db.exec(`ALTER TABLE owner_approvals ADD COLUMN ${c} ${t}`);
 }
 
-export interface Approval { id: number; at: number; kind: Kind; what: string; binding: Action["binding"]; pane: string; until: number; uses: number; used: number; by: string; digest: string; journal: number; proof: string | null; request_id: number | null; ledger_id: number | null; revoked_at: number | null; revoked_by: string | null }
+export interface Approval { id: number; at: number; kind: Kind; what: string; binding: Action["binding"]; pane: string; until: number; uses: number; used: number; by: string; digest: string; journal: number; proof: string | null; request_id: number | null; ledger_id: number | null; revoked_at: number | null; revoked_by: string | null; quote: string | null; relayed_by: string | null; token_id: number | null }
 export interface Request { id: number; at: number; by: string; kind: Kind; what: string; binding: Action["binding"]; pane: string; why: string; state: "pending" | "approved" | "declined"; approval_id: number | null; expires_at: number; expired: boolean }
 const approvalOf = (r: any): Approval => ({ ...r, binding: JSON.parse(r.binding) });
 const requestOf = (r: any, now = nowS()): Request => ({ ...r, binding: JSON.parse(r.binding), expired: r.state === "pending" && r.expires_at <= now });
 
-/** The digest an approval is bound to: its action, pane, end and uses. A row edited after the fact no longer matches. */
-export const digestOf = (a: Pick<Approval, "kind" | "what" | "pane" | "until" | "uses">) =>
-  createHash("sha256").update(JSON.stringify([a.kind, a.what, a.pane, a.until, a.uses])).digest("hex");
-const journalLine = (a: Pick<Approval, "what" | "pane" | "until" | "uses" | "digest">) =>
-  `owner approval: ${a.what} | for ${a.pane} | until ${new Date(a.until * 1000).toISOString()} | uses ${a.uses} | digest ${a.digest.slice(0, 16)}`;
+type Relay = { quote?: string | null; relayed_by?: string | null; token_id?: number | null };
+/** The digest an approval is bound to: its action, pane, end and uses (and for a relay, the quote, the master and its token). A row edited after the fact no longer matches. */
+export const digestOf = (a: Pick<Approval, "kind" | "what" | "pane" | "until" | "uses"> & Relay) =>
+  createHash("sha256").update(JSON.stringify([a.kind, a.what, a.pane, a.until, a.uses, ...(a.quote != null ? [a.quote, a.relayed_by, a.token_id] : [])])).digest("hex");
+const journalLine = (a: Pick<Approval, "what" | "pane" | "until" | "uses" | "digest"> & Relay) =>
+  `owner approval: ${a.what} | for ${a.pane} | until ${new Date(a.until * 1000).toISOString()} | uses ${a.uses} | digest ${a.digest.slice(0, 16)}${a.quote != null ? ` | relayed by ${a.relayed_by} (T${a.token_id}) | quote ${JSON.stringify(a.quote)}` : ""}`;
 
 /** The pane a caller is: its actor without the cli: or mcp: prefix; null for the owner. */
 export const paneOf = (ctx: Ctx) => (ctx.actor === "cli:owner" || ctx.actor === "ui" ? null : ctx.actor.replace(/^(?:cli|mcp):/, ""));
@@ -115,6 +129,8 @@ const paneName = (s: unknown) => {
   if (!/^[\w.@ -]{1,60}$/.test(p)) throw new BoardError(`"${p}" isn't a pane name`, "invalid", "--for <pane>");
   return p;
 };
+
+const unknownAgent = () => new BoardError("unknown agent: approvals go by the pane's board token, and this call carries none that is live", "forbidden", "start the pane with its token (CHAOS_AGENT_TOKEN); the owner mints one with chaos token mint <pane>");
 
 // ---- the owner channel ----
 
@@ -155,6 +171,7 @@ export function request(db: Database, ctx: Ctx, a: { what: unknown; pane?: unkno
   ensure(db);
   const act = parseAction(a.what, a);
   const mine = paneOf(ctx);
+  if (mine === "unknown") throw unknownAgent();
   const named = a.for ?? a.pane;
   const pane = named != null && named !== "" ? paneName(named) : mine ?? paneName(named);
   if (mine && pane !== mine) throw new BoardError(`a pane asks for itself; you are ${mine}`, "forbidden", `chaos approval request "${act.what}"`);
@@ -192,18 +209,20 @@ function untilOf(v: unknown, now: number): number {
 }
 
 /** Write an approval as the given owner channel. Callers prove the channel first (the terminal check, or a passkey signature). */
-export function record(db: Database, ctx: Ctx, by: (typeof OWNER_CHANNELS)[number], o: { act: Action; pane: string; until: number; uses: number; proof?: string | null; request?: number | null }, now = nowS()): Approval {
+export function record(db: Database, ctx: Ctx, by: Channel, o: { act: Action; pane: string; until: number; uses: number; proof?: string | null; request?: number | null; relay?: Relay }, now = nowS()): Approval {
   ensure(db);
   return gl.inTx(db, () => recordIn(db, ctx, by, o, now));
 }
-function recordIn(db: Database, ctx: Ctx, by: (typeof OWNER_CHANNELS)[number], o: { act: Action; pane: string; until: number; uses: number; proof?: string | null; request?: number | null }, now: number): Approval {
-  const base = { kind: o.act.kind, what: o.act.what, pane: o.pane, until: o.until, uses: o.uses };
+function recordIn(db: Database, ctx: Ctx, by: Channel, o: { act: Action; pane: string; until: number; uses: number; proof?: string | null; request?: number | null; relay?: Relay }, now: number): Approval {
+  const relay = { quote: o.relay?.quote ?? null, relayed_by: o.relay?.relayed_by ?? null, token_id: o.relay?.token_id ?? null };
+  const base = { kind: o.act.kind, what: o.act.what, pane: o.pane, until: o.until, uses: o.uses, ...relay };
   const digest = digestOf(base);
-  const journal = append(db, { actor: by, session: ctx.session ?? null, pane: "", mode: "approval", command: journalLine({ ...base, digest }), class: "approval", decision: "allowed", by: "owner", exit: 0 });
-  const id = Number(db.run("INSERT INTO owner_approvals (at, kind, what, binding, pane, until, uses, by, digest, journal, proof, request_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    [now, base.kind, base.what, JSON.stringify(o.act.binding), base.pane, base.until, base.uses, by, digest, journal, o.proof ?? null, o.request ?? null]).lastInsertRowid);
-  const row = ledger.decide(db, ctx, { kind: ledgerKind(base.kind), project: "all", title: `Owner approved: ${base.what} (for ${base.pane})`, recommended: base.what, chosen: base.what,
-    basis: `owner:approval A${id}`, status: "pending", why: `A${id}: ${base.uses} use${base.uses === 1 ? "" : "s"} until ${localDay(base.until * 1000)}; the pane runs chaos approval check --use` });
+  const journal = append(db, { actor: by, session: ctx.session ?? null, pane: relay.relayed_by ?? "", mode: "approval", command: journalLine({ ...base, digest }), class: "approval", decision: "allowed", by: relay.quote != null ? "the owner's words, relayed by the master" : "owner", exit: 0 });
+  const id = Number(db.run("INSERT INTO owner_approvals (at, kind, what, binding, pane, until, uses, by, digest, journal, proof, request_id, quote, relayed_by, token_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [now, base.kind, base.what, JSON.stringify(o.act.binding), base.pane, base.until, base.uses, by, digest, journal, o.proof ?? null, o.request ?? null, relay.quote, relay.relayed_by, relay.token_id]).lastInsertRowid);
+  const said = relay.quote != null ? `; relayed by ${relay.relayed_by}, quoting the owner: ${JSON.stringify(relay.quote)}` : "";
+  const row = ledger.decide(db, ctx, { kind: ledgerKind(base.kind), project: "all", title: `${relay.quote != null ? "Owner approved (relayed by the master)" : "Owner approved"}: ${base.what} (for ${base.pane})`, recommended: base.what, chosen: base.what,
+    basis: `owner:${relay.quote != null ? "relayed" : "approval"} A${id}`, status: "pending", why: `A${id}: ${base.uses} use${base.uses === 1 ? "" : "s"} until ${localDay(base.until * 1000)}; the pane runs chaos approval check --use${said}` });
   db.run("UPDATE owner_approvals SET ledger_id = ? WHERE id = ?", [row.id, id]);
   if (o.request != null) db.run("UPDATE approval_requests SET state = 'approved', approval_id = ?, decided_at = ?, decided_by = ? WHERE id = ?", [id, now, by, o.request]);
   logEvent(db, { ...ctx, actor: by }, {}, `owner approval A${id}: ${base.what} for ${base.pane}`);
@@ -238,6 +257,28 @@ export function approve(db: Database, ctx: Ctx, a: { request?: unknown; what?: u
   return record(db, ctx, "cli:owner", { act, pane, until: untilOf(a.until, now), uses, request: reqId }, now);
 }
 
+/**
+ * The master writes an approval for one exact action for one pane, quoting the owner's words verbatim. Only a
+ * caller carrying the master's token (ctx.token, role master); never publishes, settings, logins, secrets, grants
+ * or applies. Single use; 24 h unless --until.
+ */
+export function relay(db: Database, ctx: Ctx, a: { what?: unknown; for?: unknown; quote?: unknown; sha?: unknown; cap_usd?: unknown; until?: unknown }, now = nowS()): Approval {
+  ensure(db);
+  const t = ctx.token != null ? liveToken(db, ctx.token) : null;
+  if (!t || t.role !== "master" || ctx.actor.replace(/^(?:cli|mcp):/, "") !== t.pane) throw new BoardError("only the master relays an owner approval, and only with its board token", "forbidden", "ask the master to relay the owner's words, or the owner types: chaos approve …");
+  if ((require("./passkey") as typeof import("./passkey")).phoneOnly(db))
+    throw new BoardError("approvals are phone-only since a passkey was enrolled: nothing can be relayed", "forbidden", "the owner approves with Face ID");
+  const act = parseAction(a.what, a);
+  if (act.kind === "apply") throw new BoardError(`"${act.what}" can't be relayed: applying a request stays the owner's own line`, "forbidden", approveLine(act.binding.request as number));
+  const pane = paneName(a.for);
+  if (pane === "unknown") throw new BoardError("an approval names a known pane", "invalid", "--for <pane>");
+  const quote = String(a.quote ?? "");
+  if (!quote.trim()) throw new BoardError("--quote is the owner's exact words, verbatim", "invalid", `--quote "<what the owner typed>"`);
+  if (quote.length > QUOTE_MAX) throw new BoardError(`--quote is at most ${QUOTE_MAX} characters`, "invalid", "quote the words that approve this action");
+  if (act.kind === "go" || act.kind === "hold") item(db, Number(act.binding.item));
+  return record(db, ctx, "relayed:master", { act, pane, until: untilOf(a.until, now), uses: 1, relay: { quote, relayed_by: t.pane, token_id: t.id } }, now);
+}
+
 export function decline(db: Database, ctx: Ctx, id: number, now = nowS()) {
   ensure(db);
   ownerAtTerminal(ctx, `chaos approval decline ${id}`);
@@ -266,7 +307,12 @@ export function whyNot(db: Database, a: Approval, now = nowS(), o: { spent?: boo
   if (!o.spent && a.used >= a.uses) return `A${a.id} is used up (${a.used} of ${a.uses})`;
   if (a.digest !== digestOf(a)) return `A${a.id}'s row doesn't match its digest: ignored`;
   const j = db.query<{ actor: string; command: string }, [number]>("SELECT actor, command FROM perm_journal WHERE id = ?").get(a.journal);
-  if (!j || !(OWNER_CHANNELS as readonly string[]).includes(j.actor) || j.actor !== a.by || j.command !== redact(journalLine(a))) return `A${a.id} has no matching owner entry in the journal: ignored`;
+  if (!j || !(CHANNELS as readonly string[]).includes(j.actor) || j.actor !== a.by || j.command !== redact(journalLine(a))) return `A${a.id} has no matching owner entry in the journal: ignored`;
+  if ((a.by === "relayed:master") !== (a.quote != null)) return `A${a.id}'s relay doesn't match its channel: ignored`;
+  if (a.by === "relayed:master") {
+    const t = a.token_id != null ? liveToken(db, a.token_id) : null;
+    if (!t || t.role !== "master" || t.pane !== a.relayed_by) return `A${a.id} was relayed with a master token that's since revoked`;
+  }
   const chain = verifyJournal(db);
   if (!chain.ok) return `the permission journal's chain is broken (${chain.why}): no approval counts until it's checked`;
   if (a.by === "passkey:owner") return (require("./passkey") as typeof import("./passkey")).proofWhyNot(db, a);
@@ -284,6 +330,7 @@ export function check(db: Database, ctx: Ctx, a: { pane?: unknown; what?: unknow
   ensure(db);
   const act = parseAction(a.what, a);
   const mine = paneOf(ctx);
+  if (mine === "unknown") throw unknownAgent();
   const pane = a.pane != null && a.pane !== "" ? paneName(a.pane) : mine ?? paneName(a.pane);
   if (mine && pane !== mine) throw new BoardError(`a pane checks its own approvals; you are ${mine}`, "forbidden", `chaos approval check --pane ${mine} --what "${act.what}"`);
   if (a.use && !mine) throw new BoardError("--use is the pane's, when it acts", "invalid", "check without --use to see whether it counts");
@@ -322,7 +369,7 @@ export function liveApprovals(db: Database, now = nowS()): Approval[] {
   return db.query<any, [number]>("SELECT * FROM owner_approvals WHERE revoked_at IS NULL AND until > ? AND used < uses ORDER BY until, id").all(now).map(approvalOf);
 }
 
-const lineOf = (a: Approval) => `A${a.id}  ${a.what}  for ${a.pane}  ${a.uses - a.used} of ${a.uses} left  until ${localDay(a.until * 1000)}  (${a.by})`;
+const lineOf = (a: Approval) => `A${a.id}  ${a.what}  for ${a.pane}  ${a.uses - a.used} of ${a.uses} left  until ${localDay(a.until * 1000)}  (${a.by}${a.quote != null ? `, quoting ${JSON.stringify(a.quote)}` : ""})`;
 
 export async function handle(): Promise<Response | null> { return null; }
 
@@ -363,6 +410,21 @@ export const COMMANDS: Command[] = [
       if (!out.ok) throw new BoardError(`not approved: ${out.why}`, "forbidden", `ask the owner: chaos approval request "${parseAction(a.what, a).what}"`);
       const x = out.approval!;
       return { ...out, compact: out.used ? `approved by the owner: A${x.id} used (${x.used} of ${x.uses}); ledger D${out.ledger}. Cite A${x.id} when you report.` : `approved by the owner: A${x.id}, ${x.uses - x.used} use${x.uses - x.used === 1 ? "" : "s"} left until ${localDay(x.until * 1000)}. Add --use when you act.` };
+    },
+  },
+  {
+    name: "approval.relay", tool: "approval_relay", write: true,
+    summary: "The master only, by its board token: write a single-use owner approval for one exact action for one pane, quoting the owner's words verbatim. Never publishes, settings, logins, secrets, grants or applies.",
+    props: {
+      what: { type: "string", description: "the one action, in the approval grammar" }, for: { type: "string", description: "the pane that may use it" },
+      quote: { type: "string", description: "the owner's exact words, verbatim" },
+      sha: { type: "string", description: "the commit, for a merge or a release" }, cap_usd: { type: "string", description: "the cap in dollars, for a paid run" },
+      until: { type: "string", description: "when it ends: 12h, or a date (default 24 h, at most 7 days)" },
+    },
+    required: ["what", "for", "quote"], positional: ["what"],
+    run: (db, a, ctx) => {
+      const x = relay(db, ctx, a);
+      return { approval: x, compact: `relayed ${approvedText(x)}` };
     },
   },
   {

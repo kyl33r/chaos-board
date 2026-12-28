@@ -6,7 +6,9 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { closeDb, open, type Ctx } from "../store";
-import { approve, terminal } from "../owner-approvals";
+import { approve, relay, terminal } from "../owner-approvals";
+import { mint } from "../agent-tokens";
+import { actorFor } from "../api";
 import { parseOp } from "../ops-file";
 
 const root = mkdtempSync(`${tmpdir()}/chaos-enforce-`);
@@ -35,20 +37,22 @@ argv = ["ls", "{out}"]
 expect = "{out}"
 `;
 let db: ReturnType<typeof open>;
+let runnerTok = "";
 beforeAll(() => {
   mkdirSync(ops);
   writeFileSync(`${ops}/marker-merge.op.toml`, OP);
   writeFileSync(script, '#!/bin/sh\nexec "$BUN" "$CLI" ops run marker-merge --ref "!123" --sha abcdef12 --out "$OUT"\n');
   db = open(dbPath);
   terminal.check = () => null;
+  runnerTok = mint(db, OWNER, { pane: "script-runner", ownerAtTerminal: true }).token;
 });
 afterAll(() => { closeDb(db); rmSync(root, { recursive: true, force: true }); });
 
-/** The script, as a process of its own: its identity is its agent id (OM_PANE), with no tty and no cmux surface. */
-function runScript(out: string, pane = "script-runner") {
+/** The script, as a process of its own: its identity is its board token, with no tty and no cmux surface (OM_PANE alone names no one). */
+function runScript(out: string, token: string | null = runnerTok, pane = "script-runner") {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v != null && !/^(CMUX_|OM_PANE|CLAUDE)/.test(k)) env[k] = v;
-  Object.assign(env, { CHAOS_DB: dbPath, CHAOS_OPS_DIR: ops, OM_PANE: pane, BUN: process.execPath, CLI: `${import.meta.dir}/../cli.ts`, OUT: out, CHAOS_NO_NOTIFY: "1" });
+  Object.assign(env, { CHAOS_DB: dbPath, CHAOS_OPS_DIR: ops, OM_PANE: pane, BUN: process.execPath, CLI: `${import.meta.dir}/../cli.ts`, OUT: out, CHAOS_NO_NOTIFY: "1" }, token ? { CHAOS_AGENT_TOKEN: token } : {});
   const p = Bun.spawnSync(["sh", script], { env, stdin: "ignore" });
   return { code: p.exitCode, text: `${p.stdout}${p.stderr}` };
 }
@@ -82,4 +86,22 @@ test("only merge and release ops may apply under an approval: a publish op with 
   const path = `${root}/pkg-publish.op.toml`;
   const text = OP.replace('name = "marker-merge"', 'name = "pkg-publish"').replace('class = "merge"', 'class = "publish"');
   expect(() => parseOp(path, text)).toThrow(/approves is only for merge and release ops/);
+});
+
+test("without its token the script is an unknown agent: an approval for its pane doesn't let it run", () => {
+  approve(db, OWNER, { what: "merge !123 at abcdef12", for: "script-runner" });
+  const r = runScript(`${root}/m5`, null);
+  expect(r.code).not.toBe(0);
+  expect(r.text).toMatch(/unknown agent/);
+  expect(existsSync(`${root}/m5`)).toBe(false);
+  expect(runScript(`${root}/m6`).code).toBe(0); // the same approval, with the token
+});
+
+test("an approval relayed by the master lets the script run the op once", async () => {
+  const master = await actorFor(db, "cli", { env: { CHAOS_AGENT_TOKEN: mint(db, OWNER, { pane: "pane-master", master: true, ownerAtTerminal: true }).token } });
+  const a = relay(db, master, { what: "merge !123 at abcdef12", for: "script-runner", quote: "merge !123, go" });
+  const ok = runScript(`${root}/m7`);
+  expect(ok.text).toContain(`under owner approval A${a.id}`);
+  expect(existsSync(`${root}/m7`)).toBe(true);
+  expect(runScript(`${root}/m8`).code).not.toBe(0);
 });

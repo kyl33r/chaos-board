@@ -99,7 +99,8 @@ function ownerApprovals(db: Database, now: number): GrantRow[] {
   const { liveApprovals } = require("./owner-approvals") as typeof import("./owner-approvals");
   return liveApprovals(db, now).map((a) => ({ source: "approval" as const, id: `A${a.id}`, title: a.what, holder: a.pane,
     scope: `${a.uses - a.used} of ${a.uses} use${a.uses === 1 ? "" : "s"} left · ${a.by === "cli:owner" ? "approved at the terminal" : `approved by ${a.by}`}`,
-    until: a.until, until_text: day(a.until), by: a.by, at: a.at, revoke: `${B} approval revoke ${a.id}`, note: null }));
+    until: a.until, until_text: day(a.until), by: a.by, at: a.at, revoke: `${B} approval revoke ${a.id}`,
+    note: a.quote != null ? `relayed by ${a.relayed_by}: "${a.quote}"` : null }));
 }
 
 /** Every grant in force now, soonest to end first (a ledger grant, which has no end, last). */

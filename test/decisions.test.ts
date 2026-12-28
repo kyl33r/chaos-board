@@ -12,6 +12,7 @@ import { needsList } from "../needs";
 import { nextList } from "../next";
 import { mineList } from "../mine";
 import { run, tempBoard } from "./helpers";
+import { mint } from "../agent-tokens";
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-decisions-`);
 const db = open(`${dir}/t.db`);
@@ -206,16 +207,21 @@ describe("the CLI", () => {
   test("decide prints one line; an error names the fix; decisions --json carries the rows and the chain", async () => {
     const b = tempBoard();
     try {
-      const ok = await run(b.env, ["decide", "Ship the beta banner", "--project", "beta", "--kind", "decision", "--recommended", "ship", "--chosen", "shipped", "--basis", "default"], { pane: "pane-b" });
+      const guessed = await run(b.env, ["decide", "Ship the beta banner", "--project", "beta", "--kind", "decision", "--recommended", "ship", "--chosen", "shipped", "--basis", "default"], { pane: "pane-b" });
+      expect(guessed.stdout).toMatch(/\| default \| unknown$/m); // a pane named only by its env is an unknown agent here
+      const tdb = open(b.env.CHAOS_DB);
+      const env = { ...b.env, CHAOS_AGENT_TOKEN: mint(tdb, { actor: "cli:owner", role: "owner" }, { pane: "pane-b", ownerAtTerminal: true }).token };
+      closeDb(tdb);
+      const ok = await run(env, ["decide", "Ship the beta banner", "--project", "beta", "--kind", "decision", "--recommended", "ship", "--chosen", "shipped", "--basis", "default"]);
       expect(ok.code).toBe(0);
-      expect(ok.stdout).toMatch(/^D1\s+\d{4}-\d\d-\d\d beta\s+decision\s+applied\s+Ship the beta banner \| chose: shipped \| default \| pane-b/);
+      expect(ok.stdout).toMatch(/^D2\s+\d{4}-\d\d-\d\d beta\s+decision\s+applied\s+Ship the beta banner \| chose: shipped \| default \| pane-b/);
       const bad = await run(b.env, ["decide", "No basis", "--project", "beta", "--kind", "decision"], { pane: "pane-b" });
       expect(bad.code).toBe(2);
       expect(bad.stderr).toContain("fix:");
       const js = await run(b.env, ["decisions", "--json"]);
-      expect(js.out.decisions.map((d: any) => d.title)).toEqual(["Ship the beta banner"]);
-      expect(js.out.chain).toEqual({ ok: true, rows: 1 });
-      const sup = await run(b.env, ["decide", "supersede", "1", "--status", "held", "--why", "copy review"], { pane: "pane-b" });
+      expect(js.out.decisions.map((d: any) => d.title)).toEqual(["Ship the beta banner", "Ship the beta banner"]);
+      expect(js.out.chain).toEqual({ ok: true, rows: 2 });
+      const sup = await run(env, ["decide", "supersede", "2", "--status", "held", "--why", "copy review"]);
       expect(sup.stdout).toContain("held");
     } finally { b.cleanup(); }
   });

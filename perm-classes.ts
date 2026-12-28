@@ -12,7 +12,7 @@ export const CLASSES: Klass[] = [
     id: "P2", kind: "go", label: "board reads, item and goal updates, filing items, tags, runs, processes, game",
     commands: [
       "focus", "table list", "search", "find", "show", "history", "trash", "kinds", "mine", "next", "projects", "brief", "needs", "about", "stats", "events",
-      "actors list", "ops list", "view url", "link", "view", "approval request", "approval check", "approval list", "approval show", "approval revoke", "approval passkeys", "open", "prompt", "ask-master", "approvals", "denials list", "denials show", "export",
+      "actors list", "ops list", "view url", "link", "view", "approval request", "approval check", "approval relay", "token list", "token revoke", "approval list", "approval show", "approval revoke", "approval passkeys", "open", "prompt", "ask-master", "approvals", "denials list", "denials show", "export",
       "item", "step", "claim", "goal", "goals", "ask", "tag", "pane tag", "pane tags", "panes",
       "table new", "table rename", "table rank", "table park", "table unpark",
       "run", "compute", "procs", "proc tag", "proc untag", "schedules", "schedule sources", "schedule requests", "schedule drop",
@@ -32,7 +32,7 @@ export const CLASSES: Klass[] = [
   { id: "A7", kind: "gate", label: "deleting data or replacing it in bulk", commands: ["item purge", "table delete", "tag delete", "import json", "focus close", "focus reopen", "storage clean", "resources storage apply", "decide import", "media rm", "media clean"] },
   {
     id: "secret", kind: "secret", label: "secrets, permissions, settings, the board's OS service, backups: always an exact allow rule",
-    commands: ["secrets", "secret", "perms", "settings", "service", "backup", "plugin grant", "resources storage grant", "resources memory grant", "resources cpu grant", "resources gpu grant", "identity grant", "identity add", "identity login", "identity retire", "identity import", "decide grant", "grants reviewed", "owner", "decide ok", "decide question", "decide reverse", "decide link", "approve", "approval decline", "approval enroll", "approval passkey"],
+    commands: ["secrets", "secret", "perms", "settings", "service", "backup", "plugin grant", "resources storage grant", "resources memory grant", "resources cpu grant", "resources gpu grant", "identity grant", "identity add", "identity login", "identity retire", "identity import", "decide grant", "grants reviewed", "owner", "decide ok", "decide question", "decide reverse", "decide link", "approve", "approval decline", "approval enroll", "approval passkey", "token mint"],
   },
 ];
 
