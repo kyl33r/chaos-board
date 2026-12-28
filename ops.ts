@@ -227,6 +227,8 @@ export interface RunResult {
   ask: string | null;
   before: { load: number | null; free: number | null } | null; after: { load: number | null; free: number | null } | null;
   journal: number | null; needs: number | null; run_record: number | null;
+  /** The owner approval this run applied under (merge and release ops with `approves`), and the action it named. */
+  approval?: { id: number; what: string } | null;
 }
 
 const GIB = 2 ** 30;
@@ -318,6 +320,20 @@ export async function runOp(db: Database, ctx: Ctx, name: string, given: Record<
   if (!o.dryRun && isHalted(db)) return refuse("ops are halted: the owner resumes with chaos ops resume");
   const blocked = db.query<{ id: number }, [string]>("SELECT id FROM ops_runs WHERE op = ? AND state = 'rollback-failed' AND cleared_at IS NULL LIMIT 1").get(op.name);
   if (!o.dryRun && blocked) return refuse(`run ${blocked.id} of ${op.name} failed to roll back: the owner checks the machine, then chaos ops clear ${op.name}`);
+  // A merge or release op with `approves` (owner-approvals.ts): it applies only for the owner at a terminal, or for a
+  // pane holding an owner approval for exactly this action. The approval is checked here and consumed just before apply.
+  let approvedAct: string | null = null;
+  if (!o.dryRun && op.approves) {
+    const { parseAction, check } = await import("./owner-approvals");
+    let what: string;
+    try { what = parseAction(fill([op.approves], vals)[0]).what; } catch (e) { return refuse(`${op.name}: its approves text isn't one approvable action (${(e as Error).message})`); }
+    if (!owner) {
+      let c: { ok: boolean; why: string | null };
+      try { c = check(db, ctx, { what }); } catch (e) { c = { ok: false, why: (e as Error).message }; }
+      if (c.ok) approvedAct = what;
+      else if (!op.prepare) { const out = await refuse(`${op.class}: needs an owner approval for "${what}": ${c.why}`); out.ask = `chaos approval request "${what}"`; return out; }
+    } else approvedAct = what;
+  }
   if (!o.dryRun && op.approval === "grant" && !owner) {
     const g = grantFor(db, op, now());
     if ("why" in g) return refuse(g.why, true);
@@ -328,10 +344,10 @@ export async function runOp(db: Database, ctx: Ctx, name: string, given: Record<
   for (const x of running) if (!alive(x.pid)) db.run("UPDATE ops_runs SET state = 'halted', ended_at = ?, detail = json_set(detail, '$.why', 'its process ended without finishing') WHERE id = ?", [now(), x.id]);
   if (!o.dryRun && running.some((x) => alive(x.pid))) return refuse(`${op.name} is already running (run ${running[0].id}): one at a time`);
 
-  const mode = o.dryRun ? "dry-run" : op.approval === "owner-line" ? "prepare" : "run";
+  const mode = o.dryRun ? "dry-run" : op.approval === "owner-line" && !approvedAct ? "prepare" : "run";
   r.id = Number(db.run("INSERT INTO ops_runs (op, digest, args, actor, mode, state, pid, grant_id, started_at) VALUES (?, ?, ?, ?, ?, 'running', ?, ?, ?)",
     [op.name, op.digest, JSON.stringify(vals), ctx.actor, mode, o.pid ?? process.pid, r.grant?.id ?? null, now()]).lastInsertRowid);
-  const writes = mode === "run" && op.approval === "grant";
+  const writes = mode === "run" && (op.approval === "grant" || !!approvedAct);
   if (writes) {
     try { r.run_record = runStart(db, ctx, { label: `op ${op.name}${Object.values(vals).length ? ` ${Object.values(vals).join(" ")}` : ""}`, machine, pid: o.pid ?? process.pid }).id; } catch {}
   }
@@ -372,7 +388,7 @@ export async function runOp(db: Database, ctx: Ctx, name: string, given: Record<
       return await finish();
     }
 
-    if (op.prepare) {
+    if (op.prepare && !approvedAct) {
       const s = await step("prepare", op.prepare.argv, !!op.fleetq);
       const m = s.code !== 0 ? null : op.prepare.line ? op.prepare.line.exec(s.out) : [fill([op.prepare.print!], vals)[0]];
       if (!m) { r.outcome = "failed"; r.why = s.code ? `prepare exited ${s.code}` : "prepare gave no line for the owner"; return await finish(); }
@@ -397,6 +413,13 @@ export async function runOp(db: Database, ctx: Ctx, name: string, given: Record<
       }, 30_000);
       ctl.signal.addEventListener("abort", () => { r.why = `stopped at the spend cap ($${capLeft.toFixed(2)} left on the grant)`; }, { once: true });
     }
+    if (approvedAct && !owner) {
+      const { check } = await import("./owner-approvals");
+      let u: { ok: boolean; why: string | null; approval: { id: number } | null };
+      try { u = check(db, ctx, { what: approvedAct, use: true }); } catch (e) { u = { ok: false, why: (e as Error).message, approval: null }; }
+      if (!u.ok) { r.outcome = "refused"; r.why = `the owner approval for "${approvedAct}" no longer counts: ${u.why}`; return await finish(); }
+      r.approval = { id: u.approval!.id, what: approvedAct };
+    }
     applied = true;
     const ap = await (async () => {
       const both = AbortSignal.any([signal, ctl.signal]);
@@ -415,7 +438,7 @@ export async function runOp(db: Database, ctx: Ctx, name: string, given: Record<
     const v = await step("verify", op.verify.argv);
     const want = fill([op.verify.expect], vals)[0];
     if (v.code || !matches(v.out, want)) return await rollback(`verify expected ${want}, got ${v.out.trim().split("\n").at(-1) || `exit ${v.code}`}`);
-    r.outcome = "ok"; r.why = "applied and verified";
+    r.outcome = "ok"; r.why = r.approval ? `applied and verified under owner approval A${r.approval.id}` : "applied and verified";
     return await finish();
   } catch (e) {
     const why = e instanceof Halted ? "halted" : e instanceof TimedOut ? `past its ${op.timeout_s}s timeout` : e instanceof CapReached ? r.why : `error: ${(e as Error).message}`;
@@ -452,7 +475,7 @@ export async function runOp(db: Database, ctx: Ctx, name: string, given: Record<
     const spent = op.spend && /^spent \$([\d.]+)/.exec(r.why);
     if (spent && r.grant) db.run("UPDATE ops_grants SET used_usd = used_usd + ? WHERE id = ?", [Number(spent[1]), r.grant.id]);
     const allowed = r.outcome !== "refused";
-    const by = `${r.grant ? `grant #${r.grant.id} digest ${op.digest.slice(0, 8)}` : owner ? "the owner, at a terminal" : op.approval === "free" ? "read op" : o.dryRun ? "dry run" : op.approval} · ${r.outcome}: ${r.why}`;
+    const by = `${r.grant ? `grant #${r.grant.id} digest ${op.digest.slice(0, 8)}` : r.approval ? `owner approval A${r.approval.id}` : owner ? "the owner, at a terminal" : op.approval === "free" ? "read op" : o.dryRun ? "dry run" : op.approval} · ${r.outcome}: ${r.why}`;
     r.journal = journal(db, ctx, cmd, allowed ? "allowed" : "refused", by.slice(0, 500), r.outcome === "ok" || r.outcome === "dry-run" || r.outcome === "prepared" ? 0 : 1);
     db.run("UPDATE ops_runs SET state = ?, ended_at = ?, journal = ?, detail = ? WHERE id = ?",
       [r.outcome, now(), r.journal, JSON.stringify({ why: r.why, checks: r.checks, steps: r.steps.map((s) => ({ ...s, out: s.out.slice(0, 1500) })), before: r.before, after: r.after, line: r.line, needs: r.needs }), r.id]);

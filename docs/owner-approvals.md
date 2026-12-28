@@ -184,10 +184,41 @@ The owner accepted the defaults: an approval lasts 24 hours unless it says other
 pane (no approval is for any pane); the phone is the first passkey, and a backup security key can be enrolled
 later.
 
+## Harness-agnostic by design
+
+An approval must hold whatever an agent runs on: Claude Code, Codex, another CLI, a cloud agent or a plain
+script. Nothing here depends on one harness.
+
+1. **Record.** Approvals live in the board, as rows bound to the permission journal. No harness stores them.
+2. **Check, through every surface an agent has.** The `chaos` CLI from any shell; the MCP tools
+   `approval_request`, `approval_check`, `approval_show` and `approval_list` for MCP-capable harnesses; and,
+   next, the board's HTTP API with a per-agent token. An approval names the agent (its pane or agent id), never
+   the harness.
+3. **Enforce at the resource.** The things that carry out a consequential action require the approval at use
+   time, so an agent that skips the check still can't act:
+   - `chaos ops run` for merge and release ops that declare `approves` (built): the run checks the approval,
+     consumes it right before apply, and refuses without it. A plain shell script with no harness is refused,
+     then allowed once with an approval (test/approvals-enforce.test.ts).
+   - `chaos identity run` (planned): credentials for an approval-class action are released only with a matching
+     approval.
+   - The executor seam for paid runs (planned): `fleetq` submissions of a paid-run class need an approval naming
+     the cap.
+   - The master's merge path (planned): the master merges through the op, not with its own credential.
+
+Harness hooks, such as Claude Code's PreToolUse hook through `chaos perms hook`, give an early warning. They are
+never the only gate.
+
+**Identity today.** A pane is who its environment says it is (`OM_PANE`, or its cmux surface). That is enough to
+keep honest agents apart, not to stop one agent from claiming another's name. Per-agent tokens on the HTTP API
+(below) close that gap.
+
 ## Build plan
 
-1. `owner_approvals` table, `chaos approve` (terminal), `approval request`, `approval check`, `revoke`, journal
-   and ledger rows, tests.
-2. Passkey enrolment and verification (WebAuthn, no new dependency if the board's crypto suffices), the
-   Approve button in the Decide lane, and approvals in the Grants lane.
-3. The R9 wording in the pane rules, and docs.
+1. Built: `owner_approvals` table, `chaos approve` (terminal), `approval request`, `approval check`, `show`,
+   `list`, `revoke`, journal and ledger rows, tests.
+2. Built: enforcement in `chaos ops run` for merge and release ops with `approves`.
+3. Passkey enrolment and verification (WebAuthn), Approve with Face ID in the Decide lane; every approval after
+   the first enrolment is phone-only.
+4. The board HTTP API for agents with a per-agent token (`approval_request`, `approval_check`), the agent id in
+   place of a self-declared pane name; enforcement in `chaos identity run` and the paid-run executor seam.
+5. The R9 wording in the pane rules, and docs.

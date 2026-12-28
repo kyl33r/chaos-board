@@ -11,6 +11,8 @@ export const CLASSES = ["read", "reversible-write", "spend", "destructive", "mer
 export type OpClass = (typeof CLASSES)[number];
 /** Classes no grant can cover: the op prepares and prints the owner's line (R9). */
 export const OWNER_LINE: readonly OpClass[] = ["destructive", "merge", "release", "publish"];
+/** Owner-line classes that may apply under an owner approval for the exact action (`approves`, owner-approvals.ts). Never publish. */
+export const APPROVABLE: readonly OpClass[] = ["merge", "release"];
 export type Approval = "free" | "grant" | "owner-line";
 export const approvalOf = (c: OpClass): Approval => (c === "read" ? "free" : OWNER_LINE.includes(c) ? "owner-line" : "grant");
 
@@ -46,6 +48,9 @@ export interface Op {
   /** Owner-line classes: the step that prepares, and the pattern that finds the owner's line in its output. */
   /** The owner's line: found in the prepare output (`line`, a pattern) or fixed text (`print`, with the slots filled). */
   prepare: (Step & ({ line: RegExp; print?: undefined } | { print: string; line?: undefined })) | null;
+  /** Merge and release ops: the exact action an owner approval must name, with the slots filled ("merge {ref} at {sha}").
+   *  With it, the op applies when the calling pane holds that approval, and consumes it; without one it prepares (or refuses). */
+  approves: string | null;
   spend: { cap_usd: number; estimate_usd: number; log: string } | null;
   path: string; digest: string; scripts: string[];
 }
@@ -127,23 +132,8 @@ export function parseOp(path: string, text = readFileSync(path, "utf8")): Op {
   const dry_run = step(t.dry_run, "dry_run");
   let apply: Op["apply"] = null, verify: Op["verify"] = null, rollback: Op["rollback"] = null, prepare: Op["prepare"] = null, spend: Op["spend"] = null;
 
-  if (approval === "owner-line") {
-    if (t.apply !== undefined) throw bad(path, `a ${cls} op never applies anything itself: it has a [prepare] step and prints the owner's line`);
-    if (!t.prepare) throw bad(path, `a ${cls} op needs a [prepare] step and its line pattern`);
-    const p = step(t.prepare, "prepare")!;
-    if ((t.prepare.line === undefined) === (t.prepare.print === undefined)) throw bad(path, "[prepare] takes line (a pattern that finds the owner's line in its output) or print (the owner's line as text), one of them");
-    if (t.prepare.print !== undefined) {
-      const print = str(path, t.prepare.print, "prepare.print");
-      for (const m of print.matchAll(PLACEHOLDER)) if (!known.has(m[1])) throw bad(path, `prepare.print uses {${m[1]}}, which isn't an argument slot`);
-      prepare = { ...p, print };
-    } else {
-      let line: RegExp;
-      try { line = new RegExp(str(path, t.prepare.line, "prepare.line")); } catch { throw bad(path, "prepare.line isn't a valid pattern"); }
-      prepare = { ...p, line };
-    }
-  } else if (approval === "grant") {
-    if (!t.apply) throw bad(path, `a ${cls} op needs an [apply] step`);
-    if (t.prepare !== undefined) throw bad(path, "[prepare] is only for destructive, merge, release and publish ops");
+  let approves: string | null = null;
+  const writeSteps = () => {
     const record = t.apply.record === undefined ? null : argv(path, t.apply.record, "apply.record", known, { absolute: abs });
     apply = { ...step(t.apply, "apply")!, record };
     const vk = record ? withRecorded : known;
@@ -154,6 +144,35 @@ export function parseOp(path: string, text = readFileSync(path, "utf8")): Op {
       if (!/^none: \S/.test(t.rollback)) throw bad(path, 'rollback as text must read "none: <why nothing needs undoing>"');
       rollback = { none: t.rollback.slice(6).trim() };
     } else rollback = step(t.rollback, "rollback", vk);
+  };
+
+  if (t.approves !== undefined) {
+    if (!APPROVABLE.includes(cls)) throw bad(path, `approves is only for ${APPROVABLE.join(" and ")} ops; a ${cls} op never applies under an approval`);
+    approves = str(path, t.approves, "approves");
+    for (const m of approves.matchAll(PLACEHOLDER)) if (!known.has(m[1])) throw bad(path, `approves uses {${m[1]}}, which isn't an argument slot`);
+    if (!t.apply) throw bad(path, `a ${cls} op with approves needs the [apply] step it runs once approved`);
+    writeSteps();
+  }
+  if (approval === "owner-line") {
+    if (t.apply !== undefined && !approves) throw bad(path, `a ${cls} op never applies anything itself: it has a [prepare] step and prints the owner's line (merge and release ops may apply under an owner approval: approves = "…")`);
+    if (!t.prepare && !approves) throw bad(path, `a ${cls} op needs a [prepare] step and its line pattern`);
+    const p = t.prepare ? step(t.prepare, "prepare")! : null;
+    if (p) {
+    if ((t.prepare.line === undefined) === (t.prepare.print === undefined)) throw bad(path, "[prepare] takes line (a pattern that finds the owner's line in its output) or print (the owner's line as text), one of them");
+    if (t.prepare.print !== undefined) {
+      const print = str(path, t.prepare.print, "prepare.print");
+      for (const m of print.matchAll(PLACEHOLDER)) if (!known.has(m[1])) throw bad(path, `prepare.print uses {${m[1]}}, which isn't an argument slot`);
+      prepare = { ...p, print };
+    } else {
+      let line: RegExp;
+      try { line = new RegExp(str(path, t.prepare.line, "prepare.line")); } catch { throw bad(path, "prepare.line isn't a valid pattern"); }
+      prepare = { ...p, line };
+    }
+    }
+  } else if (approval === "grant") {
+    if (!t.apply) throw bad(path, `a ${cls} op needs an [apply] step`);
+    if (t.prepare !== undefined) throw bad(path, "[prepare] is only for destructive, merge, release and publish ops");
+    writeSteps();
     if (cls === "spend") {
       const cap = Number(t.cap_usd), est = Number(t.estimate_usd);
       if (!(cap > 0) || !(est >= 0) || est > cap) throw bad(path, "a spend op needs cap_usd above 0 and estimate_usd from 0 to the cap");
@@ -165,14 +184,14 @@ export function parseOp(path: string, text = readFileSync(path, "utf8")): Op {
   }
   if (cls !== "spend" && (t.cap_usd !== undefined || t.spend_log !== undefined)) throw bad(path, "cap_usd and spend_log are only for spend ops");
 
-  const steps = [dry_run, apply, apply?.record ? { argv: apply.record } : null, verify, rollback && "argv" in rollback ? rollback : null, prepare].filter(Boolean) as Step[];
+  const steps = [dry_run, apply, (apply as Op["apply"])?.record ? { argv: (apply as Op["apply"])!.record! } : null, verify, rollback && "argv" in rollback ? rollback : null, prepare].filter(Boolean) as Step[];
   const dir = dirname(resolve(path));
   const scripts = [...new Set(steps.map((s) => s.argv[0]).filter((p) => !isAbsolute(p) && p.includes("/") || p.startsWith("./")))].map((p) => resolve(dir, p));
   for (const s of scripts) if (!s.startsWith(dir + "/")) throw bad(path, `script ${s} is outside the ops folder`);
   for (const s of scripts) if (!existsSync(s)) throw bad(path, `script ${s} doesn't exist`);
   const h = createHash("sha256").update(text);
   for (const s of scripts) h.update(`\0${s}\0`).update(readFileSync(s));
-  return { name, purpose, class: cls, approval, machines: t.machines, timeout_s, fleetq, args, pre, dry_run, apply, verify, rollback, prepare, spend, path, digest: h.digest("hex"), scripts };
+  return { name, purpose, class: cls, approval, machines: t.machines, timeout_s, fleetq, args, pre, dry_run, apply, verify, rollback, prepare, approves, spend, path, digest: h.digest("hex"), scripts };
 }
 
 /** Every op file in the folder: the valid ones, and the refused ones with why (a list shows both). */

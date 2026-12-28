@@ -27,6 +27,25 @@ private repo of your own.
 | `reversible-write` | An agent under a live grant; the owner at a terminal | `chaos ops grant <op> --until DATE`, at most 14 days |
 | `spend` | Same, within the grant's cap | `--until DATE --cap USD`, at most the op's own `cap_usd` |
 | `destructive`, `merge`, `release`, `publish` | Nobody runs it: the op prepares and prints the owner's line | No grant exists for these classes |
+| `merge`, `release` with `approves` | The owner at a terminal, or a pane holding an owner approval for the exact action | An owner approval (docs/owner-approvals.md), consumed by the run |
+
+**Approved merges and releases.** A merge or release op may declare the exact action an owner approval must name,
+with its argument slots, and the steps it runs once approved:
+
+```toml
+approves = "merge {ref} at {sha}"
+rollback = "none: a merge is undone by a revert, which is its own approval"
+[apply]
+argv = ["./merge.sh", "{ref}", "{sha}"]
+[verify]
+argv = ["./merged.sh", "{ref}"]
+expect = "{sha}"
+```
+
+`chaos ops run` fills the slots, checks that the calling pane holds a live owner approval for that exact text,
+runs the checks, consumes the approval right before apply, then applies and verifies. Without the approval it
+prepares and prints the owner's line (when the op has a `[prepare]`), or refuses and prints the
+`chaos approval request` line. Publish and destructive ops never take `approves`.
 
 Agents can list, describe, dry-run, request and run under a grant, revoke, and halt. They can never grant,
 resume after a halt, or clear a failed rollback. Those are CLI only and need the owner at a real terminal,
