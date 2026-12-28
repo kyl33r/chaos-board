@@ -10,6 +10,7 @@
 //
 // One action per row, in a fixed grammar, so "the exact action" means one string:
 //   merge <ref> at <sha>                     go #<item> | hold #<item>
+//   merge train <name> at <digest>           (train.ts: the whole list, one approval)
 //   release <version> at <sha>               paid run <what> via <billing route> cap $<n>
 //   apply request <id>
 // Publishing, settings, logins, secrets, permissions and grants are never approvable: they stay terminal-only.
@@ -29,11 +30,13 @@ export const OWNER_CHANNELS = ["cli:owner", "passkey:owner"] as const;
 
 // ---- the action grammar ----
 
-export type Kind = "merge" | "go" | "hold" | "release" | "paid-run" | "apply";
+export type Kind = "merge" | "merge-train" | "go" | "hold" | "release" | "paid-run" | "apply";
 export interface Action { kind: Kind; what: string; binding: Record<string, string | number> }
 
 const SHA = "([0-9a-f]{7,40})";
 const GRAMMAR: { kind: Kind; re: RegExp; build: (m: RegExpExecArray) => Action["binding"]; text: (b: Action["binding"]) => string }[] = [
+  // A merge train (train.ts): one approval for a whole list, bound to the digest of its PRs, heads and checks.
+  { kind: "merge-train", re: new RegExp(`^merge train ([a-z0-9][a-z0-9._-]{0,39}) at ${SHA}$`, "i"), build: (m) => ({ train: m[1].toLowerCase(), digest: m[2].toLowerCase() }), text: (b) => `merge train ${b.train} at ${b.digest}` },
   { kind: "merge", re: new RegExp(`^merge (\\S+) at ${SHA}$`, "i"), build: (m) => ({ ref: m[1], sha: m[2].toLowerCase() }), text: (b) => `merge ${b.ref} at ${b.sha}` },
   { kind: "go", re: /^go #?(\d+)$/i, build: (m) => ({ item: Number(m[1]) }), text: (b) => `go #${b.item}` },
   { kind: "hold", re: /^hold #?(\d+)$/i, build: (m) => ({ item: Number(m[1]) }), text: (b) => `hold #${b.item}` },
@@ -42,7 +45,7 @@ const GRAMMAR: { kind: Kind; re: RegExp; build: (m: RegExpExecArray) => Action["
   { kind: "apply", re: /^apply request #?(\d+)$/i, build: (m) => ({ request: Number(m[1]) }), text: (b) => `apply request ${b.request}` },
 ];
 const NEVER = /^(?:npm |bun |pnpm )?(publish|login|logout|settings?|secrets?|perms?|permissions?|grants?|approve|approval|identity)\b/i;
-export const GRAMMAR_HELP = 'one of: "merge <ref> at <sha>", "go #<item>", "hold #<item>", "release <version> at <sha>", "paid run <what> via <billing route> cap $<n>", "apply request <id>"';
+export const GRAMMAR_HELP = 'one of: "merge <ref> at <sha>", "merge train <name> at <digest>", "go #<item>", "hold #<item>", "release <version> at <sha>", "paid run <what> via <billing route> cap $<n>", "apply request <id>"';
 
 /** --sha and --cap-usd, when given apart from the text: added to it, or checked against what it already says. */
 function compose(text: string, extra: { sha?: unknown; cap_usd?: unknown }): string {
@@ -196,7 +199,7 @@ export function record(db: Database, ctx: Ctx, by: (typeof OWNER_CHANNELS)[numbe
   return get(db, id);
 }
 
-const ledgerKind = (k: Kind) => (k === "merge" ? "merge" : k === "release" ? "release" : k === "paid-run" ? "spend" : "decision");
+const ledgerKind = (k: Kind) => (k === "merge" || k === "merge-train" ? "merge" : k === "release" ? "release" : k === "paid-run" ? "spend" : "decision");
 
 export function approve(db: Database, ctx: Ctx, a: { request?: unknown; what?: unknown; for?: unknown; until?: unknown; uses?: unknown }, now = nowS()): Approval {
   ensure(db);
@@ -240,11 +243,14 @@ export function get(db: Database, id: number): Approval {
   return approvalOf(r);
 }
 
-/** Why an approval doesn't count now, or null when it does: the row against its digest and journal entry, and the chain. */
-export function whyNot(db: Database, a: Approval, now = nowS()): string | null {
+/**
+ * Why an approval doesn't count now, or null when it does: the row against its digest and journal entry, and the chain.
+ * `spent`: the caller already consumed it for this action (a merge train resuming its own run), so used up still counts.
+ */
+export function whyNot(db: Database, a: Approval, now = nowS(), o: { spent?: boolean } = {}): string | null {
   if (a.revoked_at != null) return `A${a.id} was revoked`;
   if (a.until <= now) return `A${a.id} expired ${localDay(a.until * 1000)}`;
-  if (a.used >= a.uses) return `A${a.id} is used up (${a.used} of ${a.uses})`;
+  if (!o.spent && a.used >= a.uses) return `A${a.id} is used up (${a.used} of ${a.uses})`;
   if (a.digest !== digestOf(a)) return `A${a.id}'s row doesn't match its digest: ignored`;
   const j = db.query<{ actor: string; command: string }, [number]>("SELECT actor, command FROM perm_journal WHERE id = ?").get(a.journal);
   if (!j || !(OWNER_CHANNELS as readonly string[]).includes(j.actor) || j.actor !== a.by || j.command !== redact(journalLine(a))) return `A${a.id} has no matching owner entry in the journal: ignored`;

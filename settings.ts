@@ -38,6 +38,7 @@ export const SCHEMA: Record<string, Spec> = {
   "data.status_file": { kind: "string?", default: null, group: "data", help: "optional status file (relative to data.dir)", legacy: "statusFile" },
   "data.status_lines": { kind: "lines", default: [], group: "data", help: "status-file lines to read: [{label, pattern}]", legacy: "statusLines" },
   "data.autocompact_log": { kind: "string?", default: null, group: "data", help: "auto-compaction log (relative to data.dir)", legacy: "autocompactLog" },
+  "train.wait_min": { kind: "int", default: 20, min: 0, max: 240, group: "agents", help: "minutes a merge train waits for a forge to settle (a rebase landing, checks finishing) before it stops (docs/merge-train.md)" },
   "ops.dir": { kind: "string", default: DEFAULTS.opsDir, group: "data", help: "folder of op files for chaos ops (docs/ops.md); kept outside the repo" },
   "data.backup_dir": { kind: "string?", default: null, group: "data", help: `folder for backups (null = a ${DEFAULTS.backupDir}/ folder next to the database)` },
   "import.repo_aliases": { kind: "record", default: {}, group: "data", help: "repo name → short label in PR titles", legacy: "repoAliases" },
