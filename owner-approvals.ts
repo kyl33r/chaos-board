@@ -103,7 +103,7 @@ const journalLine = (a: Pick<Approval, "what" | "pane" | "until" | "uses" | "dig
   `owner approval: ${a.what} | for ${a.pane} | until ${new Date(a.until * 1000).toISOString()} | uses ${a.uses} | digest ${a.digest.slice(0, 16)}`;
 
 /** The pane a caller is: its actor without the cli: or mcp: prefix; null for the owner. */
-const paneOf = (ctx: Ctx) => (ctx.actor === "cli:owner" || ctx.actor === "ui" ? null : ctx.actor.replace(/^(?:cli|mcp):/, ""));
+export const paneOf = (ctx: Ctx) => (ctx.actor === "cli:owner" || ctx.actor === "ui" ? null : ctx.actor.replace(/^(?:cli|mcp):/, ""));
 const paneName = (s: unknown) => {
   const p = String(s ?? "").trim();
   if (!p) throw new BoardError("--for names the pane that may use it", "invalid", "--for <pane>");
@@ -135,8 +135,12 @@ export const terminal = {
   },
 };
 
+const isOwnerActor = (ctx: Ctx) => ctx.role === "owner" && !ctx.granted && !ctx.browser && ctx.actor === "cli:owner";
+/** The owner, at a real terminal (no approval needed for what they run themselves). */
+export const ownerAtTerminalNow = (ctx: Ctx) => isOwnerActor(ctx) && terminal.check() === null;
+
 function ownerAtTerminal(ctx: Ctx, line: string) {
-  if (!(ctx.role === "owner" && !ctx.granted && !ctx.browser && ctx.actor === "cli:owner")) throw new BoardError("only the owner approves", "forbidden", `the owner types, at a terminal: ${line}`);
+  if (!isOwnerActor(ctx)) throw new BoardError("only the owner approves", "forbidden", `the owner types, at a terminal: ${line}`);
   const why = terminal.check();
   if (why) throw new BoardError(`only the owner, at a real terminal, approves: ${why}`, "forbidden", `the owner types it in a terminal of their own: ${line}`);
 }

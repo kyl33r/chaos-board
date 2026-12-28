@@ -16,30 +16,35 @@ method   = "squash"          # merge, squash or rebase (default merge)
 [[pr]]
 repo   = "org/app"
 number = 12
-head   = "aa618261"          # the head you reviewed: 7 to 40 hex characters
+head   = "aa618261c0de4b7e9f3a2d1c5b6e7f8091a2b3c4"   # the full head you reviewed
 checks = ["test", "lint"]    # the required checks, by name
 
 [[pr]]
 provider = "gitlab"
+host     = "gitlab.example.com" # only for a GitLab other than glab's default
 repo     = "group/sub/lib"
 number   = 7
-head     = "bb03c1d2"
+head     = "bb03c1d2e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9"
 checks   = ["pipeline"]      # GitLab: "pipeline" is the whole pipeline; a job name is one job
 rebase   = true              # the forge may rebase it onto its target (see below)
 ```
 
 A train holds at most 25 entries, and an entry may appear once. `[[mr]]` is accepted in place of `[[pr]]`.
+A head is the full 40-character sha: a short prefix could be matched by a commit made to match it. GitLab
+entries take `merge` or `squash`; the project's own settings decide fast-forward.
 
 ## The approval
 
 `chaos train show <name>` prints the entries, the train's digest and the line the owner types:
 
 ```sh
-chaos approve --what "merge train batch-1 at 3f9c0a12b7de" --for <pane>
+chaos approve --what "merge train batch-1 at 3f9c0a12b7de4a6f81c2d3e4f5a6b7c8" --for <pane>
 ```
 
+Read the list (`chaos train show <name>`) before you type the line: the line names the digest, not the entries.
+
 The digest is a hash of every field that decides what merges: each entry's provider, repo, number, head, required
-checks, method and rebase setting, in order. Editing anything in the list changes the digest, so the old
+checks, method, rebase setting and host, in order. It is 32 hex characters (128 bits). Editing anything in the list changes the digest, so the old
 approval no longer covers it. The grammar is `merge train <name> at <digest>` (docs/owner-approvals.md).
 
 ## A run
@@ -56,7 +61,9 @@ For each entry, in order:
 3. It is not behind its target. When it is behind and the entry has `rebase = true`, the forge rebases it
    (`gh pr update-branch --rebase`, or GitLab's rebase endpoint). The train then compares the patch before and
    after: the same files with the same changed lines, ignoring hunk positions (like `git patch-id`). An
-   identical patch continues at the new head; a changed one stops the train.
+   identical patch continues at the new head; a changed one stops the train. So does a patch the forge can't
+   show in full (a large or binary file, a file list at the forge's cap), and an entry still behind after its
+   rebase because the target moved.
 4. The forge says it can merge (no conflict, no blocking rule).
 5. Every required check passed on that head. Pending checks are waited for, up to `train.wait_min` minutes.
 6. Merge, pinned: `gh pr merge --match-head-commit <head>`, or GitLab's merge with `sha=<head>`. A push in
@@ -77,8 +84,10 @@ gets a `held` row. Examples:
 | The rebase changed the patch | review it at the new head, then approve the new digest |
 
 **Resuming.** Running the same train again, with the list unchanged, resumes under the approval the stopped run
-consumed. Entries that merged are skipped. A resume is refused when that approval was revoked or has expired, or
-when its row or journal entry no longer checks out.
+consumed. Entries that merged are skipped. A run that stopped before its first rebase or merge consumed nothing,
+so the next run consumes the approval then. A resume needs all of: the newest run of that list for that pane
+stopped (a finished train never resumes), the approval it recorded names this exact train and pane, a use of it by
+that pane is on record, and it is not revoked or expired and its row and journal entry still check out.
 
 ## Who can run it
 

@@ -16,20 +16,20 @@ import { ops, type Ctx } from "./store";
 import { transition } from "./lifecycle";
 import { getSetting } from "./settings";
 import { nowS } from "./clock";
-import { PROVIDERS, RateLimited, type Provider, type ProviderId } from "./forge";
+import { PROVIDERS, RateLimited, refOf, type PrState, type Provider, type ProviderId } from "./forge";
 import { gate, read as readFleetq, run as fleetqExec } from "./executor-fleetq";
 
 export type Source = ProviderId | "fleetq";
 export const SOURCES: Source[] = ["github", "gitlab", "fleetq"];
-export type Link = { source: "github" | "gitlab"; repo: string; number: number } | { source: "fleetq"; job: string };
+export type Link = { source: "github" | "gitlab"; host: string | null; repo: string; number: number } | { source: "fleetq"; job: string };
 
 /** What an item's link names, or null when it names nothing the board follows. */
 export function linkOf(link: string, gitlabHosts: string[] = ["gitlab.com"]): Link | null {
   const s = link.trim();
   let m = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?(?:[#?].*)?$/.exec(s);
-  if (m) return { source: "github", repo: m[1], number: Number(m[2]) };
+  if (m) return { source: "github", host: null, repo: m[1], number: Number(m[2]) };
   m = /^https:\/\/([\w.-]+)\/([\w.-]+(?:\/[\w.-]+)+)\/-\/merge_requests\/(\d+)\/?(?:[#?].*)?$/.exec(s);
-  if (m && gitlabHosts.includes(m[1])) return { source: "gitlab", repo: m[2], number: Number(m[3]) };
+  if (m && gitlabHosts.includes(m[1])) return { source: "gitlab", host: m[1], repo: m[2], number: Number(m[3]) };
   m = /^fleetq:([0-9a-f][0-9a-f-]{7,})$/i.exec(s);
   if (m) return { source: "fleetq", job: m[1].toLowerCase() };
   return null;
@@ -79,6 +79,7 @@ export async function poll(db: Database, o: { source?: Source; force?: boolean }
     if (!links.length) { set(now + interval, 0, null, 0, 0); pollers.push({ source, ran: true, why: "nothing linked", checked: 0 }); continue; }
     const before = acts.length;
     let checked = 0;
+    const errors: string[] = [];
     try {
       if (source === "fleetq") {
         const r = await d.fleetq();
@@ -87,15 +88,24 @@ export async function poll(db: Database, o: { source?: Source; force?: boolean }
       } else {
         const prov = d.providers[source];
         const b = prov.budget ? await prov.budget() : null;
-        // Each link costs up to two requests (a view, and GitHub's compare for how far behind it is); keep a margin.
-        if (b && b.remaining < Math.min(cap, links.length) * 2 + 50) throw new RateLimited(source, Math.max(60, b.reset_s));
-        for (const f of links.slice(0, cap)) { checked++; await onPr(db, f, await prov.view((f.target as any).repo, (f.target as any).number), acts); mark(db, f.id, now); }
+        // A link costs one view (its checks ride along); keep a margin for the owner's own use of the CLI.
+        if (b && b.remaining < Math.min(cap, links.length) + 50) throw new RateLimited(source, Math.max(60, b.reset_s));
+        for (const f of links.slice(0, cap)) {
+          const t = f.target as Extract<Link, { repo: string }>;
+          checked++;
+          // One dead link (a deleted PR, a renamed repo) is recorded and passed over; only a rate limit ends the pass.
+          try { await onPr(db, f, t, await prov.view({ repo: t.repo, host: t.host }, t.number, { behind: false }), acts); }
+          catch (e) { if (e instanceof RateLimited) throw e; errors.push(`#${f.id}: ${(e as Error).message.slice(0, 120)}`); }
+          mark(db, f.id, now);
+        }
       }
-      set(now + interval, 0, null, checked, acts.length - before);
-      pollers.push({ source, ran: true, why: `checked ${checked} of ${links.length}`, checked });
+      set(now + interval, 0, errors[0] ?? null, checked, acts.length - before);
+      pollers.push({ source, ran: true, why: `checked ${checked} of ${links.length}${errors.length ? `, ${errors.length} unreadable (${errors[0]})` : ""}`, checked });
     } catch (e) {
       const rl = e instanceof RateLimited;
-      const backoff = rl ? Math.min(3600, Math.max(e.retry_s, p.backoff_s * 2 || e.retry_s)) : 0;
+      // The CLIs don't print a retry time: ask the forge when its budget resets, and wait at least that long.
+      const reset = rl && source !== "fleetq" && d.providers[source].budget ? ((await d.providers[source].budget!().catch(() => null))?.reset_s ?? 0) : 0;
+      const backoff = rl ? Math.min(3600, Math.max(e.retry_s, reset, p.backoff_s * 2)) : 0;
       set(now + (rl ? backoff : interval), backoff, (e as Error).message.slice(0, 200), checked, acts.length - before);
       pollers.push({ source, ran: true, why: rl ? `rate limited: backing off ${backoff}s` : `failed: ${(e as Error).message}`, checked });
     }
@@ -122,14 +132,15 @@ function close(db: Database, f: Followed, key: string, text: string, acts: Act[]
   once(db, key, f, text, () => { transition(db, ctxOf(f.target.source), f.id, "done", text, text); acts.push({ item: f.id, source: f.target.source, did: "done", text }); });
 }
 
-async function onPr(db: Database, f: Followed, s: import("./forge").PrState, acts: Act[]) {
-  const ref = `${(f.target as any).repo}${f.target.source === "gitlab" ? "!" : "#"}${(f.target as any).number}`;
-  if (s.state === "merged") return close(db, f, `${f.link}|merged`, `merged: ${ref}${s.merged_sha ? ` as ${s.merged_sha.slice(0, 8)}` : ""}`, acts);
-  if (s.state === "closed") return report(db, f, `${f.link}|closed|${s.head}`, `${ref} was closed without merging`, acts);
+async function onPr(db: Database, f: Followed, t: Extract<Link, { repo: string }>, s: PrState, acts: Act[]) {
+  const ref = refOf({ provider: t.source, repo: t.repo, number: t.number });
+  const k = `${f.id}|${f.link}`;
+  if (s.state === "merged") return close(db, f, `${k}|merged`, `merged: ${ref}${s.merged_sha ? ` as ${s.merged_sha.slice(0, 8)}` : ""}`, acts);
+  if (s.state === "closed") return report(db, f, `${k}|closed|${s.head}`, `${ref} was closed without merging`, acts);
   if (!s.checks.length) return;
   const failed = s.checks.filter((c) => c.state === "fail").map((c) => c.name);
-  if (failed.length) return report(db, f, `${f.link}|failed|${s.head}`, `checks failed on ${ref} at ${s.head.slice(0, 8)}: ${failed.slice(0, 6).join(", ")}`, acts);
-  if (s.checks.every((c) => c.state === "pass")) report(db, f, `${f.link}|green|${s.head}`, `pipeline green on ${ref} at ${s.head.slice(0, 8)} (${s.checks.length} checks)`, acts);
+  if (failed.length) return report(db, f, `${k}|failed|${s.head}`, `checks failed on ${ref} at ${s.head.slice(0, 8)}: ${failed.slice(0, 6).join(", ")}`, acts);
+  if (s.checks.every((c) => c.state === "pass")) report(db, f, `${k}|green|${s.head}`, `pipeline green on ${ref} at ${s.head.slice(0, 8)} (${s.checks.length} checks)`, acts);
 }
 
 async function onJob(db: Database, f: Followed, j: any, acts: Act[]) {
@@ -137,10 +148,10 @@ async function onJob(db: Database, f: Followed, j: any, acts: Act[]) {
   const id = String(j.id).slice(0, 8);
   if (j.state === "succeeded") {
     const text = `fleetq job ${id} succeeded${j.host ? ` on ${j.host}` : ""}`;
-    return f.kind === "run" ? close(db, f, `${f.link}|done`, text, acts) : report(db, f, `${f.link}|done`, text, acts);
+    return f.kind === "run" ? close(db, f, `${f.id}|${f.link}|done`, text, acts) : report(db, f, `${f.id}|${f.link}|done`, text, acts);
   }
   const { reason } = await import("./jobs");
-  report(db, f, `${f.link}|${j.state}`, `fleetq job ${id} ${reason(j) ?? j.state}`, acts);
+  report(db, f, `${f.id}|${f.link}|${j.state}`, `fleetq job ${id} ${reason(j) ?? j.state}`, acts);
 }
 
 export function listText(db: Database) {

@@ -20,24 +20,29 @@ import { nowS } from "./clock";
 import { getSetting } from "./settings";
 import { opsDir } from "./ops";
 import * as ledger from "./decisions";
-import { PROVIDERS, RateLimited, isProvider, type Method, type PrState, type Provider, type ProviderId } from "./forge";
+import { PROVIDERS, RateLimited, isProvider, refOf, type Method, type PrState, type Provider, type ProviderId, type Where } from "./forge";
+import { check, get, ownerAtTerminalNow, paneOf, whyNot } from "./owner-approvals";
 
-export interface Entry { provider: ProviderId; repo: string; number: number; head: string; checks: string[]; rebase: boolean; method: Method }
+export { refOf };
+
+/** host: a GitLab instance other than glab's default. head: the full 40-hex sha reviewed (a prefix could be ground to match). */
+export interface Entry { provider: ProviderId; host: string | null; repo: string; number: number; head: string; checks: string[]; rebase: boolean; method: Method }
 export interface Train { name: string; file: string; entries: Entry[]; digest: string; what: string }
 
 const NAME = /^[a-z0-9][a-z0-9._-]{0,39}$/;
 const REPO = /^[\w.-]+(\/[\w.-]+)+$/;
 const METHODS: Method[] = ["merge", "squash", "rebase"];
-export const refOf = (e: Pick<Entry, "provider" | "repo" | "number">) => `${e.repo}${e.provider === "gitlab" ? "!" : "#"}${e.number}`;
+const HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
+const whereOf = (e: Entry): Where => ({ repo: e.repo, host: e.host });
 
 // ---- the train file ----
 
 export const trainFile = (db: Database, name: string) => `${opsDir(db)}/${name}.train.toml`;
 
-/** The digest the approval names: every field that decides what merges, in order. 12 hex characters. */
+/** The digest the approval names: every field that decides what merges, in order. 32 hex characters (128 bits). */
 export function digestOf(entries: Entry[]): string {
-  const canon = entries.map((e) => [e.provider, e.repo, e.number, e.head.toLowerCase(), [...e.checks].sort(), e.rebase, e.method]);
-  return createHash("sha256").update(JSON.stringify(canon)).digest("hex").slice(0, 12);
+  const canon = entries.map((e) => [e.provider, e.host, e.repo, e.number, e.head.toLowerCase(), [...e.checks].sort(), e.rebase, e.method]);
+  return createHash("sha256").update(JSON.stringify(canon)).digest("hex").slice(0, 32);
 }
 export const approvalText = (name: string, digest: string) => `merge train ${name} at ${digest}`;
 
@@ -54,17 +59,20 @@ export function parseTrain(name: string, text: string, file = `${name}.train.tom
     const at = `entry ${i + 1}`;
     const provider = r.provider ?? t.provider;
     if (!isProvider(provider)) throw bad(`${at}: provider is github or gitlab`);
+    const host = r.host ?? t.host ?? null;
+    if (host != null && (provider !== "gitlab" || typeof host !== "string" || !HOST.test(host))) throw bad(`${at}: host is a GitLab host name (only for gitlab entries)`);
     if (typeof r.repo !== "string" || !REPO.test(r.repo)) throw bad(`${at}: repo is owner/name (or group/sub/name)`);
     if (!Number.isInteger(r.number) || r.number < 1) throw bad(`${at}: number is the PR or MR number`);
-    if (typeof r.head !== "string" || !/^[0-9a-f]{7,40}$/i.test(r.head)) throw bad(`${at}: head is the expected head commit (7 to 40 hex)`);
+    if (typeof r.head !== "string" || !/^[0-9a-f]{40}$/i.test(r.head)) throw bad(`${at}: head is the full 40-character head commit you reviewed`);
     const checks = r.checks ?? t.checks;
     if (!Array.isArray(checks) || !checks.length || !checks.every((c: unknown) => typeof c === "string" && c.trim()))
       throw bad(`${at}: checks names the required checks (at least one; GitLab's whole pipeline is "pipeline")`);
     const method = r.method ?? t.method ?? "merge";
     if (!METHODS.includes(method)) throw bad(`${at}: method is merge, squash or rebase`);
+    if (provider === "gitlab" && method === "rebase") throw bad(`${at}: GitLab merges with merge or squash; its project settings decide fast-forward`);
     const rebase = r.rebase ?? t.rebase ?? false;
     if (typeof rebase !== "boolean") throw bad(`${at}: rebase is true or false`);
-    return { provider, repo: r.repo, number: r.number, head: r.head.toLowerCase(), checks: checks.map((c: string) => c.trim()), rebase, method };
+    return { provider, host: host ? host.toLowerCase() : null, repo: r.repo, number: r.number, head: r.head.toLowerCase(), checks: checks.map((c: string) => c.trim()), rebase, method };
   });
   const refs = entries.map(refOf);
   const dup = refs.find((r, i) => refs.indexOf(r) !== i);
@@ -100,10 +108,19 @@ export interface RunOpts {
   waitS?: number; pollS?: number;
 }
 
-const paneOf = (ctx: Ctx) => (ctx.actor === "cli:owner" || ctx.actor === "ui" ? null : ctx.actor.replace(/^(?:cli|mcp):/, ""));
-async function ownerHere(ctx: Ctx) {
-  if (!(ctx.role === "owner" && !ctx.granted && !ctx.browser && ctx.actor === "cli:owner")) return false;
-  return (await import("./owner-approvals")).terminal.check() === null;
+/**
+ * The approval a stopped run already consumed, when it still covers this run: the newest real run of this list for
+ * this pane stopped, it recorded the approval it used, that approval names this exact train and pane, a use of it
+ * by this pane is on record, and it is not revoked, expired or tampered with.
+ */
+function resumable(db: Database, t: Train, pane: string, now: number): { approval: number; heads: Record<string, string> } | null {
+  const last = db.query<{ state: string; approval_id: number | null; heads: string }, [string, string, string]>(
+    "SELECT state, approval_id, heads FROM train_runs WHERE name = ? AND digest = ? AND pane = ? AND mode = 'run' AND state IN ('stopped', 'done') ORDER BY id DESC LIMIT 1").get(t.name, t.digest, pane);
+  if (!last || last.state !== "stopped" || last.approval_id == null) return null;
+  const a = get(db, last.approval_id);
+  if (a.what !== t.what || a.pane !== pane) return null;
+  if (!db.query("SELECT 1 FROM approval_uses WHERE approval_id = ? AND pane = ?").get(a.id, pane)) return null;
+  return whyNot(db, a, now, { spent: true }) ? null : { approval: a.id, heads: JSON.parse(last.heads) };
 }
 
 /** Run (or dry-run) a train. Never throws for a train that stops: the result says where and why. */
@@ -112,41 +129,38 @@ export async function runTrain(db: Database, ctx: Ctx, name: string, o: RunOpts 
   const t = loadTrain(db, name);
   const providers = o.providers ?? PROVIDERS, sleep = o.sleep ?? ((ms) => Bun.sleep(ms)), now = o.now ?? nowS;
   const waitS = o.waitS ?? Number(getSetting(db, "train.wait_min")) * 60, pollS = o.pollS ?? 30;
-  const pane = paneOf(ctx), owner = await ownerHere(ctx);
+  const pane = paneOf(ctx), owner = ownerAtTerminalNow(ctx);
   const mode = o.dryRun ? "dry-run" : "run";
   const forLine = pane ? ` --for ${pane}` : "";
   const out: RunOut = { run: 0, train: t.name, digest: t.digest, what: t.what, mode, outcome: "refused", steps: [], stopped_at: null, reason: null, owner_line: null, approval: null, ask: null };
-  const { check, get, whyNot } = await import("./owner-approvals");
 
   // The approval: the owner at a terminal needs none; a pane resumes the one its stopped run consumed, or holds a live one.
   let approval: number | null = null, consumed = false, heads: Record<string, string> = {};
-  const prior = db.query<{ id: number; approval_id: number | null; heads: string }, [string, string, string]>(
-    "SELECT id, approval_id, heads FROM train_runs WHERE name = ? AND digest = ? AND mode = 'run' AND state = 'stopped' AND pane IS ? ORDER BY id DESC LIMIT 1").get(t.name, t.digest, pane as any);
-  if (prior) heads = JSON.parse(prior.heads);
   if (!o.dryRun && !owner) {
     if (!pane) throw new BoardError("a train runs from the pane its approval names, or for the owner at a real terminal", "forbidden", `chaos train run ${t.name} from your pane`);
-    if (prior?.approval_id != null && !whyNot(db, get(db, prior.approval_id), now(), { spent: true })) { approval = prior.approval_id; consumed = true; }
+    const prior = resumable(db, t, pane, now());
+    if (prior) { approval = prior.approval; consumed = true; heads = prior.heads; }
     else {
       const c = check(db, ctx, { what: t.what, pane });
       if (!c.ok) {
         out.reason = `needs an owner approval for "${t.what}": ${c.why}`;
-        out.owner_line = `chaos approve --what "${t.what}"${forLine}`;
+        out.owner_line = `chaos train show ${t.name}, then: chaos approve --what "${t.what}"${forLine}`;
         out.ask = `chaos approval request "${t.what}"`;
         out.run = record(db, ctx, t, out, pane, mode, now, heads);
         return out;
       }
-      approval = c.approval!.id;
     }
   }
   out.approval = approval;
+  // The approval id lands on the run only once it is consumed (spend), so a resume never trusts one that wasn't.
   const runId = record(db, ctx, t, { ...out, outcome: "stopped", reason: "running" }, pane, mode, now, heads, "running");
   out.run = runId;
   const spend = () => {
     if (o.dryRun || owner || consumed) return null;
     const u = check(db, ctx, { what: t.what, pane, use: true });
     if (!u.ok) return `the owner approval for "${t.what}" no longer counts: ${u.why}`;
-    consumed = true;
-    db.run("UPDATE train_runs SET approval_id = ? WHERE id = ?", [u.approval!.id, runId]);
+    consumed = true; approval = out.approval = u.approval!.id;
+    db.run("UPDATE train_runs SET approval_id = ? WHERE id = ?", [approval, runId]);
     return null;
   };
   const stop = (e: Entry, why: string, line: string, head: string | null) => {
@@ -154,8 +168,8 @@ export async function runTrain(db: Database, ctx: Ctx, name: string, o: RunOpts 
     out.steps.push({ ref: refOf(e), outcome: "stopped", head, note: why });
   };
   const settle = async (p: Provider, e: Entry, done: (s: PrState) => boolean): Promise<PrState> => {
-    let s = await p.view(e.repo, e.number);
-    for (let waited = 0; !done(s) && !o.dryRun && waited < waitS; waited += pollS) { await sleep(pollS * 1000); s = await p.view(e.repo, e.number); }
+    let s = await p.view(whereOf(e), e.number);
+    for (let waited = 0; !done(s) && !o.dryRun && waited < waitS; waited += pollS) { await sleep(pollS * 1000); s = await p.view(whereOf(e), e.number); }
     return s;
   };
 
@@ -166,14 +180,14 @@ export async function runTrain(db: Database, ctx: Ctx, name: string, o: RunOpts 
       const p = providers[e.provider], ref = refOf(e);
       const expected = heads[ref] ?? e.head;
       const rest = (h: string) => approvalText(t.name, digestOf(t.entries.map((x, j) => (j === i ? { ...x, head: h } : x))));
-      let s = await p.view(e.repo, e.number);
+      let s = await p.view(whereOf(e), e.number);
       if (s.state === "merged") {
-        if (s.head.startsWith(expected)) { out.steps.push({ ref, outcome: "already merged", head: s.head, sha: s.merged_sha }); continue; }
-        stop(e, `${ref} was merged at ${s.head.slice(0, 8)}, not the listed ${expected.slice(0, 8)}`, `drop ${ref} from ${t.file}, then chaos approve --what "<the new digest>"${forLine}`, s.head); break;
+        if (s.head === expected) { out.steps.push({ ref, outcome: "already merged", head: s.head, sha: s.merged_sha }); continue; }
+        stop(e, `${ref} was merged at ${s.head.slice(0, 8)}, not the listed ${expected.slice(0, 8)}`, `drop ${ref} from ${t.file}, then approve the new digest (chaos train show ${t.name})`, s.head); break;
       }
       if (s.state !== "open") { stop(e, `${ref} is closed`, `drop ${ref} from ${t.file} or reopen it`, s.head); break; }
-      if (!s.head.startsWith(expected)) {
-        stop(e, `${ref}'s head moved: ${expected.slice(0, 8)} listed, ${s.head.slice(0, 8)} now`, `review ${ref} at ${s.head.slice(0, 8)}, set head = "${s.head.slice(0, 8)}" in ${t.file}, then chaos approve --what "${rest(s.head.slice(0, 8))}"${forLine}`, s.head); break;
+      if (s.head !== expected) {
+        stop(e, `${ref}'s head moved: ${expected.slice(0, 8)} listed, ${s.head.slice(0, 8)} now`, `review ${ref} at ${s.head}, set head = "${s.head}" in ${t.file}, then chaos approve --what "${rest(s.head)}"${forLine}`, s.head); break;
       }
       if (s.behind == null) s = await settle(p, e, (x) => x.behind != null);
       if (s.behind == null) { stop(e, `${s.url}: the forge didn't say whether ${ref} is behind its target`, `chaos train run ${t.name} again in a minute`, s.head); break; }
@@ -182,13 +196,14 @@ export async function runTrain(db: Database, ctx: Ctx, name: string, o: RunOpts 
         if (o.dryRun) { out.steps.push({ ref, outcome: "would merge", head: s.head, note: `would ask the forge to rebase onto ${s.base} (behind ${s.behind}), then check the patch is identical` }); continue; }
         const why = spend();
         if (why) { stop(e, why, `chaos approve --what "${t.what}"${forLine}`, s.head); break; }
-        const before = await p.patchId(e.repo, s.base, s.head);
-        await p.rebase(e.repo, e.number);
+        const before = await p.patchId(whereOf(e), s.base, s.head);
+        if (before == null) { stop(e, `${ref}'s patch can't be compared (the forge leaves out large or binary files), so a rebase can't be proven identical`, `rebase ${ref} (the pane, then a new head and approval)`, s.head); break; }
+        await p.rebase(whereOf(e), e.number);
         const old = s.head;
         s = await settle(p, e, (x) => x.head !== old && x.behind === 0);
-        if (s.head === old) { stop(e, `the forge didn't rebase ${ref} within ${Math.round(waitS / 60)} min`, `chaos train run ${t.name} again once ${ref} is rebased`, s.head); break; }
-        const after = await p.patchId(e.repo, s.base, s.head);
-        if (after !== before) { stop(e, `rebasing ${ref} changed its patch (${old.slice(0, 8)} → ${s.head.slice(0, 8)})`, `review ${ref} at ${s.head.slice(0, 8)}, set its head in ${t.file}, then chaos approve --what "${rest(s.head.slice(0, 8))}"${forLine}`, s.head); break; }
+        if (s.head === old || s.behind !== 0) { stop(e, s.head === old ? `the forge didn't rebase ${ref} within ${Math.round(waitS / 60)} min` : `${ref} is still behind ${s.base} after its rebase (the target moved)`, `chaos train run ${t.name} again`, s.head); break; }
+        const after = await p.patchId(whereOf(e), s.base, s.head);
+        if (after == null || after !== before) { stop(e, `rebasing ${ref} changed its patch, or it can't be compared (${old.slice(0, 8)} → ${s.head.slice(0, 8)})`, `review ${ref} at ${s.head}, set head = "${s.head}" in ${t.file}, then chaos approve --what "${rest(s.head)}"${forLine}`, s.head); break; }
         heads[ref] = s.head;
         db.run("UPDATE train_runs SET heads = ? WHERE id = ?", [JSON.stringify(heads), runId]);
       }
@@ -206,7 +221,8 @@ export async function runTrain(db: Database, ctx: Ctx, name: string, o: RunOpts 
       if (o.dryRun) { out.steps.push({ ref, outcome: "would merge", head: s.head, note: i ? "checked now; an earlier merge may move its target" : undefined }); continue; }
       const why = spend();
       if (why) { stop(e, why, `chaos approve --what "${t.what}"${forLine}`, s.head); break; }
-      const m = await p.merge(e.repo, e.number, s.head, e.method);
+      const m = await p.merge(whereOf(e), e.number, s.head, e.method);
+      // The merge happened: from here nothing may stop the step before its ledger row is written.
       const row = ledger.decide(db, ctx, {
         kind: "merge", project: "all", title: `merge ${ref} at ${s.head.slice(0, 8)} (train ${t.name})`, chosen: `merged at ${s.head.slice(0, 8)}${m.sha ? ` as ${m.sha.slice(0, 8)}` : ""}`,
         basis: approval != null ? `owner:approval A${approval}` : "owner", status: "applied", why: `${i + 1} of ${t.entries.length} in ${t.what}`, evidence: s.url,
@@ -217,7 +233,7 @@ export async function runTrain(db: Database, ctx: Ctx, name: string, o: RunOpts 
   } catch (err) {
     const e = t.entries[cur];
     const why = err instanceof RateLimited ? `${err.message}` : `the forge failed: ${(err as Error).message}`;
-    stop(e, why, `chaos train run ${t.name} again${err instanceof RateLimited ? ` after ${err.retry_s}s` : " once the forge answers"}`, null);
+    stop(e, why, `chaos train run ${t.name} again${err instanceof RateLimited ? " once the rate limit resets" : " once the forge answers"}`, null);
   }
   if (out.outcome !== "stopped") out.outcome = o.dryRun ? "dry-run ok" : "done";
   if (out.outcome === "stopped" && !o.dryRun) {
@@ -270,8 +286,8 @@ export const COMMANDS: Command[] = [
       const t = loadTrain(db, a.name);
       const pane = paneOf(ctx);
       return { ...t, compact: [`train ${t.name}: ${t.entries.length} entr${t.entries.length === 1 ? "y" : "ies"}, digest ${t.digest}`,
-        ...t.entries.map((e, i) => `  ${i + 1}. ${refOf(e)} at ${e.head.slice(0, 8)}  checks ${e.checks.join(", ")}  ${e.method}${e.rebase ? ", may rebase" : ""}`),
-        `Approve: chaos approve --what "${t.what}"${pane ? ` --for ${pane}` : " --for <pane>"}`].join("\n") };
+        ...t.entries.map((e, i) => `  ${i + 1}. ${e.host ? `${e.host}/` : ""}${refOf(e)} at ${e.head}  checks ${e.checks.join(", ")}  ${e.method}${e.rebase ? ", may rebase" : ""}`),
+        `Approve, after reading the list: chaos approve --what "${t.what}"${pane ? ` --for ${pane}` : " --for <pane>"}`].join("\n") };
     },
   },
   {

@@ -13,7 +13,8 @@ Only an open item whose `link` is exactly one of:
 | `https://<host>/<group>/<project>/-/merge_requests/<n>`, host in `follow.gitlab_hosts` | the GitLab poller (`glab`) |
 | `fleetq:<job id>` (or its first 8 characters) | the fleetq poller |
 
-Set it with `chaos item update <id> --link …`. Nothing is matched by title or by guess.
+Set it with `chaos item update <id> --link …`. Nothing is matched by title or by guess. A GitLab link is read from
+its own host (`glab api --hostname <host>`).
 
 ## What happens
 
@@ -51,11 +52,12 @@ Each provider has its own poller and its own clock.
 
 - A poller runs at most every `follow.interval_s` seconds (default 300). `--force` runs it early.
 - A pass checks at most `follow.max_per_pass` links (default 30), the ones checked longest ago first, so a long
-  list is covered over a few passes.
-- GitHub's remaining request budget is read first (`gh api rate_limit`). When a pass would bring it near the
-  limit, the poller waits for the reset instead.
-- A rate-limit answer from a forge backs that poller off: the forge's retry time first, then doubling, at most
-  an hour. `--force` never cuts a backoff short. The other pollers carry on.
+  list is covered over a few passes. A link the forge can't read (a deleted PR, a renamed repo) is noted and
+  passed over; it doesn't hold up the others.
+- GitHub's remaining request budget is read first (`gh api rate_limit`, the lower of the REST and GraphQL
+  budgets). When a pass would bring it near the limit, the poller waits for the reset instead.
+- A rate-limit answer from a forge backs that poller off until the budget resets (at least a minute), then
+  doubling, at most an hour. `--force` never cuts a backoff short. The other pollers carry on.
 
 `chaos follow list` shows what is followed, which pollers are on, and each poller's next pass and backoff.
 

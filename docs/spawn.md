@@ -15,7 +15,8 @@ chaos spawn review-fix --repo app --brief ./brief.md [--model sonnet] [--window 
 3. `git fetch origin`, then `git worktree add -b feat/<name> <root>/<name> <base>`. The base is origin's HEAD
    unless `--base` names one; `--branch` overrides the branch.
 4. Starts a session there: a new cmux workspace named `<name>`, running `spawn.command`, with `OM_PANE=<name>`
-   so the board knows the pane by that name.
+   so the board knows the pane by that name. If the session doesn't start, the worktree and branch it made are
+   removed again.
 5. Waits up to 90 seconds for the CLI to show its prompt (`spawn.ready_pattern` on its screen), then pastes the
    brief and submits it. If the prompt never shows, the session stays up and the result prints the paste line.
 6. Registers the pane (the Fleet page shows it), tags it with `--project`, and records the repo, worktree,
@@ -41,7 +42,11 @@ trusted folder is trusted. Spawn reads only that flag. It never accepts a trust 
 ## Who can run it
 
 `spawn` is its own gate class in audit mode (docs/permissions.md): an agent needs an exact allow rule from the
-owner. `spawn list` is a read.
+owner. In explicit mode, as for every command, the owner's rules decide and spawn's own checks apply; add a deny
+or ask rule for `spawn` there if agents shouldn't start panes. `spawn list` is a read.
+
+The brief is pasted into the new session as is: it can be any file the board can read, so keep secrets out of
+briefs, as from any prompt.
 
 ## Providers
 

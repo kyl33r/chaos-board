@@ -17,7 +17,7 @@ let states: Record<string, PrState>, jobs: any[], limited: number | null;
 const pr = (over: Partial<PrState> = {}): PrState => ({ url: "u", state: "open", head: "a".repeat(40), base: "main", mergeable: "yes", why: null, behind: 0, checks: [], merged_sha: null, ...over });
 const forge = (id: "github" | "gitlab"): Provider => ({
   id,
-  view: async (repo, n) => { views++; if (limited != null) throw new RateLimited(id, limited); return states[`${repo}#${n}`] ?? pr(); },
+  view: async (w, n) => { views++; if (limited != null) throw new RateLimited(id, limited); if (w.repo === "org/gone") throw new Error("HTTP 404"); return states[`${w.repo}#${n}`] ?? pr(); },
   patchId: async () => "", rebase: async () => {}, merge: async () => ({ sha: null }),
 });
 const deps = (): Deps => ({ providers: { github: forge("github"), gitlab: forge("gitlab") }, fleetq: async () => ({ ok: true, jobs }), now: () => clock });
@@ -29,10 +29,10 @@ afterAll(() => { closeDb(db); rmSync(root, { recursive: true, force: true }); })
 beforeEach(() => { states = {}; jobs = []; limited = null; views = 0; clock += 10_000; setSetting(db, OWNER, "follow.providers", ["github", "gitlab", "fleetq"]); });
 
 test("links are read only in their exact forms", () => {
-  expect(linkOf("https://github.com/org/app/pull/12")).toEqual({ source: "github", repo: "org/app", number: 12 });
-  expect(linkOf("https://gitlab.com/grp/sub/app/-/merge_requests/7")).toEqual({ source: "gitlab", repo: "grp/sub/app", number: 7 });
+  expect(linkOf("https://github.com/org/app/pull/12")).toEqual({ source: "github", host: null, repo: "org/app", number: 12 });
+  expect(linkOf("https://gitlab.com/grp/sub/app/-/merge_requests/7")).toEqual({ source: "gitlab", host: "gitlab.com", repo: "grp/sub/app", number: 7 });
   expect(linkOf("https://git.example/grp/app/-/merge_requests/7")).toBeNull();
-  expect(linkOf("https://git.example/grp/app/-/merge_requests/7", ["git.example"])).toMatchObject({ source: "gitlab" });
+  expect(linkOf("https://git.example/grp/app/-/merge_requests/7", ["git.example"])).toMatchObject({ source: "gitlab", host: "git.example" });
   expect(linkOf("fleetq:93bb0a56-2cf2")).toEqual({ source: "fleetq", job: "93bb0a56-2cf2" });
   expect(linkOf("https://github.com/org/app/issues/12")).toBeNull();
 });
@@ -57,6 +57,18 @@ test("a merged PR closes its item; a needs-you item gets a report and stays open
   expect(item(db, b).status).toBe("open");
   expect(reports(b)).toEqual(["merged: grp/app!3; this needs-you item stays open for the owner to close"]);
   expect(r.acts.map((x) => x.did).sort()).toEqual(["done", "report"]);
+});
+
+test("a dead link is passed over, and two items linking one PR both move", async () => {
+  const dead = add("gone", "https://github.com/org/gone/pull/1");
+  const a = add("task", "https://github.com/org/app/pull/31");
+  const b = add("step", "https://github.com/org/app/pull/31");
+  states["org/app#31"] = pr({ state: "merged" });
+  const r = await poll(db, { source: "github" }, deps());
+  expect(r.pollers[0].why).toContain("1 unreadable");
+  expect([item(db, a).status, item(db, b).status]).toEqual(["done", "done"]);
+  expect(item(db, dead).status).toBe("open");
+  ops.itemUpdate(db, OWNER, dead, { link: "" });
 });
 
 test("green and failed checks report once per head", async () => {

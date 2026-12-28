@@ -13,16 +13,9 @@ import { expand, getSetting } from "./settings";
 import { nowS } from "./clock";
 import * as ledger from "./decisions";
 
-export interface Out { code: number; out: string; err: string }
-export type Runner = (argv: string[], stdin?: string) => Promise<Out>;
-export const realRunner: Runner = async (argv, stdin) => {
-  const p = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe", stdin: stdin == null ? "ignore" : new Blob([stdin]) });
-  const t = setTimeout(() => p.kill(), 120_000);
-  try {
-    const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-    return { code, out, err };
-  } finally { clearTimeout(t); }
-};
+import { realRunner, type Runner } from "./forge";
+
+export { realRunner };
 
 /** Where a session runs. cmux is the first; another terminal or a cloud runner is a second implementation. */
 export interface SessionProvider {
@@ -129,10 +122,18 @@ export async function spawnAgent(db: Database, ctx: Ctx, a: SpawnIn, d: Deps = d
   };
   await git("fetch", "--quiet", "origin");
   const base = String(a.base ?? "") || (await d.run(["git", "-C", repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"])).out.trim() || "origin/main";
+  if (!/^[\w][\w./-]{0,100}$/.test(base) || base.includes("..")) throw bad(`"${base}" isn't a ref to branch from`, "--base origin/main");
   await git("worktree", "add", "--quiet", "-b", branch, worktree, base);
 
   const command = String(getSetting(db, "spawn.command")).replaceAll("{model}", model);
-  const s = await d.provider.start({ name, cwd: worktree, command, env: { OM_PANE: name }, window });
+  let s: { workspace: string; surface: string };
+  try { s = await d.provider.start({ name, cwd: worktree, command, env: { OM_PANE: name }, window }); }
+  catch (e) {
+    // Nothing started: take back the worktree and branch this call made, so the next try isn't refused for them.
+    await d.run(["git", "-C", repo, "worktree", "remove", "--force", worktree]);
+    await d.run(["git", "-C", repo, "branch", "-D", branch]);
+    throw new BoardError(`the session didn't start: ${(e as Error).message}`, "conflict", "check cmux, then spawn again");
+  }
   const pattern = new RegExp(String(getSetting(db, "spawn.ready_pattern")));
   let up = false;
   for (let waited = 0; !(up = await d.provider.ready(s.surface, pattern)) && waited < d.readyS; waited += 2) await d.sleep(2000);

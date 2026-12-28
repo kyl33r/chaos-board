@@ -59,6 +59,13 @@ test("spawn makes the worktree, starts the session, pastes the brief when ready 
   expect(row).toMatchObject({ kind: "panes", title: "spawn fixer in app", project: "atlas" });
 });
 
+test("a session that fails to start takes its worktree and branch back", async () => {
+  const failing: SessionProvider = { ...provider, start: async () => { throw new Error("no cmux socket"); } };
+  await expect(spawnAgent(db, PANE, { name: "flaky", repo: "app", brief: `${root}/brief.md` }, { ...deps(), provider: failing })).rejects.toThrow(/session didn't start: no cmux socket/);
+  expect(existsSync(`${root}/wt/flaky`)).toBe(false);
+  expect(Bun.spawnSync(["git", "-C", `${root}/app`, "branch", "--list", "feat/flaky"]).stdout.toString().trim()).toBe("");
+});
+
 test("a second spawn with the same name is refused", async () => {
   await expect(spawnAgent(db, PANE, { name: "fixer", repo: "app", brief: `${root}/brief.md` }, deps())).rejects.toThrow(/already exists/);
 });
