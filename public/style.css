@@ -688,3 +688,10 @@ body.sb-wide #sidebar .sblabel kbd { margin-top: 1px; }
 #jump .jhint { margin: 0; padding: 6px 14px; border-top: 1px solid var(--border); font-size: 0.8em; }
 .jump-flash { animation: jump-flash 1.4s ease-out; }
 @keyframes jump-flash { 0% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: 0 0 0 3px transparent; } }
+/* Views pushed from the CLI (public/view.js): the highlight stays until chaos view --clear or the next view. */
+.view-hl { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.view-banner { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 55; display: flex; gap: 8px; align-items: center; max-width: min(720px, calc(100vw - 32px));
+  padding: 8px 10px 8px 14px; border: 1px solid var(--accent); border-radius: 8px; background: var(--surface); box-shadow: 0 4px 16px rgb(0 0 0 / 0.18); }
+.view-banner > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.view-follow { position: fixed; bottom: 10px; right: 12px; z-index: 55; display: flex; gap: 6px; align-items: center; padding: 4px 6px 4px 10px; font-size: 12px;
+  border: 1px solid var(--accent); border-radius: 999px; background: var(--surface); }

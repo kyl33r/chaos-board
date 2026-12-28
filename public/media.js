@@ -97,6 +97,9 @@
     return sect;
   }
 
+  /** An attachment by its sha256 or a prefix of it (a view pushed from the CLI names one). */
+  const bySha = (sha) => (index ?? []).find((a) => a.sha256.startsWith(String(sha).toLowerCase())) ?? null;
+
   load();
-  globalThis.Media = Object.freeze({ thumbs, open, gallery, load, filesFor });
+  globalThis.Media = Object.freeze({ thumbs, open, gallery, load, filesFor, bySha });
 })();

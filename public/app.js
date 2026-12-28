@@ -228,13 +228,18 @@ function onLiveChange() {
 function openStream() {
   live = new EventSource("/api/events");
   live.addEventListener("change", (e) => { onLiveChange(); liveBus?.postMessage(e.data); });
+  live.addEventListener("view", (e) => { const p = JSON.parse(e.data); globalThis.View?.receive(p); liveBus?.postMessage({ view: p }); });
   live.addEventListener("hello", () => { document.documentElement.dataset.live = "on"; stampUpdated(); });
   live.addEventListener("beat", () => { liveHeard = Date.now(); liveBus?.postMessage("beat"); });
   live.onerror = () => { document.documentElement.dataset.live = "off"; stampUpdated(); };
 }
 function startLive() {
   try {
-    liveBus?.addEventListener("message", (e) => { document.documentElement.dataset.live = "on"; liveHeard = Date.now(); if (e.data !== "beat") onLiveChange(); });
+    liveBus?.addEventListener("message", (e) => {
+      document.documentElement.dataset.live = "on"; liveHeard = Date.now();
+      if (e.data?.view) globalThis.View?.receive(e.data.view); // a view pushed from the CLI (view.js)
+      else if (e.data !== "beat") onLiveChange();
+    });
     if (navigator.locks && liveBus) {
       // Held until this page goes away; only the holder opens the stream.
       navigator.locks.request("chaos-live", () => new Promise((release) => {
