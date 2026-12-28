@@ -70,7 +70,7 @@ test("one owner approval merges the whole list in order, each pinned to its chec
   expect(r.outcome).toBe("done");
   expect(merges).toEqual([{ key: "org/app#1", head: H1 }, { key: "org/app#2", head: H2 }, { key: "org/lib#3", head: H3 }]);
   expect(get(db, a.id).used).toBe(1);
-  const rows = ledgerRows(db).filter((x) => x.kind === "merge" && x.title.includes(`train ${t.name}`));
+  const rows = ledgerRows(db).filter((x) => x.kind === "merge" && x.title.endsWith(`(train ${t.name})`));
   expect(rows.map((x) => x.title)).toEqual([`merge org/app#1 at aaaaaaaa (train ${t.name})`, `merge org/app#2 at bbbbbbbb (train ${t.name})`, `merge org/lib#3 at cccccccc (train ${t.name})`]);
   expect(rows.every((x) => x.basis_text === `owner:approval A${a.id}`)).toBe(true);
 });
