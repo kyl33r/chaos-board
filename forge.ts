@@ -32,6 +32,8 @@ export interface Provider {
   rebase(repo: string, n: number): Promise<void>;
   /** Merge, pinned: the forge refuses when the head is no longer `head`. */
   merge(repo: string, n: number, head: string, method: Method): Promise<{ sha: string | null }>;
+  /** Requests left before the forge's rate limit, and seconds to its reset; null when the forge doesn't say. */
+  budget?(): Promise<{ remaining: number; reset_s: number } | null>;
 }
 
 export interface Out { code: number; out: string; err: string }
@@ -109,6 +111,12 @@ export function github(run: Runner = realRunner): Provider {
       const r = await run(["gh", "pr", "merge", String(n), "--repo", repo, `--${method}`, "--match-head-commit", head]);
       if (r.code !== 0) throw RATE.test(r.err) ? new RateLimited(id, 60) : new Error(`gh pr merge failed: ${r.err.trim().split("\n")[0] ?? r.code}`);
       return { sha: (await this.view(repo, n)).merged_sha };
+    },
+    async budget() {
+      try {
+        const c = (await json(run, id, ["gh", "api", "rate_limit"])).resources?.core;
+        return c ? { remaining: Number(c.remaining), reset_s: Math.max(0, Number(c.reset) - Math.floor(Date.now() / 1000)) } : null;
+      } catch (e) { if (e instanceof RateLimited) return { remaining: 0, reset_s: e.retry_s }; return null; }
     },
   };
 }
