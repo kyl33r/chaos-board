@@ -1,7 +1,30 @@
 # Owner approvals from the phone
 
-Status: step 1 is built (approval rows, requests, check and use, revoke, and `chaos approve` at the terminal).
-Step 2 (the passkey on the phone) and step 3 (the panes' rule) follow. A mock is in `docs/mocks/owner-approvals.html`.
+Status: built: approval rows, requests, check and use, revoke, `chaos approve` at the terminal, enforcement in
+`chaos ops run`, and the passkey on the phone. Next: the HTTP API with per-agent tokens, and the panes' rule.
+A mock is in `docs/mocks/owner-approvals.html`.
+
+## Setting up the phone, once (about 2 minutes at the laptop)
+
+1. In a terminal of your own on the board's machine (not a Claude pane), run `chaos approval enroll`. The
+   first time, it prints two lines for you to type (the board doesn't run them):
+
+   ```sh
+   tailscale serve --bg http://127.0.0.1:<port>
+   chaos settings set approvals.origin https://<machine>.<tailnet>.ts.net
+   ```
+
+2. On the phone, open `https://<machine>.<tailnet>.ts.net/approvals#grants`, tap **Enroll this phone**, and
+   confirm with Face ID. The phone shows a 6-character code.
+3. Back at the laptop, run `chaos approval enroll` again and type the code. The passkey is active.
+
+From then on every approval is made on the phone, with **Approve with Face ID** in Approvals → Decide.
+`chaos approve` at a terminal is refused, and stays refused even if the key is later revoked
+(`chaos approval passkey revoke <id>`, at a terminal). A backup security key is added from the phone later.
+
+Why the terminal step: a code shown in a chat or a page an agent can read would let an agent enrol a software
+authenticator of its own. The code appears only on the phone, and only a person at the laptop's terminal types
+it back. The terminal check refuses commands that run under a Claude session.
 
 ## Using it (step 1)
 
@@ -34,7 +57,7 @@ pane the approval names, while it has uses left, before it ends, unrevoked, with
 and its owner entry in the permission journal, and the journal's chain intact. `--use` consumes one use and
 writes a ledger row with basis `owner:approval A<id>`; approving writes one too.
 
-**How strong the terminal channel is.** `chaos approve` needs the owner's actor (a terminal), stdin and stdout
+**How strong the terminal channel is (before a passkey).** `chaos approve` needs the owner's actor (a terminal), stdin and stdout
 on a terminal, and no Claude process among its ancestors, so an agent's shell and a `!` line in a pane are
 refused. That is the same trust every owner-only command already relies on, plus the ancestry check. It is not
 proof against an agent that deliberately detaches itself from its session or types into the owner's terminal
@@ -217,8 +240,9 @@ keep honest agents apart, not to stop one agent from claiming another's name. Pe
 1. Built: `owner_approvals` table, `chaos approve` (terminal), `approval request`, `approval check`, `show`,
    `list`, `revoke`, journal and ledger rows, tests.
 2. Built: enforcement in `chaos ops run` for merge and release ops with `approves`.
-3. Passkey enrolment and verification (WebAuthn), Approve with Face ID in the Decide lane; every approval after
-   the first enrolment is phone-only.
+3. Built: passkey enrolment (phone, then the code at the terminal) and verification (WebAuthn, ES256, no new
+   dependency), Approve with Face ID and Decline in the Decide lane, the passkey line in Grants; approvals are
+   phone-only after the first enrolment. Each check re-verifies the stored signature against the row.
 4. The board HTTP API for agents with a per-agent token (`approval_request`, `approval_check`), the agent id in
    place of a self-declared pane name; enforcement in `chaos identity run` and the paid-run executor seam.
 5. The R9 wording in the pane rules, and docs.

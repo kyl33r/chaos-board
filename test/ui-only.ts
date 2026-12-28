@@ -12,6 +12,7 @@ export const UI_ONLY: Record<string, string> = {
   "ui:doc-link": "opens AGENTS.md, a file in the repo",
   "ui:section-nav": "scrolls to a Settings section",
   "ui:copy-text": "copies a shown line to the clipboard; the CLI prints it (`chaos mcp --print`)",
+  "ui:passkey": "the owner's phone signs an approval with Face ID (passkey.ts); agents have no passkey, so no CLI or MCP form (docs/owner-approvals.md)",
   "ui:denial-approve": "a person approves their own agents' denied actions; agents must not approve themselves (docs/permissions.md)",
   "ui:filter": "edits the one filter (the URL's ?f=); each page then reads through its op with the same flags: focus, needs, denials, stats, compute (--filter, --tag, --status, …)",
   "ui:expand": "shows the rest of a long doc in the drawer (display only)",

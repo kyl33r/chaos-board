@@ -5,6 +5,7 @@ import { open, BoardError, type Ctx } from "./store";
 import type { Database } from "bun:sqlite";
 import { BY_NAME, COMMANDS, actorFor, call, errorOut, propsOf, toolName, usage, type Command } from "./api";
 import { CONFIG, PRODUCT } from "./config";
+import { DEFAULTS } from "./defaults";
 import { admit, exitOf } from "./perms";
 
 const B = PRODUCT.cli;
@@ -303,6 +304,72 @@ async function approveCommand(argv: string[]) {
   } catch (e) { failPlain(e); }
 }
 
+/** The board's tailnet name (tailscale status), for the one-time serve line; null when Tailscale isn't there. */
+function tailnetName(): string | null {
+  try {
+    const r = Bun.spawnSync(["tailscale", "status", "--json"], { stdout: "pipe", stderr: "ignore" });
+    const n = String(JSON.parse(r.stdout.toString()).Self?.DNSName ?? "").replace(/\.$/, "");
+    return n || null;
+  } catch { return null; }
+}
+
+/** One line from the terminal itself (/dev/tty), not from stdin: a pipe can't answer it. */
+function askTty(prompt: string): string {
+  const fs = require("node:fs") as typeof import("node:fs");
+  process.stdout.write(prompt);
+  const fd = fs.openSync("/dev/tty", "r");
+  try {
+    const buf = Buffer.alloc(64);
+    let line = "";
+    while (!line.includes("\n")) { const n = fs.readSync(fd, buf, 0, buf.length, null); if (n <= 0) break; line += buf.toString("utf8", 0, n); }
+    return line.trim();
+  } finally { fs.closeSync(fd); }
+}
+
+/**
+ * chaos approval enroll [code]: the owner, at a terminal of their own, confirms the first passkey (passkey.ts).
+ * chaos approval passkey revoke <id>: the owner, at a terminal. Both are built-ins: no registry op, no MCP path.
+ */
+async function passkeyCommand(argv: string[]) {
+  const oa = await import("./owner-approvals");
+  const pk = await import("./passkey");
+  const db = open();
+  try {
+    const { ctx, done } = admit(db, await actorFor(db, "cli", { tty: TTY }), argv.join(" "));
+    try {
+      if (!(ctx.role === "owner" && !ctx.granted && !ctx.browser && ctx.actor === "cli:owner")) throw new BoardError("only the owner, at a terminal, enrols or revokes a passkey", "forbidden", `the owner types it in a terminal of their own: ${B} ${argv.join(" ")}`);
+      const why = oa.terminal.check();
+      if (why) throw new BoardError(`only the owner, at a real terminal: ${why}`, "forbidden", `the owner types it in a terminal of their own: ${B} ${argv.join(" ")}`);
+      if (argv[1] === "passkey") {
+        if (argv[2] !== "revoke" || !/^\d+$/.test(argv[3] ?? "")) throw new BoardError("which passkey?", "invalid", `${B} approval passkey revoke <id> (${B} approval passkeys lists them)`);
+        const out = pk.revokeKey(db, ctx, Number(argv[3]));
+        done(0);
+        return say(out.compact);
+      }
+      if (pk.activeKeys(db).length) { done(0); return say(`a passkey is already active (${pk.activeKeys(db).map((k) => `${k.id} ${k.label}`).join(", ")}); approvals are phone-only. ${B} approval passkeys lists keys.`); }
+      const origin = String((await import("./settings")).getSetting(db, "approvals.origin") ?? "");
+      if (!origin) {
+        const name = tailnetName() ?? "<machine>.<tailnet>.ts.net";
+        done(0);
+        return say([
+          "Passkeys need the board on HTTPS. Once, on this machine (you type these; the board doesn't run them):",
+          `  tailscale serve --bg http://${DEFAULTS.bind}:${CONFIG.port}`,
+          `  ${B} settings set approvals.origin https://${name}`,
+          `Then run ${B} approval enroll again.`,
+        ].join("\n"));
+      }
+      let code = argv[2] ?? "";
+      if (!code) {
+        say(`On your phone, open ${origin}/approvals#grants, tap Enroll this phone and confirm with Face ID.`);
+        code = askTty("Then type the code the phone shows: ");
+      }
+      const k = pk.enrolConfirm(db, ctx, code);
+      done(0);
+      return say(`Passkey ${k.id} (${k.label}) is active. Approvals are phone-only from now on: ${B} approve at a terminal is refused.\nRevoke it: ${B} approval passkey revoke ${k.id}`);
+    } catch (e) { done(exitOf(e)); throw e; }
+  } catch (e) { failPlain(e); }
+}
+
 async function identityCommand(argv: string[]) {
   const dash = argv.indexOf("--");
   const head = dash < 0 ? argv.slice(2) : argv.slice(2, dash), rest = dash < 0 ? [] : argv.slice(dash + 1);
@@ -551,6 +618,8 @@ const BUILTIN: Record<string, string> = {
   docs: `${B} docs\n      Rewrite the generated ops list in AGENTS.md.`,
   version: `${B} version [--json] · ${B} --version\n      The release, the store schema and the code hash.`,
   mcp: `${B} mcp [print]\n      The MCP server on stdio; print shows the line that registers it.`,
+  "approval enroll": `${B} approval enroll [code]\n      The owner, in a terminal of their own: confirm the first passkey (the code your phone shows after Enroll this phone).`,
+  "approval passkey": `${B} approval passkey revoke <id>\n      The owner, at a terminal: revoke a passkey. Approvals stay phone-only.`,
   approve: `${B} approve <request> | ${B} approve --what "<action>" --for <pane> [--until 12h] [--uses N]\n      The owner, in a terminal of their own: approve one exact action for one pane (single use, 24 h). docs/owner-approvals.md`,
 };
 
@@ -566,7 +635,7 @@ function helpFor(words: string[]): { text: string } | { error: BoardError } {
     if (t && t.words.split(" ").length === n) return { text: commandHelp(t) };
     const g = groupHelp(w);
     if (g) return { text: g };
-    if (n === 1 && BUILTIN[w[0]]) return { text: BUILTIN[w[0]] };
+    if (BUILTIN[w.join(" ")] && (n === 1 || n === 2)) return { text: BUILTIN[w.join(" ")] };
   }
   return { error: new BoardError(`no command "${words.join(" ")}"`, "invalid", `${B} help`) };
 }
@@ -594,6 +663,7 @@ async function main(argv: string[]) {
   if (argv[0] === "secrets" && ["run", "allow", "disallow"].includes(argv[1] ?? "")) return secretsCommand(argv);
   if (argv[0] === "identity" && (argv[1] === "run" || argv[1] === "login")) return identityCommand(argv);
   if (argv[0] === "approve" && !argv.includes("--help") && !argv.includes("-h")) return approveCommand(argv);
+  if (argv[0] === "approval" && (argv[1] === "enroll" || argv[1] === "passkey") && !argv.includes("--help")) return passkeyCommand(argv);
   if (argv[0] === "perms") return permsCommand(argv);
   if (argv[0] === "ops") return opsCommand(argv);
   if (argv[0] === "run" && (argv[1] === "start" || argv[1] === "exec") && argv.includes("--")) return runCommand(argv);

@@ -16,7 +16,7 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import type { Command } from "./api";
-import { BoardError, item, type Ctx } from "./store";
+import { BoardError, item, logEvent, type Ctx } from "./store";
 import { append, verify as verifyJournal } from "./perm-journal";
 import { redact } from "./prompt";
 import { localDay, nowS } from "./clock";
@@ -24,8 +24,8 @@ import * as ledger from "./decisions";
 
 const DAY_S = 86_400;
 export const DEFAULT_S = DAY_S, MAX_S = 7 * DAY_S, MAX_USES = 5;
-/** Who may write an approval row: the owner at a terminal (and, from step 2, a passkey on the owner's phone). */
-export const OWNER_CHANNELS = ["cli:owner"] as const;
+/** Who may write an approval row: the owner at a terminal (until a passkey is enrolled), or a passkey on the owner's phone. */
+export const OWNER_CHANNELS = ["cli:owner", "passkey:owner"] as const;
 
 // ---- the action grammar ----
 
@@ -153,6 +153,7 @@ export function request(db: Database, ctx: Ctx, a: { what: unknown; pane?: unkno
   if (dup) return requestOf(dup, now);
   const id = Number(db.run("INSERT INTO approval_requests (at, by, kind, what, binding, pane, why, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     [now, ctx.actor, act.kind, act.what, JSON.stringify(act.binding), pane, why, now + DEFAULT_S]).lastInsertRowid);
+  logEvent(db, ctx, {}, `approval request ${id}: ${act.what} for ${pane}`); // an event, so open board tabs refresh (live.ts)
   return requestOf(db.query("SELECT * FROM approval_requests WHERE id = ?").get(id), now);
 }
 
@@ -191,6 +192,7 @@ export function record(db: Database, ctx: Ctx, by: (typeof OWNER_CHANNELS)[numbe
     basis: `owner:approval A${id}`, status: "pending", why: `A${id}: ${base.uses} use${base.uses === 1 ? "" : "s"} until ${localDay(base.until * 1000)}; the pane runs chaos approval check --use` });
   db.run("UPDATE owner_approvals SET ledger_id = ? WHERE id = ?", [row.id, id]);
   if (o.request != null) db.run("UPDATE approval_requests SET state = 'approved', approval_id = ?, decided_at = ?, decided_by = ? WHERE id = ?", [id, now, by, o.request]);
+  logEvent(db, { ...ctx, actor: by }, {}, `owner approval A${id}: ${base.what} for ${base.pane}`);
   return get(db, id);
 }
 
@@ -198,6 +200,8 @@ const ledgerKind = (k: Kind) => (k === "merge" ? "merge" : k === "release" ? "re
 
 export function approve(db: Database, ctx: Ctx, a: { request?: unknown; what?: unknown; for?: unknown; until?: unknown; uses?: unknown }, now = nowS()): Approval {
   ensure(db);
+  if ((require("./passkey") as typeof import("./passkey")).phoneOnly(db))
+    throw new BoardError("approvals are phone-only since a passkey was enrolled: approve with Face ID on the phone (Approvals → Decide)", "forbidden", "open the board on the phone; chaos approval list shows what waits");
   let act: Action, pane: string, reqId: number | null = null;
   if (a.request != null && a.request !== "") {
     reqId = Number(String(a.request).replace(/^#/, ""));
@@ -223,6 +227,7 @@ export function decline(db: Database, ctx: Ctx, id: number, now = nowS()) {
   ownerAtTerminal(ctx, `chaos approval decline ${id}`);
   const n = db.run("UPDATE approval_requests SET state = 'declined', decided_at = ?, decided_by = ? WHERE id = ? AND state = 'pending'", [now, ctx.actor, id]).changes;
   if (!n) throw new BoardError(`no pending approval request ${id}`, "not_found", "chaos approval list");
+  logEvent(db, ctx, {}, `approval request ${id} declined`);
   return { declined: id, compact: `request ${id} declined` };
 }
 
@@ -245,6 +250,7 @@ export function whyNot(db: Database, a: Approval, now = nowS()): string | null {
   if (!j || !(OWNER_CHANNELS as readonly string[]).includes(j.actor) || j.actor !== a.by || j.command !== redact(journalLine(a))) return `A${a.id} has no matching owner entry in the journal: ignored`;
   const chain = verifyJournal(db);
   if (!chain.ok) return `the permission journal's chain is broken (${chain.why}): no approval counts until it's checked`;
+  if (a.by === "passkey:owner") return (require("./passkey") as typeof import("./passkey")).proofWhyNot(db, a);
   return null;
 }
 
@@ -268,6 +274,7 @@ export function check(db: Database, ctx: Ctx, a: { pane?: unknown; what?: unknow
     const row = ledger.decide(db, ctx, { kind: ledgerKind(live.kind), project: "all", title: live.what, chosen: live.what, basis: `owner:approval A${live.id}`, status: "in progress",
       why: `${pane} used owner approval A${live.id} (${live.used + 1} of ${live.uses})` });
     db.run("INSERT INTO approval_uses (approval_id, at, pane, ledger_id) VALUES (?, ?, ?, ?)", [live.id, now, pane, row.id]);
+    logEvent(db, ctx, {}, `owner approval A${live.id} used by ${pane}`);
     return { ok: true, approval: get(db, live.id), why: null, used: true, ledger: row.id };
   })();
 }
@@ -278,6 +285,7 @@ export function revoke(db: Database, ctx: Ctx, id: number, now = nowS()) {
   const a = get(db, id);
   const n = db.run("UPDATE owner_approvals SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL", [now, ctx.actor, id]).changes;
   if (!n) throw new BoardError(`A${id} is already revoked`, "conflict", "chaos approval list");
+  logEvent(db, ctx, {}, `owner approval A${id} revoked`);
   return { revoked: id, compact: `A${id} revoked: a check for "${a.what}" now fails` };
 }
 

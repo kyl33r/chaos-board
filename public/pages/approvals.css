@@ -51,3 +51,7 @@
 .ngroup.gproj .sdot { display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--pc); }
 .nage.nstale { background: var(--warn-bg, #fff4d6); color: var(--warn-fg, #7a5200); border-radius: 999px; padding: 0 0.35rem; font-weight: 600; }
 .chip.nstale { background: var(--warn-bg, #fff4d6); color: var(--warn-fg, #7a5200); font-size: 0.75rem; padding: 0 0.4rem; margin-right: 0.3rem; white-space: nowrap; }
+
+/* The passkey line atop Grants (passkey.ts): enrol this phone, or which key approves. */
+.gpasskey { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 0 12px; }
+.gpasskey .pkcode { font-family: ui-monospace, Menlo, monospace; font-size: 1.4em; letter-spacing: .12em; }

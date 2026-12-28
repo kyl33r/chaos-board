@@ -41,6 +41,8 @@
 
   const ago = (t) => { const s = Math.max(0, Math.floor(Date.now() / 1000) - t); return s < 90 ? `${s}s` : s < 5400 ? `${Math.round(s / 60)}m` : s < 129600 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
   const SRC = { item: "item", prompt: "prompt", pane: "pane waiting", close: "close request", clean: "clean request", decision: "decision" };
+  /** A row's source label: an owner-approval request rides the clean row's shape (needs.ts) but says what it is. */
+  const srcOf = (r) => (String(r.key ?? "").startsWith("approval:") ? "approval request" : SRC[r.source]);
   const copyBtn = (line, title = "the owner types it at a terminal", label = "Copy") => h("button", { "data-op": "ui:copy-text", type: "button", title, onclick: () => navigator.clipboard?.writeText(line).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, label);
   /** Open a ledger row in the Ledger lane, on this page. */
   const openLedger = (e, r) => { e.preventDefault(); LedgerLane.open(r.decision.id); };
@@ -53,12 +55,23 @@
     cta: [h("code", { class: "nlinetext" }, r.decision.line), copyBtn(r.decision.line), h("a", { "data-op": "decisions", href: r.link, onclick: (e) => openLedger(e, r) }, "Open in Ledger")],
   });
   // An agent's clean request (storage-clean.ts): the owner applies it by typing the line at a terminal.
+  // A pane's request for an owner approval (owner-approvals.ts): Approve with Face ID signs the exact action on the phone.
+  const isApproval = (r) => String(r.key ?? "").startsWith("approval:");
+  const approvalButtons = (r) => h("span", { class: "ncta" },
+    h("button", { type: "button", class: "primary", "data-op": "ui:passkey", title: "your phone signs exactly this action, for this pane, single use, 24 h",
+      onclick: async (e) => {
+        e.stopPropagation();
+        if (!globalThis.Passkey?.supported()) { toast("Passkeys need the board's HTTPS address on a phone or laptop with Face ID or Touch ID"); return; }
+        try { const x = await Passkey.approve(r.clean.id); toast(`A${x.approval.id} approved: ${x.approval.what} for ${x.approval.pane}`); load(); loadGrants(); }
+        catch (err) { toast(`Not approved: ${err.message}`); }
+      } }, "Approve with Face ID"),
+    h("button", { type: "button", "data-op": "ui:passkey", onclick: async (e) => { e.stopPropagation(); try { await Passkey.decline(r.clean.id); toast(`Request ${r.clean.id} declined`); load(); } catch (err) { toast(err.message); } } }, "Decline"));
   const cleanRow = (r) => Row({
     ref: null, projects: { pane: r.pane }, cls: "nrow needs ncleanrow", attrs: { "data-key": r.key, "data-n": shown.indexOf(r) },
-    title: [h("span", { class: "nsrc src-clean" }, SRC.clean), " ", r.title],
+    title: [h("span", { class: "nsrc src-clean" }, srcOf(r)), " ", r.title],
     brief: r.brief,
     pills: [h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)), r.pane ? h("span", { class: "muted small" }, `from ${r.pane}`) : null],
-    cta: [
+    cta: isApproval(r) ? [approvalButtons(r)] : [
       h("code", { class: "nlinetext" }, r.clean.apply),
       copyBtn(r.clean.apply),
       h("a", { "data-op": "open", href: "/fleet/resources?res=storage" }, "Review"),
@@ -121,15 +134,38 @@
   }
   const SOURCE = { ops: "op", external: "external rule", identity: "identity", resource: "resources", ledger: "ledger grant", "storage-clean": "cleanup", approval: "owner approval" };
   const left = (t) => { const s = t - Math.floor(Date.now() / 1000); return s <= 0 ? "ended" : s < 5400 ? `${Math.max(1, Math.round(s / 60))}m left` : s < 129600 ? `${Math.round(s / 3600)}h left` : `${Math.round(s / 86400)}d left`; };
+  /** The passkey that approves from the phone (passkey.ts): enrol this device, or which key is active. */
+  let pkState = null, pkCode = null;
+  const loadPasskey = async () => { pkState = await globalThis.Passkey?.state?.(); renderGrants(); };
+  function passkeyBlock() {
+    if (!pkState) return null;
+    if (pkState.active.length) return h("div", { class: "gpasskey", id: "passkeys" }, h("span", { class: "nsrc" }, "passkey"),
+      h("span", {}, h("b", {}, pkState.active.map((k) => k.label).join(", ")), h("span", { class: "muted small" }, " · approvals are phone-only: Approve with Face ID in Decide")));
+    if (pkCode) return h("div", { class: "gpasskey", id: "passkeys" }, h("span", { class: "nsrc" }, "passkey"),
+      h("span", {}, "At your laptop, in a terminal of your own, type ", h("code", {}, "chaos approval enroll"), " then this code: ", h("b", { class: "pkcode" }, pkCode)));
+    return h("div", { class: "gpasskey", id: "passkeys" }, h("span", { class: "nsrc" }, "passkey"),
+      h("span", {}, "No passkey yet. On your phone, at ", h("code", {}, pkState.origin || "the board's HTTPS address"), ": "),
+      h("button", { type: "button", class: "primary", "data-op": "ui:passkey", disabled: !pkState.origin_ok || !globalThis.Passkey?.supported(),
+        title: pkState.origin_ok ? "make a passkey on this device; then confirm its code at your laptop" : "open the board at its approvals.origin address (chaos approval enroll prints it)",
+        onclick: async () => {
+          try { pkCode = (await Passkey.enrol()).code; renderGrants(); } catch (err) { toast(`Not enrolled: ${err.message}`); return; }
+          // Until the owner types the code at the laptop: then the line says which key approves.
+          const t0 = Date.now(), poll = setInterval(async () => {
+            const st = await Passkey.state();
+            if (st?.active?.length || Date.now() - t0 > 600_000 || !grantsEl?.isConnected) { clearInterval(poll); if (st?.active?.length) { pkState = st; pkCode = null; renderGrants(); toast("Passkey active: approvals are phone-only now"); } }
+          }, 3000);
+        } }, "Enroll this phone"));
+  }
   /** Every grant in force (grants.ts): what it allows, for whom, until when, and the exact line that revokes it. */
   function renderGrants() {
     if (!grantsEl) return;
+    if (pkState === null && globalThis.Passkey) { pkState = false; loadPasskey(); }
     if (!grants) { grantsEl.replaceChildren(h("p", { class: "muted" }, "couldn't read the grants")); return; }
-    if (!grants.length) { grantsEl.replaceChildren(h("p", { class: "muted" }, "No grant in force. The owner grants at a terminal: ", h("code", {}, "chaos ops grant …"), ", ", h("code", {}, "chaos perms allow --external … --until 7d"), ", ", h("code", {}, "chaos identity grant …"), ", ", h("code", {}, "chaos resources <kind> grant …"), ", ", h("code", {}, "chaos decide grant …"))); return; }
+    if (!grants.length) { grantsEl.replaceChildren(...[passkeyBlock(), h("p", { class: "muted" }, "No grant in force. The owner grants at a terminal: ", h("code", {}, "chaos ops grant …"), ", ", h("code", {}, "chaos perms allow --external … --until 7d"), ", ", h("code", {}, "chaos identity grant …"), ", ", h("code", {}, "chaos resources <kind> grant …"), ", ", h("code", {}, "chaos decide grant …"))].filter(Boolean)); return; }
     // The project scope narrows the ledger's grants to their project's; a grant for all projects, or an op or rule
     // grant (no project), always shows.
     const inScope = (g) => !g.project || g.project === "all" || Projects.inScope({ name: g.project });
-    grantsEl.replaceChildren(h("div", { class: "glist" }, ...grants.filter(inScope).map((g) => {
+    grantsEl.replaceChildren(...[passkeyBlock()].filter(Boolean), h("div", { class: "glist" }, ...grants.filter(inScope).map((g) => {
       const under = g.source === "ledger" ? globalThis.LedgerLane?.rowsUnder?.(g.title) : null;
       return h("div", { class: `grow g-${g.source}${g.until != null && g.until - Date.now() / 1000 < 86400 ? " soon" : ""}`, "data-source": g.source, "data-id": g.id },
         h("span", { class: "nsrc" }, SOURCE[g.source] ?? g.source),
@@ -173,7 +209,7 @@
       lead: [
         h("input", { "data-op": "ui:quick-reply", type: "checkbox", "aria-label": `Select ${r.title}`, checked: picked.has(keyOf(r)), onchange: (e) => { e.target.checked ? picked.add(keyOf(r)) : picked.delete(keyOf(r)); renderChoice(); } }),
       ],
-      title: [h("span", { class: `nsrc src-${r.source}` }, SRC[r.source]), " ", r.title],
+      title: [h("span", { class: `nsrc src-${r.source}` }, srcOf(r)), " ", r.title],
       brief: r.brief,
       pills: [
         h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)),
@@ -234,13 +270,14 @@
     const toggle = () => { isOpen ? opened.delete(key) : opened.add(key); renderChoice(); };
     // n: the row's place in Waiting on you (j/k); a Review row has none.
     const cta = r.source === "close" ? h("button", { class: "primary", "data-op": "focus.close", onclick: async () => { const x = await op("focus.close", { tag: r.request.tag, request: r.request.id, apply: true }); if (x.ok) toast(x.result.applied.summary); else if (x.code === "conflict") location.href = `/work/goals?close=${encodeURIComponent(r.request.tag)}`; load(); } }, "Apply defaults")
+      : r.source === "clean" && isApproval(r) ? approvalButtons(r)
       : r.source === "clean" ? h("span", { class: "ncta" }, h("code", { class: "nlinecmd", title: r.clean.apply }, clip(r.clean.apply, 60)), copyBtn(r.clean.apply))
       : r.source === "decision" ? h("span", { class: "ncta" }, h("code", { class: "nlinecmd", title: r.decision.line }, clip(r.decision.line, 60)), copyBtn(r.decision.line), h("a", { "data-op": "decisions", href: r.link, onclick: (e) => openLedger(e, r) }, "Ledger"))
       : v.ask_kind === "type" ? copyBtn(v.line, "copy the line")
       : null;
     return [h("div", { class: `nline k-${v.ask_kind}${v.focus ? " infocus" : ""}${isOpen ? " open" : ""}`, "data-key": key, "data-n": n },
       h("input", { "data-op": "ui:quick-reply", type: "checkbox", "aria-label": `Select ${r.title}`, checked: picked.has(key), onchange: (e) => { e.target.checked ? picked.add(key) : picked.delete(key); renderChoice(); } }),
-      h("button", { class: "nid", "data-op": "show", type: "button", title: ref ? "open its details" : SRC[r.source], onclick: () => (ref ? openDetails(ref) : toggle()) }, r.id !== null ? `#${r.id}` : SRC[r.source]),
+      h("button", { class: "nid", "data-op": "show", type: "button", title: ref ? "open its details" : srcOf(r), onclick: () => (ref ? openDetails(ref) : toggle()) }, r.id !== null ? `#${r.id}` : srcOf(r)),
       v.stale ? h("span", { class: "nage nstale", title: `stale: nothing has happened on it for ${v.idle_d} days (asked ${new Date(r.created_at * 1000).toLocaleString()}). Still live? Close it, or report why it waits` }, `${v.idle_d}d`)
         : h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)),
       h(v.ask_kind === "type" ? "code" : "span", { class: "nlinetext", title: v.line }, clip(v.line, 100)),
