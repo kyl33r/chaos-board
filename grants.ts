@@ -2,14 +2,14 @@
 // is still in force, in one list, each with when it ends and the exact line that revokes it. One read over the
 // stores that hold them: ops grants (ops.ts), external allow rules with an expiry (perms-external.ts), identity
 // grants (identities.ts), resource allocation grants (resource-alloc.ts), the ledger's grant rows (decisions.ts)
-// and, when the board has that table, cleanup grants (storage_clean_grants). Read-only: a table the board never
+// and, when the board has those tables, cleanup grants (storage_clean_grants) and owner approvals (owner_approvals). Read-only: a table the board never
 // made is skipped, never created. Revoking stays each store's own command.
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
 import { localDay, nowS } from "./clock";
 import { PRODUCT } from "./config";
 
-export const GRANT_SOURCES = ["ops", "external", "identity", "resource", "ledger", "storage-clean"] as const;
+export const GRANT_SOURCES = ["ops", "external", "identity", "resource", "ledger", "storage-clean", "approval"] as const;
 export type GrantSource = (typeof GRANT_SOURCES)[number];
 
 export interface GrantRow {
@@ -93,9 +93,18 @@ function cleanGrants(db: Database, now: number): GrantRow[] {
   });
 }
 
+/** Owner approvals (owner-approvals.ts): one exact action for one pane, with uses left. Skipped when the table isn't there. */
+function ownerApprovals(db: Database, now: number): GrantRow[] {
+  if (!hasTable(db, "owner_approvals")) return [];
+  const { liveApprovals } = require("./owner-approvals") as typeof import("./owner-approvals");
+  return liveApprovals(db, now).map((a) => ({ source: "approval" as const, id: `A${a.id}`, title: a.what, holder: a.pane,
+    scope: `${a.uses - a.used} of ${a.uses} use${a.uses === 1 ? "" : "s"} left · ${a.by === "cli:owner" ? "approved at the terminal" : `approved by ${a.by}`}`,
+    until: a.until, until_text: day(a.until), by: a.by, at: a.at, revoke: `${B} approval revoke ${a.id}`, note: null }));
+}
+
 /** Every grant in force now, soonest to end first (a ledger grant, which has no end, last). */
 export function grantsList(db: Database, now = nowS()): GrantRow[] {
-  const rows = [...opsGrants(db, now), ...externalGrants(db, now), ...identityGrants(db, now), ...resourceGrants(db, now), ...cleanGrants(db, now), ...ledgerGrants(db)];
+  const rows = [...opsGrants(db, now), ...externalGrants(db, now), ...identityGrants(db, now), ...resourceGrants(db, now), ...cleanGrants(db, now), ...ownerApprovals(db, now), ...ledgerGrants(db)];
   return rows.sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity) || GRANT_SOURCES.indexOf(a.source) - GRANT_SOURCES.indexOf(b.source));
 }
 

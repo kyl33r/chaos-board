@@ -15,6 +15,7 @@ import { applyAllLine, applyLine, cleanTitle, expiryNote, pendingCleans, refileL
 import { pendingRequests as pendingResourceRequests } from "./resource-kinds";
 import { viewFacts } from "./needs-view";
 import { pendingOwner } from "./decisions";
+import { approveLine, pendingRequests as pendingApprovalRequests } from "./owner-approvals";
 
 export interface NeedRow {
   source: "item" | "prompt" | "pane" | "close" | "clean" | "decision"; // decision: a ledger row pending the owner (decisions.ts); close: a request to close a focus (focus-close.ts); clean: a request to remove worktrees (storage-clean.ts)
@@ -86,6 +87,14 @@ export function needsList(db: Database, o: { sort?: string; desc?: boolean } = {
     pane: /^(?:cli|mcp):(.+)$/.exec(r.by)?.[1] ?? null, closed_owner: null, handoff: null, table: null, tags: [], link: `/fleet/resources?res=${r.kind}`,
     created_at: r.at, updated_at: r.at, status: "needs", pane_tags: [], pane_states: [],
     clean: { id: r.id, host: r.host, remove: 0, upper: 0, by: r.by, expired: r.expired, apply: r.apply },
+  });
+  // A pane's request for an owner approval (owner-approvals.ts): the owner types the line (or approves on the phone).
+  for (const r of pendingApprovalRequests(db)) rows.push({
+    source: "clean", key: `approval:${r.id}`, id: null, title: `Approve: ${r.what} (for ${r.pane})`,
+    brief: `${r.pane} asks${r.why ? `: ${r.why}` : ""} · single use, 24 h${r.expired ? " · expired: the pane asks again" : ""}`,
+    pane: r.pane, closed_owner: null, handoff: null, table: null, tags: [], link: "/approvals#decide",
+    created_at: r.at, updated_at: r.at, status: "needs", pane_tags: [], pane_states: [],
+    clean: { id: r.id, host: "", remove: 0, upper: 0, by: r.by, expired: r.expired, apply: approveLine(r.id) },
   });
   // A ledger row pending the owner (docs/decisions.md): decided on Approvals → Ledger, with chaos decide supersede.
   const isGoal = db.query<{ kind: string }, [number]>("SELECT kind FROM items WHERE id = ?");

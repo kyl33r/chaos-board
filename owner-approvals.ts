@@ -1,0 +1,356 @@
+// Owner approvals (docs/owner-approvals.md): the owner approves one exact action for one pane, and the pane checks
+// the approval before it acts. No agent can make one: an approval is written by an owner channel (the terminal
+// today, a passkey on the phone next), journaled in the hash-chained permission journal, and re-checked against
+// that journal every time a pane uses it.
+//
+//   chaos approval request "merge !123 at aa618261" [--why …]     a pane asks (it may also be filed by the owner)
+//   chaos approve <request> | --what "…" --for <pane>             the owner, at a terminal (a CLI built-in): single use, 24 h
+//   chaos approval check --pane <me> --what "…" [--use]           the pane, before acting; --use consumes it
+//   chaos approval revoke <id> | decline <request> | list
+//
+// One action per row, in a fixed grammar, so "the exact action" means one string:
+//   merge <ref> at <sha>                     go #<item> | hold #<item>
+//   release <version> at <sha>               paid run <what> via <billing route> cap $<n>
+//   apply request <id>
+// Publishing, settings, logins, secrets, permissions and grants are never approvable: they stay terminal-only.
+import type { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
+import type { Command } from "./api";
+import { BoardError, item, type Ctx } from "./store";
+import { append, verify as verifyJournal } from "./perm-journal";
+import { redact } from "./prompt";
+import { localDay, nowS } from "./clock";
+import * as ledger from "./decisions";
+
+const DAY_S = 86_400;
+export const DEFAULT_S = DAY_S, MAX_S = 7 * DAY_S, MAX_USES = 5;
+/** Who may write an approval row: the owner at a terminal (and, from step 2, a passkey on the owner's phone). */
+export const OWNER_CHANNELS = ["cli:owner"] as const;
+
+// ---- the action grammar ----
+
+export type Kind = "merge" | "go" | "hold" | "release" | "paid-run" | "apply";
+export interface Action { kind: Kind; what: string; binding: Record<string, string | number> }
+
+const SHA = "([0-9a-f]{7,40})";
+const GRAMMAR: { kind: Kind; re: RegExp; build: (m: RegExpExecArray) => Action["binding"]; text: (b: Action["binding"]) => string }[] = [
+  { kind: "merge", re: new RegExp(`^merge (\\S+) at ${SHA}$`, "i"), build: (m) => ({ ref: m[1], sha: m[2].toLowerCase() }), text: (b) => `merge ${b.ref} at ${b.sha}` },
+  { kind: "go", re: /^go #?(\d+)$/i, build: (m) => ({ item: Number(m[1]) }), text: (b) => `go #${b.item}` },
+  { kind: "hold", re: /^hold #?(\d+)$/i, build: (m) => ({ item: Number(m[1]) }), text: (b) => `hold #${b.item}` },
+  { kind: "release", re: new RegExp(`^release (v?\\d+\\.\\d+\\.\\d+[\\w.-]*) at ${SHA}$`, "i"), build: (m) => ({ version: m[1], sha: m[2].toLowerCase() }), text: (b) => `release ${b.version} at ${b.sha}` },
+  { kind: "paid-run", re: /^paid run (.+?) via (.+?) cap \$(\d+(?:\.\d{1,2})?)$/i, build: (m) => ({ run: m[1], route: m[2], cap_usd: Number(m[3]) }), text: (b) => `paid run ${b.run} via ${b.route} cap $${b.cap_usd}` },
+  { kind: "apply", re: /^apply request #?(\d+)$/i, build: (m) => ({ request: Number(m[1]) }), text: (b) => `apply request ${b.request}` },
+];
+const NEVER = /^(?:npm |bun |pnpm )?(publish|login|logout|settings?|secrets?|perms?|permissions?|grants?|approve|approval|identity)\b/i;
+export const GRAMMAR_HELP = 'one of: "merge <ref> at <sha>", "go #<item>", "hold #<item>", "release <version> at <sha>", "paid run <what> via <billing route> cap $<n>", "apply request <id>"';
+
+/** --sha and --cap-usd, when given apart from the text: added to it, or checked against what it already says. */
+function compose(text: string, extra: { sha?: unknown; cap_usd?: unknown }): string {
+  let t = text;
+  if (extra.sha != null && extra.sha !== "") {
+    const sha = String(extra.sha).trim().toLowerCase();
+    if (!/^[0-9a-f]{7,40}$/.test(sha)) throw new BoardError(`--sha is a commit sha (7 to 40 hex characters); got "${extra.sha}"`, "invalid", "--sha aa618261");
+    const has = / at ([0-9a-f]{7,40})$/i.exec(t);
+    if (has && has[1].toLowerCase() !== sha) throw new BoardError(`the text says ${has[1]} but --sha says ${sha}`, "invalid", "name the commit once");
+    if (!has) t = `${t} at ${sha}`;
+  }
+  if (extra.cap_usd != null && extra.cap_usd !== "") {
+    const cap = Number(extra.cap_usd);
+    if (!(cap > 0) || !/^\d+(\.\d{1,2})?$/.test(String(extra.cap_usd))) throw new BoardError(`--cap-usd is a dollar amount; got "${extra.cap_usd}"`, "invalid", "--cap-usd 20");
+    const has = / cap \$(\d+(?:\.\d{1,2})?)$/i.exec(t);
+    if (has && Number(has[1]) !== cap) throw new BoardError(`the text says cap $${has[1]} but --cap-usd says ${cap}`, "invalid", "name the cap once");
+    if (!has) t = `${t} cap $${cap}`;
+  }
+  return t;
+}
+
+/** The action text (plus --sha and --cap-usd) → its kind, bindings and canonical text. Throws with the grammar when it names no single action. */
+export function parseAction(raw: unknown, extra: { sha?: unknown; cap_usd?: unknown } = {}): Action {
+  const s = compose(String(raw ?? "").trim().replace(/\s+/g, " "), extra);
+  if (!s) throw new BoardError("--what names the one action to approve", "invalid", GRAMMAR_HELP);
+  if (NEVER.test(s)) throw new BoardError(`"${s}" can't be approved this way: publishing, settings, logins, secrets, permissions and grants stay at the owner's terminal`, "forbidden", "the owner runs it at a terminal");
+  for (const g of GRAMMAR) {
+    const m = g.re.exec(s);
+    if (m) { const binding = g.build(m); return { kind: g.kind, binding, what: g.text(binding) }; }
+  }
+  throw new BoardError(`"${s}" isn't one action the board can bind`, "invalid", GRAMMAR_HELP);
+}
+
+// ---- tables ----
+
+export function ensure(db: Database) {
+  db.exec(`CREATE TABLE IF NOT EXISTS owner_approvals (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, what TEXT NOT NULL,
+      binding TEXT NOT NULL, pane TEXT NOT NULL, until INTEGER NOT NULL, uses INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, by TEXT NOT NULL,
+      digest TEXT NOT NULL, journal INTEGER NOT NULL, proof TEXT, request_id INTEGER, ledger_id INTEGER, revoked_at INTEGER, revoked_by TEXT);
+    CREATE TABLE IF NOT EXISTS approval_requests (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, by TEXT NOT NULL, kind TEXT NOT NULL, what TEXT NOT NULL,
+      binding TEXT NOT NULL, pane TEXT NOT NULL, why TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', approval_id INTEGER, expires_at INTEGER NOT NULL,
+      decided_at INTEGER, decided_by TEXT);
+    CREATE TABLE IF NOT EXISTS approval_uses (id INTEGER PRIMARY KEY, approval_id INTEGER NOT NULL, at INTEGER NOT NULL, pane TEXT NOT NULL, ledger_id INTEGER);`);
+}
+
+export interface Approval { id: number; at: number; kind: Kind; what: string; binding: Action["binding"]; pane: string; until: number; uses: number; used: number; by: string; digest: string; journal: number; proof: string | null; request_id: number | null; ledger_id: number | null; revoked_at: number | null; revoked_by: string | null }
+export interface Request { id: number; at: number; by: string; kind: Kind; what: string; binding: Action["binding"]; pane: string; why: string; state: "pending" | "approved" | "declined"; approval_id: number | null; expires_at: number; expired: boolean }
+const approvalOf = (r: any): Approval => ({ ...r, binding: JSON.parse(r.binding) });
+const requestOf = (r: any, now = nowS()): Request => ({ ...r, binding: JSON.parse(r.binding), expired: r.state === "pending" && r.expires_at <= now });
+
+/** The digest an approval is bound to: its action, pane, end and uses. A row edited after the fact no longer matches. */
+export const digestOf = (a: Pick<Approval, "kind" | "what" | "pane" | "until" | "uses">) =>
+  createHash("sha256").update(JSON.stringify([a.kind, a.what, a.pane, a.until, a.uses])).digest("hex");
+const journalLine = (a: Pick<Approval, "what" | "pane" | "until" | "uses" | "digest">) =>
+  `owner approval: ${a.what} | for ${a.pane} | until ${new Date(a.until * 1000).toISOString()} | uses ${a.uses} | digest ${a.digest.slice(0, 16)}`;
+
+/** The pane a caller is: its actor without the cli: or mcp: prefix; null for the owner. */
+const paneOf = (ctx: Ctx) => (ctx.actor === "cli:owner" || ctx.actor === "ui" ? null : ctx.actor.replace(/^(?:cli|mcp):/, ""));
+const paneName = (s: unknown) => {
+  const p = String(s ?? "").trim();
+  if (!p) throw new BoardError("--for names the pane that may use it", "invalid", "--for <pane>");
+  if (p === "any" || p === "*") throw new BoardError("an approval names one pane; \"any\" isn't allowed", "invalid", "--for <pane>");
+  if (!/^[\w.@ -]{1,60}$/.test(p)) throw new BoardError(`"${p}" isn't a pane name`, "invalid", "--for <pane>");
+  return p;
+};
+
+// ---- the owner channel ----
+
+/**
+ * The proof that the caller is the owner at a real terminal, beyond the actor: stdin and stdout are terminals and no
+ * Claude process is among the caller's ancestors (an agent's shell, or a `!` line in a pane, runs under one).
+ * Tests swap `check`. It is not a proof against an agent that detaches itself or types into a terminal through
+ * cmux: docs/owner-approvals.md says so, and the phone's passkey (step 2) is the channel an agent can't reach.
+ */
+export const terminal = {
+  check: (): string | null => {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) return "stdin and stdout must be your terminal";
+    let pid = process.ppid;
+    for (let i = 0; i < 40 && pid > 1; i++) {
+      const out = Bun.spawnSync(["ps", "-o", "ppid=,comm=", "-p", String(pid)]).stdout.toString().trim();
+      const m = /^(\d+)\s+(.*)$/.exec(out);
+      if (!m) break;
+      if (/(^|\/)claude(\.exe)?$|claude-code/i.test(m[2].trim())) return "this command runs under a Claude session (an agent's shell, or a ! line in a pane)";
+      pid = Number(m[1]);
+    }
+    return null;
+  },
+};
+
+function ownerAtTerminal(ctx: Ctx, line: string) {
+  if (!(ctx.role === "owner" && !ctx.granted && !ctx.browser && ctx.actor === "cli:owner")) throw new BoardError("only the owner approves", "forbidden", `the owner types, at a terminal: ${line}`);
+  const why = terminal.check();
+  if (why) throw new BoardError(`only the owner, at a real terminal, approves: ${why}`, "forbidden", `the owner types it in a terminal of their own: ${line}`);
+}
+
+// ---- requests ----
+
+export function request(db: Database, ctx: Ctx, a: { what: unknown; pane?: unknown; for?: unknown; why?: unknown; sha?: unknown; cap_usd?: unknown }, now = nowS()): Request {
+  ensure(db);
+  const act = parseAction(a.what, a);
+  const mine = paneOf(ctx);
+  const named = a.for ?? a.pane;
+  const pane = named != null && named !== "" ? paneName(named) : mine ?? paneName(named);
+  if (mine && pane !== mine) throw new BoardError(`a pane asks for itself; you are ${mine}`, "forbidden", `chaos approval request "${act.what}"`);
+  if (act.kind === "go" || act.kind === "hold") item(db, Number(act.binding.item));
+  const why = String(a.why ?? "").trim().slice(0, 300);
+  const dup = db.query<any, [string, string, number]>("SELECT * FROM approval_requests WHERE what = ? AND pane = ? AND state = 'pending' AND expires_at > ?").get(act.what, pane, now);
+  if (dup) return requestOf(dup, now);
+  const id = Number(db.run("INSERT INTO approval_requests (at, by, kind, what, binding, pane, why, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    [now, ctx.actor, act.kind, act.what, JSON.stringify(act.binding), pane, why, now + DEFAULT_S]).lastInsertRowid);
+  return requestOf(db.query("SELECT * FROM approval_requests WHERE id = ?").get(id), now);
+}
+
+export function pendingRequests(db: Database, now = nowS()): Request[] {
+  ensure(db);
+  return db.query<any, []>("SELECT * FROM approval_requests WHERE state = 'pending' ORDER BY id").all().map((r) => requestOf(r, now));
+}
+
+export const approveLine = (id: number) => `chaos approve ${id}`;
+/** `chaos approve` is a CLI built-in (cli.ts approveCommand), never a registry op: no MCP tool or agent path names it. */
+export const approvedText = (x: Approval) => `A${x.id}: "${x.what}" for ${x.pane}, ${x.uses} use${x.uses === 1 ? "" : "s"} until ${localDay(x.until * 1000)}. Ledger D${x.ledger_id}. Revoke: chaos approval revoke ${x.id}`;
+
+// ---- approving ----
+
+function untilOf(v: unknown, now: number): number {
+  if (v == null || v === "") return now + DEFAULT_S;
+  const s = String(v).trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?$/.exec(s);
+  const h = /^(\d+)\s*h$/i.exec(s);
+  const t = h ? now + Number(h[1]) * 3600 : m ? Math.floor((m[4] ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) : new Date(+m[1], +m[2] - 1, +m[3], 23, 59, 59)).getTime() / 1000) : NaN;
+  if (Number.isNaN(t)) throw new BoardError(`--until is a date (2027-01-07), a date and time, or hours (12h); got "${s}"`, "invalid", "--until 12h");
+  if (t <= now) throw new BoardError(`--until ${s} has passed`, "invalid", "a time in the future");
+  if (t - now > MAX_S) throw new BoardError(`--until ${s} is more than 7 days away`, "invalid", "an approval lasts at most 7 days");
+  return t;
+}
+
+/** Write an approval as the given owner channel. Callers prove the channel first (the terminal check, or a passkey signature). */
+export function record(db: Database, ctx: Ctx, by: (typeof OWNER_CHANNELS)[number], o: { act: Action; pane: string; until: number; uses: number; proof?: string | null; request?: number | null }, now = nowS()): Approval {
+  ensure(db);
+  const base = { kind: o.act.kind, what: o.act.what, pane: o.pane, until: o.until, uses: o.uses };
+  const digest = digestOf(base);
+  const journal = append(db, { actor: by, session: ctx.session ?? null, pane: "", mode: "approval", command: journalLine({ ...base, digest }), class: "approval", decision: "allowed", by: "owner", exit: 0 });
+  const id = Number(db.run("INSERT INTO owner_approvals (at, kind, what, binding, pane, until, uses, by, digest, journal, proof, request_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [now, base.kind, base.what, JSON.stringify(o.act.binding), base.pane, base.until, base.uses, by, digest, journal, o.proof ?? null, o.request ?? null]).lastInsertRowid);
+  const row = ledger.decide(db, ctx, { kind: ledgerKind(base.kind), project: "all", title: `Owner approved: ${base.what} (for ${base.pane})`, chosen: base.what,
+    basis: `owner:approval A${id}`, status: "pending", why: `A${id}: ${base.uses} use${base.uses === 1 ? "" : "s"} until ${localDay(base.until * 1000)}; the pane runs chaos approval check --use` });
+  db.run("UPDATE owner_approvals SET ledger_id = ? WHERE id = ?", [row.id, id]);
+  if (o.request != null) db.run("UPDATE approval_requests SET state = 'approved', approval_id = ?, decided_at = ?, decided_by = ? WHERE id = ?", [id, now, by, o.request]);
+  return get(db, id);
+}
+
+const ledgerKind = (k: Kind) => (k === "merge" ? "merge" : k === "release" ? "release" : k === "paid-run" ? "spend" : "decision");
+
+export function approve(db: Database, ctx: Ctx, a: { request?: unknown; what?: unknown; for?: unknown; until?: unknown; uses?: unknown }, now = nowS()): Approval {
+  ensure(db);
+  let act: Action, pane: string, reqId: number | null = null;
+  if (a.request != null && a.request !== "") {
+    reqId = Number(String(a.request).replace(/^#/, ""));
+    const r = db.query<any, [number]>("SELECT * FROM approval_requests WHERE id = ?").get(reqId);
+    if (!r) throw new BoardError(`no approval request ${reqId}`, "not_found", "chaos approval list");
+    ownerAtTerminal(ctx, approveLine(reqId));
+    const q = requestOf(r, now);
+    if (q.state !== "pending") throw new BoardError(`request ${reqId} is already ${q.state}`, "conflict", "chaos approval list");
+    if (q.expired) throw new BoardError(`request ${reqId} expired; the pane asks again`, "conflict", `chaos approval request "${q.what}"`);
+    act = parseAction(q.what); pane = q.pane;
+  } else {
+    act = parseAction(a.what); pane = paneName(a.for);
+    ownerAtTerminal(ctx, `chaos approve --what "${act.what}" --for ${pane}`);
+  }
+  if (act.kind === "go" || act.kind === "hold") item(db, Number(act.binding.item));
+  const uses = a.uses == null || a.uses === "" ? 1 : Number(a.uses);
+  if (!Number.isInteger(uses) || uses < 1 || uses > MAX_USES) throw new BoardError(`--uses is 1 to ${MAX_USES}`, "invalid", "--uses 1");
+  return record(db, ctx, "cli:owner", { act, pane, until: untilOf(a.until, now), uses, request: reqId }, now);
+}
+
+export function decline(db: Database, ctx: Ctx, id: number, now = nowS()) {
+  ensure(db);
+  ownerAtTerminal(ctx, `chaos approval decline ${id}`);
+  const n = db.run("UPDATE approval_requests SET state = 'declined', decided_at = ?, decided_by = ? WHERE id = ? AND state = 'pending'", [now, ctx.actor, id]).changes;
+  if (!n) throw new BoardError(`no pending approval request ${id}`, "not_found", "chaos approval list");
+  return { declined: id, compact: `request ${id} declined` };
+}
+
+// ---- checking and using ----
+
+export function get(db: Database, id: number): Approval {
+  ensure(db);
+  const r = db.query<any, [number]>("SELECT * FROM owner_approvals WHERE id = ?").get(id);
+  if (!r) throw new BoardError(`no approval A${id}`, "not_found", "chaos approval list");
+  return approvalOf(r);
+}
+
+/** Why an approval doesn't count now, or null when it does: the row against its digest and journal entry, and the chain. */
+export function whyNot(db: Database, a: Approval, now = nowS()): string | null {
+  if (a.revoked_at != null) return `A${a.id} was revoked`;
+  if (a.until <= now) return `A${a.id} expired ${localDay(a.until * 1000)}`;
+  if (a.used >= a.uses) return `A${a.id} is used up (${a.used} of ${a.uses})`;
+  if (a.digest !== digestOf(a)) return `A${a.id}'s row doesn't match its digest: ignored`;
+  const j = db.query<{ actor: string; command: string }, [number]>("SELECT actor, command FROM perm_journal WHERE id = ?").get(a.journal);
+  if (!j || !(OWNER_CHANNELS as readonly string[]).includes(j.actor) || j.actor !== a.by || j.command !== redact(journalLine(a))) return `A${a.id} has no matching owner entry in the journal: ignored`;
+  const chain = verifyJournal(db);
+  if (!chain.ok) return `the permission journal's chain is broken (${chain.why}): no approval counts until it's checked`;
+  return null;
+}
+
+export interface CheckOut { ok: boolean; approval: Approval | null; why: string | null; used?: boolean; ledger?: number }
+
+export function check(db: Database, ctx: Ctx, a: { pane?: unknown; what?: unknown; use?: unknown; sha?: unknown; cap_usd?: unknown }, now = nowS()): CheckOut {
+  ensure(db);
+  const act = parseAction(a.what, a);
+  const mine = paneOf(ctx);
+  const pane = a.pane != null && a.pane !== "" ? paneName(a.pane) : mine ?? paneName(a.pane);
+  if (mine && pane !== mine) throw new BoardError(`a pane checks its own approvals; you are ${mine}`, "forbidden", `chaos approval check --pane ${mine} --what "${act.what}"`);
+  if (a.use && !mine) throw new BoardError("--use is the pane's, when it acts", "invalid", "check without --use to see whether it counts");
+  const rows = db.query<any, [string, string]>("SELECT * FROM owner_approvals WHERE what = ? AND pane = ? ORDER BY id DESC").all(act.what, pane).map(approvalOf);
+  if (!rows.length) return { ok: false, approval: null, why: `no owner approval for "${act.what}" for ${pane}` };
+  const live = rows.find((r) => !whyNot(db, r, now));
+  if (!live) return { ok: false, approval: rows[0], why: whyNot(db, rows[0], now) };
+  if (!a.use) return { ok: true, approval: live, why: null, used: false };
+  return db.transaction(() => {
+    const n = db.run("UPDATE owner_approvals SET used = used + 1 WHERE id = ? AND used < uses AND revoked_at IS NULL", [live.id]).changes;
+    if (!n) return { ok: false, approval: get(db, live.id), why: `A${live.id} was used up a moment ago` } as CheckOut;
+    const row = ledger.decide(db, ctx, { kind: ledgerKind(live.kind), project: "all", title: live.what, chosen: live.what, basis: `owner:approval A${live.id}`, status: "in progress",
+      why: `${pane} used owner approval A${live.id} (${live.used + 1} of ${live.uses})` });
+    db.run("INSERT INTO approval_uses (approval_id, at, pane, ledger_id) VALUES (?, ?, ?, ?)", [live.id, now, pane, row.id]);
+    return { ok: true, approval: get(db, live.id), why: null, used: true, ledger: row.id };
+  })();
+}
+
+/** Revoke an approval. Anyone may: revoking only takes a permission away. */
+export function revoke(db: Database, ctx: Ctx, id: number, now = nowS()) {
+  ensure(db);
+  const a = get(db, id);
+  const n = db.run("UPDATE owner_approvals SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL", [now, ctx.actor, id]).changes;
+  if (!n) throw new BoardError(`A${id} is already revoked`, "conflict", "chaos approval list");
+  return { revoked: id, compact: `A${id} revoked: a check for "${a.what}" now fails` };
+}
+
+/** Live approvals: not revoked, not expired, uses left. */
+export function liveApprovals(db: Database, now = nowS()): Approval[] {
+  if (!db.query("SELECT 1 FROM sqlite_master WHERE name = 'owner_approvals'").get()) return [];
+  return db.query<any, [number]>("SELECT * FROM owner_approvals WHERE revoked_at IS NULL AND until > ? AND used < uses ORDER BY until, id").all(now).map(approvalOf);
+}
+
+const lineOf = (a: Approval) => `A${a.id}  ${a.what}  for ${a.pane}  ${a.uses - a.used} of ${a.uses} left  until ${localDay(a.until * 1000)}  (${a.by})`;
+
+export async function handle(): Promise<Response | null> { return null; }
+
+export const COMMANDS: Command[] = [
+  {
+    name: "approval.request", tool: "approval_request", write: true,
+    summary: `Ask the owner to approve one exact action for your pane (${GRAMMAR_HELP}). It shows in Approvals → Decide with the line the owner types; an agent can't approve it.`,
+    props: {
+      what: { type: "string", description: "the one action, in the approval grammar" }, for: { type: "string", description: "the pane (default: yours; a pane asks only for itself)" },
+      sha: { type: "string", description: "the commit, for a merge or a release (or put \"at <sha>\" in the text)" }, cap_usd: { type: "string", description: "the cap in dollars, for a paid run (or put \"cap $N\" in the text)" },
+      why: { type: "string", description: "one line on why, for the owner" },
+    },
+    required: ["what"], positional: ["what"],
+    run: (db, a, ctx) => {
+      const r = request(db, ctx, a);
+      return { request: r, view: "chaos view approvals --lane decide", compact: `request ${r.id}: "${r.what}" for ${r.pane}, waiting on the owner (expires ${localDay(r.expires_at * 1000)}).\nThe owner types: ${approveLine(r.id)}\nPoint the owner's board at it: chaos view approvals --lane decide` };
+    },
+  },
+  {
+    name: "approval.check", tool: "approval_check",
+    summary: "Before acting: does an owner approval cover this exact action for your pane? --use consumes one use and writes the ledger row (cite A<id> in your report). Exit 1 when it doesn't count, with why.",
+    props: {
+      pane: { type: "string", description: "your pane (default: yours)" }, what: { type: "string", description: "the exact action" },
+      sha: { type: "string", description: "the commit you are about to merge or release" }, cap_usd: { type: "string", description: "the cap of the paid run" },
+      use: { type: "boolean", description: "consume one use now (the pane, when it acts)" },
+    },
+    required: ["what"], positional: ["what"],
+    run: (db, a, ctx) => {
+      const out = check(db, ctx, a);
+      if (!out.ok) throw new BoardError(`not approved: ${out.why}`, "forbidden", `ask the owner: chaos approval request "${parseAction(a.what, a).what}"`);
+      const x = out.approval!;
+      return { ...out, compact: out.used ? `approved by the owner: A${x.id} used (${x.used} of ${x.uses}); ledger D${out.ledger}. Cite A${x.id} when you report.` : `approved by the owner: A${x.id}, ${x.uses - x.used} use${x.uses - x.used === 1 ? "" : "s"} left until ${localDay(x.until * 1000)}. Add --use when you act.` };
+    },
+  },
+  {
+    name: "approval.revoke", tool: "approval_revoke", write: true, summary: "Revoke an owner approval. Anyone may: it only takes a permission away.",
+    props: { id: { type: "string", description: "the approval: A12 or 12" } }, required: ["id"], positional: ["id"],
+    run: (db, a, ctx) => revoke(db, ctx, Number(String(a.id).replace(/^a/i, ""))),
+  },
+  {
+    name: "approval.decline", tool: "approval_decline", write: true, summary: "The owner declines a pane's approval request, at a terminal.",
+    props: { request: { type: "integer", description: "the request's number" } }, required: ["request"], positional: ["request"],
+    run: (db, a, ctx) => decline(db, ctx, a.request),
+  },
+  {
+    name: "approval.show", tool: "approval_show", summary: "One owner approval: its action, pane, uses, end, who approved it, each use, and whether it counts now (and why not).",
+    props: { id: { type: "string", description: "the approval: A12 or 12" } }, required: ["id"], positional: ["id"],
+    run: (db, a) => {
+      const x = get(db, Number(String(a.id).replace(/^a/i, "")));
+      const uses = db.query<{ at: number; pane: string; ledger_id: number | null }, [number]>("SELECT at, pane, ledger_id FROM approval_uses WHERE approval_id = ? ORDER BY id").all(x.id);
+      const why = whyNot(db, x);
+      return { approval: x, uses, counts: !why, why, compact: [lineOf(x), why ? `does not count: ${why}` : "counts now", ...uses.map((u) => `  used by ${u.pane} ${new Date(u.at * 1000).toISOString().slice(0, 16).replace("T", " ")}${u.ledger_id ? ` (D${u.ledger_id})` : ""}`)].join("\n") };
+    },
+  },
+  {
+    name: "approval.list", tool: "approval_list", summary: "Pending approval requests (with the line the owner types) and live owner approvals.",
+    props: {},
+    run: (db) => {
+      const reqs = pendingRequests(db), live = liveApprovals(db);
+      return { requests: reqs, approvals: live, compact: [
+        reqs.length ? reqs.map((r) => `request ${r.id}  ${r.what}  for ${r.pane}${r.expired ? "  (expired)" : ""}  →  ${approveLine(r.id)}`).join("\n") : "no pending requests",
+        live.length ? live.map(lineOf).join("\n") : "no live approvals",
+      ].join("\n") };
+    },
+  },
+];

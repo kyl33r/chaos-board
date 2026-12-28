@@ -280,6 +280,29 @@ async function runCommand(argv: string[]) {
  * <provider> [--name x] [--machine M]: the owner, at a terminal, through the provider's own login flow into the
  * identity's own directory; the board never sees the token. docs/identities.md
  */
+/** chaos approve: the owner approves one exact action for one pane (owner-approvals.ts). A built-in, not a registry op. */
+async function approveCommand(argv: string[]) {
+  const words: string[] = [], f: Record<string, string> = {};
+  let json = false;
+  for (let i = 1; i < argv.length; i++) {
+    const m = /^--(what|for|until|uses)(?:=(.*))?$/.exec(argv[i]);
+    if (m) { const v = m[2] ?? argv[++i]; if (v === undefined) return failPlain(new BoardError(`--${m[1]} needs a value`, "invalid", `${B} approve --help`)); f[m[1]] = v; }
+    else if (argv[i] === "--json") json = true;
+    else if (argv[i].startsWith("--")) return failPlain(new BoardError(`approve doesn't take ${argv[i]}`, "invalid", `${B} approve --help`));
+    else words.push(argv[i]);
+  }
+  const oa = await import("./owner-approvals");
+  const db = open();
+  try {
+    const { ctx, done } = admit(db, await actorFor(db, "cli", { tty: TTY }), `approve ${argv.slice(1).join(" ")}`.trim());
+    try {
+      const x = db.transaction(() => oa.approve(db, ctx, { request: words[0]?.replace(/^#/, ""), what: f.what, for: f.for, until: f.until, uses: f.uses }))();
+      done(0);
+      return say(json ? JSON.stringify({ ok: true, approval: x }) : oa.approvedText(x));
+    } catch (e) { done(exitOf(e)); throw e; }
+  } catch (e) { failPlain(e); }
+}
+
 async function identityCommand(argv: string[]) {
   const dash = argv.indexOf("--");
   const head = dash < 0 ? argv.slice(2) : argv.slice(2, dash), rest = dash < 0 ? [] : argv.slice(dash + 1);
@@ -528,6 +551,7 @@ const BUILTIN: Record<string, string> = {
   docs: `${B} docs\n      Rewrite the generated ops list in AGENTS.md.`,
   version: `${B} version [--json] · ${B} --version\n      The release, the store schema and the code hash.`,
   mcp: `${B} mcp [print]\n      The MCP server on stdio; print shows the line that registers it.`,
+  approve: `${B} approve <request> | ${B} approve --what "<action>" --for <pane> [--until 12h] [--uses N]\n      The owner, in a terminal of their own: approve one exact action for one pane (single use, 24 h). docs/owner-approvals.md`,
 };
 
 /**
@@ -569,6 +593,7 @@ async function main(argv: string[]) {
   }
   if (argv[0] === "secrets" && ["run", "allow", "disallow"].includes(argv[1] ?? "")) return secretsCommand(argv);
   if (argv[0] === "identity" && (argv[1] === "run" || argv[1] === "login")) return identityCommand(argv);
+  if (argv[0] === "approve" && !argv.includes("--help") && !argv.includes("-h")) return approveCommand(argv);
   if (argv[0] === "perms") return permsCommand(argv);
   if (argv[0] === "ops") return opsCommand(argv);
   if (argv[0] === "run" && (argv[1] === "start" || argv[1] === "exec") && argv.includes("--")) return runCommand(argv);

@@ -119,7 +119,7 @@
     renderGrants();
     renderTop();
   }
-  const SOURCE = { ops: "op", external: "external rule", identity: "identity", resource: "resources", ledger: "ledger grant", "storage-clean": "cleanup" };
+  const SOURCE = { ops: "op", external: "external rule", identity: "identity", resource: "resources", ledger: "ledger grant", "storage-clean": "cleanup", approval: "owner approval" };
   const left = (t) => { const s = t - Math.floor(Date.now() / 1000); return s <= 0 ? "ended" : s < 5400 ? `${Math.max(1, Math.round(s / 60))}m left` : s < 129600 ? `${Math.round(s / 3600)}h left` : `${Math.round(s / 86400)}d left`; };
   /** Every grant in force (grants.ts): what it allows, for whom, until when, and the exact line that revokes it. */
   function renderGrants() {

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Owner approvals mock</title>
+<style>
+  :root { --bg: #f6f6f4; --surface: #fff; --text: #1c1c1e; --muted: #6b6b70; --border: #dcdcdf; --accent: #3b5bdb; --ok: #2b8a3e; --warn: #b35c00; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #161618; --surface: #222226; --text: #ececf0; --muted: #9a9aa2; --border: #3a3a40; --accent: #7c93ff; --ok: #51cf66; --warn: #ffa94d; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 16px; background: var(--bg); color: var(--text); font: 15px/1.45 -apple-system, system-ui, sans-serif; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .lede { color: var(--muted); margin: 0 0 24px; max-width: 70ch; }
+  .row { display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; }
+  .label { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 8px; }
+  .phone { width: 340px; max-width: 100%; border: 10px solid #111; border-radius: 36px; background: var(--bg); padding: 18px 14px 22px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  .what { font-family: ui-monospace, Menlo, monospace; font-size: 15px; padding: 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); overflow-wrap: anywhere; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 12px 0 0; font-size: 13px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  .btn { display: block; width: 100%; padding: 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-weight: 600; margin-top: 8px; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .note { font-size: 12px; color: var(--muted); margin-top: 10px; }
+  .desk { flex: 1; min-width: 300px; }
+  .lane { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .lane h2 { font-size: 15px; margin: 0; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  .lane h2 span { color: var(--muted); font-weight: 400; }
+  .g { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  .g:last-child { border-bottom: 0; }
+  .g .t { font-family: ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
+  .g .m { grid-column: 1; font-size: 13px; color: var(--muted); }
+  .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; margin-right: 4px; }
+  .chip.ok { color: var(--ok); border-color: var(--ok); }
+  .chip.warn { color: var(--warn); border-color: var(--warn); }
+  .rev { grid-row: 1 / span 2; grid-column: 2; align-self: center; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; font-size: 13px; }
+  code { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+</style>
+</head>
+<body>
+  <h1>Owner approvals: mock</h1>
+  <p class="lede">Left: what the owner sees on the phone for a pane's request. Right: the Approvals page's Grants lane with live approvals. Design only; nothing here is wired up.</p>
+  <div class="row">
+    <div>
+      <div class="label">Phone · Approvals › Decide</div>
+      <div class="phone">
+        <div class="card">
+          <div class="label">pane-alpha asks you to approve</div>
+          <div class="what">merge !123 at aa618261</div>
+          <dl>
+            <dt>kind</dt><dd>merge</dd>
+            <dt>bound to</dt><dd>!123, head commit aa618261 (a new push voids it)</dd>
+            <dt>for</dt><dd>pane-alpha only</dd>
+            <dt>uses</dt><dd>1</dd>
+            <dt>until</dt><dd>tomorrow 18:00</dd>
+            <dt>why</dt><dd>"CI green on aa618261; review notes addressed"</dd>
+          </dl>
+          <button class="btn primary" type="button">Approve with Face ID</button>
+          <button class="btn" type="button">Decline</button>
+          <p class="note">Face ID signs exactly this text, pane, commit and expiry. pane-alpha runs <code>chaos approval check --use</code> before it merges.</p>
+        </div>
+        <div class="card">
+          <div class="label">Terminal only</div>
+          <div class="what">npm publish 0.24.0</div>
+          <p class="note">Publishes, settings, logins, secrets and grants can't be approved from the phone. Type it at your terminal.</p>
+        </div>
+      </div>
+    </div>
+    <div class="desk">
+      <div class="label">Desktop · Approvals › Grants</div>
+      <div class="lane">
+        <h2>Owner approvals <span>3 live · single use unless shown</span></h2>
+        <div class="g">
+          <div class="t">merge !123 at aa618261</div>
+          <button class="rev" type="button">Revoke</button>
+          <div class="m"><span class="chip">A12</span><span class="chip ok">passkey</span> for pane-alpha · 1 use left · until tomorrow 18:00</div>
+        </div>
+        <div class="g">
+          <div class="t">paid run: eval suite, subscription login, cap $20</div>
+          <button class="rev" type="button">Revoke</button>
+          <div class="m"><span class="chip">A13</span><span class="chip ok">passkey</span> for pane-beta · 1 use left · until today 23:59</div>
+        </div>
+        <div class="g">
+          <div class="t">go #312</div>
+          <button class="rev" type="button">Revoke</button>
+          <div class="m"><span class="chip">A14</span><span class="chip">terminal</span> for any pane · 3 uses left · until Fri</div>
+        </div>
+        <div class="g">
+          <div class="t">merge !123 at 5c01d9e2</div>
+          <button class="rev" type="button" disabled>Used</button>
+          <div class="m"><span class="chip">A11</span><span class="chip warn">used</span> by pane-alpha 09:42 · ledger D71</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
