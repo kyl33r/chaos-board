@@ -238,12 +238,15 @@ export async function runTrain(db: Database, ctx: Ctx, name: string, o: RunOpts 
   if (out.outcome !== "stopped") out.outcome = o.dryRun ? "dry-run ok" : "done";
   if (out.outcome === "stopped" && !o.dryRun) {
     ledger.decide(db, ctx, { kind: "merge", project: "all", title: `merge train ${t.name} stopped at ${out.stopped_at}`, chosen: "stopped", basis: approval != null ? `owner:approval A${approval}` : owner ? "owner" : "judgment",
-      status: "held", why: (out.reason ?? "").slice(0, 300), evidence: `owner line: ${out.owner_line}` });
+      status: "held", why: shortShas(out.reason ?? "").slice(0, 300), evidence: `owner line: ${shortShas(out.owner_line ?? "")} (full: chaos train run ${t.name} --dry-run)` });
   }
   db.run("UPDATE train_runs SET state = ?, ended_at = ?, stopped_at = ?, reason = ?, owner_line = ?, steps = ? WHERE id = ?",
     [out.outcome === "stopped" ? "stopped" : out.outcome === "done" ? "done" : "dry-run", now(), out.stopped_at, out.reason ?? "", out.owner_line ?? "", JSON.stringify(out.steps), runId]);
   return out;
 }
+
+/** The ledger's secret guard reads a 40-hex run as a possible secret: rows carry 12 characters of a sha. */
+const shortShas = (text: string) => text.replace(/\b([0-9a-f]{12})[0-9a-f]{28}\b/g, "$1");
 
 function record(db: Database, ctx: Ctx, t: Train, out: RunOut, pane: string | null, mode: string, now: () => number, heads: Record<string, string>, state = "refused"): number {
   return Number(db.run("INSERT INTO train_runs (name, digest, actor, pane, mode, state, approval_id, started_at, ended_at, reason, owner_line, heads) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

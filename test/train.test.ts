@@ -184,8 +184,8 @@ test("a run that stopped before consuming the approval consumes it on the next r
 test("a resume needs the approval for this exact train and pane, with its use on record", async () => {
   const t = train(`t${n}`, entry("org/app", 1, H1));
   // Another approval of this pane's, used for real: a run row pointing at it must not unlock the train.
-  const other = approve(db, OWNER, { what: `merge !9 at ${H2}`, for: "pane-a" });
-  expect(check(db, PANE, { what: `merge !9 at ${H2}`, use: true }).ok).toBe(true);
+  const other = approve(db, OWNER, { what: "merge !9 at bbbbbbbb", for: "pane-a" });
+  expect(check(db, PANE, { what: "merge !9 at bbbbbbbb", use: true }).ok).toBe(true);
   db.run("INSERT INTO train_runs (name, digest, actor, pane, mode, state, approval_id, started_at) VALUES (?, ?, 'cli:pane-a', 'pane-a', 'run', 'stopped', ?, 0)", [t.name, t.digest, other.id]);
   const r = await run(PANE, t.name);
   expect(r.outcome).toBe("refused");
