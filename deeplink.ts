@@ -20,6 +20,7 @@ export const PAGES = {
   goals: { path: "/work/goals", label: "Goals" },
   board: { path: "/work/board", label: "Board" },
   schedules: { path: "/work/schedules", label: "Schedules" },
+  fleet: { path: "/fleet", label: "Fleet" },
   compute: { path: "/fleet/resources", label: "Resources" },
   jobs: { path: "/fleet/jobs", label: "Jobs" },
   stats: { path: "/fleet/spend", label: "Spend" },

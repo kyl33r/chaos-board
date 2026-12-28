@@ -105,7 +105,7 @@ const age = (s: number | null) => (s == null ? "-" : s < 90 ? `${s}s` : s < 5400
 export function shortLines(v: Awaited<ReturnType<typeof fleetView>>): string[] {
   const c = v.counts;
   const parts = [`${c.agents} agents`, ...(["running", "waiting", "limited", "stale", "idle", "paused"] as const).filter((k) => c[k]).map((k) => `${c[k]} ${k === "waiting" ? "waiting on you" : k}`)];
-  const lines = [v.plugin.text, parts.join(" · ")];
+  const lines = [v.plugin.text, parts.join(" · ")].filter((x): x is string => !!x);
   for (const t of v.tables) for (const a of t.agents) {
     const what = a.state === "waiting" ? "waiting on you" : a.state === "stale" ? `stale: no beat ${age(a.stale_s)}` : a.jobs ? `${a.jobs} job${a.jobs > 1 ? "s" : ""}${a.oldest_wait_s != null ? ` · wait ${age(a.oldest_wait_s)}` : ""}` : a.state === "running" ? "no jobs" : a.state;
     lines.push(`${a.pane}  ${a.item ? `#${a.item.id} ${a.item.title}` : "-"}  ${what}  reported ${age(a.reported_s)}`);
