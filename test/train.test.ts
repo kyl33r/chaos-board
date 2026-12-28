@@ -41,7 +41,7 @@ beforeAll(() => {
   mkdirSync(`${root}/ops`);
   process.env.CHAOS_OPS_DIR = `${root}/ops`;
   db = open(`${root}/t.db`);
-  terminal.check = () => "not a terminal (test)";
+  terminal.check = () => null;
 });
 afterAll(() => { closeDb(db); rmSync(root, { recursive: true, force: true }); delete process.env.CHAOS_OPS_DIR; });
 beforeEach(() => {
