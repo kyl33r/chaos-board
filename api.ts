@@ -45,6 +45,7 @@ import * as cleanupPage from "./cleanup";
 import * as decisionsPage from "./decisions";
 import * as grantsPage from "./grants";
 import * as mediaPage from "./media";
+import * as deeplinkPage from "./deeplink";
 import { goalLinksOf } from "./views";
 import { admit, canonical, exitOf } from "./perms";
 import { CONFIG, PRODUCT } from "./config";
@@ -645,7 +646,7 @@ export const COMMANDS: Command[] = [
 ];
 
 /** Page modules add their own commands (and HTTP routes, see server.ts). */
-export const PAGES = [computePage, procsPage, runsPage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, nextPage, projectsPage, focusGroupsPage, actionsPage, minePage, briefPage, approvalsPage, schedulesPage, viewsPage, centralPage, guardPage, gamePage, focusClosePage, storagePage, storageCleanPage, resourceKindsPage, identitiesPage, releasePage, jobsPage, cleanupPage, decisionsPage, grantsPage, mediaPage];
+export const PAGES = [computePage, procsPage, runsPage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, nextPage, projectsPage, focusGroupsPage, actionsPage, minePage, briefPage, approvalsPage, schedulesPage, viewsPage, centralPage, guardPage, gamePage, focusClosePage, storagePage, storageCleanPage, resourceKindsPage, identitiesPage, releasePage, jobsPage, cleanupPage, decisionsPage, grantsPage, mediaPage, deeplinkPage];
 COMMANDS.push(...PAGES.flatMap((p) => p.COMMANDS));
 function commandNamed(name: string): Command { const c = COMMANDS.find((x) => x.name === name); if (!c) throw new Error(`no command ${name}`); return c; }
 // Compact reads (brief.ts): --short and --ids on the lists the master reads most.

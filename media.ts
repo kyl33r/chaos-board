@@ -304,7 +304,7 @@ export function forTarget(db: Database, kind: Target, id: number): Attachment[] 
 const isLoopback = (h: string) => (DEFAULTS.loopbackHosts as readonly string[]).includes(h.toLowerCase());
 const hostOf = (u: string) => { try { return new URL(u).hostname; } catch { return ""; } };
 /** The board's own address, as up.ts reaches it: a wildcard bind on the loopback. */
-const boardUrl = () => `http://${CONFIG.bind === "0.0.0.0" ? DEFAULTS.bind : CONFIG.bind}:${CONFIG.port}`;
+export const boardUrl = () => `http://${CONFIG.bind === "0.0.0.0" ? DEFAULTS.bind : CONFIG.bind}:${CONFIG.port}`;
 
 // ---- attaching ----
 

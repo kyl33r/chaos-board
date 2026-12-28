@@ -1,13 +1,15 @@
-// Live sync: one watcher per server checks the database for change (new events, pane states) every
-// 500 ms and pushes a tick to every open window over server-sent events. Writes from any process
+// Live sync: one watcher per server checks the database for change (new events, pane states, views pushed
+// from the CLI) every 500 ms and pushes a tick to every open window over server-sent events. Writes from any process
 // (UI, CLI, agents, importer) show up because they all log events; no IPC needed.
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
+import { lastPushId, pushesSince } from "./deeplink";
 
 const clients = new Set<ReadableStreamDefaultController<Uint8Array>>();
 const enc = new TextEncoder();
 let last = { seq: -1, panes: "" };
 let timer: ReturnType<typeof setInterval> | null = null;
+let lastView = 0, warned = false;
 
 function version(db: Database) {
   const seq = db.query<{ s: number | null }, []>("SELECT MAX(id) AS s FROM events").get()!.s ?? 0;
@@ -19,12 +21,25 @@ function send(c: ReadableStreamDefaultController<Uint8Array>, text: string) {
   try { c.enqueue(enc.encode(text)); } catch { clients.delete(c); }
 }
 
+function stop() { if (timer) clearInterval(timer); timer = null; }
+
 function start(db: Database) {
   if (timer) return;
   last = version(db);
+  lastView = lastPushId(db);
   let beats = 0;
   timer = setInterval(() => {
-    const v = version(db);
+    // No tab listening (or the database closed under it): stop; the next stream starts a fresh watcher.
+    if (!clients.size) { stop(); return; }
+    // A view pushed from the CLI (deeplink.ts): sent once, as its own event; the tab decides whether to follow.
+    let pushes, v;
+    try { pushes = pushesSince(db, lastView); v = version(db); } catch (e) {
+      // A closed database (a test, a shutdown) ends the watcher; anything else is said once and retried next tick.
+      if (/closed/i.test(String(e))) stop(); else if (!warned) { warned = true; console.error(`live: ${(e as Error)?.message ?? e}`); }
+      return;
+    }
+    warned = false;
+    for (const p of pushes) { lastView = p.id; for (const c of clients) send(c, `event: view\ndata: ${JSON.stringify(p)}\n\n`); }
     if (v.seq !== last.seq || v.panes !== last.panes) {
       const kind = v.seq !== last.seq ? "write" : "panes";
       last = v;
@@ -39,7 +54,13 @@ export async function handle(db: Database, url: URL, req: Request): Promise<Resp
   start(db);
   let ctl: ReadableStreamDefaultController<Uint8Array>;
   const stream = new ReadableStream<Uint8Array>({
-    start(c) { ctl = c; clients.add(c); send(c, `retry: 2000\nevent: hello\ndata: ${JSON.stringify({ seq: version(db).seq })}\n\n`); },
+    start(c) {
+      ctl = c; clients.add(c); send(c, `retry: 2000\nevent: hello\ndata: ${JSON.stringify({ seq: version(db).seq })}\n\n`);
+      // A tab still loading when a view was pushed gets the latest one (unless it was a clear), marked as a replay:
+      // the tab takes it only if it was pushed while that page was loading (view.js).
+      const latest = pushesSince(db, 0, 10).at(-1);
+      if (latest && !latest.clear) send(c, `event: view\ndata: ${JSON.stringify({ ...latest, replay: true })}\n\n`);
+    },
     cancel() { clients.delete(ctl); },
   });
   req.signal.addEventListener("abort", () => clients.delete(ctl));
