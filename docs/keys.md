@@ -95,6 +95,7 @@ bottom (docs/layout.md, "Order"). The numbers below are the built-in order.
 | `g g` | `go.goals` | Focus |
 | `g b` | `go.board` | Board |
 | `g s` | `go.schedules` | Schedules |
+| `g f` | `go.fleet` | Fleet |
 | `g r` | `go.compute` | Resources |
 | `g j` | `go.jobs` | Jobs |
 | `g $` | `go.stats` | Spend |

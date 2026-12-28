@@ -69,6 +69,7 @@
     { id: "go.goals", op: "goals", group: "Go to", scope: "go", label: "Focus", key: "g" },
     { id: "go.board", op: "focus", group: "Go to", scope: "go", label: "Board", key: "b" },
     { id: "go.schedules", op: "schedules", group: "Go to", scope: "go", label: "Schedules", key: "s" },
+    { id: "go.fleet", op: "fleet", group: "Go to", scope: "go", label: "Fleet", key: "f" },
     { id: "go.compute", op: "compute", group: "Go to", scope: "go", label: "Resources", key: "r" },
     { id: "go.jobs", op: "jobs", group: "Go to", scope: "go", label: "Jobs", key: "j" },
     { id: "go.stats", op: "stats", group: "Go to", scope: "go", label: "Spend", key: "$" },
