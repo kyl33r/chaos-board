@@ -128,7 +128,7 @@ full. The rate needs at least three samples across an hour.
 
 **The folder scan** is slow, so it never runs on the probe. It runs only:
 
-- on demand: `chaos storage scan [<machine>] [--path <folder>] [--depth N]`, or **Scan folders** in the Resources top bar (for the selected machines);
+- on demand: `chaos storage scan [<machine>] [--path <folder>] [--depth N]`, or **Measure folders** in the Resources top bar (for the selected machines);
 - every `storage.scan_s` seconds (default 0: on demand only);
 - once, when the main disk goes low and the last scan is over an hour old, so the alert can name the
   biggest folders.
@@ -413,7 +413,7 @@ the poller reads to `/api/compute`, with role `probe` when fleetq does not manag
 
 **One top bar** holds everything you choose: the machine pills (All, then each machine with its state's dot
 and its cause count), the resource pills (All, Storage, Memory, CPU, GPU, Identities) and the actions for the
-selected machines: Refresh, Find cleanup, Scan folders, and Request cleanup once Find has ticked something.
+selected machines: Find cleanup, Request cleanup once Find has ticked something, Measure folders (where space goes; it decides nothing) and Refresh status.
 Nothing below repeats a selector or an action. The selection is one state for every section: the cards, the
 runs, the heavy rows and the Processes section all show only the selected machine. It is in the URL
 (`?m=build-1`; any of the machine's names works, and the old `?dev=` still does) and remembered per browser.

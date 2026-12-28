@@ -82,7 +82,7 @@ const all = (n: El, p: (n: El) => boolean) => { const out: El[] = []; walk(n, (x
 const cls = (c: string) => (n: El) => String(n.attrs.class ?? "").split(" ").includes(c);
 const text = (n: El): string => n.text ?? n.kids.map(text).join("");
 
-async function renderPage(search: string, stored: string | null = null, c = compute()) {
+async function renderPage(search: string, stored: string | null = null, c = compute(), opFn: (...a: unknown[]) => Promise<unknown> = async () => ({ ok: false })) {
   const only: (string[] | null)[] = [];
   const store = new Map(stored ? [["chaos.resources.machine", stored]] : []);
   const location = { search, href: `http://board.test/fleet/resources${search}`, hash: "" };
@@ -92,7 +92,7 @@ async function renderPage(search: string, stored: string | null = null, c = comp
     history: { state: null, replaceState: (_s: unknown, _t: string, u: URL) => { location.search = u.search; location.href = String(u); } },
     localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) },
     fetch: async (u: string) => ({ ok: true, json: async () => body[u.split("?")[0]] }),
-    setInterval: () => 0, clearInterval: () => {}, toast: () => {}, op: async () => ({ ok: false }), openDetails: () => {},
+    setInterval: () => 0, clearInterval: () => {}, toast: () => {}, op: opFn, openDetails: () => {},
     Filter: { view: (_: string, rows: { id: string }[]) => ({ visible: rows.map((r) => r.id) }), subscribe: () => () => {} },
     Procs: { mount: () => {}, unmount: () => {}, only: (n: string[] | null) => only.push(n), open: () => {} },
     ProbeTimes: { block: () => null }, Jump: { register: () => {} }, document: { createElementNS: () => el("svg") },
@@ -210,4 +210,24 @@ test("a filed request shows its Copy line and who applies it right in the bar, a
   expect((live as any).textContent).toContain("build-1: request #12 filed, waiting for you");
   const one = await renderPage("?m=nas");
   expect(all(one.page, cls("cstaterow")).map(text)).toEqual(["nas idle · last audit 26.0h ago"]);
+});
+
+test("the three bar actions say what they do: labels, tooltips, the last measure's age and a progress line while it runs", async () => {
+  const c = compute();
+  const nas = c.hosts.find((x: any) => x.name === "nas")!;
+  nas.storage!.scan = { ok: true, age_s: 7200, took_ms: 90_000 } as any;
+  let finish = (_: unknown) => {};
+  const { page } = await renderPage("?m=nas", null, c, () => new Promise((r) => { finish = r; }));
+  const btn = (id: string) => all(all(page, cls("cbar"))[0], (n) => n.attrs.id === id)[0];
+  expect([btn("cleanup-find"), btn("measure-folders"), btn("refresh-status")].map((b) => [text(b).replace(/reclaimable.*/, ""), b.attrs.title])).toEqual([
+    ["Find cleanup", "finds what is safe to remove and lets you request it"],
+    ["Measure folders", "walks the disk to find the biggest folders on nas; can take minutes; shows where space goes, does NOT decide what is removable"],
+    ["Refresh status", "re-reads fleetq and probes the machines now; seconds; the page also refreshes on its own"],
+  ]);
+  expect(all(page, cls("cscanage")).map(text)).toEqual(["last 2.0h ago"]);
+  expect(all(page, cls("cprogress"))).toHaveLength(0);
+  btn("measure-folders").attrs.onclick();
+  expect(text(btn("measure-folders"))).toBe("Measuring…");
+  expect(all(page, cls("cprogress")).map(text)).toEqual(["Measuring folders on nas: 0s so far; a disk walk can take minutes"]);
+  finish({ ok: false });
 });

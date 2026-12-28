@@ -155,6 +155,8 @@
 #page-compute .cdevs .creclaim, #page-compute .cdevs .cdisk { margin-left: 6px; font-size: 0.8em; padding: 0 5px; border-radius: 4px; border: 1px solid var(--border); }
 #page-compute .cdisk.ok { color: var(--ok); } #page-compute .cdisk.warn { color: var(--warn); border-color: var(--warn); } #page-compute .cdisk.bad { color: var(--err); border-color: var(--err); font-weight: 700; }
 #page-compute .cstates { display: grid; gap: 2px; font-size: 13px; }
+#page-compute .cscanage { margin: 0 6px 0 -2px; }
+#page-compute .cprogress { font-size: 13px; color: var(--accent); }
 #page-compute .cstaterow .cstate { font-weight: 600; }
 #page-compute .cstaterow.s-waiting .cstate, #page-compute .cstaterow.s-picked .cstate { color: var(--accent); }
 #page-compute .cstaterow.s-applied .cstate { color: var(--ok); }

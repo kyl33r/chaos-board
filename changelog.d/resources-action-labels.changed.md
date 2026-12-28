@@ -1,0 +1,1 @@
+**The Resources top bar's three actions say what they do.** Scan folders is now Measure folders, Refresh is Refresh status, and each tooltip says what it does and how long it takes; Measure folders shows the last measure's age and a progress line while it runs.

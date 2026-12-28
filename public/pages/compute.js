@@ -138,7 +138,7 @@
           h("span", { class: "muted small" }, ` · ${Object.entries(s.fleetq.by_kind).map(([k, v]) => `${v.count} ${k} ${gb(v.bytes)}`).join(", ")} · ${s.fleetq.pinned} pinned, ${s.fleetq.in_use} in use · `),
           h("code", { class: "ckill", title: "fleetq's own call; it refuses anything pinned or in use and a cache holding unpushed work. The board never runs it; ask with board storage clean request --older-than" }, s.fleetq.cmd))
         : h("p", { class: "muted small" }, `fleetq workspaces: ${s.fleetq.note}`)) : null,
-      h("div", { class: "cscanhead" }, h("h3", {}, "Biggest folders ", h("span", { class: "muted" }, !sc ? "no scan yet: Scan folders, above" : sc.ok ? `scan ${age(sc.age_s)} ago, took ${Math.round(sc.took_ms / 1000)} s; du sizes are upper bounds (APFS clones count in full)` : `last scan failed: ${sc.error}`))),
+      h("div", { class: "cscanhead" }, h("h3", {}, "Biggest folders ", h("span", { class: "muted" }, !sc ? "no scan yet: Measure folders, above" : sc.ok ? `scan ${age(sc.age_s)} ago, took ${Math.round(sc.took_ms / 1000)} s; du sizes are upper bounds (APFS clones count in full)` : `last scan failed: ${sc.error}`))),
       sc?.ok ? h("table", { class: "ctable" }, h("thead", {}, h("tr", {}, h("th", {}, "folder"), h("th", { class: "n" }, "size"))),
         h("tbody", {}, sc.rows.slice(0, 10).map((r) => h("tr", {}, h("td", { class: "mono" }, `~/${r.path}`), h("td", { class: "n" }, gb(r.bytes)))))) : null,
       s.suggestions.length ? h("div", {}, h("h3", {}, "To free space ", h("span", { class: "muted" }, "regenerable; you run these, the board never does")),
@@ -404,15 +404,25 @@
   }
   const DOT = { ok: "ok", warning: "warn", low: "bad", down: "bad" };
   const scanning = new Set();
+  let measure = null; // the running Measure folders: { name, i, n, at }, for the progress line
   async function scanFolders(ms) {
-    for (const m of ms) {
-      scanning.add(m.key); rerender();
-      const r = await op("storage.scan", { machine: m.opName }, { refresh: false });
-      scanning.delete(m.key);
-      if (r.ok) toast(`scanned ${m.name} in ${Math.round(r.result.scan.took_ms / 1000)} s`);
-    }
+    const tick = setInterval(rerender, 1000);
+    try {
+      for (const [i, m] of ms.entries()) {
+        scanning.add(m.key); measure = { name: m.name, i: i + 1, n: ms.length, at: Date.now() }; rerender();
+        const r = await op("storage.scan", { machine: m.opName }, { refresh: false });
+        scanning.delete(m.key);
+        if (r.ok) toast(`measured folders on ${m.name} in ${Math.round(r.result.scan.took_ms / 1000)} s`);
+      }
+    } finally { clearInterval(tick); measure = null; }
     poll();
   }
+  /** The three bar actions in words: what each does, how long it takes. Pinned by the tests. */
+  const ACTIONS = {
+    find: { label: "Find cleanup", tip: () => "finds what is safe to remove and lets you request it" },
+    measure: { label: "Measure folders", tip: (where) => `walks the disk to find the biggest folders on ${where}; can take minutes; shows where space goes, does NOT decide what is removable` },
+    refresh: { label: "Refresh status", tip: () => "re-reads fleetq and probes the machines now; seconds; the page also refreshes on its own" },
+  };
   /** One machine's cleanup state for the bar (Machines.cleanupState), from this page's Find and Request. */
   const stateOf = (m) => { const f = found.get(m.key); return Machines.cleanupState(m, { finding: finding.has(m.key), filing: requesting && !!f, picked: f ? picked(f) : null }, Math.floor((data?.at ?? Date.now()) / 1000)); };
   const DISKCLS = { ok: "ok", low: "warn", critical: "bad" };
@@ -440,6 +450,8 @@
     const audits = storageOn.map((m) => stateOf(m).audit).filter(Boolean);
     const stake = audits.length ? `reclaimable ${Machines.GB(audits.reduce((a, x) => a + x.bytes, 0))} · ${age(Math.max(...audits.map((x) => x.age_s)))} ago` : null;
     const picks = n > 0;
+    const scans = storageOn.map((m) => m.storage?.scan).filter((x) => x?.ok);
+    const lastScan = scans.length ? `last ${age(Math.max(...scans.map((x) => x.age_s)))} ago` : storageOn.length ? "never measured" : null;
     return h("div", { class: "cbar", role: "toolbar", "aria-label": "Machines and actions" },
       h("div", { class: "cviews cdevs", role: "tablist", "aria-label": "Machines" },
         h("button", { "data-op": "ui:view", "data-fk": "m:", class: `chip${all ? " on" : ""}`, role: "tab", "aria-selected": String(all), onclick: () => setSel(null) }, "All"),
@@ -451,15 +463,17 @@
       h("div", { class: "cbarrow" },
         h("span", { class: "cactions ccleanup", role: "group", "aria-label": "Cleanup" },
           h("button", { id: "cleanup-find", "data-fk": "find", "data-op": "resources.storage.candidates", class: picks ? "secondary" : "primary", disabled: busy || !storageOn.length ? "" : null,
-            title: `audit ${where} for removable worktrees, idle fleetq workspaces and caches (only asks; the owner applies)`, onclick: () => findCleanup(storageOn) },
-            finding.size ? "Finding…" : asks.length ? "Find again" : "Find cleanup", stake && !finding.size ? h("span", { class: "bbadge" }, stake) : null),
+            title: ACTIONS.find.tip(where), onclick: () => findCleanup(storageOn) },
+            finding.size ? "Finding…" : asks.length ? "Find again" : ACTIONS.find.label, stake && !finding.size ? h("span", { class: "bbadge" }, stake) : null),
           asks.length ? h("input", { type: "text", "data-fk": "reason", "data-op": "ui:pick", class: "creason", value: reason, placeholder: "reason (default: free disk on <machine>)", "aria-label": "reason", onchange: (e) => { reason = e.target.value; } }) : null,
           asks.length ? h("button", { "data-fk": "request", "data-op": "resources.storage.request", class: picks ? "primary" : "secondary", disabled: picks && !busy ? null : "", title: "files a request; the owner applies it at a terminal", onclick: () => requestCleanup(shown) },
             requesting ? "Requesting…" : `Request cleanup (${n} picked, up to ${Machines.GB(bytes)})`) : null,
           h("span", { class: "muted small" }, `for ${where}`)),
         h("span", { class: "cactions" },
-          h("button", { "data-fk": "scan", "data-op": "storage.scan", class: "secondary", disabled: busy || !storageOn.length ? "" : null, title: `the biggest folders on ${where}`, onclick: () => scanFolders(storageOn) }, scanning.size ? "Scanning…" : "Scan folders"),
-          h("button", { "data-fk": "refresh", "data-op": "compute", class: "secondary", title: "read fleetq and probe the machines now", onclick: () => { lastKey = ""; poll(); } }, "Refresh"))),
+          h("button", { id: "measure-folders", "data-fk": "scan", "data-op": "storage.scan", class: "secondary", disabled: busy || !storageOn.length ? "" : null, title: ACTIONS.measure.tip(where), onclick: () => scanFolders(storageOn) }, scanning.size ? "Measuring…" : ACTIONS.measure.label),
+          lastScan && !measure ? h("span", { class: "muted small cscanage" }, lastScan) : null,
+          h("button", { id: "refresh-status", "data-fk": "refresh", "data-op": "compute", class: "secondary", title: ACTIONS.refresh.tip(), onclick: () => { lastKey = ""; poll(); } }, ACTIONS.refresh.label))),
+      measure ? h("div", { class: "cprogress", role: "status" }, `Measuring folders on ${measure.name}${measure.n > 1 ? ` (${measure.i} of ${measure.n})` : ""}: ${age(Math.round((Date.now() - measure.at) / 1000))} so far; a disk walk can take minutes`) : null,
       stateRows(shown, all),
       h("div", { class: "cbarrow" }, pills()));
   }
