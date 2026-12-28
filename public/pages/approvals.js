@@ -57,6 +57,8 @@
   // An agent's clean request (storage-clean.ts): the owner applies it by typing the line at a terminal.
   // A pane's request for an owner approval (owner-approvals.ts): Approve with Face ID signs the exact action on the phone.
   const isApproval = (r) => String(r.key ?? "").startsWith("approval:");
+  /** Face ID buttons only with passkeys on (the approvals.passkey setting, parked by default); else the terminal line. */
+  const phoneApproval = (r) => isApproval(r) && r.clean?.passkey === true;
   const approvalButtons = (r) => h("span", { class: "ncta" },
     h("button", { type: "button", class: "primary", "data-op": "ui:passkey", title: "your phone signs exactly this action, for this pane, single use, 24 h",
       onclick: async (e) => {
@@ -71,7 +73,7 @@
     title: [h("span", { class: "nsrc src-clean" }, srcOf(r)), " ", r.title],
     brief: r.brief,
     pills: [h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)), r.pane ? h("span", { class: "muted small" }, `from ${r.pane}`) : null],
-    cta: isApproval(r) ? [approvalButtons(r)] : [
+    cta: phoneApproval(r) ? [approvalButtons(r)] : isApproval(r) ? [h("code", { class: "nlinetext" }, r.clean.apply), copyBtn(r.clean.apply)] : [
       h("code", { class: "nlinetext" }, r.clean.apply),
       copyBtn(r.clean.apply),
       h("a", { "data-op": "open", href: "/fleet/resources?res=storage" }, "Review"),
@@ -138,7 +140,7 @@
   let pkState = null, pkCode = null;
   const loadPasskey = async () => { pkState = await globalThis.Passkey?.state?.(); renderGrants(); };
   function passkeyBlock() {
-    if (!pkState) return null;
+    if (!pkState?.enabled) return null; // parked unless approvals.passkey is on
     if (pkState.active.length) return h("div", { class: "gpasskey", id: "passkeys" }, h("span", { class: "nsrc" }, "passkey"),
       h("span", {}, h("b", {}, pkState.active.map((k) => k.label).join(", ")), h("span", { class: "muted small" }, " · approvals are phone-only: Approve with Face ID in Decide")));
     if (pkCode) return h("div", { class: "gpasskey", id: "passkeys" }, h("span", { class: "nsrc" }, "passkey"),
@@ -270,7 +272,7 @@
     const toggle = () => { isOpen ? opened.delete(key) : opened.add(key); renderChoice(); };
     // n: the row's place in Waiting on you (j/k); a Review row has none.
     const cta = r.source === "close" ? h("button", { class: "primary", "data-op": "focus.close", onclick: async () => { const x = await op("focus.close", { tag: r.request.tag, request: r.request.id, apply: true }); if (x.ok) toast(x.result.applied.summary); else if (x.code === "conflict") location.href = `/work/goals?close=${encodeURIComponent(r.request.tag)}`; load(); } }, "Apply defaults")
-      : r.source === "clean" && isApproval(r) ? approvalButtons(r)
+      : r.source === "clean" && phoneApproval(r) ? approvalButtons(r)
       : r.source === "clean" ? h("span", { class: "ncta" }, h("code", { class: "nlinecmd", title: r.clean.apply }, clip(r.clean.apply, 60)), copyBtn(r.clean.apply))
       : r.source === "decision" ? h("span", { class: "ncta" }, h("code", { class: "nlinecmd", title: r.decision.line }, clip(r.decision.line, 60)), copyBtn(r.decision.line), h("a", { "data-op": "decisions", href: r.link, onclick: (e) => openLedger(e, r) }, "Ledger"))
       : v.ask_kind === "type" ? copyBtn(v.line, "copy the line")

@@ -346,6 +346,7 @@ async function passkeyCommand(argv: string[]) {
         done(0);
         return say(out.compact);
       }
+      if (!pk.passkeysOn(db)) throw new BoardError("passkeys are parked (the approvals.passkey setting is off): approvals are made at a terminal with chaos approve", "forbidden", `${B} settings set approvals.passkey true turns them on`);
       if (pk.activeKeys(db).length) { done(0); return say(`a passkey is already active (${pk.activeKeys(db).map((k) => `${k.id} ${k.label}`).join(", ")}); approvals are phone-only. ${B} approval passkeys lists keys.`); }
       const origin = String((await import("./settings")).getSetting(db, "approvals.origin") ?? "");
       if (!origin) {

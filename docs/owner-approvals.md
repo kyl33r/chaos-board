@@ -1,10 +1,13 @@
 # Owner approvals from the phone
 
-Status: built: approval rows, requests, check and use, revoke, `chaos approve` at the terminal, enforcement in
-`chaos ops run`, and the passkey on the phone. Next: the HTTP API with per-agent tokens, and the panes' rule.
+Status: built and in use: approval records, requests, `chaos approve` at a terminal, `chaos approval check`
+and `--use`, revoke, and enforcement in `chaos ops run` for merge and release ops. **The passkey (Face ID on the
+phone) is parked, off**: the owner approves by typing in panes, or with `chaos approve` at a terminal. The passkey
+code and its tests stay; the `approvals.passkey` setting turns it on (off by default). The HTTP API with per-agent
+tokens and the approval checks in `chaos identity run` and paid runs are dropped from the plan unless asked for.
 A mock is in `docs/mocks/owner-approvals.html`.
 
-## Setting up the phone, once (about 2 minutes at the laptop)
+## Setting up the phone (parked: only with `chaos settings set approvals.passkey true`)
 
 1. In a terminal of your own on the board's machine (not a Claude pane), run `chaos approval enroll`. The
    first time, it prints two lines for you to type (the board doesn't run them):
@@ -214,35 +217,27 @@ script. Nothing here depends on one harness.
 
 1. **Record.** Approvals live in the board, as rows bound to the permission journal. No harness stores them.
 2. **Check, through every surface an agent has.** The `chaos` CLI from any shell; the MCP tools
-   `approval_request`, `approval_check`, `approval_show` and `approval_list` for MCP-capable harnesses; and,
-   next, the board's HTTP API with a per-agent token. An approval names the agent (its pane or agent id), never
-   the harness.
+   `approval_request`, `approval_check`, `approval_show` and `approval_list` for MCP-capable harnesses. An
+   approval names the agent (its pane or agent id), never the harness.
 3. **Enforce at the resource.** The things that carry out a consequential action require the approval at use
    time, so an agent that skips the check still can't act:
    - `chaos ops run` for merge and release ops that declare `approves` (built): the run checks the approval,
      consumes it right before apply, and refuses without it. A plain shell script with no harness is refused,
      then allowed once with an approval (test/approvals-enforce.test.ts).
-   - `chaos identity run` (planned): credentials for an approval-class action are released only with a matching
-     approval.
-   - The executor seam for paid runs (planned): `fleetq` submissions of a paid-run class need an approval naming
-     the cap.
-   - The master's merge path (planned): the master merges through the op, not with its own credential.
+   - `chaos identity run` and the paid-run executor seam: dropped from the plan unless asked for.
 
 Harness hooks, such as Claude Code's PreToolUse hook through `chaos perms hook`, give an early warning. They are
 never the only gate.
 
 **Identity today.** A pane is who its environment says it is (`OM_PANE`, or its cmux surface). That is enough to
-keep honest agents apart, not to stop one agent from claiming another's name. Per-agent tokens on the HTTP API
-(below) close that gap.
+keep honest agents apart, not to stop one agent from claiming another's name.
 
 ## Build plan
 
 1. Built: `owner_approvals` table, `chaos approve` (terminal), `approval request`, `approval check`, `show`,
    `list`, `revoke`, journal and ledger rows, tests.
 2. Built: enforcement in `chaos ops run` for merge and release ops with `approves`.
-3. Built: passkey enrolment (phone, then the code at the terminal) and verification (WebAuthn, ES256, no new
-   dependency), Approve with Face ID and Decline in the Decide lane, the passkey line in Grants; approvals are
-   phone-only after the first enrolment. Each check re-verifies the stored signature against the row.
-4. The board HTTP API for agents with a per-agent token (`approval_request`, `approval_check`), the agent id in
-   place of a self-declared pane name; enforcement in `chaos identity run` and the paid-run executor seam.
-5. The R9 wording in the pane rules, and docs.
+3. Built, parked (off): passkey enrolment and Face ID approvals, behind the `approvals.passkey` setting.
+4. Dropped unless asked: the HTTP API with per-agent tokens; approval checks in `chaos identity run` and in the
+   paid-run executor seam.
+5. The R9 wording in the pane rules.

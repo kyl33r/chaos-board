@@ -10,6 +10,9 @@
 //   and the counter, then writes the approval with the signature as its proof. Every check re-verifies that proof.
 //
 // WebAuthn is checked here with no dependency: a small CBOR reader for the attestation, and ES256 (P-256) only.
+//
+// PARKED: off unless the approvals.passkey setting is on. Off, the endpoints refuse, the page shows no passkey
+// buttons, and approvals are made at the terminal (chaos approve) whatever keys were enrolled before.
 import type { Database } from "bun:sqlite";
 import { createHash, createPublicKey, randomBytes, verify as cryptoVerify } from "node:crypto";
 import { BoardError, logEvent, type Ctx } from "./store";
@@ -90,7 +93,9 @@ export function ensure(db: Database) {
 export interface Passkey { id: number; at: number; cred_id: string; jwk: string; rp_id: string; sign_count: number; label: string; state: "pending" | "active" | "revoked"; code: string; activated_at: number | null }
 export const activeKeys = (db: Database): Passkey[] => { ensure(db); return db.query<Passkey, []>("SELECT * FROM passkeys WHERE state = 'active' ORDER BY id").all(); };
 /** Once any key has been active, approvals are phone-only: the terminal path stays off even if every key is later revoked. */
-export const phoneOnly = (db: Database) => { ensure(db); return !!db.query("SELECT 1 FROM passkeys WHERE activated_at IS NOT NULL LIMIT 1").get(); };
+export const passkeysOn = (db: Database) => getSetting(db, "approvals.passkey") === true;
+export const phoneOnly = (db: Database) => { if (!passkeysOn(db)) return false; ensure(db); return !!db.query("SELECT 1 FROM passkeys WHERE activated_at IS NOT NULL LIMIT 1").get(); };
+const PARKED = "passkeys are parked (the approvals.passkey setting is off): approve at a terminal with chaos approve";
 
 const clientData = (raw: Buffer, type: string) => {
   let c: any;
@@ -135,6 +140,7 @@ export const pendingKeys = (db: Database, now = nowS()): Passkey[] => { ensure(d
 
 /** The owner, at a terminal, confirms the code the phone shows: that key becomes active; other pending ones are dropped. */
 export function enrolConfirm(db: Database, ctx: Ctx, code: string, now = nowS()): Passkey {
+  if (!passkeysOn(db)) throw new BoardError(PARKED, "forbidden", "chaos settings set approvals.passkey true turns them on");
   ensure(db);
   if (activeKeys(db).length) throw new BoardError("a passkey is already active", "conflict", "chaos approval passkeys");
   const want = String(code).trim().toUpperCase();
@@ -228,10 +234,12 @@ export async function handle(db: Database, url: URL, req: Request): Promise<Resp
   if (!url.pathname.startsWith("/api/passkey/")) return null;
   const origin = req.headers.get("origin") ?? `${url.protocol}//${url.host}`;
   if (url.pathname === "/api/passkey/state") {
+    if (!passkeysOn(db)) return json({ enabled: false, active: [], phone_only: false, origin_ok: false, origin: "" });
     ensure(db);
-    return json({ active: activeKeys(db).map((k) => ({ id: k.id, label: k.label, at: k.activated_at })), phone_only: phoneOnly(db), origin_ok: originOk(db, origin), origin: String(getSetting(db, "approvals.origin") ?? "") });
+    return json({ enabled: true, active: activeKeys(db).map((k) => ({ id: k.id, label: k.label, at: k.activated_at })), phone_only: phoneOnly(db), origin_ok: originOk(db, origin), origin: String(getSetting(db, "approvals.origin") ?? "") });
   }
   if (req.method !== "POST") return json({ error: "not found" }, 404);
+  if (!passkeysOn(db)) return json({ error: PARKED, code: "forbidden", fix: "chaos approve <request>" }, 403);
   if (!fromBrowserUi(req)) return json({ error: "only the board page, in a browser", code: "forbidden" }, 403);
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   try {

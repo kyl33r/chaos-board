@@ -16,12 +16,13 @@ import { pendingRequests as pendingResourceRequests } from "./resource-kinds";
 import { viewFacts } from "./needs-view";
 import { pendingOwner } from "./decisions";
 import { approveLine, pendingRequests as pendingApprovalRequests } from "./owner-approvals";
+import { passkeysOn } from "./passkey";
 
 export interface NeedRow {
   source: "item" | "prompt" | "pane" | "close" | "clean" | "decision"; // decision: a ledger row pending the owner (decisions.ts); close: a request to close a focus (focus-close.ts); clean: a request to remove worktrees (storage-clean.ts)
   key?: string; // the row's key when it has no item id: close:<request>
   request?: { id: number; tag: string; goal: number | null; items: number; by: string; expired: boolean };
-  clean?: { id: number; host: string; remove: number; upper: number; by: string; expired: boolean; apply: string; expires_at?: number; expiry?: string | null; refile?: string };
+  clean?: { id: number; host: string; remove: number; upper: number; by: string; expired: boolean; apply: string; expires_at?: number; expiry?: string | null; refile?: string; passkey?: boolean };
   decision?: { id: number; project: string; kind: string; recommended: string; by: string; line: string }; // line: what the owner types to apply it
   goals?: number[]; // the goals a row with no item id belongs to (a decision's links)
   id: number | null; // item id (items and prompts)
@@ -88,13 +89,14 @@ export function needsList(db: Database, o: { sort?: string; desc?: boolean } = {
     created_at: r.at, updated_at: r.at, status: "needs", pane_tags: [], pane_states: [],
     clean: { id: r.id, host: r.host, remove: 0, upper: 0, by: r.by, expired: r.expired, apply: r.apply },
   });
-  // A pane's request for an owner approval (owner-approvals.ts): the owner types the line (or approves on the phone).
+  // A pane's request for an owner approval (owner-approvals.ts): the owner types the line (or, with passkeys on, approves on the phone).
+  const phone = passkeysOn(db);
   for (const r of pendingApprovalRequests(db)) rows.push({
     source: "clean", key: `approval:${r.id}`, id: null, title: `Approve: ${r.what} (for ${r.pane})`,
     brief: `${r.pane} asks${r.why ? `: ${r.why}` : ""} · single use, 24 h${r.expired ? " · expired: the pane asks again" : ""}`,
     pane: r.pane, closed_owner: null, handoff: null, table: null, tags: [], link: "/approvals#decide",
     created_at: r.at, updated_at: r.at, status: "needs", pane_tags: [], pane_states: [],
-    clean: { id: r.id, host: "", remove: 0, upper: 0, by: r.by, expired: r.expired, apply: approveLine(r.id) },
+    clean: { id: r.id, host: "", remove: 0, upper: 0, by: r.by, expired: r.expired, apply: approveLine(r.id), passkey: phone },
   });
   // A ledger row pending the owner (docs/decisions.md): decided on Approvals → Ledger, with chaos decide supersede.
   const isGoal = db.query<{ kind: string }, [number]>("SELECT kind FROM items WHERE id = ?");

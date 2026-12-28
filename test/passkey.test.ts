@@ -10,7 +10,8 @@ import { closeDb, open, type Ctx } from "../store";
 import { call } from "../api";
 import { uiToken } from "../gate";
 import { approve as terminalApprove, terminal } from "../owner-approvals";
-import { enrolConfirm, handle, phoneOnly } from "../passkey";
+import { enrolConfirm, ensure as ensurePasskeys, handle, phoneOnly } from "../passkey";
+import { handle as needsApi } from "../needs";
 
 const root = mkdtempSync(`${tmpdir()}/chaos-passkey-`);
 const db = open(`${root}/t.db`);
@@ -66,6 +67,23 @@ const page = (path: string, body: unknown, o: { token?: boolean; origin?: string
 
 const phone = new Phone();
 const ITEM = ((await call(db, "item.add", { table: "Work", title: "Launch checklist", reason: "fixture" }, OWNER)) as any).item.id as number;
+
+test("parked by default: the page gets no passkey, the endpoints refuse, and the terminal approves even with a key enrolled before", async () => {
+  const st = await handle(db, new URL(`${ORIGIN}/api/passkey/state`), new Request(`${ORIGIN}/api/passkey/state`));
+  expect(await st!.json()).toMatchObject({ enabled: false, active: [] });
+  expect((await page("/api/passkey/enrol/start", {})).body.error).toMatch(/passkeys are parked/);
+  ensurePasskeys(db); // nothing makes the table while passkeys are parked
+  db.run("INSERT INTO passkeys (at, cred_id, jwk, rp_id, label, state, code, activated_at) VALUES (unixepoch(), 'old-key', '{}', 'localhost', 'old phone', 'active', 'X', unixepoch())");
+  expect(phoneOnly(db)).toBe(false);
+  expect(terminalApprove(db, OWNER, { what: `go #${ITEM}`, for: "pane-alpha" }).by).toBe("cli:owner");
+  expect(() => enrolConfirm(db, OWNER, "ABCDEF")).toThrow(/passkeys are parked/);
+  const r = ((await call(db, "approval.request", { what: `hold #${ITEM}` }, alpha)) as any).request.id;
+  const needs = await (await needsApi(db, new URL("http://x/api/needs")))!.json();
+  expect(needs.needs.find((x: any) => x.key === `approval:${r}`).clean).toMatchObject({ passkey: false, apply: `chaos approve ${r}` });
+  db.run("DELETE FROM passkeys WHERE cred_id = 'old-key'");
+  await call(db, "approval.decline", { request: r }, OWNER);
+  await call(db, "settings.set", { key: "approvals.passkey", value: "true" }, OWNER); // the rest of this file: passkeys on
+});
 
 describe("enrolment", () => {
   test("only the board page, at the board's own address, starts one; the phone must verify the owner", async () => {

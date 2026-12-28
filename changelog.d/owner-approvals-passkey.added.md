@@ -1,4 +1,3 @@
-**Approve from the phone with Face ID.** Enrol the phone once: Approvals → Grants → Enroll this phone, then type the
-code it shows at the laptop (`chaos approval enroll`). After that, a pane's request shows **Approve with Face ID** in
-Approvals → Decide; the phone signs the exact action and the board checks the signature on every use. Approvals are
-phone-only from then on. See docs/owner-approvals.md.
+**Owner approvals at the terminal; the phone passkey is parked.** Approvals are made with `chaos approve` (or by
+typing in a pane). Face ID approvals from the phone are built but off: no passkey buttons show unless the
+`approvals.passkey` setting is turned on. See docs/owner-approvals.md.
