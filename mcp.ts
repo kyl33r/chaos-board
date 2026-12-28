@@ -2,6 +2,7 @@
 // with a `tool` id becomes a tool; calls go through api.call() like the CLI and the web UI.
 import type { Database } from "bun:sqlite";
 import { COMMANDS, BY_TOOL, actorFor, call, errorOut, inputSchema, toolName } from "./api";
+import { withPaneFile } from "./agent-tokens";
 import { PRODUCT } from "./config";
 import { BoardError, type Ctx } from "./store";
 
@@ -59,7 +60,8 @@ export async function handle(db: Database, m: Msg, actor: () => Promise<Ctx>): P
 
 export async function serveStdio(db: Database) {
   let ctx: Promise<Ctx> | null = null;
-  const actor = () => (ctx ??= actorFor(db, "mcp"));
+  // Resolved once per session; a pane without a token picks up its token file (chaos token mint --file) on any later call.
+  const actor = async () => withPaneFile(db, await (ctx ??= actorFor(db, "mcp")));
   const write = (o: object) => process.stdout.write(JSON.stringify(o) + "\n");
   if (process.stdin.isTTY) console.error(`${PRODUCT.cli} mcp: speaks JSON-RPC on stdin/stdout. Register it with:\n  ${registerCommand()}`);
   const decoder = new TextDecoder();

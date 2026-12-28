@@ -132,6 +132,7 @@ export const SCHEMA: Record<string, Spec> = {
   "schedules.dormant_d": { kind: "int", default: 14, min: 1, max: 365, group: "integrations", help: "a schedule that's on but hasn't run in this many days is flagged dormant" },
   "agents.require_reason": { kind: "bool", default: true, group: "agents", help: "agent panes must pass --reason for owner's calls (rank, park, cross-table moves)" },
   "denials.keep_days": { kind: "int", default: 14, min: 1, max: 90, group: "agents", help: "days a denied tool call stays on the Denied page" },
+  "agents.tokens": { kind: "enum", values: ["off", "warn", "enforce"], default: "warn", group: "agents", help: "agent tokens (docs/owner-approvals.md): warn = a pane with no token works as before, labelled \"unknown: no token\" in decide rows and journals; enforce = it is an unknown agent in approval requests and checks, ops run and decide; off = no label. Relays always need the master's token" },
   "approvals.passkey": { kind: "bool", default: false, group: "board", help: "parked: approve from the phone with a passkey (docs/owner-approvals.md). Off: no passkey buttons, approvals at the terminal" },
   "approvals.origin": { kind: "string", default: "", group: "board", help: "the board's HTTPS address on the tailnet (https://<machine>.<tailnet>.ts.net) that passkeys are bound to; empty: only a loopback address" },
   "approvals.stale_d": { kind: "int", default: 5, min: 1, max: 365, group: "board", help: "a row on Approvals with no activity for this many days shows stale" },

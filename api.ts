@@ -790,9 +790,8 @@ export async function call(db: Database, name: string, input: Record<string, unk
   const c = BY_NAME.get(name);
   if (!c) throw new BoardError(`unknown command "${name}"`, "invalid", "chaos help");
   const a = validate(c, input);
-  if (agentTokensPage.TOKEN_OPS.has(name)) ctx = agentTokensPage.verified(ctx);
   const g = admit(db, ctx, canonical(name, a), name.startsWith("secrets.") && typeof a.name === "string" ? [a.name] : []);
-  ctx = g.ctx;
+  ctx = agentTokensPage.TOKEN_OPS.has(name) ? agentTokensPage.verified(db, g.ctx) : g.ctx; // after the rules: they match the pane as today
   try {
     const reason = typeof a.reason === "string" && a.reason.trim() ? a.reason : undefined;
     if (c.write && ctx.role === "agent" && !reason && c.ownerCall?.(db, a, ctx))
@@ -841,11 +840,11 @@ async function cmuxSurface(): Promise<string | null> {
  * The master pane (config masterSurface) has role "master". Agents get more only from the owner's rules
  * (perms.ts); there is no flag that makes a caller the owner.
  * A carried agent token (agent-tokens.ts) names the caller instead: its pane and role. A token that isn't live
- * makes the caller an unknown agent, never the owner.
+ * makes the caller an unknown agent, never the owner. With no token in the env, the pane's own token file counts.
  */
 export async function actorFor(db: Database, via: "cli" | "mcp", opts: { env?: Record<string, string | undefined>; tty?: boolean } = {}): Promise<Ctx> {
   if (via === "cli" && opts.tty) return { actor: "cli:owner", role: "owner" };
-  return callerOf(db, via, opts.env ?? process.env);
+  return agentTokensPage.withPaneFile(db, await callerOf(db, via, opts.env ?? process.env));
 }
 
 async function callerOf(db: Database, via: "cli" | "mcp", env: Record<string, string | undefined>): Promise<Ctx> {

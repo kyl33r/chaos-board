@@ -121,7 +121,7 @@ const journalLine = (a: Pick<Approval, "what" | "pane" | "until" | "uses" | "dig
   `owner approval: ${a.what} | for ${a.pane} | until ${new Date(a.until * 1000).toISOString()} | uses ${a.uses} | digest ${a.digest.slice(0, 16)}${a.quote != null ? ` | relayed by ${a.relayed_by} (T${a.token_id}) | quote ${JSON.stringify(a.quote)}` : ""}`;
 
 /** The pane a caller is: its actor without the cli: or mcp: prefix; null for the owner. */
-export const paneOf = (ctx: Ctx) => (ctx.actor === "cli:owner" || ctx.actor === "ui" ? null : ctx.actor.replace(/^(?:cli|mcp):/, ""));
+export const paneOf = (ctx: Ctx) => (ctx.actor === "cli:owner" || ctx.actor === "ui" ? null : ctx.actor.replace(/^(?:cli|mcp):/, "").replace(/ \(unknown: no token\)$/, ""));
 const paneName = (s: unknown) => {
   const p = String(s ?? "").trim();
   if (!p) throw new BoardError("--for names the pane that may use it", "invalid", "--for <pane>");

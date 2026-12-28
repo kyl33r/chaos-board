@@ -6,15 +6,22 @@
 //   chaos token mint <pane> [--master]            the owner, at a terminal: prints the export line once
 //   chaos token mint <pane> -- <command…>         the owner or the master: runs the command with the token in its env
 //   chaos token mint <pane> --out <file>          the owner or the master: writes it to a new 0600 file (CHAOS_AGENT_TOKEN_FILE)
+//   chaos token mint <pane> --file                the owner or the master: writes the pane's own 0600 file in the board's
+//                                                 data dir, which a running pane picks up on its next call, no restart
 //   chaos token list | chaos token revoke <pane|id>
 //
-// The board keeps only the token's sha256. The value is never journaled, logged or listed. A token keeps honest
-// agents apart and names who asked; it is no defence against a process of the same user that reads another's env.
+// The board keeps only the token's sha256. The value is never journaled, logged or listed. Every agent runs as the
+// same OS user, so a determined agent can read another's token file or env: a token gives attribution and stops
+// accidental impersonation, not a hard wall. A separate OS user per agent is the real boundary.
+//
+// The agents.tokens setting: warn (the default) keeps today's behaviour for a pane with no token and labels it;
+// enforce makes it an unknown agent; off does neither. Relaying always needs the master's token.
 import type { Database } from "bun:sqlite";
 import { createHash, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Command } from "./api";
-import { PRODUCT } from "./config";
+import { PRODUCT, inData } from "./config";
+import { getSetting } from "./settings";
 import { BoardError, logEvent, type Ctx } from "./store";
 import { nowS } from "./clock";
 
@@ -32,7 +39,7 @@ const COLS = "id, pane, role, at, by, last_used, revoked_at, revoked_by";
 
 export function paneName(s: unknown): string {
   const p = String(s ?? "").trim();
-  if (!/^[\w.@-]{1,60}$/.test(p)) throw new BoardError(`"${p}" isn't a pane name`, "invalid", `${PRODUCT.cli} token mint <pane>`);
+  if (!/^[\w.@ -]{1,60}$/.test(p)) throw new BoardError(`"${p}" isn't a pane name`, "invalid", `${PRODUCT.cli} token mint <pane>`);
   if (p === "unknown" || p === "owner" || p === "any") throw new BoardError(`"${p}" is reserved`, "invalid", "name the pane");
   return p;
 }
@@ -63,6 +70,25 @@ export function carried(env: Record<string, string | undefined>): string | null 
   return null;
 }
 
+/** The pane's own token file in the board's data dir (0600, in a 0700 dir). */
+export const fileFor = (pane: string) => inData(`agent-tokens/${encodeURIComponent(pane)}`);
+
+/** Write the pane's token file, replacing any old one in one step. */
+export function writePaneFile(pane: string, value: string): string {
+  const path = fileFor(pane), dir = path.slice(0, path.lastIndexOf("/"));
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, value + "\n", { mode: 0o600, flag: "w" });
+  renameSync(tmp, path);
+  return path;
+}
+
+/** The token in a pane's own file, or null. */
+export function paneFileToken(pane: string): string | null {
+  try { return readFileSync(fileFor(pane), "utf8").trim() || null; } catch { return null; }
+}
+
 /** A carried token → its live row, or null (unknown, revoked). Marks it used. */
 export function resolve(db: Database, token: string, now = nowS()): AgentToken | null {
   if (!db.query("SELECT 1 FROM sqlite_master WHERE name = 'agent_tokens'").get()) return null;
@@ -76,14 +102,32 @@ export function live(db: Database, id: number): AgentToken | null {
   return db.query<AgentToken, [number]>(`SELECT ${COLS} FROM agent_tokens WHERE id = ? AND revoked_at IS NULL`).get(id) ?? null;
 }
 
+export type Mode = "off" | "warn" | "enforce";
+export const modeOf = (db: Database): Mode => (getSetting<string>(db, "agents.tokens") as Mode) ?? "warn";
+export const NO_TOKEN = " (unknown: no token)";
+
 /**
- * The caller as the calls that matter see it: an agent counts as the pane its token names; one whose pane was only
- * read from the environment (actorFor marks it guessed) is an unknown agent, whatever pane it seems to run in.
+ * The caller as the calls that matter see it: an agent counts as the pane its token names. One whose pane was only
+ * read from the environment (actorFor marks it guessed): in enforce, an unknown agent, whatever pane it seems to run
+ * in; in warn, the same pane as before with its actor labelled; in off, as before.
  */
-export function verified(ctx: Ctx): Ctx {
+export function verified(db: Database, ctx: Ctx): Ctx {
   if (!ctx.guessed || ctx.token != null) return ctx;
+  const mode = modeOf(db);
+  if (mode === "off") return ctx;
+  if (mode === "warn") return ctx.actor.endsWith(NO_TOKEN) ? ctx : { ...ctx, actor: ctx.actor + NO_TOKEN };
   const via = ctx.actor.startsWith("mcp:") ? "mcp" : "cli";
   return { actor: `${via}:unknown`, role: "agent", session: null, reason: ctx.reason };
+}
+
+/** A guessed caller whose pane now has a token file (minted with --file): the pane that token names. */
+export function withPaneFile(db: Database, ctx: Ctx): Ctx {
+  if (!ctx.guessed) return ctx;
+  const pane = ctx.actor.replace(/^(?:cli|mcp):/, "");
+  const tok = pane && pane !== "unknown" ? paneFileToken(pane) : null;
+  const t = tok ? resolve(db, tok) : null;
+  if (!t || t.pane !== pane) return ctx;
+  return { actor: ctx.actor, role: t.role, session: ctx.session ?? null, token: t.id };
 }
 
 /** The ops whose caller is taken from its token (api.call applies verified() to them; cli.ts does for ops run). */

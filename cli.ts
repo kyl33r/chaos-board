@@ -336,9 +336,10 @@ async function tokenMintCommand(argv: string[]) {
   const dash = argv.indexOf("--");
   const head = dash < 0 ? argv : argv.slice(0, dash), child = dash < 0 ? [] : argv.slice(dash + 1);
   const words: string[] = [];
-  let master = false, out: string | null = null;
+  let master = false, out: string | null = null, paneFile = false;
   for (let i = 2; i < head.length; i++) {
     if (head[i] === "--master") master = true;
+    else if (head[i] === "--file") paneFile = true;
     else if (head[i] === "--out") { out = head[++i] ?? null; if (!out) return failPlain(new BoardError("--out needs a file", "invalid", `${B} token mint <pane> --out /path/to/new-file`)); }
     else if (head[i].startsWith("--")) return failPlain(new BoardError(`token mint doesn't take ${head[i]}`, "invalid", `${B} token mint --help`));
     else words.push(head[i]);
@@ -351,11 +352,12 @@ async function tokenMintCommand(argv: string[]) {
     const { ctx, done } = admit(db, await actorFor(db, "cli", { tty: TTY }), `token mint ${words.join(" ")}${master ? " --master" : ""}`);
     try {
       const ownerAtTerminal = ctx.role === "owner" && !ctx.granted && !ctx.browser && ctx.actor === "cli:owner" && !oa.terminal.check();
-      if (!ownerAtTerminal && !out && !child.length) throw new BoardError("the token is printed only to the owner at a terminal", "forbidden", `${B} token mint <pane> --out <new file> or ${B} token mint <pane> -- <command…>`);
+      if (!ownerAtTerminal && !out && !paneFile && !child.length) throw new BoardError("the token is printed only to the owner at a terminal", "forbidden", `${B} token mint <pane> --out <new file> or ${B} token mint <pane> -- <command…>`);
       if (out && !out.startsWith("/")) throw new BoardError("--out is an absolute path", "invalid", "--out /path/to/new-file");
       const { token, row } = at.mint(db, ctx, { pane: words[0], master, ownerAtTerminal });
       done(0);
       const what = `T${row.id}: ${row.role} token for ${row.pane}`;
+      if (paneFile) return say(`${what}, written to ${at.writePaneFile(row.pane, token)} (0600). The pane picks it up on its next call; no restart. Revoke: ${B} token revoke "${row.pane}"`);
       if (out) {
         (require("node:fs") as typeof import("node:fs")).writeFileSync(out, token + "\n", { flag: "wx", mode: 0o600 });
         return say(`${what}, written to ${out} (0600). Start the pane with ${at.ENV_FILE}=${out}. Revoke: ${B} token revoke ${row.pane}`);
@@ -507,7 +509,7 @@ async function opsCommand(argv: string[]) {
   try {
     const verb = words[1], name = words[2];
     const who = await actorFor(db, "cli", { tty: TTY });
-    const ctx = verb === "run" || verb === "request" || verb === "dry-run" ? (await import("./agent-tokens")).verified(who) : who; // the pane its token names
+    const ctx = verb === "run" || verb === "request" || verb === "dry-run" ? (await import("./agent-tokens")).verified(db, who) : who; // the pane its token names
     const need = (what: string) => { if (!name) throw new BoardError(`${what} which op?`, "invalid", `${B} ops list`); return name; };
     const json = flags.json !== undefined && flags.json !== false;
     const show = (lines: string[], data?: unknown) => say(json ? JSON.stringify({ ok: true, ...(data as object) }) : lines.join("\n"));
@@ -759,7 +761,7 @@ const BUILTIN: Record<string, string> = {
   "owner login": `${B} owner login [--no-open]\n      The owner, in a terminal of their own: a one-time link that starts your owner session in the browser, so Approve, Reject and Hold on a move count as you (docs/your-moves.md).`,
   "owner sessions": `${B} owner sessions\n      Your browser sessions on this board, live and ended.`,
   "owner logout": `${B} owner logout [id]\n      End one owner session, or every one.`,
-  "token mint": `${B} token mint <pane> [--master] [--out <new file>] [-- <command…>]\n      Issue a pane its agent token. The owner, at a terminal, sees it once (--master for the master's); the master mints agent tokens only into --out or a command's env. docs/owner-approvals.md`,
+  "token mint": `${B} token mint <pane> [--master] [--file | --out <new file> | -- <command…>]\n      Issue a pane its agent token. --file writes the pane's own 0600 file, picked up without a restart. The owner, at a terminal, may also see it once (--master for the master's); the master mints agent tokens only into a file or a command's env. docs/owner-approvals.md`,
   approve: `${B} approve <request> | ${B} approve --what "<action>" --for <pane> [--until 12h] [--uses N]\n      The owner, in a terminal of their own: approve one exact action for one pane (single use, 24 h). docs/owner-approvals.md`,
 };
 

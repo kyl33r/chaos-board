@@ -1,7 +1,7 @@
 // Agent tokens and approvals relayed by the master (docs/owner-approvals.md): the calls that matter name the caller
 // by its board token; only the master's token relays the owner's quoted words as a single-use approval.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { closeDb, open, type Ctx } from "../store";
 import { actorFor, call } from "../api";
@@ -29,16 +29,27 @@ beforeAll(async () => {
 });
 
 describe("tokens", () => {
-  test("a token names the caller and its role; a pane read from the env, or a dead token, is an unknown agent", async () => {
+  test("a token names the caller and its role; a dead token is an unknown agent", async () => {
     expect(master).toMatchObject({ actor: "cli:pane-master", role: "master" });
     expect(alpha).toMatchObject({ actor: "cli:pane-alpha", role: "agent" });
     expect(await as("chaos_at_not-a-token")).toMatchObject({ actor: "cli:unknown", role: "agent" });
-    const guessed = await actorFor(db, "cli", { env: { OM_PANE: "pane-alpha" } });
-    expect(guessed).toMatchObject({ actor: "cli:pane-alpha", guessed: true });
+    const r = (await call(db, "approval.request", { what: "merge !123 at abcdef12" }, alpha)) as any;
+    expect(r.request).toMatchObject({ pane: "pane-alpha", by: "cli:pane-alpha" });
+  });
+
+  test("a pane read only from its env: warn (the default) works as before, labelled; enforce makes it unknown; off as before", async () => {
+    const guessed = await actorFor(db, "cli", { env: { OM_PANE: "pane-delta" } });
+    expect(guessed).toMatchObject({ actor: "cli:pane-delta", guessed: true });
+    const warned = (await call(db, "approval.request", { what: "hold #" + ITEM }, guessed)) as any;
+    expect(warned.request).toMatchObject({ pane: "pane-delta", by: "cli:pane-delta (unknown: no token)" });
+    await call(db, "decide", { title: "Use the short name", project: "all", kind: "decision", basis: "default" }, guessed);
+    expect(db.query<{ actor: string }, []>("SELECT actor FROM decisions ORDER BY id DESC LIMIT 1").get()!.actor).toBe("cli:pane-delta (unknown: no token)");
+    await call(db, "settings.set", { key: "agents.tokens", value: "enforce" }, OWNER);
     await expect(call(db, "approval.request", { what: "merge !123 at abcdef12" }, guessed)).rejects.toThrow(/unknown agent/);
     await expect(call(db, "approval.check", { what: "merge !123 at abcdef12" }, guessed)).rejects.toThrow(/unknown agent/);
-    const r = (await call(db, "approval.request", { what: "merge !123 at abcdef12" }, alpha)) as any;
-    expect(r.request.pane).toBe("pane-alpha");
+    await call(db, "settings.set", { key: "agents.tokens", value: "off" }, OWNER);
+    expect(((await call(db, "approval.request", { what: "go #" + ITEM }, guessed)) as any).request.by).toBe("cli:pane-delta");
+    await call(db, "settings.set", { key: "agents.tokens", value: "warn" }, OWNER);
   });
 
   test("only the owner mints the master's token; the master mints agent tokens; an agent mints none", () => {
@@ -62,7 +73,11 @@ describe("relayed by the master", () => {
     const a = { what: "merge !123 at abcdef12", for: "pane-alpha", quote: QUOTE };
     await expect(call(db, "approval.relay", a, alpha)).rejects.toThrow(/only the master relays/);
     await expect(call(db, "approval.relay", a, OWNER)).rejects.toThrow(/only the master relays/);
-    await expect(call(db, "approval.relay", a, { actor: "cli:pane-master", role: "master", guessed: true })).rejects.toThrow(/only the master relays/);
+    for (const mode of ["off", "warn", "enforce"]) { // every mode: a relay needs the master's token
+      await call(db, "settings.set", { key: "agents.tokens", value: mode }, OWNER);
+      await expect(call(db, "approval.relay", a, { actor: "cli:pane-master", role: "master", guessed: true })).rejects.toThrow(/only the master relays/);
+    }
+    await call(db, "settings.set", { key: "agents.tokens", value: "warn" }, OWNER);
   });
 
   test("a relay for pane A is single use, for A only, for that sha only; it shows in Grants with the quote", async () => {
@@ -105,10 +120,10 @@ describe("relayed by the master", () => {
 });
 
 /** A plain shell script, as its own process: no tty, no pane, no harness; only what its env carries. */
-function script(cmd: string[], token?: string) {
+function script(cmd: string[], token?: string, pane?: string) {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v != null && !/^(CMUX_|OM_PANE$|CLAUDE|CHAOS_|FOCUS_|BOARD_DB$)/.test(k)) env[k] = v;
-  Object.assign(env, { CHAOS_DB: dbPath, CHAOS_NO_NOTIFY: "1" }, token ? { CHAOS_AGENT_TOKEN: token } : {});
+  Object.assign(env, { CHAOS_DB: dbPath, CHAOS_DATA_DIR: root, CHAOS_CONFIG: "/nonexistent", CHAOS_NO_NOTIFY: "1" }, token ? { CHAOS_AGENT_TOKEN: token } : {}, pane ? { OM_PANE: pane } : {});
   const p = Bun.spawnSync([process.execPath, `${import.meta.dir}/../cli.ts`, ...cmd], { env, stdin: "ignore" });
   return { code: p.exitCode, text: `${p.stdout}${p.stderr}` };
 }
@@ -123,4 +138,22 @@ test("a plain script with the master's token can relay; one without can't", () =
   expect(withTok.text).toMatch(new RegExp(`relayed A\\d+: "hold #${ITEM}" for pane-alpha`));
   expect(withTok.code).toBe(0);
   expect(withTok.text.includes(tok)).toBe(false);
+});
+
+test("a running pane picks up its token file with no restart: the master writes it with --file, 0600", () => {
+  const tok = mint(db, OWNER, { pane: "pane-master", master: true, ownerAtTerminal: true }).token;
+  const decideAs = (pane: string) => script(["decide", "Keep the short name", "--project", "all", "--kind", "decision", "--basis", "default"], undefined, pane);
+  expect(decideAs("pane-eps").text).toContain("pane-eps (unknown: no token)");
+  const m = script(["token", "mint", "pane eps", "--file"], tok);
+  expect(m.code).toBe(0);
+  expect(m.text.includes("chaos_at_")).toBe(false);
+  const path = `${root}/agent-tokens/pane%20eps`;
+  expect(statSync(path).mode & 0o777).toBe(0o600);
+  expect(statSync(`${root}/agent-tokens`).mode & 0o777).toBe(0o700);
+  const after = decideAs("pane eps");
+  expect(after.code).toBe(0);
+  expect(after.text).toMatch(/\| pane eps$/m);
+  mkdirSync(`${root}/agent-tokens`, { recursive: true });
+  writeFileSync(`${root}/agent-tokens/pane-zeta`, alphaTok + "\n", { mode: 0o600 }); // another pane's token in this pane's file
+  expect(decideAs("pane-zeta").text).toContain("pane-zeta (unknown: no token)");
 });

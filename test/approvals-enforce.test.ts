@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { closeDb, open, type Ctx } from "../store";
 import { approve, relay, terminal } from "../owner-approvals";
 import { mint } from "../agent-tokens";
-import { actorFor } from "../api";
+import { actorFor, call } from "../api";
 import { parseOp } from "../ops-file";
 
 const root = mkdtempSync(`${tmpdir()}/chaos-enforce-`);
@@ -88,13 +88,19 @@ test("only merge and release ops may apply under an approval: a publish op with 
   expect(() => parseOp(path, text)).toThrow(/approves is only for merge and release ops/);
 });
 
-test("without its token the script is an unknown agent: an approval for its pane doesn't let it run", () => {
+test("without its token: in warn (the default) the script runs as before, labelled in the journal; in enforce it is an unknown agent", async () => {
   approve(db, OWNER, { what: "merge !123 at abcdef12", for: "script-runner" });
-  const r = runScript(`${root}/m5`, null);
+  const w = runScript(`${root}/m5`, null);
+  expect(w.code).toBe(0);
+  expect(db.query<{ actor: string }, []>("SELECT actor FROM perm_journal WHERE mode = 'ops' ORDER BY id DESC LIMIT 1").get()!.actor).toBe("cli:script-runner (unknown: no token)");
+  approve(db, OWNER, { what: "merge !123 at abcdef12", for: "script-runner" });
+  await call(db, "settings.set", { key: "agents.tokens", value: "enforce" }, OWNER);
+  const r = runScript(`${root}/m6`, null);
   expect(r.code).not.toBe(0);
   expect(r.text).toMatch(/unknown agent/);
-  expect(existsSync(`${root}/m5`)).toBe(false);
-  expect(runScript(`${root}/m6`).code).toBe(0); // the same approval, with the token
+  expect(existsSync(`${root}/m6`)).toBe(false);
+  expect(runScript(`${root}/m6b`).code).toBe(0); // the same approval, with the token
+  await call(db, "settings.set", { key: "agents.tokens", value: "warn" }, OWNER);
 });
 
 test("an approval relayed by the master lets the script run the op once", async () => {

@@ -208,7 +208,7 @@ describe("the CLI", () => {
     const b = tempBoard();
     try {
       const guessed = await run(b.env, ["decide", "Ship the beta banner", "--project", "beta", "--kind", "decision", "--recommended", "ship", "--chosen", "shipped", "--basis", "default"], { pane: "pane-b" });
-      expect(guessed.stdout).toMatch(/\| default \| unknown$/m); // a pane named only by its env is an unknown agent here
+      expect(guessed.stdout).toMatch(/\| default \| pane-b \(unknown: no token\)$/m); // a pane named only by its env: labelled (agents.tokens warn)
       const tdb = open(b.env.CHAOS_DB);
       const env = { ...b.env, CHAOS_AGENT_TOKEN: mint(tdb, { actor: "cli:owner", role: "owner" }, { pane: "pane-b", ownerAtTerminal: true }).token };
       closeDb(tdb);

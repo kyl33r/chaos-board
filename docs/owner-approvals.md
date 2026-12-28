@@ -339,13 +339,16 @@ see "Agent tokens".
 ## Agent tokens
 
 The board issues each agent (pane) a token and keeps only its sha256 in `agent_tokens`. A process carries it in
-`CHAOS_AGENT_TOKEN`, or in a file named by `CHAOS_AGENT_TOKEN_FILE`. The value is never journaled, listed or
-logged.
+`CHAOS_AGENT_TOKEN`, or in a file named by `CHAOS_AGENT_TOKEN_FILE`. With neither set, the CLI and the MCP server
+read the pane's own token file, `<data dir>/agent-tokens/<pane>` (0600, in a 0700 folder), on every call, so a
+running pane gets its token without a restart. That file counts only if its token names that same pane. The value
+is never journaled, listed or logged.
 
 ```
 chaos token mint <pane> [--master]          the owner, at a terminal of their own: shows it once, as an export line
 chaos token mint <pane> -- <command…>       the owner, or the master by its own token: runs the command with it in its env
 chaos token mint <pane> --out <new file>    the owner, or the master: writes a new 0600 file
+chaos token mint <pane> --file              the owner, or the master: writes the pane's own token file (no restart)
 chaos token list                            live tokens: pane, role, who minted it, last used (never the value)
 chaos token revoke <pane | T<id>>           anyone: it only takes a permission away
 ```
@@ -353,13 +356,19 @@ chaos token revoke <pane | T<id>>           anyone: it only takes a permission a
 - Only the owner mints the master's token (`--master`). The master mints agent tokens for the panes it starts,
   never into its own output.
 - A new token for a pane replaces the old one.
-- In approval request, check and relay, `ops run`, `decide` and `decide supersede`, a caller whose pane comes only
-  from its environment is `unknown`. Its requests and checks fail. A token that isn't live gives `unknown` too,
-  never the owner.
+- The `agents.tokens` setting decides what happens in approval request and check, `ops run`, `decide` and `decide
+  supersede` to a caller whose pane comes only from its environment:
+  - `warn` (the default): it works as before, and its actor is labelled `(unknown: no token)` in the request,
+    the decision row and the journal.
+  - `enforce`: it is `unknown`. Its requests and checks fail, and so does an op run that needs an approval.
+  - `off`: as before, with no label.
+- A token that isn't live gives `unknown` in every mode, never the owner.
+- Relaying needs the master's token in every mode.
 - The owner at a terminal, and a plain shell with no pane, stay the owner as before.
 
-A token keeps honest agents apart and names who asked. It does not protect against a process of the same user
-that reads another process's environment or files.
+**The limit.** Every agent runs as the same OS user, so a determined agent can read another agent's token file or
+environment. A token gives attribution and stops accidental impersonation. It is not a hard wall. A separate OS
+user per agent is the real boundary.
 
 ## Relayed by the master
 
