@@ -9,6 +9,7 @@
   const POLL_MS = 30_000;
   const OPEN = ["approve", "trash", "submit", "open"];
   let root = null, timer = null, unsubscribe = null, data = { goals: [] }, loaded = false;
+  let agents = null; // the ledger's rows in progress (/api/decisions/active): the head's Active agents chip
   let closing = null; // the "Close focus" panel open now: { goal, tag, preview, chosen: Map id → action, request? }
   let fromUrl = new URLSearchParams(location.search).get("close"); // ?close=<tag>[&request=N]: open that close once loaded
   const collapsed = new Set(); // phases the owner folded in the list view; kept across polls
@@ -21,6 +22,7 @@
 
   async function load() {
     try { data = await (await fetch("/api/goals")).json(); loaded = true; } catch { toast("couldn't load the focus goals", "err"); }
+    try { agents = await (await fetch("/api/decisions/active")).json(); } catch { agents = null; }
     if (fromUrl) {
       const tag = fromUrl, req = (data.requests ?? []).find((r) => r.tag === tag && String(r.id) === new URLSearchParams(location.search).get("request"));
       fromUrl = null;
@@ -380,7 +382,11 @@
     const ids = new Set(Filter.view("steps", data.goals.flatMap((g) => g.steps)).visible);
     const toggle = h("span", { class: "fview" }, ["list", "cards"].map((v) =>
       h("button", { "data-op": "goals", class: v === view ? "on" : "", "data-view": v, "aria-pressed": String(v === view), onclick: () => setView(v) }, v === "list" ? "List" : "Cards")));
-    const head = h("div", { class: "sect-head" }, h("h2", {}, "Focus ", h("span", { class: "muted" }, "your major asks, and the steps getting each one there")), toggle);
+    // Background agents at work (docs/decisions.md, "Agent activity"): their count, the stale ones hot; opens the strip.
+    const agentChip = agents ? h("a", { "data-op": "decisions", class: `chip fagents${agents.stale ? " hot" : ""}`, href: "/approvals#ledger-active",
+      title: agents.count ? `${agents.count} ledger row${agents.count === 1 ? "" : "s"} in progress${agents.stale ? `, ${agents.stale} over ${agents.stale_h} h` : ""}` : "no agent has a row in progress" },
+      `${agents.count} agent${agents.count === 1 ? "" : "s"} active${agents.stale ? ` · ${agents.stale} stale` : ""}`) : null;
+    const head = h("div", { class: "sect-head" }, h("h2", {}, "Focus ", h("span", { class: "muted" }, "your major asks, and the steps getting each one there")), agentChip, toggle);
     const empty = h("div", { class: "muted pad gempty" }, !loaded ? "Loading…" : data.goals.length ? "Nothing matches the filters." :
       h("p", {}, "No goals yet. Make one: ", h("code", {}, 'chaos item add Work "Ship the beta" --kind goal'), ", then attach its steps: ", h("code", {}, 'chaos item update <id> --parent <goal> --contributes "what it adds"')));
     const body = !shown.length ? empty : view === "list" ? listBody(ids) : [pills(groups, hidden), ...groups.map(([g, st]) => goal(g, st)), moreGroups(hidden)];

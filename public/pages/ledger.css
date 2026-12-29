@@ -10,6 +10,14 @@
 .ledger-lane .lgrant { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
 .ledger-lane .lgrant .chip { align-self: flex-start; }
 .ledger-lane .lfilters { margin: 6px 0; }
+.ledger-lane .lactive { margin: 4px 0 10px; }
+.ledger-lane .lagents { display: flex; flex-direction: column; gap: 4px; }
+.ledger-lane .lagent { display: grid; grid-template-columns: 4.5em minmax(6em, 12em) 5.5em minmax(5em, 9em) auto minmax(8em, 1fr); gap: 8px; align-items: center; width: 100%;
+  border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; background: var(--bg); color: inherit; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.ledger-lane .lagent > span, .ledger-lane .lagent > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ledger-lane .lagent.stale { border-color: var(--warn); background: var(--warn-bg); }
+.ledger-lane .lage { font-variant-numeric: tabular-nums; }
+.ledger-lane .lage.hot { color: var(--warn); font-weight: 600; }
 .ledger-lane .lctl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 4px 0; }
 .ledger-lane .lctl input[type="search"] { min-width: 220px; flex: 1 1 220px; max-width: 420px; }
 .ledger-lane .lrow { border-bottom: 1px solid var(--line); }
@@ -27,6 +35,8 @@
 .ledger-lane .lgroup h3 { margin: 12px 0 2px; }
 @media (max-width: 720px) {
   .ledger-lane .lhead { grid-template-columns: 4em 1fr 7em; }
+  .ledger-lane .lagent { grid-template-columns: 4em 1fr 5em; }
+  .ledger-lane .lagent .ltag, .ledger-lane .lagent .ltitle { display: none; }
   .ledger-lane .lhead .lday, .ledger-lane .lhead .ltag, .ledger-lane .lhead .lchosen, .ledger-lane .lhead .lby, .ledger-lane .lhead .lbasis { display: none; }
   .ledger-lane .ldetail { padding-left: 0; }
 }

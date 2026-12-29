@@ -18,7 +18,7 @@ export const CLASSES: Klass[] = [
       "run", "compute", "procs", "proc tag", "proc untag", "schedules", "schedule sources", "schedule requests", "schedule drop",
       "game", "focus close preview", "focus close request", "focus close notices", "focus close notify", "storage", "storage clean request", "storage clean grants", "storage clean revoke", "resources", "version next", "jobs", "cleanup", "fleet", "plugin list", "plugin grants", "plugin revoke",
       "train show", "train list", "spawn list", "follow list", "follow poll",
-      "decide", "decide supersede", "decide kind", "decisions", "decision", "grants",
+      "decide", "decide supersede", "decide start", "decide finish", "decide list", "decide kind", "decisions", "decision", "grants",
       "attach", "shot", "media list", "media show", "media open", "media verify", "media clean request",
       "identity list", "identity status", "identity verify", "identity uses", "identity need", "identity lease", "identity release", "identity revoke", "identity env", "identity repo",
     ],

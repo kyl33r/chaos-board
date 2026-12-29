@@ -4,7 +4,9 @@
 // the status. Append-only: filter pills by project, kind and actor, status and basis, counts per basis, a search, sort,
 // group by project, and history (superseded rows) in the URL. The grants themselves are the Grants lane's
 // (public/pages/approvals.js); ?grant=<name> keeps the rows that cite one. Read-only: rows are added with board
-// decide; ?d=<id> opens one row. approvals.js mounts it with LedgerLane.mount(el).
+// decide; ?d=<id> opens one row. approvals.js mounts it with LedgerLane.mount(el). On top, Active agents: every row
+// still in progress (a background agent at work, chaos decide start), with its age, project and agent, and a stale
+// mark after ledger.active_stale_h hours (docs/decisions.md, "Agent activity").
 (() => {
   const POLL_MS = 30_000;
   let root = null, timer = null, data = null, resultsEl = null, searchEl = null, unsubscribe = null;
@@ -54,6 +56,21 @@
         h("div", { class: "clabel" }, "pending owner"), h("div", { class: "cval" }, String(pend))));
   }
 
+  const span = (s) => (s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h${Math.floor((s % 3600) / 60) ? ` ${Math.floor((s % 3600) / 60)}m` : ""}` : `${Math.floor(s / 86400)}d${Math.floor((s % 86400) / 3600) ? ` ${Math.floor((s % 86400) / 3600)}h` : ""}`);
+  /** Active agents: the rows in progress in the project scope, oldest first; a click opens the row. */
+  function activeStrip() {
+    const scoped = new Set(Filter.view("ledger", data.rows).visible);
+    const rows = (data.active ?? []).filter((r) => scoped.has(r.id)), stale = rows.filter((r) => r.stale).length;
+    return h("div", { id: "ledger-active", class: "lactive" },
+      h("h4", {}, "Active agents ", h("span", { class: "muted" }, `${rows.length}`), stale ? h("span", { class: "chip hot", title: `in progress for over ${data.stale_h} h (ledger.active_stale_h): finished, or still going?` }, ` ${stale} stale`) : null),
+      rows.length ? h("div", { class: "lagents" }, ...rows.map((r) => h("button", { type: "button", "data-op": "decision", class: `lagent${r.stale ? " stale" : ""}`, title: `${r.title}${r.stale ? ` · stale: over ${data.stale_h} h in progress; finish it: chaos decide finish ${r.id} --status …` : ""}`, onclick: () => setParam("d", String(r.id)) },
+        h("span", { class: "lid mono" }, `D${r.id}`), h("b", { class: "lagentname" }, r.agent || r.by),
+        h("span", { class: `lage${r.stale ? " hot" : ""}` }, span(r.age_s)), h("span", { class: "ltag" }, r.project),
+        r.stale ? h("span", { class: "chip hot" }, "stale") : null,
+        h("span", { class: "ltitle muted" }, r.title))))
+        : h("p", { class: "muted small" }, "No agent is at work. An agent opens its row with chaos decide start, and ends it with chaos decide finish."));
+  }
+
   const open = new Set();
   function rowEl(r) {
     const isOpen = open.has(r.id) || String(r.id) === q().get("d");
@@ -72,6 +89,7 @@
         fact("Recommended", r.recommended), fact("Chosen", r.chosen),
         fact("Basis", `${data.bases[r.basis]}${r.basis_ref ? `: ${r.basis_ref}` : ""}${r.grant_id ? ` (D${r.grant_id})` : ""}`),
         fact("Status", `${r.shown_status}${r.status_why ? ` (${r.status_why})` : ""}`),
+        fact("Agent", r.agent), fact("Running", r.current && r.active_since != null ? `for ${span(Math.max(0, Math.floor(Date.now() / 1000) - r.active_since))}` : ""), fact("Ran", r.ran_s != null ? span(r.ran_s) : ""),
         fact("Scope", r.scope), fact("Not covered", r.excludes.join(" · ")), fact("Evidence", r.evidence),
         r.links.length ? h("div", {}, h("span", { class: "muted" }, "Links: "), ...r.links.map((id) => h("a", { "data-op": "show", class: "ichip", href: `/item/${id}`, onclick: (e) => { e.preventDefault(); openDetails({ kind: "item", id }); } }, `#${id}`))) : null,
         r.supersedes ? h("div", {}, h("span", { class: "muted" }, "Supersedes: "), h("a", { "data-op": "decision", href: `?d=${r.supersedes}&all=1` }, `D${r.supersedes}`)) : null,
@@ -106,6 +124,7 @@
     root.replaceChildren(h("div", { class: "ledger" },
       h("p", { class: "small" }, h("span", { class: "muted" }, "What was decided, on what basis, and what followed. "),
         h("span", { class: c.ok ? "muted small" : "chip hot" }, c.ok ? `chain intact (${c.rows} rows)` : `chain broken: ${c.why}`)),
+      activeStrip(),
       h("div", { id: "ledger-basis" }, h("h4", {}, "By basis"), strip(data.rows)),
       p.get("grant") ? h("p", { class: "small" }, `under grant ${p.get("grant")} `, h("button", { "data-op": "ui:view", class: "chip", type: "button", onclick: () => setParam("grant", "") }, "× every basis")) : null,
       h("div", { class: "lfilters", id: "ledger-rows" },
@@ -131,6 +150,7 @@
     if (!data) return [];
     const rows = sorted(kept());
     return [
+      { label: "Ledger: active agents", anchor: "ledger-active", group: "Section", badge: String(data.active?.length ?? 0) },
       { label: "Ledger: by basis", anchor: "ledger-basis", group: "Section" },
       { label: "Ledger: media", anchor: "ledger-media", group: "Section" },
       { label: "Pending owner", anchor: () => setParam("status", "pending owner"), group: "Filter", badge: String(data.counts.pending_owner) },
@@ -156,6 +176,6 @@
     filterGrant(name) { setParam("grant", q().get("grant") === name ? "" : name); document.getElementById("ledger")?.scrollIntoView({ block: "start" }); },
     /** Rows that cite a grant by name (current rows only). */
     rowsUnder(name) { return data ? data.rows.filter((r) => r.current && r.basis === "grant" && r.basis_ref === name).length : null; },
-    counts() { return data ? { rows: data.rows.filter((r) => r.current).length, pending_owner: data.counts.pending_owner } : null; },
+    counts() { return data ? { rows: data.rows.filter((r) => r.current).length, pending_owner: data.counts.pending_owner, active: data.active?.length ?? 0 } : null; },
   };
 })();

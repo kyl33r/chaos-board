@@ -49,6 +49,7 @@ export const SCHEMA: Record<string, Spec> = {
   "follow.interval_s": { kind: "int", default: 300, min: 30, max: 86400, group: "agents", help: "seconds between two passes of one step poller" },
   "follow.max_per_pass": { kind: "int", default: 30, min: 1, max: 500, group: "agents", help: "links one step poller checks per pass, oldest-checked first" },
   "follow.gitlab_hosts": { kind: "string[]", default: ["gitlab.com"], group: "agents", help: "hosts whose -/merge_requests/<n> links the GitLab poller follows" },
+  "ledger.active_stale_h": { kind: "int", default: 6, min: 1, max: 720, group: "agents", help: "a ledger row still in progress after this many hours reads as stale in Active agents (chaos decide list --active); finish it with chaos decide finish" },
   "train.wait_min": { kind: "int", default: 20, min: 0, max: 240, group: "agents", help: "minutes a merge train waits for a forge to settle (a rebase landing, checks finishing) before it stops (docs/merge-train.md)" },
   "ops.dir": { kind: "string", default: DEFAULTS.opsDir, group: "data", help: "folder of op files for chaos ops (docs/ops.md); kept outside the repo" },
   "data.backup_dir": { kind: "string?", default: null, group: "data", help: `folder for backups (null = a ${DEFAULTS.backupDir}/ folder next to the database)` },

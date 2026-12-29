@@ -451,7 +451,9 @@
         lane("grants", "Grants", "what you have granted, until when, and how to revoke it", grantsEl, sec("rules", "Allow rules", rulesEl)),
         deletedEl));
       Pages.denied?.mount(denied);
-      el.addEventListener("ledgerload", () => { renderGrants(); renderTop(); });
+      // A hash inside the Ledger lane (#ledger-active, the Focus page's Active agents chip) exists once the lane has loaded.
+      let ledgerHash = /^#ledger-/.test(location.hash) ? location.hash.slice(1) : null;
+      el.addEventListener("ledgerload", () => { renderGrants(); renderTop(); if (ledgerHash) { jump(ledgerHash); ledgerHash = null; } });
       load();
       loadRules();
       loadGrants();

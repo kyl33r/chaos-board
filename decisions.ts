@@ -10,6 +10,7 @@ import { BoardError, type Ctx } from "./store";
 import { redact } from "./prompt";
 import { parseSince } from "./perm-journal";
 import { localDay, parseNow } from "./clock";
+import { getSetting } from "./settings";
 
 // ---- registries ----
 
@@ -61,18 +62,25 @@ export interface Row {
   import_key: string | null; prev: string; hash: string;
   /** The sha256 of each attachment (media.ts), comma-separated; empty for a row without any. */
   media: string;
+  /** The background agent a row of work belongs to (chaos decide start --agent); empty for a row without one. */
+  agent: string;
 }
 export interface Out extends Omit<Row, "links" | "excludes" | "prev" | "hash" | "import_key"> {
   links: number[]; excludes: string[]; current: boolean; shown_status: (typeof SHOWN_STATUSES)[number];
   superseded_by: number | null; by: string; basis_text: string;
+  /** In progress: when this run of in-progress rows began (a supersede that stays in progress keeps it). */
+  active_since: number | null;
+  /** A row that ends an in-progress run (chaos decide finish): how long it ran, in seconds. */
+  ran_s: number | null;
 }
 
 const FIELDS = ["at", "project", "kind", "title", "recommended", "chosen", "basis", "basis_ref", "grant_id", "actor", "status", "status_why",
   "evidence", "scope", "excludes", "links", "supersedes", "reverses", "import_key"] as const;
-type Fields = { [K in (typeof FIELDS)[number]]: Row[K] } & { media?: string };
-// A row's attachment hashes join its digest only when it has some, so every row written before them hashes as it did.
+type Fields = { [K in (typeof FIELDS)[number]]: Row[K] } & { media?: string; agent?: string };
+// A row's attachment hashes and its agent join its digest only when it has them, so every row written before them
+// hashes as it did. The agent is tagged, so a value can't move between the two without breaking the chain.
 const digest = (prev: string, r: Record<string, unknown>) =>
-  createHash("sha256").update(`${prev}\n${JSON.stringify([...FIELDS.map((f) => r[f] ?? null), ...(r.media ? [r.media] : [])])}`).digest("hex");
+  createHash("sha256").update(`${prev}\n${JSON.stringify([...FIELDS.map((f) => r[f] ?? null), ...(r.media ? [r.media] : []), ...(r.agent ? [["agent", r.agent]] : [])])}`).digest("hex");
 
 export function ensure(db: Database) {
   db.exec(`CREATE TABLE IF NOT EXISTS decisions (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, project TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL,
@@ -86,8 +94,9 @@ export function ensure(db: Database) {
     CREATE TRIGGER IF NOT EXISTS decision_kinds_no_update BEFORE UPDATE ON decision_kinds BEGIN SELECT RAISE(ABORT, 'decision kinds are append-only'); END;
     CREATE TRIGGER IF NOT EXISTS decision_kinds_no_delete BEFORE DELETE ON decision_kinds BEGIN SELECT RAISE(ABORT, 'decision kinds are append-only'); END;
     CREATE TABLE IF NOT EXISTS decision_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
-  if (!db.query<{ name: string }, []>("PRAGMA table_info(decisions)").all().some((c) => c.name === "media"))
-    db.exec("ALTER TABLE decisions ADD COLUMN media TEXT NOT NULL DEFAULT ''");
+  const cols = db.query<{ name: string }, []>("PRAGMA table_info(decisions)").all().map((c) => c.name);
+  if (!cols.includes("media")) db.exec("ALTER TABLE decisions ADD COLUMN media TEXT NOT NULL DEFAULT ''");
+  if (!cols.includes("agent")) db.exec("ALTER TABLE decisions ADD COLUMN agent TEXT NOT NULL DEFAULT ''");
 }
 /** Reads create the tables when missing (a fresh board), nothing else. */
 const ready = (db: Database) => { if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'decisions'").get()) ensure(db); };
@@ -97,8 +106,8 @@ function append(db: Database, r: Fields): number {
   const write = () => {
     const prev = db.query<{ value: string }, []>("SELECT value FROM decision_meta WHERE key = 'head'").get()?.value ?? "";
     const hash = digest(prev, r);
-    const id = Number(db.run(`INSERT INTO decisions (${FIELDS.join(", ")}, media, prev, hash) VALUES (${FIELDS.map(() => "?").join(", ")}, ?, ?, ?)`,
-      [...FIELDS.map((f) => r[f] ?? null), r.media ?? "", prev, hash] as any[]).lastInsertRowid);
+    const id = Number(db.run(`INSERT INTO decisions (${FIELDS.join(", ")}, media, agent, prev, hash) VALUES (${FIELDS.map(() => "?").join(", ")}, ?, ?, ?, ?)`,
+      [...FIELDS.map((f) => r[f] ?? null), r.media ?? "", r.agent ?? "", prev, hash] as any[]).lastInsertRowid);
     db.run("INSERT INTO decision_meta (key, value) VALUES ('head', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [hash]);
     return id;
   };
@@ -124,19 +133,22 @@ export function verify(db: Database): { ok: true; rows: number } | { ok: false; 
 const byOf = (actor: string) => (actor === "cli:owner" || actor === "cli" || actor === "ui" ? "owner" : actor.replace(/^(?:cli|mcp):/, ""));
 export const basisText = (b: Basis, ref: string) => (ref ? `${b}:${ref}` : b);
 
-function outOf(r: Row, next: Map<number, Row>): Out {
+function outOf(r: Row, next: Map<number, Row>, before: Out | null): Out {
   const later = next.get(r.id) ?? null;
   const shown = later ? (later.reverses === r.id ? "reversed" : "superseded") : r.status;
   const { prev: _p, hash: _h, import_key: _k, ...rest } = r;
-  return { ...rest, links: JSON.parse(r.links), excludes: r.excludes ? r.excludes.split("\n") : [], current: !later, shown_status: shown,
-    superseded_by: later?.id ?? null, by: byOf(r.actor), basis_text: basisText(r.basis, r.basis_ref) };
+  const wasActive = before?.status === "in progress" ? before.active_since : null;
+  return { ...rest, agent: r.agent ?? "", links: JSON.parse(r.links), excludes: r.excludes ? r.excludes.split("\n") : [], current: !later, shown_status: shown,
+    superseded_by: later?.id ?? null, by: byOf(r.actor), basis_text: basisText(r.basis, r.basis_ref),
+    active_since: r.status === "in progress" ? wasActive ?? r.at : null, ran_s: r.status !== "in progress" && wasActive != null ? Math.max(0, r.at - wasActive) : null };
 }
 
 export function all(db: Database): Out[] {
   ready(db);
   const rows = db.query<Row, []>("SELECT * FROM decisions ORDER BY id").all();
   const next = new Map(rows.filter((r) => r.supersedes != null).map((r) => [r.supersedes!, r]));
-  return rows.map((r) => outOf(r, next));
+  const byId = new Map<number, Out>(); // a row supersedes an earlier one, so it is already here
+  return rows.map((r) => { const o = outOf(r, next, r.supersedes != null ? byId.get(r.supersedes) ?? null : null); byId.set(r.id, o); return o; });
 }
 
 export function get(db: Database, id: number): Out {
@@ -249,7 +261,7 @@ function atOf(v: unknown): number {
 
 export interface DecideIn {
   title?: unknown; project?: unknown; kind?: unknown; recommended?: unknown; chosen?: unknown; basis?: unknown; status?: unknown;
-  why?: unknown; evidence?: unknown; link?: unknown; at?: unknown;
+  why?: unknown; evidence?: unknown; link?: unknown; at?: unknown; agent?: unknown;
   /** Attachment hashes (media.ts withAttach), never a prop: the files are stored before the row is written. */
   media?: string[];
 }
@@ -279,6 +291,7 @@ function build(db: Database, ctx: Ctx, a: DecideIn, base?: Out): Fields {
     reverses: base && status === "reversed" ? base.id : null,
     import_key: null,
     media: Array.isArray(a.media) ? a.media.filter((x) => /^[0-9a-f]{64}$/.test(x)).join(",") : "",
+    agent: text(a.agent ?? base?.agent, "agent", 60),
   };
 }
 
@@ -292,7 +305,7 @@ export function supersede(db: Database, ctx: Ctx, id: number, a: DecideIn): Out 
   if (old.kind === "grant") ownerOnly(ctx, "changes or revokes a grant");
   if (a.kind === "grant") bad("a row can't become a grant", "chaos decide grant <name> --scope … --exclude …");
   const row = build(db, ctx, a, old);
-  const same = (["project", "kind", "title", "recommended", "chosen", "basis", "basis_ref", "status", "status_why", "evidence", "links"] as const)
+  const same = (["project", "kind", "title", "recommended", "chosen", "basis", "basis_ref", "status", "status_why", "evidence", "links", "agent"] as const)
     .every((k) => String(row[k]) === String(k === "links" ? JSON.stringify(old.links) : old[k]));
   if (same) bad(`nothing changes D${id}`, "pass what changed: --status, --chosen, --evidence, --why, …");
   return get(db, append(db, row));
@@ -303,6 +316,56 @@ function chainHead(db: Database, id: number): number {
   let r = get(db, id);
   while (r.superseded_by != null) r = get(db, r.superseded_by);
   return r.id;
+}
+
+// ---- agent activity: a run of work as a row in progress, finished by a row that supersedes it ----
+
+/** The agent a title names before its colon ("board-build: ship the strip"), when no --agent is given. */
+const agentOfTitle = (title: unknown) => /^([\w][\w.-]{0,39}):\s/.exec(String(title ?? "").trim())?.[1] ?? "";
+
+/** Open a row of work: status in progress, attributed to the calling pane, with the agent doing it. */
+export function start(db: Database, ctx: Ctx, a: DecideIn): Out {
+  if (a.status != null && statusOf(a.status) !== "in progress") bad("a started row is in progress; its end is chaos decide finish", "chaos decide finish <id> --status applied");
+  return decide(db, ctx, { ...a, kind: a.kind ?? "run", basis: a.basis ?? "judgment", status: "in progress", agent: a.agent ?? agentOfTitle(a.title) });
+}
+
+/** Close a row in progress: a supersede with the status it ended in, and how long it ran. */
+export function finish(db: Database, ctx: Ctx, id: number, a: DecideIn): Out {
+  const old = get(db, id);
+  if (old.current && old.shown_status !== "in progress")
+    throw new BoardError(`D${id} isn't in progress (it's ${old.shown_status})`, "conflict", `move it on with chaos decide supersede ${id} …`);
+  if (a.status == null || a.status === "") bad("--status says how it ended", '--status applied (or "pending owner", held)');
+  if (statusOf(a.status) === "in progress") bad("a finished row isn't in progress", "to add evidence while it runs: chaos decide supersede <id> --evidence …");
+  return supersede(db, ctx, id, a);
+}
+
+/** The hours after which a row still in progress reads as stale (setting ledger.active_stale_h). */
+export const staleHours = (db: Database): number => { try { return Number(getSetting(db, "ledger.active_stale_h")) || 6; } catch { return 6; } };
+
+/** Current rows in progress, oldest first: who, on what, for how long, and whether it has gone stale. */
+export function active(db: Database, now = nowS()) {
+  const staleS = staleHours(db) * 3600;
+  return all(db).filter((r) => r.current && r.shown_status === "in progress").map((r) => {
+    const age_s = Math.max(0, now - (r.active_since ?? r.at));
+    return { ...r, age_s, stale: age_s >= staleS };
+  }).sort((a, b) => b.age_s - a.age_s || a.id - b.id);
+}
+export type Active = ReturnType<typeof active>[number];
+
+/** 45s, 12m, 3h 10m, 2d 4h. */
+export function spanText(s: number): string {
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) { const m = Math.floor((s % 3600) / 60); return `${Math.floor(s / 3600)}h${m ? ` ${m}m` : ""}`; }
+  const h = Math.floor((s % 86400) / 3600);
+  return `${Math.floor(s / 86400)}d${h ? ` ${h}h` : ""}`;
+}
+
+export function activeText(rows: Active[], staleH: number): string {
+  if (!rows.length) return "no rows in progress";
+  const stale = rows.filter((r) => r.stale).length;
+  return [...rows.map((r) => `D${String(r.id).padEnd(4)} ${spanText(r.age_s).padEnd(7)} ${clip(r.project, 14).padEnd(14)} ${clip(r.agent || r.by, 18).padEnd(18)} ${clip(r.title, 60)}${r.agent && r.by !== r.agent ? ` | ${r.by}` : ""}${r.stale ? " | STALE" : ""}`),
+    "", `${rows.length} in progress${stale ? ` · ${stale} stale (over ${staleH}h): finish each with chaos decide finish <id> --status …` : ""}`].join("\n");
 }
 
 export function recordGrant(db: Database, ctx: Ctx, a: { name?: unknown; scope?: unknown; exclude?: unknown; evidence?: unknown; project?: unknown }): Out {
@@ -391,7 +454,7 @@ export function importTsv(db: Database, ctx: Ctx, body: string, dryRun = false):
 // ---- listing ----
 
 export const SORTS = ["at", "project", "kind", "status"] as const;
-export interface ListOpts { project?: string; kind?: string; basis?: string; status?: string; actor?: string; since?: string; sort?: string; all?: boolean; text?: string; grant?: string; link?: number }
+export interface ListOpts { project?: string; kind?: string; basis?: string; status?: string; actor?: string; since?: string; sort?: string; all?: boolean; text?: string; grant?: string; link?: number; active?: boolean }
 
 export function list(db: Database, o: ListOpts = {}): Out[] {
   const eq = (a: string, b?: string) => !b || a.toLowerCase() === b.trim().toLowerCase();
@@ -404,7 +467,7 @@ export function list(db: Database, o: ListOpts = {}): Out[] {
   const rows = all(db).filter((r) => (o.all || r.current || (o.status && r.shown_status === o.status.replace(/[-_]/g, " ")))
     && eq(r.project, o.project) && eq(r.kind, o.kind) && eq(r.basis, o.basis) && eq(r.shown_status, o.status?.replace(/[-_]/g, " "))
     && (!o.actor || eq(r.by, o.actor) || eq(r.actor, o.actor)) && r.at >= since && (!o.grant || eq(r.basis_ref, o.grant) && r.basis === "grant")
-    && (!o.link || r.links.includes(o.link))
+    && (!o.link || r.links.includes(o.link)) && (!o.active || (r.current && r.shown_status === "in progress"))
     && (!q || [r.title, r.recommended, r.chosen, r.evidence, r.basis_ref, r.status_why].some((s) => s.toLowerCase().includes(q))));
   const key = (r: Out) => (sort === "at" ? "" : sort === "status" ? String(SHOWN_STATUSES.indexOf(r.shown_status)).padStart(2, "0") : (r as any)[sort].toLowerCase());
   return rows.sort((a, b) => key(a).localeCompare(key(b)) || (sort === "at" ? b.at - a.at : 0) || b.id - a.id);
@@ -435,7 +498,8 @@ export function detailText(db: Database, r: Out): string {
   return [
     `D${r.id} ${r.title}`,
     row("Status", `${r.shown_status}${r.status_why ? ` (${r.status_why})` : ""}${r.superseded_by ? ` by D${r.superseded_by}` : ""}`),
-    row("Project", r.project), row("Kind", r.kind), row("When", day(r.at)), row("By", r.by),
+    row("Project", r.project), row("Kind", r.kind), row("When", day(r.at)), row("By", r.by), row("Agent", r.agent),
+    row("Running", r.current && r.active_since != null ? `for ${spanText(Math.max(0, nowS() - r.active_since))}` : null), row("Ran", r.ran_s != null ? spanText(r.ran_s) : null),
     row("Recommended", r.recommended), row("Chosen", r.chosen),
     row("Basis", `${BASIS_LABEL[r.basis]}${r.basis_ref ? `: ${r.basis_ref}` : ""}${g ? ` (D${g.id})` : ""}`),
     row("Scope", r.scope), row("Excludes", r.excludes.join("; ")),
@@ -453,7 +517,8 @@ export function pendingOwner(db: Database): Out[] {
 /** What the Ledger page reads: every row (history too), the grants, the kinds, the chain. */
 export function ledgerView(db: Database) {
   const rows = all(db);
-  return { rows, grants: rows.filter((r) => r.kind === "grant" && r.current), kinds: kinds(db), counts: counts(rows.filter((r) => r.current)), chain: verify(db), bases: BASIS_LABEL };
+  return { rows, grants: rows.filter((r) => r.kind === "grant" && r.current), kinds: kinds(db), counts: counts(rows.filter((r) => r.current)), chain: verify(db), bases: BASIS_LABEL,
+    active: active(db), stale_h: staleHours(db) };
 }
 
 // ---- commands ----
@@ -484,6 +549,26 @@ export const COMMANDS: Command[] = [
     summary: "Correct or move on a row: a new row that supersedes it, with what changed (--status, --chosen, --evidence, …) and the rest carried over. --status reversed is the owner's only.",
     props: { id: { type: "integer", description: "the row (D<id>)" }, title: s("a new title"), ...ROW_PROPS }, required: ["id"], positional: ["id"],
     run: (db, a, ctx) => { const { id, ...rest } = a; const r = supersede(db, ctx, Number(id), rest); return { decision: r, compact: lineOf(r) }; },
+  },
+  {
+    name: "decide.start", tool: "decide_start", write: true,
+    summary: "Open a row of work for a background agent: status in progress, attributed to the calling pane, with the agent (--agent, or the title's word before its colon). Prints its id; end it with decide finish. Kind defaults to run, basis to judgment.",
+    props: { title: s("what the agent is doing"), agent: s("the agent's name (default: the title's word before a colon)"), project: ROW_PROPS.project, kind: ROW_PROPS.kind, basis: ROW_PROPS.basis,
+      recommended: ROW_PROPS.recommended, why: ROW_PROPS.why, evidence: ROW_PROPS.evidence, link: ROW_PROPS.link, status: s("in progress, the only status a started row has (its end is decide finish)") },
+    required: ["title", "project"], positional: ["title"],
+    run: (db, a, ctx) => { const r = start(db, ctx, a); return { decision: r, id: r.id, compact: `D${r.id}  in progress  ${r.project}  ${r.title} | ${r.agent ? `agent ${r.agent}, ` : ""}pane ${r.by}\nfinish it: chaos decide finish ${r.id} --status applied --chosen "…" --evidence "…"` }; },
+  },
+  {
+    name: "decide.finish", tool: "decide_finish", write: true,
+    summary: "End a row in progress: a row that supersedes it with how it ended (--status applied, pending owner or held), what was done, the evidence, and how long it ran.",
+    props: { id: { type: "integer", description: "the row in progress (D<id>)" }, status: s("how it ended: applied, pending owner, held (reversed: the owner's only)"),
+      chosen: ROW_PROPS.chosen, why: ROW_PROPS.why, evidence: ROW_PROPS.evidence, link: ROW_PROPS.link },
+    required: ["id", "status"], positional: ["id"],
+    run: (db, a, ctx) => {
+      const { id, ...rest } = a;
+      const r = finish(db, ctx, Number(id), rest);
+      return { decision: r, ran_s: r.ran_s, compact: `${lineOf(r)}${r.ran_s != null ? `\nran ${spanText(r.ran_s)} (D${r.supersedes} → D${r.id})` : ""}` };
+    },
   },
   {
     name: "decide.grant", tool: "decide_grant", write: true,
@@ -517,8 +602,15 @@ export const COMMANDS: Command[] = [
       actor: s("only rows by this pane (or owner)"), since: s("30m, 2h, 7d or a date"), sort: s("at (default, newest first), project, kind or status", SORTS),
       all: { type: "boolean", description: "include superseded and reversed rows" }, text: s("only rows whose words contain this"),
       grant: s("only rows that ran under this grant"), link: { type: "integer", description: "only rows linked to this item or goal" },
+      active: { type: "boolean", description: "only rows in progress (background agents at work), oldest first, with their age and a stale mark" },
     },
-    run: (db, a) => { const rows = list(db, a); return { decisions: rows, counts: counts(rows), chain: verify(db), compact: listText(rows) }; },
+    run: (db, a) => {
+      if (a.active) {
+        const kept = new Set(list(db, a).map((r) => r.id)), rows = active(db).filter((r) => kept.has(r.id));
+        return { decisions: rows, stale_h: staleHours(db), compact: activeText(rows, staleHours(db)) };
+      }
+      const rows = list(db, a); return { decisions: rows, counts: counts(rows), chain: verify(db), compact: listText(rows) };
+    },
   },
   {
     name: "decisions.kinds", tool: "decisions_kinds", summary: "The kinds a ledger row can be (built in, and those added with decide kind). Read-only.", props: {},
@@ -532,6 +624,7 @@ export const COMMANDS: Command[] = [
 ];
 
 export async function handle(db: Database, url: URL): Promise<Response | null> {
+  if (url.pathname === "/api/decisions/active") { const rows = active(db); return Response.json({ rows, stale_h: staleHours(db), count: rows.length, stale: rows.filter((r) => r.stale).length }); }
   if (url.pathname !== "/api/decisions") return null;
   return Response.json(ledgerView(db));
 }
