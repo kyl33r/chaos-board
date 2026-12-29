@@ -1,6 +1,7 @@
 // chaos ops (docs/ops.md): grants are the owner's, at a terminal, bound to the op's digest, at most 14 days; a
 // run checks, applies, verifies and rolls back, and every outcome is one journal row. A fake executor
 // stands in for every machine.
+import "./owner-probe";
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -94,10 +95,11 @@ test("an agent with no grant is refused before anything runs, and the owner is a
   expect(calls).toEqual([]);
   const item = db.query<{ title: string; meta: string }, [number]>("SELECT title, meta FROM items WHERE id = ?").get(r.needs!)!;
   expect(item.title).toContain("Grant app-pin?");
-  expect(item.meta).toMatch(/run: chaos ops grant app-pin --until \d{4}-\d{2}-\d{2}/);
+  expect(item.meta).toMatch(/run: chaos ops grant app-pin --until \d{4}-\d{2}-\d{2} --holder alpha/);
   // the same line on the refusal itself, so a pane can relay it, in local time
   const week = new Date(Date.now() + 7 * 86400e3), p2 = (n: number) => String(n).padStart(2, "0");
-  expect(r.ask).toBe(`chaos ops grant app-pin --until ${week.getFullYear()}-${p2(week.getMonth() + 1)}-${p2(week.getDate())}`);
+  // the line binds the grant to the pane that asked (grant-ledger.ts)
+  expect(r.ask).toBe(`chaos ops grant app-pin --until ${week.getFullYear()}-${p2(week.getMonth() + 1)}-${p2(week.getDate())} --holder alpha`);
   expect(ops.resultLines(r)).toContain(`  run: ${r.ask}   (the owner, at a terminal)`);
   await expect(ops.runOp(db, agent, "app-pin", { tag: "main; rm -rf /" }, { exec: ex })).rejects.toThrow("doesn't match");
   await expect(ops.runOp(db, agent, "app-pin", { tag: "v1.4.3", force: true }, { exec: ex })).rejects.toThrow("no argument --force");

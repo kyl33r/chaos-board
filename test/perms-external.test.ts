@@ -1,6 +1,7 @@
 // The [external] rules and the Claude Code hook (docs/permissions.md, "External commands"). Allows are the
 // control: exact, owner-added, scoped to a repository by identity, expiring within 14 days. Denies are a
 // tripwire on every segment. A line that isn't one plain command gets no opinion, never an allow.
+import "./owner-probe";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

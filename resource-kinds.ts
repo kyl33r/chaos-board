@@ -106,7 +106,7 @@ function allocCommands(k: Kind): Command[] {
       required: k === "storage" ? ["until"] : ["holder", "max", "until"], positional: ["machine"],
       run: async (db, a, ctx) => {
         const f = await facts(db);
-        if (k === "storage" && a.kinds != null) return grantClean(db, ctx, machineOf(a, f.machines), { kinds: (Array.isArray(a.kinds) ? a.kinds : String(a.kinds).split(",")).map((x: unknown) => String(x).trim()).filter(Boolean), olderThanD: Number(a.older_than ?? 0), until: String(a.until) });
+        if (k === "storage" && a.kinds != null) return grantClean(db, ctx, machineOf(a, f.machines), { kinds: (Array.isArray(a.kinds) ? a.kinds : String(a.kinds).split(",")).map((x: unknown) => String(x).trim()).filter(Boolean), olderThanD: Number(a.older_than ?? 0), until: String(a.until), holder: a.holder != null ? String(a.holder) : undefined });
         if (a.holder == null || a.max == null) throw new BoardError("a standing grant needs --holder and --max", "invalid", `chaos resources ${k} grant <machine> --holder <pane> --max <amount> --until YYYY-MM-DD${k === "storage" ? `; a cleanup grant: --kinds ${CLEAN_KINDS.join(",")} --older-than 7 --until YYYY-MM-DD` : ""}`);
         return grant(db, ctx, k, machineOf(a, f.machines), { holder: String(a.holder), max: String(a.max), until: String(a.until) });
       } },

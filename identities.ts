@@ -14,6 +14,7 @@ import type { Command } from "./api";
 import { CONFIG, PRODUCT, inData } from "./config";
 import { ensureAlloc } from "./resource-alloc";
 import { append, verify as verifyJournal } from "./perm-journal";
+import * as gl from "./grant-ledger";
 import { redact } from "./prompt";
 import { getSetting } from "./settings";
 import { BoardError, INBOX, ops, type Ctx } from "./store";
@@ -264,8 +265,13 @@ export function addIdentity(db: Database, ctx: Ctx, a: AddArgs, now = nowS()) {
 export function retireIdentity(db: Database, ctx: Ctx, id: string, now = nowS()) {
   if (!ownerAtTerminal(ctx)) throw new BoardError("only the owner, at a terminal, retires an identity", "forbidden", `the owner types: ${B} identity retire ${id}`);
   const i = getIdentity(db, id);
-  db.run("UPDATE identities SET retired_at = ? WHERE id = ?", [now, id]);
-  db.run("UPDATE identity_grants SET revoked_at = ?, revoked_by = ? WHERE identity = ? AND revoked_at IS NULL", [now, ctx.actor, id]);
+  gl.inTx(db, () => {
+    const live = db.query<{ id: number; holder: string }, [string]>("SELECT id, holder FROM identity_grants WHERE identity = ? AND revoked_at IS NULL").all(id);
+    db.run("UPDATE identities SET retired_at = ? WHERE id = ?", [now, id]);
+    db.run("UPDATE identity_grants SET revoked_at = ?, revoked_by = ? WHERE identity = ? AND revoked_at IS NULL", [now, ctx.actor, id]);
+    const caller = gl.callerOf(db, ctx);
+    for (const g of live) gl.record(db, ctx, { event: "revoke", source: "identity", ref: g.id, command: `identity retire ${id} (revokes grant ${g.id})`, holder: g.holder }, now, caller);
+  });
   const clear = i.location.kind === "config-dir" ? `${SPECS[i.provider].dirVar ? `${SPECS[i.provider].dirVar}=${i.location.ref} ` : ""}${i.provider === "github" ? "gh auth logout" : i.provider === "gitlab" ? "glab auth logout" : i.provider === "claude" ? "claude /logout" : i.provider === "codex" ? "codex logout" : "npm logout"}` : null;
   return { retired: id, compact: `${id} retired; its grants are revoked. The tool's login store is left as it is${clear ? `; to clear it, you run: ${clear}` : ""}` };
 }
@@ -393,8 +399,12 @@ export function grantIdentity(db: Database, ctx: Ctx, id: string, o: { holder: s
   if (!Number.isFinite(until) || until <= now) throw new BoardError(`--until ${o.until} isn't a future date`, "invalid", "--until 2027-01-07");
   if (until - now > MAX_GRANT_S) throw new BoardError("a grant lasts at most 14 days", "invalid", "grant again when it ends");
   const g = { identity: id, holder, scope, until };
-  const journal = append(db, { actor: ctx.actor, session: ctx.session ?? null, pane: "", mode: "identity", command: grantLine(g), class: "identity", decision: "allowed", by: "owner", exit: 0 });
-  const gid = Number(db.run("INSERT INTO identity_grants (identity, holder, scope, until, granted_by, at, journal) VALUES (?, ?, ?, ?, ?, ?, ?)", [id, holder, JSON.stringify(scope), until, ctx.actor, now, journal]).lastInsertRowid);
+  const gid = gl.inTx(db, () => {
+    const journal = append(db, { actor: ctx.actor, session: ctx.session ?? null, pane: "", mode: "identity", command: grantLine(g), class: "identity", decision: "allowed", by: "owner", exit: 0 });
+    const n = Number(db.run("INSERT INTO identity_grants (identity, holder, scope, until, granted_by, at, journal) VALUES (?, ?, ?, ?, ?, ?, ?)", [id, holder, JSON.stringify(scope), until, ctx.actor, now, journal]).lastInsertRowid);
+    gl.record(db, ctx, { event: "grant", source: "identity", ref: n, command: `identity grant ${id} --holder ${holder}${scope.length ? ` --scope "${scope.join("; ")}"` : ""} --until ${day(until)}`, scope: `run ${scope.length ? scope.join(", ") : "any command"} as ${id}`, until, holder }, now);
+    return n;
+  });
   return { grant: { id: gid, ...g }, compact: `grant ${gid}: ${holder} may run ${scope.length ? scope.map((s) => `"${s}"`).join(", ") : "any command"} as ${id} until ${day(until)} (every use logged)` };
 }
 /** Live grants for a holder on an identity: unrevoked, unexpired, bound to the owner's journal row with the chain intact. */
@@ -419,7 +429,8 @@ export function revokeIdentityGrant(db: Database, ctx: Ctx, id: number, now = no
   ensureIdentities(db);
   const g = db.query<any, [number]>("SELECT * FROM identity_grants WHERE id = ?").get(id);
   if (!g) throw new BoardError(`no identity grant ${id}`, "not_found", `${B} identity status <id> lists them`);
-  db.run("UPDATE identity_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL", [now, ctx.actor, id]);
+  gl.ledgered(db, ctx, (n: number) => (n ? { event: "revoke", source: "identity", ref: id, command: `identity revoke ${id} (${g.holder} as ${g.identity})`, holder: g.holder } : null),
+    () => db.run("UPDATE identity_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL", [now, ctx.actor, id]).changes, now);
   return { revoked: id, compact: `grant ${id} revoked: ${g.holder} can no longer run as ${g.identity}` };
 }
 

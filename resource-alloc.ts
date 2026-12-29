@@ -18,6 +18,7 @@ import { BoardError, type Ctx } from "./store";
 import { storageByHost } from "./storage";
 import { gpuByHost, memoryByHost } from "./procs";
 import { localStamp, nowS } from "./clock";
+import * as gl from "./grant-ledger";
 
 const GB = 1024 ** 3;
 export type Unit = "bytes" | "cores" | "devices";
@@ -129,8 +130,12 @@ export function grant(db: Database, ctx: Ctx, kind: Kind, machine: string, o: { 
   if (until - now > MAX_GRANT_S) throw new BoardError("a standing grant lasts at most 14 days", "invalid", "grant again when it ends");
   const max = parseAmount(kind, o.max);
   const g = { holder, machine: machine.toLowerCase(), kind, max_amount: max, until };
-  const journal = append(db, { actor: ctx.actor, session: ctx.session ?? null, pane: "", mode: "resources", command: grantLine(g), class: "resources", decision: "allowed", by: "owner", exit: 0 });
-  const id = Number(db.run("INSERT INTO resource_grants (holder, machine, kind, max_amount, until, granted_by, at, journal) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [holder, g.machine, kind, max, until, ctx.actor, now, journal]).lastInsertRowid);
+  const id = gl.inTx(db, () => {
+    const journal = append(db, { actor: ctx.actor, session: ctx.session ?? null, pane: "", mode: "resources", command: grantLine(g), class: "resources", decision: "allowed", by: "owner", exit: 0 });
+    const n = Number(db.run("INSERT INTO resource_grants (holder, machine, kind, max_amount, until, granted_by, at, journal) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [holder, g.machine, kind, max, until, ctx.actor, now, journal]).lastInsertRowid);
+    gl.record(db, ctx, { event: "grant", source: "resource", ref: n, command: `resources ${kind} grant ${g.machine} --holder ${holder} --max ${o.max} --until ${o.until}`, scope: `allocate up to ${fmt(kind, max)} of ${kind} on ${g.machine}`, until, holder }, now);
+    return n;
+  });
   return { grant: { id, ...g }, compact: `standing grant ${id}: ${holder} may allocate up to ${fmt(kind, max)} of ${kind} on ${g.machine} until ${localStamp(until * 1000)} without asking` };
 }
 /** A grant counts only while live, unrevoked, and bound to the owner's journal row with the chain intact. */
@@ -145,7 +150,8 @@ export function revokeGrant(db: Database, ctx: Ctx, id: number, now = nowS()) {
   ensureAlloc(db);
   const g = db.query<Grant, [number]>("SELECT * FROM resource_grants WHERE id = ?").get(id);
   if (!g) throw new BoardError(`no grant ${id}`, "not_found", "chaos resources <kind> allocations lists the grants");
-  db.run("UPDATE resource_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL", [now, ctx.actor, id]);
+  gl.ledgered(db, ctx, (n: number) => (n ? { event: "revoke", source: "resource", ref: id, command: `resources ${g.kind} revoke ${id}`, holder: g.holder } : null),
+    () => db.run("UPDATE resource_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL", [now, ctx.actor, id]).changes, now);
   return { revoked: id, compact: `grant ${id} revoked: ${g.holder}'s allocations under it stay until released or expired` };
 }
 

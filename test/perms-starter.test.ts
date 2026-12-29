@@ -1,6 +1,7 @@
 // perms migrate's starter rules for a new install: suggestions only, and each one, typed as printed, is a rule
 // the board accepts that does what it says: a push of the board's repository to main is allowed, a force push is
 // refused everywhere, and the hook line shows only when settings.json lacks it.
+import "./owner-probe";
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

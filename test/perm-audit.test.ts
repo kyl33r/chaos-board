@@ -1,6 +1,7 @@
 // Audit mode and the review journal (docs/permissions.md, "Audit mode"): with no rule, an agent's board
 // work runs by class and is journaled, an A-gate class and secrets are refused, the journal never holds a
 // value and shows any edit, and the owner's review turns an allowed entry into an exact rule.
+import "./owner-probe";
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

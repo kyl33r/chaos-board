@@ -17,6 +17,7 @@ import { redact } from "./prompt";
 import { parseSpend } from "./stats";
 import { BoardError, type Ctx } from "./store";
 import { nowS } from "./clock";
+import * as gl from "./grant-ledger";
 
 export const MAX_GRANT_S = 14 * 86400;
 export type Outcome = "ok" | "dry-run" | "prepared" | "refused" | "failed" | "rolled-back" | "rollback-failed" | "halted";
@@ -90,6 +91,8 @@ export function ensure(db: Database) {
     CREATE TABLE IF NOT EXISTS ops_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS ops_versions (op TEXT NOT NULL, n INTEGER NOT NULL, digest TEXT NOT NULL, seen_at INTEGER NOT NULL, PRIMARY KEY (op, n));`);
   if (!db.query("SELECT 1 FROM pragma_table_info('ops_grants') WHERE name = 'version'").get()) db.exec("ALTER TABLE ops_grants ADD COLUMN version INTEGER");
+  // The holder a grant is bound to (grant-ledger.ts): a pane, "any", or null for a grant made before holders.
+  if (!db.query("SELECT 1 FROM pragma_table_info('ops_grants') WHERE name = 'holder'").get()) db.exec("ALTER TABLE ops_grants ADD COLUMN holder TEXT; ALTER TABLE ops_grants ADD COLUMN holder_token TEXT;");
 }
 
 /**
@@ -117,7 +120,7 @@ export function findOp(db: Database, name: string): Op {
   throw new BoardError(`no op "${name}"`, "not_found", "chaos ops list");
 }
 
-export interface Grant { id: number; op: string; digest: string; version: number | null; until: number; cap_usd: number | null; used_usd: number; by: string; at: number; journal: number; revoked_at: number | null; revoked_why: string | null }
+export interface Grant { id: number; op: string; digest: string; version: number | null; until: number; cap_usd: number | null; used_usd: number; by: string; at: number; journal: number; revoked_at: number | null; revoked_why: string | null; holder: string | null; holder_token: string | null }
 const ownerAtTty = (ctx: Ctx, tty: boolean, what: string) => {
   if (ctx.role !== "owner" || ctx.granted || !tty) throw new BoardError(`only the owner, at a terminal, can ${what}`, "forbidden", `the owner types: chaos ops ${what} … in their own terminal`);
 };
@@ -126,12 +129,17 @@ const journal = (db: Database, ctx: Ctx, command: string, decision: "allowed" | 
 
 export const isHalted = (db: Database) => { ensure(db); return !!db.query("SELECT 1 FROM ops_meta WHERE key = 'halted'").get(); };
 
-/** The live grant for an op, or why there is none. A grant counts only when its journal row is the owner's and the chain holds. */
-export function grantFor(db: Database, op: Op, now = nowS()): { grant: Grant } | { why: string } {
+/**
+ * The live grant for an op, or why there is none. A grant counts only when its journal row is the owner's and the chain holds.
+ * With `who`, only a grant for that pane (or for any agent) counts: a grant made for one holder is refused for another.
+ */
+export function grantFor(db: Database, op: Op, now = nowS(), who?: { pane: string | null; agent_token: string }): { grant: Grant } | { why: string } {
   ensure(db);
   const v = versionOf(db, op, now);
-  const g = db.query<Grant, [string]>("SELECT * FROM ops_grants WHERE op = ? AND revoked_at IS NULL ORDER BY id DESC LIMIT 1").get(op.name);
-  if (!g) return { why: `${op.name} has no grant` };
+  const live = db.query<Grant, [string]>("SELECT * FROM ops_grants WHERE op = ? AND revoked_at IS NULL ORDER BY id DESC").all(op.name);
+  if (!live.length) return { why: `${op.name} has no grant` };
+  const g = who ? live.find((x) => gl.holderCovers(x.holder, x.holder_token, who)) : live[0];
+  if (!g) return { why: `${op.name}'s grant is for ${live[0].holder}, not ${who!.pane ?? "a caller with no pane"}: a grant covers only its holder` };
   if (g.until <= now) return { why: `${op.name}'s grant expired ${day(g.until)}` };
   if (g.digest !== op.digest) return { why: `${op.name} changed since its grant (digest ${g.digest.slice(0, 8)} → ${op.digest.slice(0, 8)}): the owner grants it again` };
   if (g.version != null && g.version !== v) return { why: `${op.name} was changed and put back since its grant (version ${g.version} → ${v}): the owner grants it again` };
@@ -143,7 +151,8 @@ export function grantFor(db: Database, op: Op, now = nowS()): { grant: Grant } |
 }
 
 /** The journal line of a grant: what a grant row must match to count (the value guard applied the same way). */
-const grantLine = (g: Pick<Grant, "op" | "until" | "digest" | "version" | "cap_usd">) => `ops grant ${g.op} --until ${new Date(g.until * 1000).toISOString()} --digest ${g.digest.slice(0, 16)}${g.version != null ? ` --version ${g.version}` : ""}${g.cap_usd != null ? ` --cap ${g.cap_usd}` : ""}`;
+const grantLine = (g: Pick<Grant, "op" | "until" | "digest" | "version" | "cap_usd"> & Partial<Pick<Grant, "holder" | "holder_token">>) =>
+  `ops grant ${g.op} --until ${new Date(g.until * 1000).toISOString()} --digest ${g.digest.slice(0, 16)}${g.version != null ? ` --version ${g.version}` : ""}${g.cap_usd != null ? ` --cap ${g.cap_usd}` : ""}${g.holder ? ` --holder ${g.holder}` : ""}${g.holder_token ? ` --holder-token ${g.holder_token}` : ""}`;
 
 /** YYYY-MM-DD (to the end of that day, local time) or YYYY-MM-DDTHH:MM. */
 export function parseUntil(s: string, now = nowS()): number {
@@ -156,7 +165,7 @@ export function parseUntil(s: string, now = nowS()): number {
   return t;
 }
 
-export function grant(db: Database, ctx: Ctx, o: { tty: boolean; op: string; until: string; cap?: number }, now = nowS()): Grant {
+export function grant(db: Database, ctx: Ctx, o: { tty: boolean; op: string; until: string; cap?: number; holder?: string }, now = nowS()): Grant {
   ownerAtTty(ctx, o.tty, "grant");
   const op = findOp(db, o.op);
   if (op.approval === "free") throw new BoardError(`${op.name} is a read op: it needs no grant`, "invalid", `chaos ops run ${op.name}`);
@@ -169,21 +178,46 @@ export function grant(db: Database, ctx: Ctx, o: { tty: boolean; op: string; unt
     cap = Number(o.cap);
   } else if (o.cap !== undefined) throw new BoardError(`${op.name} doesn't spend: --cap is only for spend ops`, "invalid", `chaos ops grant ${op.name} --until ${o.until}`);
   ensure(db);
-  return db.transaction(() => {
-    db.run("UPDATE ops_grants SET revoked_at = ?, revoked_why = 'replaced by a new grant' WHERE op = ? AND revoked_at IS NULL", [now, op.name]);
+  const caller = gl.callerOf(db, ctx);
+  const holder = gl.holderFor(caller, o.holder);
+  const holder_token = caller.agent_token !== "no token" && holder === caller.pane ? caller.agent_token : null;
+  return gl.inTx(db, () => {
+    // A new grant replaces the op's live grant for the same holder; grants for other holders stand.
+    const replaced = db.query<{ id: number }, [string, string]>("SELECT id FROM ops_grants WHERE op = ? AND revoked_at IS NULL AND COALESCE(holder, 'any') = ?").all(op.name, holder).map((x) => x.id);
+    for (const id of replaced) db.run("UPDATE ops_grants SET revoked_at = ?, revoked_why = 'replaced by a new grant' WHERE id = ?", [now, id]);
     const version = versionOf(db, op, now);
-    const j = journal(db, ctx, grantLine({ op: op.name, until, digest: op.digest, version, cap_usd: cap }), "allowed", "the owner, at a terminal", 0);
-    const id = Number(db.run("INSERT INTO ops_grants (op, digest, version, until, cap_usd, by, at, journal) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [op.name, op.digest, version, until, cap, ctx.actor, now, j]).lastInsertRowid);
+    const j = journal(db, ctx, grantLine({ op: op.name, until, digest: op.digest, version, cap_usd: cap, holder, holder_token }), "allowed", "the owner, at a terminal", 0);
+    const id = Number(db.run("INSERT INTO ops_grants (op, digest, version, until, cap_usd, by, at, journal, holder, holder_token) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [op.name, op.digest, version, until, cap, ctx.actor, now, j, holder, holder_token]).lastInsertRowid);
+    for (const r of replaced) gl.record(db, ctx, { event: "revoke", source: "ops", ref: r, command: `ops grant ${op.name} (replaced by grant ${id})`, holder }, now, caller);
+    gl.record(db, ctx, { event: "grant", source: "ops", ref: id, command: `ops grant ${op.name} --until ${day(until)}${cap != null ? ` --cap ${cap}` : ""} --holder ${holder}`, scope: `run op ${op.name}`, until, cap, holder }, now, caller);
     return db.query<Grant, [number]>("SELECT * FROM ops_grants WHERE id = ?").get(id)!;
-  }).immediate();
+  });
+}
+
+/** End one grant by its id (Approvals → Grants, chaos grants revoke). Anyone may: it only takes power away. Journaled and ledgered. */
+export function revokeGrant(db: Database, ctx: Ctx, id: number, why = "revoked", now = nowS()): number {
+  ensure(db);
+  return gl.inTx(db, () => {
+    const g = db.query<Grant, [number]>("SELECT * FROM ops_grants WHERE id = ? AND revoked_at IS NULL").get(id);
+    if (!g) throw new BoardError(`no live ops grant ${id}`, "not_found", "chaos ops status");
+    db.run("UPDATE ops_grants SET revoked_at = ?, revoked_why = ? WHERE id = ?", [now, why, id]);
+    journal(db, ctx, `ops revoke ${g.op} (grant ${id})`, "allowed", "1 grant revoked", 0);
+    gl.record(db, ctx, { event: "revoke", source: "ops", ref: id, command: `ops revoke ${g.op}`, holder: g.holder }, now);
+    return 1;
+  });
 }
 
 /** Anyone may revoke: it only takes power away. Journaled. */
 export function revoke(db: Database, ctx: Ctx, name: string, why = "revoked", now = nowS()): number {
   ensure(db);
-  const n = db.run("UPDATE ops_grants SET revoked_at = ?, revoked_why = ? WHERE op = ? AND revoked_at IS NULL", [now, why, name]).changes;
-  journal(db, ctx, `ops revoke ${name}`, "allowed", n ? `${n} grant revoked` : "no live grant", 0);
-  return n;
+  return gl.inTx(db, () => {
+    const live = db.query<{ id: number; holder: string | null }, [string]>("SELECT id, holder FROM ops_grants WHERE op = ? AND revoked_at IS NULL").all(name);
+    const n = db.run("UPDATE ops_grants SET revoked_at = ?, revoked_why = ? WHERE op = ? AND revoked_at IS NULL", [now, why, name]).changes;
+    journal(db, ctx, `ops revoke ${name}`, "allowed", n ? `${n} grant revoked` : "no live grant", 0);
+    const caller = gl.callerOf(db, ctx);
+    for (const g of live) gl.record(db, ctx, { event: "revoke", source: "ops", ref: g.id, command: `ops revoke ${name}`, holder: g.holder }, now, caller);
+    return n;
+  });
 }
 
 const alive = (pid: number | null) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -194,27 +228,37 @@ export function halt(db: Database, ctx: Ctx, kill: (pid: number) => void = (p) =
   const running = db.query<{ id: number; op: string; pid: number | null }, []>("SELECT id, op, pid FROM ops_runs WHERE state = 'running'").all();
   const stopped: string[] = [];
   for (const r of running) if (alive(r.pid)) { try { kill(r.pid!); stopped.push(`${r.op} (run ${r.id})`); } catch {} } else db.run("UPDATE ops_runs SET state = 'halted', ended_at = ? WHERE id = ?", [now, r.id]);
-  const revoked = db.query<{ op: string }, []>("SELECT op FROM ops_grants WHERE revoked_at IS NULL").all().map((g) => g.op);
-  db.run("UPDATE ops_grants SET revoked_at = ?, revoked_why = 'halt' WHERE revoked_at IS NULL", [now]);
-  db.run("INSERT INTO ops_meta (key, value) VALUES ('halted', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [JSON.stringify({ by: ctx.actor, at: now })]);
-  journal(db, ctx, "ops halt", "allowed", `stopped ${stopped.length}, revoked ${revoked.length}`, 0);
-  return { stopped, revoked };
+  return gl.inTx(db, () => {
+    const live = db.query<{ id: number; op: string; holder: string | null }, []>("SELECT id, op, holder FROM ops_grants WHERE revoked_at IS NULL").all();
+    const revoked = live.map((g) => g.op);
+    db.run("UPDATE ops_grants SET revoked_at = ?, revoked_why = 'halt' WHERE revoked_at IS NULL", [now]);
+    db.run("INSERT INTO ops_meta (key, value) VALUES ('halted', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [JSON.stringify({ by: ctx.actor, at: now })]);
+    journal(db, ctx, "ops halt", "allowed", `stopped ${stopped.length}, revoked ${revoked.length}`, 0);
+    const caller = gl.callerOf(db, ctx);
+    for (const g of live) gl.record(db, ctx, { event: "revoke", source: "ops", ref: g.id, command: `ops halt (revokes ${g.op})`, holder: g.holder }, now, caller);
+    gl.record(db, ctx, { event: "revoke", source: "ops-control", ref: "halt", command: "ops halt", scope: "no op runs until the owner resumes" }, now, caller);
+    return { stopped, revoked };
+  });
 }
 
 export function resume(db: Database, ctx: Ctx, tty: boolean) {
   ownerAtTty(ctx, tty, "resume");
   ensure(db);
-  db.run("DELETE FROM ops_meta WHERE key = 'halted'");
-  journal(db, ctx, "ops resume", "allowed", "the owner, at a terminal", 0);
+  gl.ledgered(db, ctx, () => ({ event: "grant", source: "ops-control", ref: "halt", command: "ops resume", scope: "ops run again under fresh grants" }), () => {
+    db.run("DELETE FROM ops_meta WHERE key = 'halted'");
+    journal(db, ctx, "ops resume", "allowed", "the owner, at a terminal", 0);
+  });
 }
 
 /** A run that ended rollback-failed blocks its op until the owner clears it. */
 export function clear(db: Database, ctx: Ctx, tty: boolean, name: string, now = nowS()) {
   ownerAtTty(ctx, tty, "clear");
   ensure(db);
-  const n = db.run("UPDATE ops_runs SET cleared_at = ? WHERE op = ? AND state = 'rollback-failed' AND cleared_at IS NULL", [now, name]).changes;
-  journal(db, ctx, `ops clear ${name}`, "allowed", `${n} cleared`, 0);
-  return n;
+  return gl.ledgered(db, ctx, (n) => (n ? { event: "grant", source: "ops-control", ref: `clear:${name}`, command: `ops clear ${name}`, scope: `${name} may run again after a failed rollback` } : null), () => {
+    const n = db.run("UPDATE ops_runs SET cleared_at = ? WHERE op = ? AND state = 'rollback-failed' AND cleared_at IS NULL", [now, name]).changes;
+    journal(db, ctx, `ops clear ${name}`, "allowed", `${n} cleared`, 0);
+    return n;
+  }, now);
 }
 
 // ---- a run ------------------------------------------------------------------------------------------
@@ -288,8 +332,9 @@ const needsItem = async (db: Database, key: string, title: string, note: string)
 };
 
 /** The line the owner types to grant an op for a week (a local date, like every --until). */
-export const ownerGrantLine = (op: Op, now: number) => `chaos ops grant ${op.name} --until ${day(now + 7 * 86400).slice(0, 10)}${op.spend ? ` --cap ${op.spend.cap_usd}` : ""}`;
-const askGrant = (db: Database, ctx: Ctx, op: Op, cmd: string, now: number) => needsItem(db, `ops:grant:${op.name}`, `Grant ${op.name}? ${op.purpose}`, `asked by ${ctx.actor}: ${cmd}\nrun: ${ownerGrantLine(op, now)}`);
+export const ownerGrantLine = (op: Op, now: number, holder?: string | null) => `chaos ops grant ${op.name} --until ${day(now + 7 * 86400).slice(0, 10)}${op.spend ? ` --cap ${op.spend.cap_usd}` : ""}${holder ? ` --holder ${holder}` : ""}`;
+const askerPane = (ctx: Ctx) => /^(?:cli|mcp):(.+)$/.exec(ctx.actor)?.[1] ?? null;
+const askGrant = (db: Database, ctx: Ctx, op: Op, cmd: string, now: number) => needsItem(db, `ops:grant:${op.name}`, `Grant ${op.name}? ${op.purpose}`, `asked by ${ctx.actor}: ${cmd}\nrun: ${ownerGrantLine(op, now, askerPane(ctx))}`);
 
 export interface RunCtx { exec?: Executor; signal?: AbortSignal; tty?: boolean; now?: () => number; notify?: (title: string, body: string) => void; pid?: number; requestGrant?: boolean }
 
@@ -310,7 +355,7 @@ export async function runOp(db: Database, ctx: Ctx, name: string, given: Record<
   const cmd = `${lineOf(op, vals)}${o.dryRun ? " --dry-run" : ""}`;
   const refuse = async (why: string, ask = false) => {
     r.outcome = "refused"; r.why = why;
-    if (ask) { r.ask = ownerGrantLine(op, now()); r.needs = await askGrant(db, ctx, op, cmd, now()); }
+    if (ask) { r.ask = ownerGrantLine(op, now(), askerPane(ctx)); r.needs = await askGrant(db, ctx, op, cmd, now()); }
     r.journal = journal(db, ctx, cmd, "refused", why, 1);
     r.id = Number(db.run("INSERT INTO ops_runs (op, digest, args, actor, mode, state, started_at, ended_at, journal, detail) VALUES (?, ?, ?, ?, ?, 'refused', ?, ?, ?, ?)",
       [op.name, op.digest, JSON.stringify(vals), ctx.actor, o.dryRun ? "dry-run" : "run", now(), now(), r.journal, JSON.stringify({ why, needs: r.needs })]).lastInsertRowid);
@@ -335,7 +380,7 @@ export async function runOp(db: Database, ctx: Ctx, name: string, given: Record<
     } else approvedAct = what;
   }
   if (!o.dryRun && op.approval === "grant" && !owner) {
-    const g = grantFor(db, op, now());
+    const g = grantFor(db, op, now(), gl.callerOf(db, ctx));
     if ("why" in g) return refuse(g.why, true);
     r.grant = g.grant;
     if (op.spend && g.grant.cap_usd != null && g.grant.used_usd + op.spend.estimate_usd > g.grant.cap_usd) return refuse(`${op.name} would spend about $${op.spend.estimate_usd}, over what's left of its $${g.grant.cap_usd} cap ($${(g.grant.cap_usd - g.grant.used_usd).toFixed(2)})`);
@@ -384,7 +429,7 @@ export async function runOp(db: Database, ctx: Ctx, name: string, given: Record<
     if (op.dry_run) await step("dry run", op.dry_run.argv);
     if (o.dryRun) {
       r.outcome = "dry-run"; r.why = "nothing changed";
-      if (o.requestGrant && op.approval === "grant" && "why" in grantFor(db, op, now())) { r.ask = ownerGrantLine(op, now()); r.needs = await askGrant(db, ctx, op, cmd, now()); r.why += "; asked the owner for a grant"; }
+      if (o.requestGrant && op.approval === "grant" && "why" in grantFor(db, op, now(), gl.callerOf(db, ctx))) { r.ask = ownerGrantLine(op, now(), askerPane(ctx)); r.needs = await askGrant(db, ctx, op, cmd, now()); r.why += "; asked the owner for a grant"; }
       return await finish();
     }
 

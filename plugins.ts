@@ -12,6 +12,7 @@ import { append, verify as verifyJournal } from "./perm-journal";
 import { redact } from "./prompt";
 import { PRODUCT } from "./config";
 import { BoardError, type Ctx } from "./store";
+import * as gl from "./grant-ledger";
 
 export interface Manifest { id: string; version: string; builtin: boolean; binary: string; contracts: string[]; capabilities: string[]; permissions: string[] }
 /** The manifests the board carries itself (fleetq has none of its own yet). */
@@ -79,9 +80,13 @@ export function grant(db: Database, ctx: Ctx, id: string, perms: string[], expir
   const f = deps.locate(m.binary);
   if (!f) throw new BoardError(`${m.binary} isn't installed here`, "not_found", `install ${m.binary}, then grant`);
   const g = { plugin: id, permissions: want.join(","), until: now + +d * 86_400, manifest_digest: manifestDigest(m), binary_digest: f.digest };
-  const journal = append(db, { actor: ctx.actor, session: ctx.session ?? null, pane: "", mode: "plugins", command: grantLine(g), class: "plugins", decision: "allowed", by: "owner", exit: 0 });
-  const gid = Number(db.run("INSERT INTO plugin_grants (plugin, permissions, manifest_digest, binary_digest, until, granted_by, at, journal) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    [id, g.permissions, g.manifest_digest, g.binary_digest, g.until, ctx.actor, now, journal]).lastInsertRowid);
+  const gid = gl.inTx(db, () => {
+    const journal = append(db, { actor: ctx.actor, session: ctx.session ?? null, pane: "", mode: "plugins", command: grantLine(g), class: "plugins", decision: "allowed", by: "owner", exit: 0 });
+    const n = Number(db.run("INSERT INTO plugin_grants (plugin, permissions, manifest_digest, binary_digest, until, granted_by, at, journal) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      [id, g.permissions, g.manifest_digest, g.binary_digest, g.until, ctx.actor, now, journal]).lastInsertRowid);
+    gl.record(db, ctx, { event: "grant", source: "plugin", ref: n, command: `plugin grant ${id} ${want.join(" ")} --expires ${expires}`, scope: `${id} may ${want.join(", ")}`, until: g.until, holder: `plugin ${id}` }, now);
+    return n;
+  });
   chain.delete(db);
   return { grant: { id: gid, ...g }, compact: `grant ${gid}: ${id} may ${want.join(", ")} until ${day(g.until)} (bound to ${m.binary} ${f.version ?? f.digest.slice(0, 8)})` };
 }
@@ -90,7 +95,8 @@ export function revoke(db: Database, ctx: Ctx, id: number, now = nowS()) {
   ensure(db);
   const g = db.query<Grant, [number]>("SELECT * FROM plugin_grants WHERE id = ?").get(id);
   if (!g) throw new BoardError(`no plugin grant ${id}`, "not_found", `${PRODUCT.cli} plugin grants lists them`);
-  db.run("UPDATE plugin_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL", [now, ctx.actor, id]);
+  gl.ledgered(db, ctx, (n: number) => (n ? { event: "revoke", source: "plugin", ref: id, command: `plugin revoke ${id} (${g.plugin})`, holder: `plugin ${g.plugin}` } : null),
+    () => db.run("UPDATE plugin_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL", [now, ctx.actor, id]).changes, now);
   chain.delete(db);
   return { revoked: id, compact: `grant ${id} revoked: ${g.plugin} gets no more reads` };
 }

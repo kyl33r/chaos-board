@@ -78,7 +78,7 @@ describe("the owner's grant", () => {
   });
   test("an action row cites it by name and links to its row; a grant that doesn't exist names the owner's command", async () => {
     const r = await decide({ title: "Load test the queue", project: "beta", kind: "run", chosen: "ran, $12", basis: "grant:full-autonomy" });
-    expect(r).toMatchObject({ basis: "grant", basis_ref: "full-autonomy", grant_id: list(db, { kind: "grant" })[0].id });
+    expect(r).toMatchObject({ basis: "grant", basis_ref: "full-autonomy", grant_id: list(db, { kind: "grant" }).find((g) => !g.audit)!.id });
     const e = await refusal(decide({ title: "x", project: "beta", kind: "run", basis: "grant:night-shift" }));
     expect([e.code, e.fix]).toEqual(["not_found", 'the owner records it: chaos decide grant night-shift --scope "…" --exclude "…; …"']);
   });

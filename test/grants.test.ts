@@ -1,6 +1,7 @@
 // Grants (grants.ts; docs/permissions.md, "The Approvals page", Grants lane): every grant in force from every store
 // that holds one, each with its end and the exact line that revokes it, on GET /api/grants and `chaos grants`
 // (read-only). The cleanup-grants table is read only when the board has it.
+import "./owner-probe";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

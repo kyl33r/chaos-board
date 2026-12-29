@@ -14,22 +14,25 @@ import { redact } from "./prompt";
 import { BoardError, type Ctx } from "./store";
 import { localDay, nowS } from "./clock";
 import * as ledger from "./decisions";
+import * as gl from "./grant-ledger";
 
 export const CLEAN_KINDS = ["fleetq-workspaces", "fleetq-archives", "ci-scratch"] as const;
 export type CleanKind = (typeof CLEAN_KINDS)[number];
 const MAX_S = 14 * 86_400;
 
-export interface CleanGrant { id: number; host: string; kinds: CleanKind[]; older_than_d: number; until: number; digest: string; name: string; by: string; at: number; journal: number; revoked_at: number | null; revoked_by: string | null }
+export interface CleanGrant { id: number; host: string; kinds: CleanKind[]; older_than_d: number; until: number; digest: string; name: string; by: string; at: number; journal: number; revoked_at: number | null; revoked_by: string | null; holder: string | null }
 
 export function ensureGrants(db: Database) {
   db.exec(`CREATE TABLE IF NOT EXISTS storage_clean_grants (id INTEGER PRIMARY KEY, host TEXT NOT NULL, kinds TEXT NOT NULL, older_than_d INTEGER NOT NULL,
     until INTEGER NOT NULL, digest TEXT NOT NULL, name TEXT NOT NULL, by TEXT NOT NULL, at INTEGER NOT NULL, journal INTEGER NOT NULL, revoked_at INTEGER, revoked_by TEXT)`);
+  // The holder a grant is bound to (grant-ledger.ts): a pane, "any", or null for a grant made before holders.
+  if (!db.query("SELECT 1 FROM pragma_table_info('storage_clean_grants') WHERE name = 'holder'").get()) db.exec("ALTER TABLE storage_clean_grants ADD COLUMN holder TEXT");
 }
 const rowOf = (r: any): CleanGrant => ({ ...r, kinds: JSON.parse(r.kinds) });
 
 export const scopeDigest = (host: string, kinds: readonly string[], olderThanD: number) => createHash("sha256").update(`${host.toLowerCase()}\n${[...kinds].sort().join(",")}\n${olderThanD}`).digest("hex");
-const grantLine = (g: Pick<CleanGrant, "host" | "kinds" | "older_than_d" | "until" | "digest">) =>
-  `resources storage grant ${g.host} --kinds ${[...g.kinds].sort().join(",")} --older-than ${g.older_than_d} --until ${new Date(g.until * 1000).toISOString()} --digest ${g.digest.slice(0, 16)}`;
+const grantLine = (g: Pick<CleanGrant, "host" | "kinds" | "older_than_d" | "until" | "digest"> & { holder?: string | null }) =>
+  `resources storage grant ${g.host} --kinds ${[...g.kinds].sort().join(",")} --older-than ${g.older_than_d} --until ${new Date(g.until * 1000).toISOString()} --digest ${g.digest.slice(0, 16)}${g.holder ? ` --holder ${g.holder}` : ""}`;
 export const ownerGrantLine = (host: string, kinds: readonly string[], olderThanD: number, now = nowS()) =>
   `chaos resources storage grant ${host} --kinds ${[...kinds].sort().join(",")} --older-than ${olderThanD} --until ${localDay((now + 7 * 86_400) * 1000)}`;
 
@@ -45,7 +48,7 @@ function parseUntil(s: string, now: number): number {
   return t;
 }
 
-export function grantClean(db: Database, ctx: Ctx, host: string, o: { kinds: string[]; olderThanD: number; until: string }, now = nowS()) {
+export function grantClean(db: Database, ctx: Ctx, host: string, o: { kinds: string[]; olderThanD: number; until: string; holder?: string }, now = nowS()) {
   ensureGrants(db);
   const h = host.toLowerCase();
   if (!ownerAtTerminal(ctx)) throw new BoardError("only the owner, at a terminal, grants cleanups", "forbidden", `the owner types: ${ownerGrantLine(h, o.kinds.length ? o.kinds : CLEAN_KINDS, o.olderThanD || 7, now)}`);
@@ -56,24 +59,31 @@ export function grantClean(db: Database, ctx: Ctx, host: string, o: { kinds: str
   const until = parseUntil(o.until, now);
   const digest = scopeDigest(h, kinds, o.olderThanD);
   const g = { host: h, kinds, older_than_d: o.olderThanD, until, digest };
-  const journal = append(db, { actor: ctx.actor, session: ctx.session ?? null, pane: "", mode: "resources", command: grantLine(g), class: "resources", decision: "allowed", by: "owner", exit: 0 });
-  const id = Number(db.run("INSERT INTO storage_clean_grants (host, kinds, older_than_d, until, digest, name, by, at, journal) VALUES (?, ?, ?, ?, ?, '', ?, ?, ?)",
-    [h, JSON.stringify(kinds), o.olderThanD, until, digest, ctx.actor, now, journal]).lastInsertRowid);
-  const name = `storage-clean-${h}-${id}`.replace(/[^a-z0-9._-]/g, "-").slice(0, 40);
-  db.run("UPDATE storage_clean_grants SET name = ? WHERE id = ?", [name, id]);
+  const caller = gl.callerOf(db, ctx);
+  const holder = gl.holderFor(caller, o.holder);
   const scope = `agents apply clean requests on ${h} whose every row is ${kinds.join(", ")} idle at least ${o.olderThanD} d, until ${localDay(until * 1000)}`;
-  ledger.recordGrant(db, ctx, { name, scope, exclude: "git worktrees and clones; scratch folders with tracked changes, untracked files or unpushed commits; anything a process has open; caches (the owner runs those)", project: "chaos-board" });
-  return { grant: { id, name, ...g }, compact: `cleanup grant ${id} (${name}): ${scope}. Revoke: chaos storage clean revoke ${id}` };
+  const { id, name } = gl.inTx(db, () => {
+    const journal = append(db, { actor: ctx.actor, session: ctx.session ?? null, pane: "", mode: "resources", command: grantLine({ ...g, holder }), class: "resources", decision: "allowed", by: "owner", exit: 0 });
+    const id = Number(db.run("INSERT INTO storage_clean_grants (host, kinds, older_than_d, until, digest, name, by, at, journal, holder) VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?)",
+      [h, JSON.stringify(kinds), o.olderThanD, until, digest, ctx.actor, now, journal, holder]).lastInsertRowid);
+    const name = `storage-clean-${h}-${id}`.replace(/[^a-z0-9._-]/g, "-").slice(0, 40);
+    db.run("UPDATE storage_clean_grants SET name = ? WHERE id = ?", [name, id]);
+    ledger.recordGrant(db, ctx, { name, scope, exclude: "git worktrees and clones; scratch folders with tracked changes, untracked files or unpushed commits; anything a process has open; caches (the owner runs those)", project: "chaos-board" });
+    gl.record(db, ctx, { event: "grant", source: "storage-clean", ref: id, command: `resources storage grant ${h} --kinds ${kinds.join(",")} --older-than ${o.olderThanD} --until ${o.until} --holder ${holder}`, scope, until, holder }, now, caller);
+    return { id, name };
+  });
+  return { grant: { id, name, holder, ...g }, compact: `cleanup grant ${id} (${name}) for ${holder}: ${scope}. Revoke: chaos storage clean revoke ${id}` };
 }
 
-/** The live grant for a machine, or why there is none. */
-export function liveCleanGrant(db: Database, host: string, now = nowS()): { grant: CleanGrant } | { why: string } {
+/** The live grant for a machine, or why there is none. With `who`, a grant for another holder doesn't count. */
+export function liveCleanGrant(db: Database, host: string, now = nowS(), who?: { pane: string | null; agent_token: string }): { grant: CleanGrant } | { why: string } {
   ensureGrants(db);
   const h = host.toLowerCase();
   const r = db.query<any, [string]>("SELECT * FROM storage_clean_grants WHERE host = ? AND revoked_at IS NULL ORDER BY id DESC LIMIT 1").get(h);
   if (!r) return { why: `no cleanup grant for ${h}` };
   const g = rowOf(r);
   if (g.until <= now) return { why: `the cleanup grant for ${h} expired ${localDay(g.until * 1000)}` };
+  if (who && !gl.holderCovers(g.holder, null, who)) return { why: `cleanup grant ${g.id} is for ${g.holder}, not ${who.pane ?? "a caller with no pane"}: a grant covers only its holder` };
   if (g.digest !== scopeDigest(g.host, g.kinds, g.older_than_d)) return { why: `cleanup grant ${g.id}'s scope doesn't match its digest: ignored` };
   const j = db.query<{ actor: string; command: string }, [number]>("SELECT actor, command FROM perm_journal WHERE id = ?").get(g.journal);
   if (!j || j.actor !== "cli:owner" || j.command !== redact(grantLine(g))) return { why: `cleanup grant ${g.id} has no matching owner entry in the journal: ignored` };
@@ -84,8 +94,10 @@ export function liveCleanGrant(db: Database, host: string, now = nowS()): { gran
 
 export function revokeClean(db: Database, ctx: Ctx, id: number, now = nowS()) {
   ensureGrants(db);
-  const n = db.run("UPDATE storage_clean_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL", [now, ctx.actor, id]).changes;
-  if (!n) throw new BoardError(`no live cleanup grant ${id}`, "not_found", "chaos storage clean grants");
+  gl.ledgered(db, ctx, () => ({ event: "revoke", source: "storage-clean", ref: id, command: `storage clean revoke ${id}` }), () => {
+    const n = db.run("UPDATE storage_clean_grants SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL", [now, ctx.actor, id]).changes;
+    if (!n) throw new BoardError(`no live cleanup grant ${id}`, "not_found", "chaos storage clean grants");
+  }, now);
   return { revoked: id, compact: `cleanup grant ${id} revoked: the next apply under it is refused` };
 }
 

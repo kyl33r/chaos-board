@@ -24,6 +24,7 @@ import { classify } from "./perm-classes";
 import * as journal from "./perm-journal";
 import { editExternal, externalLines, parseExternal, type ExtRule, type ExtSpec } from "./perms-external";
 import { localStamp } from "./clock";
+import * as gl from "./grant-ledger";
 
 export interface Rules { allow: string[]; ask: string[]; deny: string[] }
 export type Mode = "explicit" | "audit";
@@ -35,6 +36,15 @@ export function permsFile(db: Database) {
   return env("PERMISSIONS_FILE") ?? `${dirname((db as any).filename || ".")}/permissions.json`;
 }
 
+/**
+ * A rule's holder (grant-ledger.ts): "@<pane> <pattern>" binds an allow rule to one pane; a rule without one is
+ * for every agent. An agent's own allow rule is always written bound to its pane.
+ */
+export function holderOf(rule: string): { holder: string | null; pattern: string } {
+  const m = /^@([\w.-]{1,60})\s+(.*)$/.exec(rule.trim());
+  return m ? { holder: m[1], pattern: m[2] } : { holder: null, pattern: rule };
+}
+
 /** A pattern against a command line: `*` matches anything (spaces too); "x *" also matches "x". */
 export function matches(pattern: string, cmd: string) {
   const p = pattern.trim().replace(/\s+/g, " "), c = cmd.trim().replace(/\s+/g, " ");
@@ -42,8 +52,12 @@ export function matches(pattern: string, cmd: string) {
   return new RegExp(`^${p.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(c);
 }
 
-export function decide(r: Rules, cmd: string): { decision: Decision | null; rule: string | null } {
-  for (const d of LISTS) { const rule = r[d].find((p) => matches(p, cmd)); if (rule) return { decision: d, rule }; }
+/** The rule that decides a command (deny, ask, allow). An allow rule bound to a pane counts only for that pane. */
+export function decide(r: Rules, cmd: string, pane?: string | null): { decision: Decision | null; rule: string | null } {
+  for (const d of LISTS) {
+    const rule = r[d].find((p) => { const h = holderOf(p); return matches(h.pattern, cmd) && (!h.holder || (d === "allow" && h.holder === pane)); });
+    if (rule) return { decision: d, rule };
+  }
   return { decision: null, rule: null };
 }
 
@@ -101,37 +115,91 @@ const ownerAtTty = (ctx: Ctx, o: { tty: boolean }, what: string) => {
     throw new BoardError("only the owner, at a terminal, changes the rules", "forbidden", `the owner runs ${PRODUCT.cli} perms ${what} … in their own terminal`);
 };
 
-/** chaos perms allow|ask|deny|rm <pattern>, perms accept, perms mode explicit|audit: the owner, at a real terminal, only. */
+/** Save the file and write its ledger row in one transaction: the row first, so a row that can't be written leaves the file as it was. */
+function saveLedgered(db: Database, ctx: Ctx, r: File, rows: gl.GrantRecord[]) {
+  gl.inTx(db, () => {
+    const caller = gl.callerOf(db, ctx);
+    for (const row of rows) gl.record(db, ctx, row, undefined, caller);
+    save(db, r);
+  });
+}
+
+/** chaos perms allow|ask|deny|rm <pattern>, perms accept, perms mode explicit|audit: the owner, at a real terminal, only. Each edit is a ledger row. */
 export async function editRules(db: Database, ctx: Ctx, o: { tty: boolean }, verb: Verb, pattern = "") {
   ownerAtTty(ctx, o, verb);
   const cur = loadRules(db);
-  if (verb === "accept") { save(db, cur.file); return cur.file; }
+  if (verb === "accept") { saveLedgered(db, ctx, cur.file, [{ event: "grant", source: "perms-file", ref: "accept", command: "perms accept", scope: `trust ${cur.path} as it is now (its allow and ask rules count again)` }]); return cur.file; }
   if (!cur.trusted) throw new BoardError(`${cur.path} changed outside the board`, "conflict", `check it: ${PRODUCT.cli} perms list; then trust it: ${PRODUCT.cli} perms accept`);
   const r = cur.file;
   if (verb === "mode") {
     if (pattern !== "explicit" && pattern !== "audit") throw new BoardError("the mode is explicit or audit", "invalid", `${PRODUCT.cli} perms mode audit`);
+    const was = r.mode;
     r.mode = pattern;
-    save(db, r);
+    saveLedgered(db, ctx, r, [{ event: "grant", source: "perms-mode", ref: "mode", command: `perms mode ${pattern}`, scope: `mode ${was} → ${pattern}` }]);
     return r;
   }
-  const p = runLine(pattern);
+  let p = runLine(pattern);
   if (!p || p.length > 200) throw new BoardError("a pattern is 1 to 200 characters", "invalid", `e.g. ${PRODUCT.cli} perms allow "item done *"`);
+  const rows: gl.GrantRecord[] = [];
+  if (verb === "allow" && !holderOf(p).holder) {
+    const holder = gl.holderFor(gl.callerOf(db, ctx));
+    if (holder !== gl.ANY) p = `@${holder.replace(/[^\w.-]/g, "-")} ${p}`;
+  }
+  const had = LISTS.filter((d) => r[d].includes(p));
   for (const d of LISTS) r[d] = r[d].filter((x) => x !== p);
   if (verb !== "rm") r[verb].push(p);
-  save(db, r);
+  for (const d of had) if (d !== verb) rows.push(d === "allow" ? { event: "revoke", source: "perms", ref: `allow:${p}`, command: `perms rm ${p}`, holder: holderOf(p).holder ?? gl.ANY }
+    : { event: "grant", source: `perms-${d}`, ref: `${d}:${p}`, command: `perms rm ${p}`, scope: `no longer ${d === "deny" ? "refused" : "asked"}: ${p}` });
+  if (verb === "allow") rows.push({ event: "grant", source: "perms", ref: `allow:${p}`, command: `perms allow ${p}`, scope: `an agent runs "${holderOf(p).pattern}" as the owner`, holder: holderOf(p).holder ?? gl.ANY });
+  if (verb === "ask" || verb === "deny") rows.push({ event: "revoke", source: `perms-${verb}`, ref: `${verb}:${p}`, command: `perms ${verb} ${p}`, scope: `${verb === "deny" ? "refused" : "asked first"}: ${p}` });
+  saveLedgered(db, ctx, r, rows);
   return r;
+}
+
+/**
+ * End an allow rule from its ledger row (chaos grants revoke, the Revoke button): only an allow rule, which only
+ * takes access away, so no terminal is needed. The file must be trusted, as for every edit.
+ */
+export function revokeAllow(db: Database, ctx: Ctx, source: "perms" | "external", ref: string) {
+  const cur = loadRules(db);
+  if (!cur.trusted) throw new BoardError(`${cur.path} changed outside the board`, "conflict", `the owner checks it: ${PRODUCT.cli} perms list; then ${PRODUCT.cli} perms accept`);
+  if (source === "perms") {
+    const p = ref.replace(/^allow:/, "");
+    if (!cur.file.allow.includes(p)) throw new BoardError(`no allow rule "${p}"`, "not_found", `${PRODUCT.cli} perms list`);
+    saveLedgered(db, ctx, { ...cur.file, allow: cur.file.allow.filter((x) => x !== p) }, [{ event: "revoke", source: "perms", ref: `allow:${p}`, command: `perms rm ${p}`, holder: holderOf(p).holder ?? gl.ANY }]);
+    return;
+  }
+  const rule = cur.file.external.find((x) => x.id === ref);
+  if (!rule || rule.decision !== "allow") throw new BoardError(`no external allow rule ${ref}`, "not_found", `${PRODUCT.cli} perms list`);
+  saveLedgered(db, ctx, { ...cur.file, external: cur.file.external.filter((x) => x.id !== ref) }, [{ event: "revoke", source: "external", ref, command: `perms rm --external ${ref} (${rule.argv.join(" ")})`, holder: rule.holder ?? gl.ANY }]);
 }
 
 /**
  * chaos perms allow|ask|deny --external <pattern> [scope], perms rm --external <id>: the owner, at a real
  * terminal, only; the file must be trusted, as for [board] edits (perms-external.ts holds the rules).
  */
-export async function editExternalRules(db: Database, ctx: Ctx, o: { tty: boolean }, verb: "allow" | "ask" | "deny" | "rm", spec: ExtSpec) {
+export async function editExternalRules(db: Database, ctx: Ctx, o: { tty: boolean }, verb: "allow" | "ask" | "deny" | "rm", spec: ExtSpec & { holder?: string }) {
   ownerAtTty(ctx, o, `${verb} --external`);
   const cur = loadRules(db);
   if (!cur.trusted) throw new BoardError(`${cur.path} changed outside the board`, "conflict", `check it: ${PRODUCT.cli} perms list; then trust it: ${PRODUCT.cli} perms accept`);
   const r = editExternal(cur.file.external, verb, spec);
-  save(db, { ...cur.file, external: r.rules });
+  if (r.rule && r.rule.decision === "allow") {
+    const holder = gl.holderFor(gl.callerOf(db, ctx), spec.holder);
+    if (holder !== gl.ANY) r.rule.holder = holder;
+  } else if (spec.holder) throw new BoardError("--holder binds an allow rule; ask and deny hold for everyone", "invalid", `${PRODUCT.cli} perms ${verb} --external "…"`);
+  const gone = verb === "rm" ? cur.file.external.find((x) => x.id === (spec.id ?? spec.pattern)) : null;
+  const rule = r.rule;
+  const rows: gl.GrantRecord[] = [];
+  if (gone) rows.push(gone.decision === "allow" ? { event: "revoke", source: "external", ref: gone.id, command: `perms rm --external ${gone.id} (${gone.argv.join(" ")})`, holder: gone.holder ?? gl.ANY }
+    : { event: "grant", source: `external-${gone.decision}`, ref: gone.id, command: `perms rm --external ${gone.id} (${gone.argv.join(" ")})`, scope: `no longer ${gone.decision === "deny" ? "refused" : "asked"}: ${gone.argv.join(" ")}` });
+  if (rule) {
+    const scope = [rule.class ?? null, rule.repo ? `repo ${rule.repo}` : null, rule.remote ? `remote ${rule.remote}` : null, rule.branch ? `branch ${rule.branch}` : null, rule.capability ? `capability ${rule.capability}` : null].filter(Boolean).join(" · ");
+    const until = rule.until ? Math.floor(new Date(`${rule.until}T23:59:59`).getTime() / 1000) : null;
+    rows.push(rule.decision === "allow"
+      ? { event: "grant", source: "external", ref: rule.id, command: `perms allow --external "${rule.argv.join(" ")}"${rule.until ? ` --until ${rule.until}` : ""}`, scope: scope || "an external command", until, holder: rule.holder ?? gl.ANY }
+      : { event: "revoke", source: `external-${rule.decision}`, ref: rule.id, command: `perms ${rule.decision} --external "${rule.argv.join(" ")}"`, scope: `${rule.decision === "deny" ? "refused" : "asked first"} everywhere` });
+  }
+  saveLedgered(db, ctx, { ...cur.file, external: r.rules }, rows);
   return r.rule;
 }
 
@@ -151,10 +219,10 @@ const paneOf = (ctx: Ctx) => ctx.actor.replace(/^(cli|mcp):/, "");
  * rule, explicit mode passes it to the command's own checks and audit mode goes by its class (perm-classes.ts).
  * In audit mode a secret-class command needs an exact allow rule (no *), never a class or a wildcard.
  */
-export function verdict(rules: Rules, mode: Mode, cmd: string) {
+export function verdict(rules: Rules, mode: Mode, cmd: string, pane?: string | null) {
   const k = classify(cmd);
   const klass = k?.id ?? "unclassified";
-  const { decision, rule } = decide(rules, cmd);
+  const { decision, rule } = decide(rules, cmd, pane);
   if (decision === "deny") return { decision: "refused" as const, klass, by: `rule deny: ${rule}`, ask: false };
   if (decision === "ask") return { decision: "refused" as const, klass, by: `rule ask: ${rule}`, ask: true };
   if (decision === "allow") {
@@ -179,7 +247,7 @@ export const exitOf = (e: unknown) => (e instanceof BoardError && e.code === "in
 export function admit(db: Database, ctx: Ctx, cmd: string, names: string[] = []): { ctx: Ctx; done: (exit: number) => void } {
   if (ctx.role === "owner" || ctx.role === "import") return { ctx, done: () => {} };
   const l = loadRules(db);
-  const v = verdict(l.rules, l.mode, cmd);
+  const v = verdict(l.rules, l.mode, cmd, paneOf(ctx));
   const entry = { actor: ctx.actor, session: ctx.session ?? null, pane: paneOf(ctx), mode: l.mode, command: cmd, class: v.klass, decision: v.decision, by: v.by };
   const ruled = v.by.startsWith("rule ");
   const log = (d: "allowed" | "refused") => ruled && logUse(db, { actor: ctx.actor, session: ctx.session, pane: paneOf(ctx), host: deps.here()[0] ?? "", names, command: cmd, decision: d, why: v.by.replace(/^rule /, "") });
@@ -204,9 +272,9 @@ export function admit(db: Database, ctx: Ctx, cmd: string, names: string[] = [])
 export function checkLines(db: Database, ctx: Ctx, cmd: string) {
   cmd = runLine(cmd);
   const l = loadRules(db);
-  const v = verdict(l.rules, l.mode, cmd);
+  const v = verdict(l.rules, l.mode, cmd, ctx.role === "owner" ? null : paneOf(ctx));
   const you = ctx.role === "owner" ? "You: the owner (never held by the rules)" : `You: ${ctx.actor}, an agent`;
-  const { rule } = decide(l.rules, cmd);
+  const { rule } = decide(l.rules, cmd, ctx.role === "owner" ? null : paneOf(ctx));
   const what = v.decision === "passed"
     ? (/^secrets run \S.* --host \S+/.test(cmd) ? "no rule: refused (a secret on a host needs an exact allow rule)" : "no rule: the command's own checks apply (owner-only commands refuse agents)")
     : v.by.startsWith("rule deny") ? `deny, by "${rule}" (deny beats ask and allow)`

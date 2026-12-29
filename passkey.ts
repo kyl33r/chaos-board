@@ -22,6 +22,7 @@ import { getSetting } from "./settings";
 import { DEFAULTS } from "./defaults";
 import { fromBrowserUi } from "./gate";
 import * as oa from "./owner-approvals";
+import * as gl from "./grant-ledger";
 
 const b64u = (b: Uint8Array | Buffer) => Buffer.from(b).toString("base64url");
 const unb64u = (s: unknown) => Buffer.from(String(s ?? ""), "base64url");
@@ -146,17 +147,21 @@ export function enrolConfirm(db: Database, ctx: Ctx, code: string, now = nowS())
   const want = String(code).trim().toUpperCase();
   const k = pendingKeys(db, now).find((x) => x.code === want);
   if (!k) throw new BoardError("no pending enrolment shows that code (they last 10 minutes)", "not_found", "on the phone: Approvals → Grants → Enroll this phone, then type the code it shows");
-  const journal = append(db, { actor: ctx.actor, session: ctx.session ?? null, pane: "", mode: "approval", command: `passkey enrol ${k.cred_id.slice(0, 16)} ${k.label}`, class: "approval", decision: "allowed", by: "owner", exit: 0 });
-  db.run("UPDATE passkeys SET state = 'active', activated_at = ?, journal = ? WHERE id = ?", [now, journal, k.id]);
-  logEvent(db, ctx, {}, `passkey ${k.id} (${k.label}) enrolled: approvals are phone-only`);
-  db.run("UPDATE passkeys SET state = 'revoked', revoked_at = ?, revoked_by = 'not confirmed' WHERE state = 'pending'", [now]);
-  return db.query<Passkey, [number]>("SELECT * FROM passkeys WHERE id = ?").get(k.id)!;
+  return gl.ledgered(db, ctx, () => ({ event: "grant", source: "passkey", ref: k.id, command: `approval enroll (passkey ${k.id}, ${k.label})`, scope: "this phone approves; approvals become phone-only" }), () => {
+    const journal = append(db, { actor: ctx.actor, session: ctx.session ?? null, pane: "", mode: "approval", command: `passkey enrol ${k.cred_id.slice(0, 16)} ${k.label}`, class: "approval", decision: "allowed", by: "owner", exit: 0 });
+    db.run("UPDATE passkeys SET state = 'active', activated_at = ?, journal = ? WHERE id = ?", [now, journal, k.id]);
+    logEvent(db, ctx, {}, `passkey ${k.id} (${k.label}) enrolled: approvals are phone-only`);
+    db.run("UPDATE passkeys SET state = 'revoked', revoked_at = ?, revoked_by = 'not confirmed' WHERE state = 'pending'", [now]);
+    return db.query<Passkey, [number]>("SELECT * FROM passkeys WHERE id = ?").get(k.id)!;
+  }, now);
 }
 
 export function revokeKey(db: Database, ctx: Ctx, id: number, now = nowS()) {
   ensure(db);
-  const n = db.run("UPDATE passkeys SET state = 'revoked', revoked_at = ?, revoked_by = ? WHERE id = ? AND state != 'revoked'", [now, ctx.actor, id]).changes;
-  if (!n) throw new BoardError(`no live passkey ${id}`, "not_found", "chaos approval passkeys");
+  gl.ledgered(db, ctx, () => ({ event: "revoke", source: "passkey", ref: id, command: `approval passkey revoke ${id}` }), () => {
+    const n = db.run("UPDATE passkeys SET state = 'revoked', revoked_at = ?, revoked_by = ? WHERE id = ? AND state != 'revoked'", [now, ctx.actor, id]).changes;
+    if (!n) throw new BoardError(`no live passkey ${id}`, "not_found", "chaos approval passkeys");
+  }, now);
   return { revoked: id, compact: `passkey ${id} revoked: approvals it signed stop counting; approvals stay phone-only (enrol again with chaos approval enroll)` };
 }
 

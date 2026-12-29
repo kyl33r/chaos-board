@@ -2,6 +2,7 @@
 // value from its Keychain and sends it over ssh on stdin; the host exports it for that one command. The
 // owner only; an agent through an exact perms allow rule. A fake Keychain and a fake ssh that runs the real
 // host script under a throwaway HOME, with a dummy value.
+import "./owner-probe";
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -20,6 +20,7 @@ import { CONFIG } from "./config";
 import { getSetting } from "./settings";
 import { BoardError, logEvent, type Ctx } from "./store";
 import { redact } from "./prompt";
+import * as gl from "./grant-ledger";
 
 /** Seams for tests: the notification and the home directory env files are found under. */
 export const gdeps = {
@@ -276,8 +277,9 @@ export const COMMANDS: Command[] = [
       if (never) throw new BoardError(never, "forbidden", "allow the program itself, e.g. chaos secrets allow NAME -- glab api");
       const exe = resolveExe(argv[0]);
       if (!exe) throw new BoardError(`no executable "${argv[0]}" here`, "invalid", "give a path, or a command on PATH");
-      db.run("INSERT OR IGNORE INTO secret_allow (name, argv) VALUES (?, ?)", [a.name, JSON.stringify(argv)]);
+      const added = db.run("INSERT OR IGNORE INTO secret_allow (name, argv) VALUES (?, ?)", [a.name, JSON.stringify(argv)]).changes;
       logEvent(db, ctx, {}, `secret ${a.name}: allowed for ${argv.join(" ")}`);
+      if (added) gl.record(db, ctx, { event: "grant", source: "secrets", ref: `${a.name}:${argv.join(" ")}`, command: `secrets allow ${a.name} -- ${argv.join(" ")}`, scope: `${argv.join(" ")} may use ${a.name} through secrets run` });
       return { name: a.name, allowed: db.query<{ argv: string }, [string]>("SELECT argv FROM secret_allow WHERE name = ?").all(a.name).map((r) => JSON.parse(r.argv)) };
     },
   },
@@ -285,7 +287,8 @@ export const COMMANDS: Command[] = [
     name: "secrets.disallow", tool: "secrets_disallow", write: true, summary: "Remove a command from a secret's allowlist. The owner only.",
     props: { name: { type: "string", description: "the secret's NAME" }, command: { type: "string", description: "JSON array, as allowed" }, reason: { type: "string", description: "why" } },
     required: ["name", "command"], positional: ["name"],
-    run: (db, a, ctx) => { ownerOnly(ctx); ensure(db); const r = db.run("DELETE FROM secret_allow WHERE name = ? AND argv = ?", [a.name, JSON.stringify(parseArgv(a.command))]); logEvent(db, ctx, {}, `secret ${a.name}: allow entry removed`); return { removed: r.changes }; },
+    run: (db, a, ctx) => { ownerOnly(ctx); ensure(db); const argv = parseArgv(a.command); const r = db.run("DELETE FROM secret_allow WHERE name = ? AND argv = ?", [a.name, JSON.stringify(argv)]); logEvent(db, ctx, {}, `secret ${a.name}: allow entry removed`);
+      if (r.changes) gl.record(db, ctx, { event: "revoke", source: "secrets", ref: `${a.name}:${argv.join(" ")}`, command: `secrets disallow ${a.name} -- ${argv.join(" ")}` }); return { removed: r.changes }; },
   },
   {
     name: "secrets.uses", tool: "secrets_uses", summary: "Every attempt to use a central secret, newest first: who, session, pane, host, names, the command (redacted), allowed / refused / blocked, why.",

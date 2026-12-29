@@ -22,6 +22,7 @@ import { append, verify as verifyJournal } from "./perm-journal";
 import { redact } from "./prompt";
 import { localDay, nowS } from "./clock";
 import * as ledger from "./decisions";
+import * as gl from "./grant-ledger";
 
 const DAY_S = 86_400;
 export const DEFAULT_S = DAY_S, MAX_S = 7 * DAY_S, MAX_USES = 5;
@@ -190,6 +191,9 @@ function untilOf(v: unknown, now: number): number {
 /** Write an approval as the given owner channel. Callers prove the channel first (the terminal check, or a passkey signature). */
 export function record(db: Database, ctx: Ctx, by: (typeof OWNER_CHANNELS)[number], o: { act: Action; pane: string; until: number; uses: number; proof?: string | null; request?: number | null }, now = nowS()): Approval {
   ensure(db);
+  return gl.inTx(db, () => recordIn(db, ctx, by, o, now));
+}
+function recordIn(db: Database, ctx: Ctx, by: (typeof OWNER_CHANNELS)[number], o: { act: Action; pane: string; until: number; uses: number; proof?: string | null; request?: number | null }, now: number): Approval {
   const base = { kind: o.act.kind, what: o.act.what, pane: o.pane, until: o.until, uses: o.uses };
   const digest = digestOf(base);
   const journal = append(db, { actor: by, session: ctx.session ?? null, pane: "", mode: "approval", command: journalLine({ ...base, digest }), class: "approval", decision: "allowed", by: "owner", exit: 0 });
@@ -200,6 +204,8 @@ export function record(db: Database, ctx: Ctx, by: (typeof OWNER_CHANNELS)[numbe
   db.run("UPDATE owner_approvals SET ledger_id = ? WHERE id = ?", [row.id, id]);
   if (o.request != null) db.run("UPDATE approval_requests SET state = 'approved', approval_id = ?, decided_at = ?, decided_by = ? WHERE id = ?", [id, now, by, o.request]);
   logEvent(db, { ...ctx, actor: by }, {}, `owner approval A${id}: ${base.what} for ${base.pane}`);
+  gl.record(db, by === "passkey:owner" ? { ...ctx, actor: by, browser: true } : ctx, { event: "grant", source: "approval", ref: id, command: `approve "${base.what}" --for ${base.pane}${o.request != null ? ` (request ${o.request})` : ""}`,
+    scope: `${base.uses} use${base.uses === 1 ? "" : "s"} of "${base.what}"`, until: base.until, holder: base.pane }, now);
   return get(db, id);
 }
 
@@ -293,9 +299,12 @@ export function check(db: Database, ctx: Ctx, a: { pane?: unknown; what?: unknow
 export function revoke(db: Database, ctx: Ctx, id: number, now = nowS()) {
   ensure(db);
   const a = get(db, id);
-  const n = db.run("UPDATE owner_approvals SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL", [now, ctx.actor, id]).changes;
-  if (!n) throw new BoardError(`A${id} is already revoked`, "conflict", "chaos approval list");
-  logEvent(db, ctx, {}, `owner approval A${id} revoked`);
+  gl.inTx(db, () => {
+    const n = db.run("UPDATE owner_approvals SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL", [now, ctx.actor, id]).changes;
+    if (!n) throw new BoardError(`A${id} is already revoked`, "conflict", "chaos approval list");
+    logEvent(db, ctx, {}, `owner approval A${id} revoked`);
+    gl.record(db, ctx, { event: "revoke", source: "approval", ref: id, command: `approval revoke ${id} ("${a.what}" for ${a.pane})`, holder: a.pane }, now);
+  });
   return { revoked: id, compact: `A${id} revoked: a check for "${a.what}" now fails` };
 }
 

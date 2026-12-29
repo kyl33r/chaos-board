@@ -18,7 +18,7 @@ import { getSetting } from "./settings";
 export const KINDS: readonly { kind: string; summary: string }[] = [
   { kind: "decision", summary: "a choice between paths" },
   { kind: "recommendation", summary: "a path an agent recommends, not yet chosen" },
-  { kind: "grant", summary: "the owner's grant of autonomy: its scope and exclusions (the owner only)" },
+  { kind: "grant", summary: "a grant: the owner's grant of autonomy (its scope and exclusions), or a permission grant, revoke or expiry the board records itself (grant-ledger.ts)" },
   { kind: "merge", summary: "a merge of a pull or merge request" },
   { kind: "release", summary: "a version cut" },
   { kind: "publish", summary: "a package or page made public" },
@@ -64,8 +64,19 @@ export interface Row {
   media: string;
   /** The background agent a row of work belongs to (chaos decide start --agent); empty for a row without one. */
   agent: string;
+  /** A permission grant the board recorded itself (grant-ledger.ts), as JSON; empty for every other row. */
+  audit: string;
 }
-export interface Out extends Omit<Row, "links" | "excludes" | "prev" | "hash" | "import_key"> {
+/** What a grant-ledger row records (grant-ledger.ts): what was granted, to whom, by whom, through what. */
+export interface Audit {
+  event: "grant" | "revoke" | "expire" | "refused" | "review";
+  source: string; key: string; command: string; scope: string; until: number | null; cap: number | null; holder: string | null;
+  pane: string | null; agent_token: string; harness: string; wrapper: string | null; tty: boolean; class: "owner-terminal" | "owner-page" | "agent-self-grant";
+  of: number | null;
+}
+export interface Out extends Omit<Row, "links" | "excludes" | "prev" | "hash" | "import_key" | "audit"> {
+  /** Set on a row the board recorded for a permission grant (grant-ledger.ts); null on every other row. */
+  audit: Audit | null;
   links: number[]; excludes: string[]; current: boolean; shown_status: (typeof SHOWN_STATUSES)[number];
   superseded_by: number | null; by: string; basis_text: string;
   /** In progress: when this run of in-progress rows began (a supersede that stays in progress keeps it). */
@@ -76,11 +87,11 @@ export interface Out extends Omit<Row, "links" | "excludes" | "prev" | "hash" | 
 
 const FIELDS = ["at", "project", "kind", "title", "recommended", "chosen", "basis", "basis_ref", "grant_id", "actor", "status", "status_why",
   "evidence", "scope", "excludes", "links", "supersedes", "reverses", "import_key"] as const;
-type Fields = { [K in (typeof FIELDS)[number]]: Row[K] } & { media?: string; agent?: string };
-// A row's attachment hashes and its agent join its digest only when it has them, so every row written before them
-// hashes as it did. The agent is tagged, so a value can't move between the two without breaking the chain.
+type Fields = { [K in (typeof FIELDS)[number]]: Row[K] } & { media?: string; agent?: string; audit?: string };
+// A row's attachment hashes, its agent and its grant audit join its digest only when it has them, so every row written
+// before them hashes as it did. The agent and the audit are tagged, so a value can't move between them without breaking the chain.
 const digest = (prev: string, r: Record<string, unknown>) =>
-  createHash("sha256").update(`${prev}\n${JSON.stringify([...FIELDS.map((f) => r[f] ?? null), ...(r.media ? [r.media] : []), ...(r.agent ? [["agent", r.agent]] : [])])}`).digest("hex");
+  createHash("sha256").update(`${prev}\n${JSON.stringify([...FIELDS.map((f) => r[f] ?? null), ...(r.media ? [r.media] : []), ...(r.agent ? [["agent", r.agent]] : []), ...(r.audit ? [["audit", r.audit]] : [])])}`).digest("hex");
 
 export function ensure(db: Database) {
   db.exec(`CREATE TABLE IF NOT EXISTS decisions (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, project TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL,
@@ -97,17 +108,20 @@ export function ensure(db: Database) {
   const cols = db.query<{ name: string }, []>("PRAGMA table_info(decisions)").all().map((c) => c.name);
   if (!cols.includes("media")) db.exec("ALTER TABLE decisions ADD COLUMN media TEXT NOT NULL DEFAULT ''");
   if (!cols.includes("agent")) db.exec("ALTER TABLE decisions ADD COLUMN agent TEXT NOT NULL DEFAULT ''");
+  if (!cols.includes("audit")) db.exec("ALTER TABLE decisions ADD COLUMN audit TEXT NOT NULL DEFAULT ''");
 }
 /** Reads create the tables when missing (a fresh board), nothing else. */
-const ready = (db: Database) => { if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'decisions'").get()) ensure(db); };
+const ready = (db: Database) => {
+  if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'decisions'").get() || !db.query("SELECT 1 FROM pragma_table_info('decisions') WHERE name = 'audit'").get()) ensure(db);
+};
 
 function append(db: Database, r: Fields): number {
   ensure(db);
   const write = () => {
     const prev = db.query<{ value: string }, []>("SELECT value FROM decision_meta WHERE key = 'head'").get()?.value ?? "";
     const hash = digest(prev, r);
-    const id = Number(db.run(`INSERT INTO decisions (${FIELDS.join(", ")}, media, agent, prev, hash) VALUES (${FIELDS.map(() => "?").join(", ")}, ?, ?, ?, ?)`,
-      [...FIELDS.map((f) => r[f] ?? null), r.media ?? "", r.agent ?? "", prev, hash] as any[]).lastInsertRowid);
+    const id = Number(db.run(`INSERT INTO decisions (${FIELDS.join(", ")}, media, agent, audit, prev, hash) VALUES (${FIELDS.map(() => "?").join(", ")}, ?, ?, ?, ?, ?)`,
+      [...FIELDS.map((f) => r[f] ?? null), r.media ?? "", r.agent ?? "", r.audit ?? "", prev, hash] as any[]).lastInsertRowid);
     db.run("INSERT INTO decision_meta (key, value) VALUES ('head', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [hash]);
     return id;
   };
@@ -136,9 +150,9 @@ export const basisText = (b: Basis, ref: string) => (ref ? `${b}:${ref}` : b);
 function outOf(r: Row, next: Map<number, Row>, before: Out | null): Out {
   const later = next.get(r.id) ?? null;
   const shown = later ? (later.reverses === r.id ? "reversed" : "superseded") : r.status;
-  const { prev: _p, hash: _h, import_key: _k, ...rest } = r;
+  const { prev: _p, hash: _h, import_key: _k, audit: _a, ...rest } = r;
   const wasActive = before?.status === "in progress" ? before.active_since : null;
-  return { ...rest, agent: r.agent ?? "", links: JSON.parse(r.links), excludes: r.excludes ? r.excludes.split("\n") : [], current: !later, shown_status: shown,
+  return { ...rest, audit: r.audit ? JSON.parse(r.audit) as Audit : null, agent: r.agent ?? "", links: JSON.parse(r.links), excludes: r.excludes ? r.excludes.split("\n") : [], current: !later, shown_status: shown,
     superseded_by: later?.id ?? null, by: byOf(r.actor), basis_text: basisText(r.basis, r.basis_ref),
     active_since: r.status === "in progress" ? wasActive ?? r.at : null, ran_s: r.status !== "in progress" && wasActive != null ? Math.max(0, r.at - wasActive) : null };
 }
@@ -157,9 +171,12 @@ export function get(db: Database, id: number): Out {
   return r;
 }
 
+/** A grant of autonomy the owner recorded (decide grant): not a row the grant ledger wrote for a permission grant. */
+export const isOwnerGrant = (r: Out) => r.kind === "grant" && !r.audit;
+
 /** The current grant row with this name, or null. */
 export function grantNamed(db: Database, name: string): Out | null {
-  return all(db).find((r) => r.kind === "grant" && r.current && r.shown_status !== "reversed" && r.title === name) ?? null;
+  return all(db).find((r) => isOwnerGrant(r) && r.current && r.shown_status !== "reversed" && r.title === name) ?? null;
 }
 
 export function kinds(db: Database): { kind: string; summary: string; builtin: boolean; by?: string }[] {
@@ -302,13 +319,22 @@ export function decide(db: Database, ctx: Ctx, a: DecideIn): Out {
 export function supersede(db: Database, ctx: Ctx, id: number, a: DecideIn): Out {
   const old = get(db, id);
   if (!old.current) throw new BoardError(`D${id} is already ${old.shown_status} by D${old.superseded_by}`, "conflict", `supersede the current row: chaos decide supersede ${chainHead(db, id)} …`);
+  if (old.audit) throw new BoardError(`D${id} is the grant ledger's record of a permission change: it is never changed`, "forbidden", "revoke the grant itself: chaos grants revoke <D id>");
   if (old.kind === "grant") ownerOnly(ctx, "changes or revokes a grant");
   if (a.kind === "grant") bad("a row can't become a grant", "chaos decide grant <name> --scope … --exclude …");
   const row = build(db, ctx, a, old);
   const same = (["project", "kind", "title", "recommended", "chosen", "basis", "basis_ref", "status", "status_why", "evidence", "links", "agent"] as const)
     .every((k) => String(row[k]) === String(k === "links" ? JSON.stringify(old.links) : old[k]));
   if (same) bad(`nothing changes D${id}`, "pass what changed: --status, --chosen, --evidence, --why, …");
-  return get(db, append(db, row));
+  if (old.kind !== "grant") return get(db, append(db, row));
+  // A change to the owner's grant of autonomy widens or narrows what agents may do: its grant-ledger row lands with it.
+  const gl = require("./grant-ledger") as typeof import("./grant-ledger");
+  return gl.inTx(db, () => {
+    const out = get(db, append(db, row));
+    gl.record(db, ctx, row.status === "reversed" ? { event: "revoke", source: "ledger", ref: old.title, command: `decide supersede ${id} --status reversed (grant ${old.title}, D${out.id})` }
+      : { event: "grant", source: "ledger", ref: old.title, command: `decide supersede ${id} (grant ${old.title}, D${out.id})`, scope: out.scope });
+    return out;
+  });
 }
 
 /** The current row at the end of a supersede chain. */
@@ -375,11 +401,38 @@ export function recordGrant(db: Database, ctx: Ctx, a: { name?: unknown; scope?:
   const scope = text(a.scope, "scope", 300, true);
   const excludes = String(a.exclude ?? "").split(/[;\n]/).map((s) => text(s, "exclude", 200)).filter(Boolean);
   const old = grantNamed(db, name);
+  const gl = require("./grant-ledger") as typeof import("./grant-ledger");
+  return gl.inTx(db, () => {
+    const row = get(db, append(db, {
+      at: nowS(), project: text(a.project ?? "all", "project", 60, true), kind: "grant", title: name, recommended: "", chosen: `granted: ${scope}`,
+      basis: "owner", basis_ref: "", grant_id: null, actor: ctx.actor, status: "applied", status_why: "", evidence: text(a.evidence, "evidence", 2000),
+      scope, excludes: excludes.join("\n"), links: "[]", supersedes: old?.id ?? null, reverses: null, import_key: null,
+    }));
+    gl.record(db, ctx, { event: "grant", source: "ledger", ref: name, command: `decide grant ${name} --scope "${scope}"${excludes.length ? ` --exclude "${excludes.join("; ")}"` : ""} (D${row.id})`, scope: `${row.project === "all" ? "every project" : row.project}: ${scope}`, holder: row.project === "all" ? "any agent" : `agents on ${row.project}` });
+    return row;
+  });
+}
+
+/**
+ * The grant ledger's write (grant-ledger.ts): one kind `grant` row for a permission granted, revoked, expired or
+ * refused, with what and who in its audit. Inside the caller's transaction, so the grant and its row land together
+ * or neither does. No setting or grant turns it off: the caller never asks one.
+ */
+export function appendAudit(db: Database, f: { actor: string; title: string; chosen: string; basis: Basis; basis_ref: string; status_why: string; evidence: string; audit: Audit }, at = nowS()): Out {
+  const clean = (v: string, max: number) => redact(String(v ?? "")).replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060\ufeff]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+  const audit = { ...f.audit, command: clean(f.audit.command, 400), scope: clean(f.audit.scope, 300) };
   return get(db, append(db, {
-    at: nowS(), project: text(a.project ?? "all", "project", 60, true), kind: "grant", title: name, recommended: "", chosen: `granted: ${scope}`,
-    basis: "owner", basis_ref: "", grant_id: null, actor: ctx.actor, status: "applied", status_why: "", evidence: text(a.evidence, "evidence", 2000),
-    scope, excludes: excludes.join("\n"), links: "[]", supersedes: old?.id ?? null, reverses: null, import_key: null,
+    at, project: "all", kind: "grant", title: clean(f.title, 200), recommended: "", chosen: clean(f.chosen, 500), basis: f.basis, basis_ref: clean(f.basis_ref, 120), grant_id: null,
+    actor: f.actor, status: "applied", status_why: clean(f.status_why, 300), evidence: clean(f.evidence, 2000), scope: audit.scope, excludes: "", links: "[]",
+    supersedes: null, reverses: null, import_key: null, audit: JSON.stringify(audit),
   }));
+}
+
+/** Every row the grant ledger wrote, oldest first, each with its audit. */
+export function auditRows(db: Database): (Out & { audit: Audit })[] {
+  ready(db);
+  const rows = db.query<Row, []>("SELECT * FROM decisions WHERE audit != '' ORDER BY id").all();
+  return rows.map((r) => outOf(r, new Map(), null) as Out & { audit: Audit });
 }
 
 export function addKind(db: Database, ctx: Ctx, kind: unknown, summary: unknown): { kind: string; summary: string } {
@@ -483,7 +536,7 @@ export function counts(rows: Out[]) {
 const day = (s: number) => localDay(s * 1000);
 const clip = (s: string, w: number) => (s.length > w ? `${s.slice(0, w - 1)}…` : s);
 export function lineOf(r: Out): string {
-  const what = r.kind === "grant" ? `scope: ${r.scope}` : r.chosen ? `chose: ${r.chosen}` : r.recommended ? `recommends: ${r.recommended}` : "";
+  const what = r.audit ? `${r.audit.class}${r.audit.holder ? `, for ${r.audit.holder}` : ""}` : r.kind === "grant" ? `scope: ${r.scope}` : r.chosen ? `chose: ${r.chosen}` : r.recommended ? `recommends: ${r.recommended}` : "";
   return `D${String(r.id).padEnd(4)} ${day(r.at)} ${clip(r.project, 14).padEnd(14)} ${clip(r.kind, 10).padEnd(10)} ${clip(r.shown_status, 13).padEnd(13)} ${clip(r.title, 60)}${what ? ` | ${clip(what, 50)}` : ""} | ${r.basis_text} | ${r.by}`;
 }
 export function listText(rows: Out[]): string {
@@ -517,7 +570,7 @@ export function pendingOwner(db: Database): Out[] {
 /** What the Ledger page reads: every row (history too), the grants, the kinds, the chain. */
 export function ledgerView(db: Database) {
   const rows = all(db);
-  return { rows, grants: rows.filter((r) => r.kind === "grant" && r.current), kinds: kinds(db), counts: counts(rows.filter((r) => r.current)), chain: verify(db), bases: BASIS_LABEL,
+  return { rows, grants: rows.filter((r) => isOwnerGrant(r) && r.current), kinds: kinds(db), counts: counts(rows.filter((r) => r.current)), chain: verify(db), bases: BASIS_LABEL,
     active: active(db), stale_h: staleHours(db) };
 }
 

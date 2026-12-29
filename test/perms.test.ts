@@ -2,6 +2,7 @@
 // database. Deny beats ask beats allow. The person at a terminal is the owner; agents get only what the
 // rules say. Only the owner, at a real terminal, edits the rules, and a file changed any other way is not
 // trusted (its allow and ask rules are ignored; deny still holds). Every rule decision is logged.
+import "./owner-probe";
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

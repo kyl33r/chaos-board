@@ -64,6 +64,10 @@ export function serve(port: number) {
   const checkIds = () => import("./identities").then((m) => m.verifyIdentities(db, { due: true })).catch((e) => console.error("identity checks", e));
   setTimeout(checkIds, 60_000);
   setInterval(checkIds, 15 * 60_000);
+  // Grant expiries (grant-ledger.ts): a grant whose end passed gets its own ledger row, once.
+  const sweepGrants = () => import("./grant-ledger").then((m) => m.sweepExpiries(db)).catch((e) => console.error("grant expiries", e));
+  setTimeout(sweepGrants, 5_000);
+  setInterval(sweepGrants, 60_000);
   ensureToken(); // launchers on this machine POST /api/runs/* with it (docs/runs.md)
   startPoller(db); // processes per machine, every procs.poll_s (docs/processes.md)
 

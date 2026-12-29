@@ -34,6 +34,7 @@ import * as grants from "./storage-grants";
 import * as ledger from "./decisions";
 import { INBOX, ops as store } from "./store";
 import { localStamp } from "./clock";
+import * as gl from "./grant-ledger";
 
 const here = () => hostname().split(".")[0];
 const GB = 1024 ** 3;
@@ -382,8 +383,8 @@ export function removals(r: CleanRequest): grants.Removal[] {
   ];
 }
 /** The machine's live cleanup grant and what of the request it doesn't cover. */
-function coverage(db: Database, r: CleanRequest, now: number): { grant: grants.CleanGrant | null; why: string | null; missing: { what: string; why: string }[] } {
-  const g = grants.liveCleanGrant(db, r.host, now);
+function coverage(db: Database, r: CleanRequest, now: number, who?: { pane: string | null; agent_token: string }): { grant: grants.CleanGrant | null; why: string | null; missing: { what: string; why: string }[] } {
+  const g = grants.liveCleanGrant(db, r.host, now, who);
   if ("why" in g) return { grant: null, why: g.why, missing: [] };
   return { grant: g.grant, why: null, missing: grants.uncovered(g.grant, removals(r)) };
 }
@@ -409,7 +410,8 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
   let under: grants.CleanGrant | null = null;
   if (!owner) {
     if (ctx.browser) throw new BoardError("only the owner, at a terminal, applies a cleanup (the page never does)", "forbidden", `the owner types: ${applyLine(id)}`);
-    const c = coverage(db, r, now);
+    const c = coverage(db, r, now, gl.callerOf(db, ctx));
+    if (!c.grant && c.why?.includes("covers only its holder")) throw gl.refuseHolder(db, ctx, `storage clean apply ${id}`, /is for (.*), not /.exec(c.why)?.[1] ?? "another pane");
     if (!c.grant) throw new BoardError(`only the owner, at a terminal, applies a cleanup (${c.why})`, "forbidden", `the owner types: ${applyLine(id)}; or grants cleanups on ${r.host}: ${grants.ownerGrantLine(r.host, grants.CLEAN_KINDS, 7, now)}`);
     if (c.missing.length) throw new BoardError(`cleanup grant ${c.grant.id} doesn't cover all of request ${id}: ${c.missing.slice(0, 5).map((m) => `${m.what} (${m.why})`).join("; ")}${c.missing.length > 5 ? ` and ${c.missing.length - 5} more` : ""}`, "forbidden", `the owner types: ${applyLine(id)}; or ask again for only what the grant covers`);
     under = c.grant;

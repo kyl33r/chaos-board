@@ -73,8 +73,8 @@ function resourceGrants(db: Database, now: number): GrantRow[] {
 
 function ledgerGrants(db: Database): GrantRow[] {
   if (!hasTable(db, "decisions")) return [];
-  const { all } = require("./decisions") as typeof import("./decisions");
-  return all(db).filter((r) => r.kind === "grant" && r.current && r.shown_status !== "reversed").map((r) => ({
+  const { all, isOwnerGrant } = require("./decisions") as typeof import("./decisions");
+  return all(db).filter((r) => isOwnerGrant(r) && r.current && r.shown_status !== "reversed").map((r) => ({
     source: "ledger", id: `D${r.id}`, title: r.title, project: r.project, holder: r.project === "all" ? "any agent" : `agents on ${r.project}`,
     scope: [r.scope, r.excludes.length ? `not: ${r.excludes.join("; ")}` : null].filter(Boolean).join(" · "),
     until: null, until_text: "until revoked", by: r.by, at: r.at, revoke: `${B} decide supersede ${r.id} --status reversed`, note: null }));

@@ -53,6 +53,7 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/filter-defaults": ["settings.get"], // the filter's starting state: board.default_filter + filter.tags
   "/api/denials": ["denials.list", "denials.show"],
   "/api/passkey/state": ["approval.passkeys"],
+  "/api/grants/self": ["grants.review"], // Approvals → Grants, the agent self-grants filter
   "/api/perms": [], // Approvals → Allow rules, read-only: `chaos perms list` and `chaos perms review`, CLI built-ins
   // Human-only (docs/permissions.md): no registry op on purpose; agents get 403. See HUMAN_ONLY below.
 };

@@ -33,6 +33,8 @@ export interface ExtRule {
   remote?: string; remote_url?: string; branch?: string;
   until?: string; added_at?: string; // YYYY-MM-DD
   capability?: string; wide?: boolean;
+  /** The pane the allow is for (grant-ledger.ts); absent: every agent. */
+  holder?: string;
 }
 
 export const MAX_DAYS = 14;
@@ -62,7 +64,7 @@ export function parseExternal(v: unknown): ExtRule[] {
     if (!Array.isArray(o.argv) || !o.argv.length || !o.argv.every((w) => typeof w === "string" && w)) continue;
     const rule: ExtRule = { id: o.id as string, decision: o.decision as ExtDecision, argv: o.argv as string[] };
     if (o.class === "read" || o.class === "write") rule.class = o.class;
-    for (const k of ["repo", "repo_id", "repo_root", "remote", "remote_url", "branch", "until", "added_at", "capability"] as const) if (str(o[k])) rule[k] = o[k] as string;
+    for (const k of ["repo", "repo_id", "repo_root", "remote", "remote_url", "branch", "until", "added_at", "capability", "holder"] as const) if (str(o[k])) rule[k] = o[k] as string;
     if (o.wide === true) rule.wide = true;
     out.push(rule);
   }
@@ -104,6 +106,8 @@ const branchMatch = (pat: string, b: string) => (pat.endsWith("*") ? b.startsWit
 
 export interface Policy {
   external: ExtRule[];
+  /** The pane asking (the hook's environment): an allow bound to another pane doesn't count for it. */
+  pane?: string | null;
   /** [board] deny/ask, for a `chaos …` segment of the line: the matching rule's decision, or null. */
   board: (line: string) => "deny" | "ask" | null;
 }
@@ -167,8 +171,10 @@ export function decideExternal(p: Policy, cmd: string, cwd: string, o: { today?:
   const g = normalizeGit(words);
   if (g.other.length) return none(`git ${g.other.join(" ")} changes what git runs: never allowed by a rule`);
   const dir = g.dirs.reduce((d, x) => (isAbsolute(x) ? x : resolve(d, x)), cwd);
-  const hits = allows.filter((r) => matchArgv(r.argv, g.argv));
-  if (!hits.length) return none("no external rule matches");
+  const matched = allows.filter((r) => matchArgv(r.argv, g.argv));
+  if (!matched.length) return none("no external rule matches");
+  const hits = matched.filter((r) => !r.holder || r.holder === p.pane);
+  if (!hits.length) return { decision: "ask", rule: matched[0].id, reason: `rule ${matched[0].id} is for ${matched[0].holder}, not ${p.pane ?? "a session with no pane"}: the owner decides` };
   // 3. a matching allow decides only when it's live and its scope holds
   const push = readPush(g.argv);
   if (push?.never) return { decision: "ask", rule: hits[0].id, reason: `${push.never}: never approved by a rule; the owner decides` };
@@ -282,16 +288,38 @@ export function policyOf(db: Database): Policy & { trusted: boolean } {
   const { loadRules, decide } = require("./perms") as typeof import("./perms");
   const l = loadRules(db);
   const external = l.trusted ? l.file.external : l.file.external.filter((r) => r.decision === "deny");
-  return { external, trusted: l.trusted, board: (line) => { const d = decide(l.rules, line).decision; return d === "deny" || d === "ask" ? d : null; } };
+  return { external, trusted: l.trusted, pane: (require("./grant-ledger") as typeof import("./grant-ledger")).paneFromEnv(db), board: (line) => { const d = decide(l.rules, line).decision; return d === "deny" || d === "ask" ? d : null; } };
 }
 
 const JOURNALED = { allow: "allowed", deny: "refused", ask: "asked" } as const;
+
+/** Commands that only read: a plain line made of one of these (and, for git and gh, a reading subcommand) isn't a write. */
+const READS = new Set(["ls", "cat", "head", "tail", "less", "more", "grep", "rg", "ag", "wc", "pwd", "echo", "printf", "which", "whoami", "id", "date", "uname", "hostname", "ps", "top", "df", "du",
+  "stat", "file", "find", "tree", "diff", "cmp", "sort", "uniq", "cut", "tr", "jq", "printenv", "true", "false", "test", "[", "realpath", "dirname", "basename", "sleep", "uptime", "type", "man"]);
+const GIT_READS = new Set(["status", "log", "diff", "show", "branch", "rev-parse", "remote", "ls-files", "ls-tree", "describe", "blame", "grep", "shortlog", "cat-file", "merge-base", "rev-list", "reflog", "config", "worktree", "tag", "stash", "fetch", "help", "version"]);
+const GH_READS = /^(pr|issue|run|release|repo|workflow) (view|list|status|diff|checks)\b|^api (?!.*(-X|--method)\s*(POST|PUT|PATCH|DELETE))|^auth status|^search /i;
+
+/**
+ * Whether a Bash line the hook has no opinion on writes: anything not one plain read. A line that isn't one plain
+ * command (operators, expansions) counts as a write, since the hook can't see what it does. find with -delete or
+ * -exec, a git subcommand that changes refs or files, and gh outside its reads count as writes.
+ */
+export function writeClass(cmd: string): boolean {
+  const w = plainWords(cmd);
+  if (!w || !w.length) return true;
+  const name = w[0].slice(w[0].lastIndexOf("/") + 1);
+  if (BOARD_NAMES.has(name)) return false; // the board's own [board] rules and its journal cover it
+  if (name === "find") return w.some((x) => x === "-delete" || x === "-exec" || x === "-execdir" || x === "-ok");
+  if (name === "git") { const g = normalizeGit(w); const sub = g.argv[1] ?? ""; return !GIT_READS.has(sub) || (sub === "branch" && g.argv.length > 2) || (sub === "tag" && g.argv.length > 2) || (sub === "stash" && g.argv[2] !== "list" && g.argv[2] !== "show") || (sub === "config" && !g.argv.includes("--get") && !g.argv.includes("--list") && !g.argv.includes("-l")) || (sub === "remote" && g.argv.length > 2 && g.argv[2] !== "-v" && g.argv[2] !== "show") || (sub === "worktree" && g.argv[2] !== "list"); }
+  if (name === "gh") return !GH_READS.test(w.slice(1).join(" "));
+  return !READS.has(name);
+}
 
 /**
  * chaos perms hook: one PreToolUse input in, Claude Code's hook output out ("" for no opinion). Every
  * allow, ask and deny is journaled; an allow whose journal row can't be written is withdrawn (no opinion).
  */
-export function hook(db: Database, input: HookInput, o: { today?: string; git?: Git; pane?: string; edits?: EditScope } = {}): { out: string; outcome: Outcome; journal: number | null } {
+export function hook(db: Database, input: HookInput, o: { today?: string; git?: Git; pane?: string; edits?: EditScope; harness?: string; noOpinion?: "allow" | "deny" } = {}): { out: string; outcome: Outcome; journal: number | null } {
   const cwd = input.cwd && isAbsolute(input.cwd) ? input.cwd : process.cwd();
   const file = input.tool_input?.file_path ?? input.tool_input?.notebook_path;
   let cmd: string, outcome: Outcome;
@@ -304,13 +332,24 @@ export function hook(db: Database, input: HookInput, o: { today?: string; git?: 
     outcome = decideExternal(policyOf(db), cmd, cwd, o);
   } else return { out: "", outcome: none("not a Bash call or a file edit"), journal: null };
   let id: number | null = null;
+  const session = input.session_id ?? null;
+  const pane = o.pane ?? env("PANE") ?? process.env.OM_PANE ?? "";
   if (outcome.decision !== "none") {
-    const session = input.session_id ?? null;
     try {
-      id = journal.append(db, { actor: `hook:${session?.slice(0, 8) ?? "?"}`, session, pane: o.pane ?? env("PANE") ?? process.env.OM_PANE ?? "", mode: "external", command: `${cmd}  [cwd ${tilde(cwd)}]`, class: "external", decision: JOURNALED[outcome.decision], by: `${outcome.rule ? `external ${outcome.decision} ${outcome.rule}: ` : ""}${outcome.reason}`, exit: null });
+      id = journal.append(db, { actor: `hook:${session?.slice(0, 8) ?? "?"}`, session, pane, mode: "external", command: `${cmd}  [cwd ${tilde(cwd)}]`, class: "external", decision: JOURNALED[outcome.decision], by: `${outcome.rule ? `external ${outcome.decision} ${outcome.rule}: ` : ""}${outcome.reason}`, exit: null });
     } catch (e) {
       if (outcome.decision === "allow") outcome = none(`the journal couldn't record the allow (${(e as Error).message}): withdrawn`, outcome.rule);
     }
+  } else if (writeClass(cmd)) {
+    // No rule decides this write. A harness with a prompt asks its person; one without (Codex exec) just runs it. Each such
+    // decision is a journal row naming the harness, so a write that ran unchecked shows; perms.no_opinion_default = deny refuses it.
+    const harness = o.harness ?? (require("./grant-ledger") as typeof import("./grant-ledger")).callerOf(db, { actor: "hook", role: "agent" }).harness;
+    const deny = (o.noOpinion ?? (require("./settings") as typeof import("./settings")).getSetting(db, "perms.no_opinion_default")) === "deny";
+    if (deny) outcome = { decision: "deny", rule: "no-opinion", reason: `no rule covers this write and perms.no_opinion_default is deny (harness ${harness}); the owner adds an allow rule: ${PRODUCT.cli} perms allow --external "…"` };
+    try {
+      id = journal.append(db, { actor: `hook:${harness}:${session?.slice(0, 8) ?? "?"}`, session, pane, mode: "external", command: `${cmd}  [cwd ${tilde(cwd)}]`, class: "external-write",
+        decision: deny ? "refused" : "passed", by: deny ? `no opinion → deny (perms.no_opinion_default), harness ${harness}` : `no opinion: the harness decides (${harness}${harness === "codex" ? ", which doesn't prompt" : ""}); ${outcome.reason}`, exit: null });
+    } catch { /* a no-opinion row that can't be written changes nothing: the harness decides, as before */ }
   }
   const out = outcome.decision === "none" ? "" : JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: outcome.decision, permissionDecisionReason: `${PRODUCT.cli} perms: ${outcome.reason}` } });
   return { out, outcome, journal: id };
@@ -444,6 +483,7 @@ export function externalLines(db: Database, rules: ExtRule[], trusted: boolean, 
       if (r.branch) facts.push(`branch ${r.branch}`);
       facts.push(!r.until ? "NO EXPIRY: never allows" : r.until < day ? `EXPIRED ${r.until}` : `until ${r.until}`);
       if (r.argv.includes("**")) facts.push(r.wide ? "WIDE (**, typed --wide)" : "** (wide)");
+      facts.push(r.holder ? `for ${r.holder}` : "for any agent");
       if (!trusted) facts.push("ignored: the file changed outside the board");
     }
     if (r.decision === "ask" && !trusted) facts.push("ignored: the file changed outside the board");

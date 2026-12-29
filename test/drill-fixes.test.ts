@@ -1,6 +1,7 @@
 // What the perms drill (review/perms-drill-poc.md) found missing: Edit and Write decided by the owner's
 // Edit rules inside worktrees, expiry dates in local time, a clock override that only moves a scratch
 // board, and the settings line `perms migrate` prints for `ops run`.
+import "./owner-probe";
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

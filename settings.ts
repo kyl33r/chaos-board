@@ -116,6 +116,7 @@ export const SCHEMA: Record<string, Spec> = {
   "panes.exited_hide_hours": { kind: "int", default: 6, min: 1, max: 720, group: "integrations", help: "exited panes leave the Panes list after this many hours (their rows stay for Stats; panes --include-exited lists them)" },
   "panes.handoff_dir": { kind: "string", default: "", group: "integrations", help: "folder of handoff notes named <anything>-<pane>.md; an item whose owner pane closed links its note. Empty = none" },
   "panes.denied_minutes": { kind: "int", default: 60, min: 5, max: 1440, group: "integrations", help: "a pane counts as denied while it has new Denied rows from this many minutes" },
+  "perms.no_opinion_default": { kind: "enum", values: ["allow", "deny"], default: "allow", group: "agents", help: "what chaos perms hook does with a write no rule covers: allow = no opinion, the harness decides (Claude Code prompts; Codex exec runs it), deny = refuse it. Either way each one is a journal row naming the harness (docs/permissions.md)" },
   "perms.edit_hook": { kind: "enum", values: ["off", "worktrees", "checkouts"], default: "off", group: "agents", help: "whether chaos perms hook decides Claude Code's Edit and Write calls by the owner's Edit rules: worktrees = only in a repo's linked worktrees, checkouts = any checkout of it (docs/permissions.md, \"File edits\"); the hook's matcher must include Edit|Write" },
   "schedules.ours": { kind: "string[]", default: [], group: "integrations", help: "launchd labels and unit names that start with one of these are ours on the Schedules page (e.g. com.example.); the board's own and GitLab's always are" },
   "schedules.dormant_d": { kind: "int", default: 14, min: 1, max: 365, group: "integrations", help: "a schedule that's on but hasn't run in this many days is flagged dormant" },
@@ -229,10 +230,24 @@ function guardUiOnly(ctx: Ctx, key: string) {
     throw new BoardError(`${key} can only be changed on the Settings page in the browser`, "forbidden", "open Settings → Agents in the board");
 }
 
+/** Settings that widen or narrow what an agent may do: a change to one is a grant-ledger row (grant-ledger.ts). */
+export const PERMISSION_SETTING = /^(perms\.|ops\.|spawn\.|agents\.|identit|secrets\.|plugins?\.|approvals\.(passkey|origin)$)/;
+const ledgerSetting = (db: Database, ctx: Ctx, key: string, command: string, scope: string) => {
+  const gl = require("./grant-ledger") as typeof import("./grant-ledger");
+  gl.record(db, ctx, { event: "grant", source: "settings", ref: key, command, scope });
+};
+
 export function setSetting(db: Database, ctx: Ctx, key: string, raw: unknown) {
   guardUiOnly(ctx, key);
   const v = check(key, parseValue(key, raw));
   const before = getSetting(db, key);
+  if (PERMISSION_SETTING.test(key) && JSON.stringify(before) !== JSON.stringify(v)) {
+    const gl = require("./grant-ledger") as typeof import("./grant-ledger");
+    return gl.inTx(db, () => { const out = writeSetting(db, ctx, key, v, before); ledgerSetting(db, ctx, key, `settings set ${key} ${JSON.stringify(v).slice(0, 200)}`, `${key}: ${JSON.stringify(before).slice(0, 100)} → ${JSON.stringify(v).slice(0, 100)}`); return out; });
+  }
+  return writeSetting(db, ctx, key, v, before);
+}
+function writeSetting(db: Database, ctx: Ctx, key: string, v: unknown, before: unknown) {
   db.run(
     "INSERT INTO settings (key, value, updated_at, updated_by) VALUES (?, ?, unixepoch(), ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by",
     [key, JSON.stringify(v), ctx.actor],
@@ -245,10 +260,16 @@ export function resetSetting(db: Database, ctx: Ctx, key?: string) {
   if (key) guardUiOnly(ctx, key);
   // Reset-all from anywhere but the page leaves UI-only settings alone.
   const keys = key ? [key] : db.query<{ key: string }, []>("SELECT key FROM settings").all().map((r) => r.key).filter((k) => fromUi(ctx) || !SCHEMA[k]?.uiOnly);
-  for (const k of keys) {
-    if (!SCHEMA[k] && key) throw new BoardError(`unknown setting "${k}"`, "not_found", "chaos settings list");
-    db.run("DELETE FROM settings WHERE key = ?", [k]);
-  }
+  const gl = require("./grant-ledger") as typeof import("./grant-ledger");
+  gl.inTx(db, () => {
+    for (const k of keys) {
+      if (!SCHEMA[k] && key) throw new BoardError(`unknown setting "${k}"`, "not_found", "chaos settings list");
+      const had = db.query("SELECT 1 FROM settings WHERE key = ?").get(k);
+      const before = PERMISSION_SETTING.test(k) && had ? getSetting(db, k) : undefined;
+      db.run("DELETE FROM settings WHERE key = ?", [k]);
+      if (PERMISSION_SETTING.test(k) && had && JSON.stringify(before) !== JSON.stringify(SCHEMA[k]?.default)) ledgerSetting(db, ctx, k, `settings reset ${k}`, `${k}: ${JSON.stringify(before).slice(0, 100)} → default ${JSON.stringify(SCHEMA[k]?.default).slice(0, 100)}`);
+    }
+  });
   if (keys.length) logEvent(db, ctx, {}, key ? `setting ${key} reset to default` : `all settings reset to defaults (${keys.length})`);
   return keys;
 }

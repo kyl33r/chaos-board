@@ -463,8 +463,8 @@ async function opsCommand(argv: string[]) {
       return;
     }
     if (verb === "grant") {
-      const g = o.grant(db, ctx, { tty: TTY, op: need("grant"), until: String(flags.until ?? ""), cap: flags.cap === undefined ? undefined : Number(flags.cap) });
-      return say(`granted ${g.op} until ${new Date(g.until * 1000).toLocaleString()}${g.cap_usd != null ? `, cap $${g.cap_usd}` : ""}, bound to digest ${g.digest.slice(0, 12)}\nan edit to the op file voids it · journal #${g.journal}`);
+      const g = o.grant(db, ctx, { tty: TTY, op: need("grant"), until: String(flags.until ?? ""), cap: flags.cap === undefined ? undefined : Number(flags.cap), holder: flags.holder === undefined ? undefined : String(flags.holder) });
+      return say(`granted ${g.op} to ${g.holder ?? "any"} until ${new Date(g.until * 1000).toLocaleString()}${g.cap_usd != null ? `, cap $${g.cap_usd}` : ""}, bound to digest ${g.digest.slice(0, 12)}\nan edit to the op file voids it · journal #${g.journal} · in the ledger (chaos grants review)`);
     }
     if (verb === "revoke") { const n = o.revoke(db, ctx, need("revoke")); return say(n ? `revoked ${name}` : `${name} had no live grant`); }
     if (verb === "halt") { const h = o.halt(db, ctx); return say(`halted: stopped ${h.stopped.length ? h.stopped.join(", ") : "nothing running"}; revoked ${h.revoked.length ? h.revoked.join(", ") : "no grants"}\nops stay halted until the owner types: ${B} ops resume`); }
@@ -501,15 +501,15 @@ async function permsExternal(db: Database, ctx: Ctx, verb: string, args: string[
   if (!["allow", "ask", "deny", "rm"].includes(verb)) throw new BoardError(`--external goes with allow, ask, deny or rm; not ${verb}`, "invalid", `${B} perms allow --external "<command>" …`);
   const spec: Record<string, string | boolean> = {}, pos: string[] = [];
   for (let i = 0; i < args.length; i++) {
-    const m = /^--(external|wide|class|repo|remote|branch|until|capability)(?:=(.*))?$/.exec(args[i]);
-    if (!m) { if (args[i].startsWith("--") && !pos.length) throw new BoardError(`perms ${verb} --external takes --class, --repo, --remote, --branch, --until, --capability, --wide; not ${args[i]}`, "invalid", `${B} perms --help`); pos.push(args[i]); continue; }
+    const m = /^--(external|wide|class|repo|remote|branch|until|capability|holder)(?:=(.*))?$/.exec(args[i]);
+    if (!m) { if (args[i].startsWith("--") && !pos.length) throw new BoardError(`perms ${verb} --external takes --class, --repo, --remote, --branch, --until, --capability, --holder, --wide; not ${args[i]}`, "invalid", `${B} perms --help`); pos.push(args[i]); continue; }
     if (m[1] === "external" || m[1] === "wide") { spec[m[1]] = true; continue; }
     spec[m[1]] = m[2] ?? args[++i] ?? "";
   }
   const p = await import("./perms");
   const pattern = pos.join(" ");
   const rule = await p.editExternalRules(db, ctx, { tty: TTY }, verb as "allow", { ...(spec as Record<string, string>), wide: !!spec.wide, pattern, id: verb === "rm" ? pattern : undefined });
-  say(rule ? `${rule.decision} ${rule.id}: ${rule.argv.join(" ")}${rule.until ? ` · until ${rule.until}` : ""}${rule.repo ? ` · repo ${rule.repo}` : ""}${rule.remote_url ? ` · remote ${rule.remote_url}` : ""}${rule.branch ? ` · branch ${rule.branch}` : ""}` : `Removed external rule ${pattern}`);
+  say(rule ? `${rule.decision} ${rule.id}: ${rule.argv.join(" ")}${rule.decision === "allow" ? ` · for ${rule.holder ?? "any agent"}` : ""}${rule.until ? ` · until ${rule.until}` : ""}${rule.repo ? ` · repo ${rule.repo}` : ""}${rule.remote_url ? ` · remote ${rule.remote_url}` : ""}${rule.branch ? ` · branch ${rule.branch}` : ""}` : `Removed external rule ${pattern}`);
   if (rule?.decision === "deny") say(`Also add to your Claude Code settings (a settings deny holds even when the hook fails): "${(await import("./perms-external")).settingsLine(rule.argv)}"`);
 }
 
@@ -575,7 +575,7 @@ const CLI_ONLY: Record<string, string[]> = {
     `${B} ops dry-run <op> [--arg value…]\n      The checks and the dry-run step only. Nothing changes; no grant needed.`,
     `${B} ops run <op> [--arg value…]\n      Run it: checks, dry run, then apply, verify, and the rollback when verify fails. An agent needs a live grant; destructive, merge, release and publish ops only prepare and print the owner's line.`,
     `${B} ops request <op> [--arg value…]\n      A dry run that also asks the owner for a grant on Approvals, with the exact line to type.`,
-    `${B} ops grant <op> --until YYYY-MM-DD [--cap USD]\n      The owner, at a terminal: a grant of at most 14 days, bound to the op's digest (an edit voids it). --cap for spend ops.`,
+    `${B} ops grant <op> --until YYYY-MM-DD [--cap USD] [--holder PANE|any]\n      The owner, at a terminal: a grant of at most 14 days, bound to the op's digest (an edit voids it) and to its holder (default: the pane it is typed in; any: every agent). --cap for spend ops. Every grant is a ledger row (${B} grants review).`,
     `${B} ops revoke <op>\n      Anyone: end its grant.`,
     `${B} ops halt\n      Anyone: stop running ops (they roll back), revoke every grant, refuse runs until resume.`,
     `${B} ops resume\n      The owner, at a terminal: lift a halt.`,
@@ -585,15 +585,15 @@ const CLI_ONLY: Record<string, string[]> = {
   perms: [
     `${B} perms list\n      The rules: allow, ask and deny command patterns, and the file they live in.`,
     `${B} perms check <command…>\n      Which rule decides that command for an agent, and why.`,
-    `${B} perms allow|ask|deny <pattern>\n      The owner, at a terminal: add a rule. * matches anything; deny beats ask beats allow.`,
+    `${B} perms allow|ask|deny <pattern>\n      The owner, at a terminal: add a rule. * matches anything; deny beats ask beats allow. "@<pane> <pattern>" binds an allow rule to one pane. Every edit is a ledger row (${B} grants review).`,
     `${B} perms rm <pattern>\n      The owner, at a terminal: remove a rule.`,
     `${B} perms accept\n      The owner, at a terminal: trust the file after editing it by hand.`,
     `${B} perms mode [explicit|audit]\n      Show or set the mode (the owner, at a terminal). explicit: an agent's command with no rule gets its own checks. audit: it goes by class (perm-classes.ts): board work runs, A-gate classes are refused, secrets, perms, settings and backups need an exact rule.`,
     `${B} perms review [--since 2h|1d|DATE] [--by PANE] [--denied] [--needs] [--short] [--json]\n      The review journal: every decision about an agent's command, either mode, hash-chained. Never a value.`,
-    `${B} perms allow --external "<command>" --until 14d [--class read|write] [--repo DIR] [--remote R --branch B] [--capability NAME] [--wide]\n      The owner, at a terminal: allow a command outside the board, for the Claude Code hook. Words match words: * one word, ** any words, --flag* a prefix. At most 14 days; a write needs --repo (the repository itself, by identity, not the folder name); a push also --remote and --branch. A force push is never allowed.`,
+    `${B} perms allow --external "<command>" --until 14d [--class read|write] [--repo DIR] [--remote R --branch B] [--capability NAME] [--holder PANE] [--wide]\n      The owner, at a terminal: allow a command outside the board, for the Claude Code hook. --holder binds it to one pane (an agent's own rule is always bound to its pane). Words match words: * one word, ** any words, --flag* a prefix. At most 14 days; a write needs --repo (the repository itself, by identity, not the folder name); a push also --remote and --branch. A force push is never allowed.`,
     `${B} perms ask|deny --external "<pattern>"\n      The owner, at a terminal: ask first, or refuse, everywhere. Deny is checked on every part of a command line (pipes, &&, sh -c).`,
     `${B} perms rm --external <id>\n      The owner, at a terminal: remove an external rule (ids in perms list).`,
-    `${B} perms hook\n      A Claude Code PreToolUse hook (Bash, and Edit/Write when perms.edit_hook is on): reads its JSON on stdin; allows only an owner-added, scoped, unexpired rule's exact command; journals each allow, ask and deny; prints nothing (no opinion) otherwise. --dry "<command>" [--cwd DIR] shows the decision without journaling.`,
+    `${B} perms hook\n      A Claude Code PreToolUse hook (Bash, and Edit/Write when perms.edit_hook is on): reads its JSON on stdin; allows only an owner-added, scoped, unexpired rule's exact command; journals each allow, ask and deny; prints nothing (no opinion) otherwise, and journals each write it has no opinion on with the harness (perms.no_opinion_default deny refuses them). Works in Codex too (docs/permissions.md). --dry "<command>" [--cwd DIR] shows the decision without journaling.`,
     `${B} perms migrate\n      The lines to type to move Claude Code's Bash rules for other commands into [external], and the Bash(chaos ops run:*) settings allow if missing (prints them; changes nothing).`,
     `${B} perms review accept|revoke|seen <id…>\n      The owner, at a terminal. accept: the entry's command becomes an exact allow rule. revoke: that rule goes. seen: reviewed, no rule.`,
   ],
