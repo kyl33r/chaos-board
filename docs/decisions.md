@@ -101,7 +101,8 @@ chaos decide list --active
 - `decide list --active` (also `decisions --active`) lists the rows in progress, oldest first, with their age, project
   and agent. A row in progress for longer than `ledger.active_stale_h` hours (default 6) is marked stale.
 
-Any row with status `in progress` counts, including one written by plain `decide --status "in progress"`.
+Any row with status `in progress` counts, including one written by plain `decide --status "in progress"`; the list
+reads its agent from a title of the form `name: task`.
 
 The Ledger lane opens with an **Active agents** strip: one line per row in progress with its id, agent (or pane),
 age and project, stale ones in the warning colour. The Focus page's head carries a chip with the count (and how

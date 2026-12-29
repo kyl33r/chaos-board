@@ -46,7 +46,14 @@ describe("the active list", () => {
     const rows = active(db, now + 60);
     expect(rows.map((r) => r.title)).toEqual(["builder: ship the strip", "reviewer: read the diff", "Sweep the old branches", "Load test"]);
     expect(rows.every((r) => r.age_s >= 60 && !r.stale)).toBe(true);
+    expect(rows.map((r) => r.agent)).toEqual(["builder", "second-look", "", ""]);
     expect(list(db, { active: true }).length).toBe(4);
+  });
+  test("a plain decide row titled \"name: task\" names its agent in the active list (stored rows unchanged)", async () => {
+    const r = ((await call(db, "decide", { title: "sweeper: prune the caches", project: "beta", kind: "run", basis: "default", status: "in progress" }, pane)) as any).decision;
+    expect(r.agent).toBe("");
+    expect(active(db).find((x) => x.id === r.id)!.agent).toBe("sweeper");
+    await call(db, "decide.finish", { id: r.id, status: "applied" }, pane);
   });
   test("stale after ledger.active_stale_h hours (default 6)", async () => {
     const now = Math.floor(Date.now() / 1000);

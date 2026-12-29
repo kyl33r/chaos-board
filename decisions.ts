@@ -347,7 +347,7 @@ export function active(db: Database, now = nowS()) {
   const staleS = staleHours(db) * 3600;
   return all(db).filter((r) => r.current && r.shown_status === "in progress").map((r) => {
     const age_s = Math.max(0, now - (r.active_since ?? r.at));
-    return { ...r, age_s, stale: age_s >= staleS };
+    return { ...r, agent: r.agent || agentOfTitle(r.title), age_s, stale: age_s >= staleS }; // a plain "name: task" row names its agent too
   }).sort((a, b) => b.age_s - a.age_s || a.id - b.id);
 }
 export type Active = ReturnType<typeof active>[number];
