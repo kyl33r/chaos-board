@@ -11,6 +11,7 @@ import { list as runList, notViaFleetq, heavyNow, type Run } from "./runs";
 import type { Exec } from "./compute";
 import { gate, read, run } from "./executor-fleetq";
 import { strip as pluginStrip } from "./plugins";
+import { projectIndex } from "./projects";
 
 export { run, read, type Raw, type Read } from "./executor-fleetq";
 
@@ -153,16 +154,31 @@ export function rollup(jobs: any[], windowS: number, now = Date.now()) {
   return { window_s: windowS, by_pane: sorted(byPane), by_class: sorted(byClass), total: round(total), trend: { days, unit: "cpu_s per day, oldest first", panes: trend } };
 }
 
+/**
+ * The per-pane rollup summed per project (projects.ts): a pane counts in every project it is in, so the rows can add
+ * up to more than the total; panes in no project are left out. Peak memory is the largest of its panes'.
+ */
+export function projectRollup(byPane: Agg[], panes: Record<string, string[]>): Agg[] {
+  const out = new Map<string, Agg>();
+  for (const r of byPane) for (const p of panes[r.name] ?? []) {
+    const a = out.get(p) ?? out.set(p, { name: p, jobs: 0, failed: 0, cpu_s: 0, wall_s: 0, wait_s: 0, peak_mem: null }).get(p)!;
+    a.jobs += r.jobs; a.failed += r.failed; a.cpu_s += r.cpu_s; a.wall_s += r.wall_s; a.wait_s += r.wait_s;
+    if (r.peak_mem != null) a.peak_mem = Math.max(a.peak_mem ?? 0, r.peak_mem);
+  }
+  return [...out.values()].sort((a, b) => b.cpu_s - a.cpu_s || a.name.localeCompare(b.name));
+}
+
 /** The rollup from the same fleetq read as the Jobs page (shared within 15 s; the last good read when fleetq is down). */
 export async function rollupView(db: Database, windowS: number, call: Exec = run, now = Date.now()) {
   const r = await read(call, now, gate(db, now));
-  return { at: now, fleetq: { ok: r.ok, error: r.error, age_s: r.age_s, granted: r.granted }, ...rollup(r.raw?.jobs ?? [], windowS, now) };
+  const out = rollup(r.raw?.jobs ?? [], windowS, now);
+  return { at: now, fleetq: { ok: r.ok, error: r.error, age_s: r.age_s, granted: r.granted }, ...out, by_project: projectRollup(out.by_pane, projectIndex(db).panes) };
 }
 
 export const COMMANDS: Command[] = [
   {
     name: "jobs.rollup", tool: "jobs_rollup",
-    summary: "fleetq's jobs summed per pane and per class (check:tests, check:run, …) over a window: jobs, failed, CPU seconds (the compute cost), wall time, queue wait, peak memory; and each pane's CPU per day for the last 7 days. The same read as `jobs`. Read-only.",
+    summary: "fleetq's jobs summed per pane, per class (check:tests, check:run, …) and per project over a window: jobs, failed, CPU seconds (the compute cost), wall time, queue wait, peak memory; and each pane's CPU per day for the last 7 days. The same read as `jobs`. Read-only.",
     props: { since: { type: "string", enum: ["24h", "7d"], description: "the window (default 24h)" } },
     run: async (db, a) => rollupView(db, a.since === "7d" ? 7 * 86_400 : 86_400),
   },

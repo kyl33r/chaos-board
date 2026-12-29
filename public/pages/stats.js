@@ -35,6 +35,7 @@
   const ATTR = {
     pane: "Per pane: exact. Each Claude session maps to its pane through the session file's name or the live pane's surface; sessions with no known pane are under “other”.",
     table: "Per table: the sum of the panes tagged to it now.",
+    project: "Per project: the sum of the panes in it now (tagged with its id, or owning or claiming an open item in it). A pane in two projects counts in both; “no project” is the rest.",
     item: "Per item: the owner pane's usage from the item's creation to its done time (or now). Where the owner had several items open in the same hours, that usage is split evenly and marked “~”. No owner: “–”.",
   };
 
@@ -48,7 +49,7 @@
         h("td", { class: "n muted" }, String(k + 1)),
         h("td", { class: "name" }, items
           ? [h("span", { class: "t", title: r.name }, r.name), h("span", { class: "muted small" }, ` #${r.id} · ${r.owner ?? "no owner"} · ${r.table}`)]
-          : r.name),
+          : r.kind === "project" && r.project ? (globalThis.Projects?.badge([r.project]) ?? globalThis.Projects?.title(r.project) ?? r.name) : r.name),
         h("td", { class: "n w", title: r.approx ? "split evenly with the owner's other items over the same hours" : "" }, unknown ? "–" : (r.approx ? "~" : "") + fmt(r.weighted)),
         num(r.calls, unknown), num(r.sub_calls, unknown), num(r.output, unknown), num(r.cache_write, unknown), num(r.cache_read, unknown),
         num(r.reloads, unknown), num(r.peak_ctx, unknown),
@@ -114,10 +115,10 @@
     const label = data?.usage?.since === "7d" ? "last 7 days" : "last 24 h"; // the window follows the filter's time
     const head = h("div", { class: "sect-head stats-head" },
       h("h2", {}, "Token usage ", h("span", { class: "muted" }, `top 25, ${label}`)),
-      h("div", { class: "ctl" }, seg("Group by", [["item", "item"], ["table", "table"], ["pane", "pane"]], by, (v) => set("by", v))));
+      h("div", { class: "ctl" }, seg("Group by", [["item", "item"], ["table", "table"], ["pane", "pane"], ["project", "project"]], by, (v) => set("by", v))));
     if (!data) return el.replaceChildren(h("section", { class: "stats" }, head, h("p", { class: "muted" }, "Loading…")));
     // The filter module decides which rows show (by tags, pane, pane state, status); top 25 of those.
-    const keepRows = (rows) => { const ids = new Set(Filter.view("stats", rows).visible); return rows.filter((x) => ids.has(x.kind === "table" ? `t:${x.name}` : x.kind === "item" ? `i:${x.id}` : `p:${x.pane ?? x.name}:${x.at ?? ""}`)); };
+    const keepRows = (rows) => { const ids = new Set(Filter.view("stats", rows).visible); return rows.filter((x) => ids.has(x.kind === "table" ? `t:${x.name}` : x.kind === "project" ? `j:${x.name}` : x.kind === "item" ? `i:${x.id}` : `p:${x.pane ?? x.name}:${x.at ?? ""}`)); };
     const sparks = keepRows(data.sparklines), reloads = keepRows(data.reloads);
     const u = { ...data.usage, rows: keepRows(data.usage.rows).slice(0, 25) }; // usage rows go last: the bar counts them
     el.replaceChildren(h("section", { class: "stats" },
@@ -126,6 +127,7 @@
         "Calls include subagent calls (counted toward their parent session); a reload is one call writing ≥ 200K cache tokens; peak ctx is the largest input + cache read + cache write of one call.",
         u.by === "item" ? " $ is eval spend from a spend.log already on this machine for the run the item links to." : ""),
       u.by === "table" ? h("p", { class: "muted small" }, "Grouped by table, tags and panes don't narrow the rows: tables carry neither.") : null,
+      u.by === "project" ? h("p", { class: "muted small" }, "Grouped by project, tags and panes don't narrow the rows; the project scope does.") : null,
       usageTable(u),
       h("div", { class: "cols" }, panesCard(sparks), reloadsCard(reloads, label)),
       h("h2", {}, "Board ", h("span", { class: "muted" }, "from board history")),
@@ -164,6 +166,7 @@
       h("p", { class: "muted small" }, `CPU is user + system time, the compute cost; wall is how long the jobs ran; wait is time queued. Total: ${jobs.total.jobs} jobs, ${hrs(jobs.total.cpu_s)} CPU, ${hrs(jobs.total.wall_s)} wall.`,
         f.ok ? "" : ` fleetq: ${f.error}${f.age_s != null ? ` · the last good read, ${hrs(f.age_s)} old` : ""}`),
       h("div", { class: "cols" }, jobsTable("Per pane", jobs.by_pane, (n) => `/fleet/jobs?pane=${encodeURIComponent(n)}`), jobsTable("Per class", jobs.by_class, (n) => `/fleet/jobs?kind=${encodeURIComponent(n)}`)),
+      jobs.by_project?.length ? h("div", { class: "cols" }, jobsTable("Per project", jobs.by_project, (n) => `/fleet/jobs?p=${encodeURIComponent(n)}`)) : null,
       jobsTrend(jobs.trend));
   }
   async function loadJobs() {

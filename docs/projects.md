@@ -46,6 +46,11 @@ colour. Rows show a project badge in that colour. No badge shows when the scope 
   several projects and the scope is not one of them. Each group folds on its own, and the fold is remembered.
   Next 3 shows the focuses in the scope, each card edged in its project's colour. Grants shows a ledger grant
   only in its project's scope.
+- **Resources:** running jobs and the Runs table wear the project badge of their item, or of their pane when no
+  item says.
+- **Spend:** Group by project sums token usage per project: the panes in it now, a pane in two projects counted
+  in both, the rest under "no project". The Jobs section adds a Per project table (fleetq CPU, wall, wait),
+  summed the same way; a name opens the Jobs page scoped to it.
 
 ## CLI
 
@@ -53,4 +58,5 @@ colour. Rows show a project badge in that colour. No badge shows when the scope 
 chaos projects                          # one line per project
 chaos mine --filter project:atlas       # any read verb takes project: in --filter
 chaos focus --project atlas,beacon --short
+chaos stats --by project                # token usage per project
 ```

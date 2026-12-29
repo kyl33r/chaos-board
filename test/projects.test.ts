@@ -91,6 +91,7 @@ describe("the project: field, the same grammar as tag: and pane:", () => {
     expect(keep("schedules", [{ key: "s1", name: "n", source: "manual", owner: "atlas-tiles" }, { key: "s2", name: "n", source: "manual", owner: "beacon-web" }])).toEqual(["s1"]);
     expect(keep("compute", [{ id: "c1", pane: "atlas-tiles" }, { id: "c2", pane: "beacon-web" }])).toEqual(["c1"]);
     expect(keep("stats", [{ kind: "pane", pane: "atlas-tiles" }, { kind: "pane", pane: "beacon-push" }]).length).toBe(1);
+    expect(keep("stats", [{ kind: "project", name: "atlas", project: "atlas" }, { kind: "project", name: "beacon", project: "beacon" }, { kind: "project", name: "no project", project: null }])).toEqual(["j:atlas"]);
     // Every page that renders rows has an adapter that knows the project field.
     for (const [page, srcs] of Object.entries(PAGES)) for (const s of srcs) expect([page, s, ADAPTERS[s].fields.includes("project")]).toEqual([page, s, true]);
   });

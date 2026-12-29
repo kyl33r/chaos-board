@@ -4,7 +4,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { closeDb, open } from "../store";
-import { fromBoard, fromFleetq, jobsView, queueStrip, read, reason, rollup } from "../jobs";
+import { fromBoard, fromFleetq, jobsView, projectRollup, queueStrip, read, reason, rollup } from "../jobs";
 import { deps as pluginDeps, grant } from "../plugins";
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-jobs-`);
@@ -95,6 +95,14 @@ describe("the rollup on the Spend page", () => {
     expect(r.total).toMatchObject({ jobs: 3, failed: 1, cpu_s: 1320 });
     const a = r.trend.panes.find((x) => x.pane === "pane-a")!;
     expect(a.cpu_s).toEqual([0, 0, 0, 999, 0, 0, 720]); // three days ago, and today
+  });
+  test("per project: each pane's row counts in every project it is in; panes in none are left out", () => {
+    const row = (name: string, cpu_s: number, peak_mem: number | null = null) => ({ name, jobs: 1, failed: 0, cpu_s, wall_s: 10, wait_s: 1, peak_mem });
+    const r = projectRollup([row("a", 100, 5), row("b", 40, 9), row("c", 7)], { a: ["atlas"], b: ["atlas", "beacon"] });
+    expect(r).toEqual([
+      { name: "atlas", jobs: 2, failed: 0, cpu_s: 140, wall_s: 20, wait_s: 2, peak_mem: 9 },
+      { name: "beacon", jobs: 1, failed: 0, cpu_s: 40, wall_s: 10, wait_s: 1, peak_mem: 9 },
+    ]);
   });
   test("more than 5 panes: the top 5 by CPU and the rest as other", () => {
     const jobs = Array.from({ length: 7 }, (_, n) => done({ id: `p${n}`, labels: [`pane=p${n}`], outcome: { state: "succeeded", command_user_cpu_seconds: (n + 1) * 10, finished_at_ms: NOW - MIN } }));

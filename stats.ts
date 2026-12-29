@@ -13,6 +13,7 @@ import { CONFIG } from "./config";
 import { liveSessions } from "./importer";
 import { tagsOf } from "./store";
 import { FILTER_PROPS, fromFlags, keep, paneFacts, parse, serialize, windowSeconds, type FilterState } from "./filter";
+import { projectIndex } from "./projects";
 
 // ---- options ----
 
@@ -275,7 +276,7 @@ export function mapSessions(db: Database, o: StatsOpts) {
 
 // ---- usage report ----
 
-export type By = "item" | "table" | "pane";
+export type By = "item" | "table" | "pane" | "project";
 export type Since = "24h" | "7d";
 const SPAN: Record<Since, number> = { "24h": 86400, "7d": 7 * 86400 };
 
@@ -285,6 +286,7 @@ export interface UsageRow extends Agg {
   id?: number; // item rows
   owner?: string | null; // item rows; null = no owner pane, usage unknown ("–")
   table?: string;
+  project?: string | null; // project rows: the project id; null = the panes in no project
   approx?: boolean; // item rows: the owner worked on other items over the same span, usage split evenly ("~")
   spend_usd?: number | null;
 }
@@ -348,9 +350,21 @@ export function usageReport(db: Database, by: By, since: Since, o: StatsOpts = d
       for (const x of hours.get(pane)?.values() ?? []) add(a, x);
     }
     rows = [...byTable].map(([t, a]) => row(t, a));
+  } else if (by === "project") {
+    // Per project: the sum of the panes in it now (projects.ts: tagged with its id, or owning or claiming an open
+    // item in it). A pane in two projects counts in both; the panes in none (and unmatched sessions) are "no project".
+    const panes = projectIndex(db).panes;
+    const byProject = new Map<string | null, Agg>();
+    for (const [pane, m] of hours) for (const p of panes[pane]?.length ? panes[pane] : [null]) {
+      const a = byProject.get(p) ?? zero();
+      byProject.set(p, a);
+      for (const x of m.values()) add(a, x);
+    }
+    rows = [...byProject].map(([p, a]) => row(p ?? "no project", a, { project: p }));
   } else rows = itemRows(db, hours, from, now, o);
   const unknown = (x: UsageRow) => (x.owner === null ? 1 : 0);
-  rows.sort((a, b) => unknown(a) - unknown(b) || b.weighted - a.weighted || a.name.localeCompare(b.name));
+  const loose = (x: UsageRow) => (x.project === null ? 1 : 0);
+  rows.sort((a, b) => unknown(a) - unknown(b) || loose(a) - loose(b) || b.weighted - a.weighted || a.name.localeCompare(b.name));
   return { by, since, from, to: now, weights: WEIGHTS, reload_tokens: RELOAD_TOKENS, rows: rows.slice(0, limit), total: row("total", total) };
 }
 
@@ -529,7 +543,7 @@ export function activity(db: Database, since: Since, o: StatsOpts = defaultOpts(
 
 // ---- command and route ----
 
-const asBy = (v: unknown): By => (v === "item" || v === "table" || v === "pane" ? v : "pane");
+const asBy = (v: unknown): By => (v === "item" || v === "table" || v === "pane" || v === "project" ? v : "pane");
 const asSince = (v: unknown): Since => (v === "7d" ? "7d" : "24h");
 
 /** Everything the page shows, in one payload. */
@@ -538,6 +552,7 @@ function withFacts(db: Database, by: By, rows: UsageRow[]) {
   const pf = paneFacts(db);
   const runState = new Map(db.query<{ id: number; run_state: string }, []>("SELECT id, run_state FROM items").all().map((r) => [r.id, r.run_state]));
   return rows.map((r) => by === "table" ? { ...r, kind: "table" as const }
+    : by === "project" ? { ...r, kind: "project" as const }
     : by === "item" ? { ...r, kind: "item" as const, tags: r.id !== undefined ? tagsOf(db, r.id) : [], run_state: r.id !== undefined ? runState.get(r.id) ?? null : null, pane_states: pf(r.owner).pane_states }
     : { ...r, kind: "pane" as const, ...pf(r.name) });
 }
@@ -563,9 +578,9 @@ export function pagePayload(db: Database, by: By, since: Since, o: StatsOpts = d
 export const COMMANDS: Command[] = [
   {
     name: "stats", tool: "board_stats",
-    summary: "Claude token usage from local transcripts, ranked by weighted cost (output ×5, input ×1, cache write ×1.25, cache read ×0.1), by item, table or pane.",
+    summary: "Claude token usage from local transcripts, ranked by weighted cost (output ×5, input ×1, cache write ×1.25, cache read ×0.1), by item, table, pane or project.",
     props: {
-      by: { type: "string", description: "group by (default pane)", enum: ["item", "table", "pane"] },
+      by: { type: "string", description: "group by (default pane)", enum: ["item", "table", "pane", "project"] },
       limit: { type: "integer", description: "max rows (default 25)" },
       ...FILTER_PROPS,
     },
@@ -577,6 +592,7 @@ export const COMMANDS: Command[] = [
       const out = (x: UsageRow) => ({
         name: x.name,
         ...(x.id !== undefined ? { id: x.id, owner: x.owner ?? null, approx: !!x.approx, spend_usd: x.spend_usd ?? null } : {}),
+        ...(x.project !== undefined ? { project: x.project } : {}),
         weighted: x.owner === null ? null : x.weighted, calls: x.calls, sub_calls: x.sub_calls, input: x.input, output: x.output,
         cache_write: x.cache_write, cache_read: x.cache_read, reloads: x.reloads, peak_ctx: x.peak_ctx,
       });

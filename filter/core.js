@@ -187,6 +187,7 @@
         tags: d.pane_tags ?? [], pane: d.pane ?? "", paneState: d.pane_states ?? [], time: d.at, risk: d.risk ?? [], projects: projectsOf({ pane: d.pane }) }) },
     stats: { page: "stats", source: "token usage", fields: ["is", "tags", "pane", "pstate", "since", "project"],
       facts: (r) => r.kind === "table" ? { id: `t:${r.name}`, text: r.name }
+        : r.kind === "project" ? { id: `j:${r.name}`, text: r.name, projects: r.project ? [r.project] : [] }
         : r.kind === "item" ? { id: `i:${r.id}`, text: r.name, status: r.run_state ?? undefined, tags: r.tags ?? [], pane: r.owner ?? "", paneState: r.pane_states ?? [], projects: projectsOf({ item: r.id, pane: r.owner }) }
         : { id: `p:${r.pane ?? r.name}:${r.at ?? ""}`, text: r.pane ?? r.name, tags: r.pane_tags ?? [], pane: r.pane ?? r.name, paneState: r.pane_states ?? [], projects: projectsOf({ pane: r.pane ?? r.name }) } },
     schedules: { page: "schedules", source: "schedules", fields: ["search", "pane", "since", "project"],

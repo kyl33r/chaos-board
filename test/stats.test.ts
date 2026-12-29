@@ -138,6 +138,23 @@ describe("attribution", () => {
     expect(spark.points[22]).toBe(500); // NOW - 1h sits in the second-to-last hour
   });
 
+  test("by project: the sum of the panes in it now; a pane in two projects counts in both; the rest is no project", () => {
+    ops.itemAdd(db, UI, "Work", "Atlas", { kind: "goal", key: "domain:atlas" });
+    ops.itemAdd(db, UI, "Work", "Beacon", { kind: "goal", key: "domain:beacon" });
+    for (const p of ["p1", "p2", "p3"]) pane(p);
+    ops.paneTags(db, UI, "p1", ["atlas"], []);
+    ops.paneTags(db, UI, "p2", ["atlas", "beacon"], []);
+    session(1, "s1", "p1");
+    session(2, "s2", "p2");
+    session(3, "s3", "p3");
+    transcript("s1", line(NOW - H, { o: 100 }));
+    transcript("s2", line(NOW - H, { o: 10 }));
+    transcript("s3", line(NOW - H, { o: 7 }));
+    refresh(db, o);
+    const rows = usageReport(db, "project", "24h", o).rows;
+    expect(rows.map((r) => [r.name, r.project, r.output])).toEqual([["atlas", "atlas", 110], ["beacon", "beacon", 10], ["no project", null, 7]]);
+  });
+
   test("by item: the owner's usage over the item's span, split evenly with a concurrent item; no owner is unknown", () => {
     ops.tableNew(db, UI, "Alpha");
     pane("w");
