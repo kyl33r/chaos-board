@@ -28,15 +28,23 @@ describe("what waits for review", () => {
     const a = await decide({ title: "Pick the cache", recommended: "lru", chosen: "lru" });
     const b = await decide({ title: "Merge it", basis: "owner:merge it" });
     await decide({ title: "Owner's own note", basis: "owner" }, OWNER);
-    const c = await decide({ title: "Use the fast path", recommended: "slow path", chosen: "fast path", basis: "default" });
+    const c = await decide({ title: "Use the fast path", recommended: "take the slow path", chosen: "took the fast path, it was quicker", basis: "default" });
     expect(queued()).toEqual([a.id, c.id]);
     expect(queued({ basis: "owner" })).toEqual([b.id]);
     const qv = queue(db);
     expect(qv.last).toBeNull();
     expect(qv.new_since).toBe(2);
   });
-  test("chosen differs from recommended only when both are set and differ", async () => {
-    expect([differs({ chosen: "LRU.", recommended: "lru" }), differs({ chosen: "x", recommended: "" }), differs({ chosen: "fast path", recommended: "slow path" })]).toEqual([false, false, true]);
+  test("chosen differs from recommended: it goes another way, not merely reports the outcome", async () => {
+    const d = (chosen: string, recommended: string) => differs({ chosen, recommended });
+    // the same path, or an outcome of it
+    expect([d("LRU.", "lru"), d("x", ""), d("merged !12 pinned 1a2b3c4d", "merge after checks"), d("accepted", "fix 1, 2, 3"), d("installed with a backup", "install after review"),
+      d("option A shipped: a 160-day window", "owner picks: (A) a dated re-declare"), d("parked", "park; keep the records"), d("relayed approvals and agent tokens built", "relayed approvals + per-agent tokens; publishes and logins stay out")])
+      .toEqual([false, false, false, false, false, false, false, false]);
+    // another way
+    expect([d("took the slow path, it was safer", "take the fast path"), d("hold", "merge with the policy chain"), d("correction not built: closed instead", "option (b): cheaper correction"),
+      d("option B built", "option (a): the small fix"), d("approvals built and landed; the phone passkey parked", "passkey-signed approvals; enrolment at the terminal")])
+      .toEqual([true, true, true, true, true]);
     expect(queue(db, { differs: true }).units.map((u) => u.rows[0].title)).toEqual(["Use the fast path"]);
   });
 });
@@ -151,7 +159,7 @@ describe("permissions and the CLI", () => {
   test("decide review lists the queue with the cursor; decide ok marks it, from the owner's terminal", async () => {
     const b = tempBoard();
     try {
-      await run(b.env, ["decide", "Pick a name", "--project", "beta", "--kind", "decision", "--recommended", "short", "--chosen", "long", "--basis", "judgment"], { pane: "pane-b" });
+      await run(b.env, ["decide", "Pick a name", "--project", "beta", "--kind", "decision", "--recommended", "keep the short name", "--chosen", "picked a longer one", "--basis", "judgment"], { pane: "pane-b" });
       const r = await run(b.env, ["decide", "review"]);
       expect(r.code).toBe(0);
       expect(r.stdout).toContain("never reviewed · 1 to review");

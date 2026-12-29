@@ -20,8 +20,34 @@ type Out = L.Out;
 export const REVIEW_BASES = L.BASES.filter((b) => b !== "owner");
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").replace(/[\s.;,:!]+$/, "").trim();
-/** Chosen was set and isn't the recommended path. */
-export const differs = (r: Pick<Out, "chosen" | "recommended">) => !!r.chosen && !!r.recommended && norm(r.chosen) !== norm(r.recommended);
+const words = (s: string) => s.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+// A chosen line usually reports the outcome ("merged", "accepted; landed") rather than restating the path, so plain
+// inequality would flag nearly every row. These words read as going another way, unless the recommendation says them too.
+const AWAY = ["instead", "rejected", "declined", "superseded", "skipped", "dropped", "parked", "held", "hold", "reverted", "abandoned", "deferred", "overrode", "override", "cancelled", "canceled", "not built", "not done", "not merged"];
+const AGREE = /^(?:accepted|accept|yes|ok|done|ran|merged|landed|applied|closed|built|shipped|installed|fixed|approved|planned|assigned|passed|recommended|as recommended|in progress|waiting|pending)\b|\b(?:merged|landed|shipped|accepted|as recommended)\b/;
+const STOP = new Set(["with", "then", "after", "before", "from", "that", "this", "each", "only", "both", "into", "once", "when", "them", "their", "than", "also", "keep", "plus", "first", "next"]);
+const optionOf = (s: string) => (/\boption\s*\(?([a-d1-9])\b/i.exec(s) ?? /^\s*(?:owner picks:\s*)?\(?([a-d])[):]/i.exec(s))?.[1]?.toLowerCase() ?? null;
+/**
+ * Chosen was set and goes another way than the recommended path: it says so (instead, parked, superseded, held, …,
+ * when the recommendation doesn't), it names another option letter, or, when it reports no plain outcome (merged,
+ * accepted, landed, …), it shares under a third of the recommendation's words.
+ */
+export function differs(r: Pick<Out, "chosen" | "recommended">): boolean {
+  if (!r.chosen || !r.recommended) return false;
+  const c = norm(r.chosen), rec = norm(r.recommended);
+  if (c === rec) return false;
+  const has = (s: string, w: string) => new RegExp(`\\b${w.slice(0, Math.max(4, w.length - 2))}`).test(s);
+  if (AWAY.some((w) => has(c, w) && !has(rec, w))) return true;
+  const oc = optionOf(c), or = optionOf(rec);
+  if (oc && or) return oc !== or;
+  if (AGREE.test(c)) return false;
+  const recWords = words(rec);
+  const content = [...new Set(recWords.filter((w) => w.length >= 4 && !STOP.has(w)))];
+  if (recWords.length <= 2 || !content.length) return false; // a go-ahead ("yes", "merge", "fix all"): any outcome agrees
+  const cw = words(c).map((w) => w.slice(0, 4)), rw = recWords.map((w) => w.slice(0, 4));
+  if (cw.every((w) => rw.includes(w))) return false; // a shorter line of the same path ("parked" for "park; keep the records")
+  return content.filter((w) => cw.includes(w.slice(0, 4))).length / content.length < 0.34;
+}
 
 export interface Verdict { v: "ok" | "question" | "reverse"; by: number; at: number; item?: number; text?: string }
 
