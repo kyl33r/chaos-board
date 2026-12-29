@@ -43,7 +43,7 @@ const ALIASES: Alias[] = [
   { words: "goal show", command: "goal", positional: ["id"], summary: "Same as goal: goal show <id>." },
   { words: "step show", command: "show", positional: ["id"], summary: "Same as show: step show <id>." },
   { words: "table create", command: "table.new", positional: ["name"], summary: "Same as table new." },
-  { words: "decide list", command: "decisions", positional: [], summary: "Same as decisions: decide list [--active] [--project …] [--kind …]; --active lists the rows in progress with their age." },
+  { words: "decide list", command: "decisions", positional: [], summary: "Same as decisions: decide list [--active] [--goal …] [--project …] [--kind …]; --active lists the rows in progress with their age." },
   { words: "storage clean list", command: "resources.storage.history", positional: ["machine"], summary: "Same as resources storage history: the last 20 clean and allocation requests with their state." },
   { words: "storage clean requests", command: "resources.storage.history", positional: ["machine"], summary: "Same as storage clean list." },
 ];
