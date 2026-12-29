@@ -25,6 +25,7 @@ MCP and the Ledger lane of the Approvals page read the same rows.
 | `supersedes`, `reverses` | the row it corrects, and the row it reverses (a reversal does both) |
 | `scope`, `excludes` | a grant's scope and what it doesn't cover |
 | `agent` | the background agent a row of work belongs to (`decide start`); empty otherwise |
+| `review` | on the owner's review rows only: the verdict (`ok`, `question`, `reverse`, `link`), the rows it covers, and the item or goal it names (below) |
 
 `superseded` is never stored. A row that a later row supersedes reads `superseded`, or `reversed` when the
 later row reverses it. Lists show the current rows (the end of each chain); `--all` and the page's History box
@@ -61,8 +62,8 @@ the current grants with that line and how many rows ran under each.
 ## Kinds
 
 The registry holds `decision`, `recommendation`, `grant`, `merge`, `release`, `publish`, `run`, `spend`,
-`cleanup`, `design`, `policy`, `rule`, `settings`, `identity`, `audit`, `media`, `fix`, `ci`, `status`, `panes`
-and `kind`. It is an open set: `chaos decide kind <name> "<what it is>"` adds one, and `chaos decisions kinds`
+`cleanup`, `design`, `policy`, `rule`, `settings`, `identity`, `audit`, `media`, `fix`, `ci`, `status`, `panes`,
+`kind` and `review` (the owner's review rows; only `decide ok`, `question` and `link` write one). It is an open set: `chaos decide kind <name> "<what it is>"` adds one, and `chaos decisions kinds`
 lists them. An unknown kind is refused with that command as the fix.
 
 ## Append-only
@@ -114,11 +115,13 @@ many are stale) that opens the strip.
 | --- | --- |
 | an agent pane | add rows (attributed to it, basis required), supersede rows, add kinds, read |
 | the master | the same, and import a ledger file |
-| the owner, at a terminal | everything: record or revoke a grant, mark a row `reversed`, import |
+| the owner, at a terminal | everything: record or revoke a grant, mark a row `reversed`, import, review |
+| the owner, on the page | review: OK, Question, Reverse (a row he reverses, never a grant) and Link to goal |
 
-The page is read-only; every write is a command. In audit mode `decide`, `decide supersede`, `decide start`,
-`decide finish`, `decide kind`, `decisions` and `decision` are a go class, `decide import` a gate and `decide grant` needs an exact allow rule
-(docs/permissions.md).
+Apart from the review, the page is read-only; every write is a command. An agent running a command as the owner
+through an allow rule can't review: a review is the owner's own. In audit mode `decide`, `decide supersede`, `decide start`,
+`decide finish`, `decide kind`, `decide review`, `decisions` and `decision` are a go class, `decide import` a gate, and `decide grant`,
+`decide ok`, `decide question`, `decide reverse` and `decide link` need an exact allow rule (docs/permissions.md).
 
 ## Commands
 
@@ -128,11 +131,16 @@ chaos decide "<title>" --project P --kind K --recommended "…" --chosen "…" -
 chaos decide supersede <id> [--status … --chosen … --evidence … --why … --basis …]
 chaos decide start "<title>" --project P [--agent A] [--kind run] [--basis …] [--evidence …] [--link …]
 chaos decide finish <id> --status applied|"pending owner"|held [--chosen … --why … --evidence …]
-chaos decide list [--active] [the decisions filters]
+chaos decide list [--active] [--goal <id>] [the decisions filters]
+chaos decide review [--goal <id>] [--basis a,b] [--differs] [--project …] [--all]   # what waits for the owner's review
+chaos decide ok <id>[,<id>…]                                    # the owner: mark reviewed
+chaos decide question <id> "<question>"                         # the owner: a needs-you item linked to the row
+chaos decide reverse <id> --why "…" [--chosen "…"]              # the owner: supersede with status reversed
+chaos decide link <id> <goal>                                   # the owner: put the row under a goal
 chaos decide grant <name> --scope "…" --exclude "…; …"           # the owner
 chaos decide kind <name> "<what it is>"
 chaos decide import <file.tsv> [--dry-run]                       # the owner or the master
-chaos decisions [--project --kind --basis --status --actor --since --grant --link --text] [--sort at|project|kind|status] [--all] [--active] [--json]
+chaos decisions [--project --kind --basis --status --actor --since --grant --link --goal --text] [--sort at|project|kind|status] [--all] [--active] [--json]
 chaos decision <id> [--json]
 chaos decisions kinds
 ```
@@ -163,3 +171,50 @@ rows under each, are in the Grants lane beside it. Ctrl+J jumps to the counts, e
 A current row with status `pending owner` is a decision in the Decide lane of Approvals and in Next 3 (its focus is the tag its project
 names, or a goal it links to), and in `chaos mine`. Its ask is the line that records the owner's call:
 `chaos decide supersede <id> --status applied --basis owner`. Once a later row supersedes it, it leaves the queue.
+
+## Review
+
+The owner granted agents wide autonomy and goes back over what they did. Review is the ledger read that way: the
+rows agents wrote on their own that he hasn't reviewed yet, oldest first.
+
+- **What waits.** Current rows written by an agent (not the owner's own rows, not grants, not review rows) on every
+  basis except the owner's word: grant, standing, judgment, default and owner-only. Rows that quote the owner's
+  word (`--basis owner:"…"`) show when that basis is picked.
+- **A review is a row.** OK, Question, Reverse and Link each write the owner's own row (kind `review`, basis
+  `owner`, the verdict in `review`). Whether a row is reviewed, and the cursor, are worked out from those rows on
+  every read; nothing is a flag that changes. A row a later row supersedes is a new row, so a correction waits for
+  review again.
+  - **OK** marks rows reviewed. One row covers every row it names (Mark all shown reviewed writes one row).
+  - **Question** adds a needs-you item with the owner's words, owned by the pane that wrote the row and linked to it
+    (`/approvals?d=<id>#ledger`), in the table the setting `ledger.question_table` names (default the Inbox).
+  - **Reverse** supersedes the row with status `reversed`, the owner's reason (`--why`, required) and what should be
+    done instead. It records his call; undoing the work is a separate step. A grant is reversed only at a terminal.
+  - **Link to goal** puts the row under a goal's Ledger. The row itself never changes.
+- **The cursor.** "last reviewed <time> (D<id>), N new since": the owner's last review row, and how many rows
+  waiting were written after it.
+- **Chosen differs.** A row whose chosen path was set and isn't the recommended one wears a "differs from
+  recommended" badge, and the review can show only those.
+- **Runs.** A chain whose first row was in progress (`decide start`) is a run; every row whose evidence says
+  `part of D<id>` (any row of the run) belongs to it. The review shows a run as one card, its current head (the
+  finish row), with its rows inside; OK run marks them all.
+
+On the page: the **Review** toggle in the Ledger lane (`/approvals?review=1#ledger`) shows each row as a card: title,
+project, kind, agent and pane, time, Recommended and Chosen side by side in full, basis, status and why, evidence
+with links (MR and PR numbers and item ids open their item or PR, `D<id>` opens that row, a sha copies), goals and
+attachments. Keys: `j`/`k` move, `o` OK, `q` question, `r` reverse, `A` mark all shown reviewed. The Focus page's
+head shows "N decisions to review". `chaos decide review` lists the same queue at a terminal.
+
+## A goal's Ledger
+
+Every goal on the Focus page has a Ledger section: the same Ledger as the Approvals lane (`public/pages/ledger.js`),
+with its Review toggle, cards and run folding, showing only the rows that belong to the goal. The goal's header
+shows "N to review"; `#g-<id>-ledger` opens it. A row belongs to a goal, in this order:
+
+| How | When |
+| --- | --- |
+| linked | its `--link` names the goal or any item under it (its steps, an umbrella goal's phase items, recursively), or the owner linked it (Link to goal) |
+| auto | its evidence names an item under the goal (`#n`), or an MR or PR (`!n`, `#n`, a link) that one of them references in its link or key |
+| run | it is in a run, or a supersede chain, already in the goal |
+| by project | the goal is a domain goal (`domain:<id>`) and the row's project is that project |
+
+The page marks auto, run and by project rows. `chaos decide list --goal <id>` lists the same rows, with the same marks.
