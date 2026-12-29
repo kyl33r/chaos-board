@@ -70,6 +70,10 @@ For each entry, in order:
    between makes the forge refuse the merge.
 7. A ledger row: kind `merge`, basis `owner:approval A<id>`, the PR's URL as evidence.
 
+A required check counts as passed only when every check of that name passed: two workflows with a job of the
+same name both have to pass. When the forge queues the merge instead of merging (a merge queue), the train writes
+a `queue` row and stops; running it again resumes, finds the entry merged at the same head and goes on.
+
 The approval is consumed once, right before the first rebase or merge. A dry run consumes nothing.
 
 **When it stops.** The run ends at the first entry that fails, with the reason and the owner's line. The ledger

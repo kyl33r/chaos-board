@@ -18,7 +18,7 @@ const pr = (over: Partial<PrState> = {}): PrState => ({ url: "u", state: "open",
 const forge = (id: "github" | "gitlab"): Provider => ({
   id,
   view: async (w, n) => { views++; if (limited != null) throw new RateLimited(id, limited); if (w.repo === "org/gone") throw new Error("HTTP 404"); return states[`${w.repo}#${n}`] ?? pr(); },
-  patchId: async () => "", rebase: async () => {}, merge: async () => ({ sha: null }),
+  patchId: async () => "", rebase: async () => {}, merge: async () => ({ sha: null, merged: true }),
 });
 const deps = (): Deps => ({ providers: { github: forge("github"), gitlab: forge("gitlab") }, fleetq: async () => ({ ok: true, jobs }), now: () => clock });
 const reports = (id: number) => db.query<{ text: string }, [number]>("SELECT text FROM item_reports WHERE item_id = ? ORDER BY id").all(id).map((r) => r.text);

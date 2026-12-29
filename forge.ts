@@ -36,8 +36,11 @@ export interface Provider {
   patchId(w: Where, base: string, head: string): Promise<string | null>;
   /** Ask the forge to rebase the request onto its target, server-side. */
   rebase(w: Where, n: number): Promise<void>;
-  /** Merge, pinned: the forge refuses when the head is no longer `head`. */
-  merge(w: Where, n: number, head: string, method: Method): Promise<{ sha: string | null }>;
+  /**
+   * Merge, pinned: the forge refuses when the head is no longer `head`. `merged: false` when the forge took the request
+   * but didn't merge it yet (a merge queue or a GitLab merge train): the request is still open.
+   */
+  merge(w: Where, n: number, head: string, method: Method): Promise<{ sha: string | null; merged: boolean }>;
   /** Requests left before the forge's rate limit, and seconds to its reset; null when the forge doesn't say. */
   budget?(): Promise<{ remaining: number; reset_s: number } | null>;
 }
@@ -58,6 +61,14 @@ export class RateLimited extends Error {
   constructor(public provider: ProviderId, public retry_s: number) { super(`${provider} rate limit: retry in ${retry_s}s`); }
 }
 const RATE = /\bHTTP 429\b|rate limit exceeded|secondary rate limit|too many requests/i;
+/**
+ * A required check's state when several checks share its name (two workflows with a job of the same name): any
+ * failure fails it, then any pending keeps it pending; undefined when no check has that name.
+ */
+export function checkState(checks: Check[], name: string): CheckState | undefined {
+  const states = checks.filter((c) => c.name === name).map((c) => c.state);
+  return states.includes("fail") ? "fail" : states.includes("pending") ? "pending" : states.length ? "pass" : undefined;
+}
 const firstLine = (r: Out) => (r.err || r.out).trim().split("\n")[0]?.slice(0, 200) || `exit ${r.code}`;
 
 async function json(run: Runner, id: ProviderId, argv: string[]): Promise<any> {
@@ -123,8 +134,9 @@ export function github(run: Runner = realRunner): Provider {
     rebase: ({ repo }, n) => ok(run, id, ["gh", "pr", "update-branch", String(n), "--repo", repo, "--rebase"]),
     async merge(w, n, head, method) {
       await ok(run, id, ["gh", "pr", "merge", String(n), "--repo", w.repo, `--${method}`, "--match-head-commit", head]);
-      // The merge happened; a failed read of its commit afterwards must not turn it into a failure.
-      try { return { sha: (await view(w, n, { behind: false })).merged_sha }; } catch { return { sha: null }; }
+      // The command succeeded; a failed read of its commit afterwards must not turn it into a failure. A request still
+      // open was queued (a merge queue), not merged.
+      try { const v = await view(w, n, { behind: false }); return { sha: v.merged_sha, merged: v.state === "merged" }; } catch { return { sha: null, merged: true }; }
     },
     async budget() {
       try {
@@ -185,7 +197,7 @@ export function gitlab(run: Runner = realRunner): Provider {
       const argv = api(w, "-X", "PUT", `${p(w.repo)}/merge_requests/${n}/merge`, "-f", `sha=${head}`);
       if (method === "squash") argv.push("-f", "squash=true");
       const v = await json(run, id, argv);
-      return { sha: v.squash_commit_sha ?? v.merge_commit_sha ?? null };
+      return { sha: v.squash_commit_sha ?? v.merge_commit_sha ?? null, merged: v.state !== "opened" };
     },
   };
 }

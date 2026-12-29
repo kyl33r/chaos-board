@@ -20,7 +20,7 @@ import { nowS } from "./clock";
 import { getSetting } from "./settings";
 import { opsDir } from "./ops";
 import * as ledger from "./decisions";
-import { PROVIDERS, RateLimited, isProvider, refOf, type Method, type PrState, type Provider, type ProviderId, type Where } from "./forge";
+import { PROVIDERS, RateLimited, checkState, isProvider, refOf, type Method, type PrState, type Provider, type ProviderId, type Where } from "./forge";
 import { check, get, ownerAtTerminalNow, paneOf, whyNot } from "./owner-approvals";
 
 export { refOf };
@@ -96,7 +96,7 @@ export function ensure(db: Database) {
       reason TEXT NOT NULL DEFAULT '', owner_line TEXT NOT NULL DEFAULT '', heads TEXT NOT NULL DEFAULT '{}', steps TEXT NOT NULL DEFAULT '[]');`);
 }
 
-export interface Step { ref: string; outcome: "merged" | "already merged" | "would merge" | "stopped"; head: string | null; sha?: string | null; ledger?: number; note?: string }
+export interface Step { ref: string; outcome: "merged" | "queued" | "already merged" | "would merge" | "stopped"; head: string | null; sha?: string | null; ledger?: number; note?: string }
 export interface RunOut {
   run: number; train: string; digest: string; what: string; mode: "run" | "dry-run";
   outcome: "done" | "stopped" | "refused" | "dry-run ok";
@@ -209,11 +209,11 @@ export async function runTrain(db: Database, ctx: Ctx, name: string, o: RunOpts 
       }
       if (s.mergeable === "unknown") s = await settle(p, e, (x) => x.mergeable !== "unknown");
       if (s.mergeable !== "yes") { stop(e, `${ref} can't merge: ${s.why ?? "the forge still hasn't decided whether it can"}`, s.mergeable === "no" ? `fix ${ref} (its new head needs a new approval)` : `chaos train run ${t.name} again in a minute`, s.head); break; }
-      const pending = (x: PrState) => e.checks.some((c) => { const k = x.checks.find((y) => y.name === c); return !k || k.state === "pending"; });
-      if (pending(s)) s = await settle(p, e, (x) => !pending(x) || e.checks.some((c) => x.checks.find((y) => y.name === c)?.state === "fail"));
-      const failed = e.checks.filter((c) => s.checks.find((y) => y.name === c)?.state === "fail");
-      const missing = e.checks.filter((c) => !s.checks.some((y) => y.name === c));
-      const running = e.checks.filter((c) => s.checks.find((y) => y.name === c)?.state === "pending");
+      const pending = (x: PrState) => e.checks.some((c) => { const k = checkState(x.checks, c); return !k || k === "pending"; });
+      if (pending(s)) s = await settle(p, e, (x) => !pending(x) || e.checks.some((c) => checkState(x.checks, c) === "fail"));
+      const failed = e.checks.filter((c) => checkState(s.checks, c) === "fail");
+      const missing = e.checks.filter((c) => checkState(s.checks, c) === undefined);
+      const running = e.checks.filter((c) => checkState(s.checks, c) === "pending");
       if (failed.length || missing.length || running.length) {
         const why = [failed.length && `failed: ${failed.join(", ")}`, running.length && `still running: ${running.join(", ")}`, missing.length && `missing: ${missing.join(", ")}`].filter(Boolean).join("; ");
         stop(e, `${ref} at ${s.head.slice(0, 8)}: required checks ${why}`, failed.length ? `fix ${ref} (its new head needs a new approval)` : `chaos train run ${t.name} again once they finish`, s.head); break;
@@ -222,7 +222,17 @@ export async function runTrain(db: Database, ctx: Ctx, name: string, o: RunOpts 
       const why = spend();
       if (why) { stop(e, why, `chaos approve --what "${t.what}"${forLine}`, s.head); break; }
       const m = await p.merge(whereOf(e), e.number, s.head, e.method);
-      // The merge happened: from here nothing may stop the step before its ledger row is written.
+      // The forge took the merge: from here nothing may stop the step before its ledger row is written.
+      if (!m.merged) {
+        // A merge queue took it: not merged yet, and the next entry may need it on its target. A rerun resumes and
+        // finds it merged at the same head, or merges it again if the queue dropped it.
+        const row = ledger.decide(db, ctx, {
+          kind: "merge", project: "all", title: `queue ${ref} at ${s.head.slice(0, 8)} (train ${t.name})`, chosen: `queued at ${s.head.slice(0, 8)}, not merged yet`,
+          basis: approval != null ? `owner:approval A${approval}` : "owner", status: "in progress", why: `${i + 1} of ${t.entries.length} in ${t.what}`, evidence: s.url,
+        });
+        out.steps.push({ ref, outcome: "queued", head: s.head, ledger: row.id });
+        stop(e, `${ref} was queued by the forge (a merge queue), not merged yet`, `chaos train run ${t.name} again once it lands`, s.head); break;
+      }
       const row = ledger.decide(db, ctx, {
         kind: "merge", project: "all", title: `merge ${ref} at ${s.head.slice(0, 8)} (train ${t.name})`, chosen: `merged at ${s.head.slice(0, 8)}${m.sha ? ` as ${m.sha.slice(0, 8)}` : ""}`,
         basis: approval != null ? `owner:approval A${approval}` : "owner", status: "applied", why: `${i + 1} of ${t.entries.length} in ${t.what}`, evidence: s.url,

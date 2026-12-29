@@ -14,8 +14,9 @@ const root = mkdtempSync(`${tmpdir()}/chaos-train-`);
 const OWNER: Ctx = { actor: "cli:owner", role: "owner" };
 const PANE: Ctx = { actor: "cli:pane-a", role: "agent" };
 let db: ReturnType<typeof open>, n = 0;
+const realCheck = terminal.check;
 
-interface Pr { state: "open" | "merged" | "closed"; head: string; base: string; behind: number; mergeable: "yes" | "no" | "unknown"; checks: Check[]; patch: string | null; rebasePatch?: string; merged_sha?: string }
+interface Pr { state: "open" | "merged" | "closed"; head: string; base: string; behind: number; mergeable: "yes" | "no" | "unknown"; checks: Check[]; patch: string | null; rebasePatch?: string; merged_sha?: string; queue?: boolean }
 let prs: Map<string, Pr>, merges: { key: string; head: string }[], rebases: string[];
 const key = (repo: string, num: number) => `${repo}#${num}`;
 const pass = (...names: string[]): Check[] => names.map((name) => ({ name, state: "pass" }));
@@ -26,7 +27,7 @@ function stub(id: ProviderId): Provider {
     view: async (w, num) => { const p = pr(w, num); return { url: `https://forge.test/${w.repo}/${num}`, state: p.state, head: p.head, base: p.base, mergeable: p.mergeable, why: p.mergeable === "no" ? "it conflicts" : null, behind: p.behind, checks: p.checks, merged_sha: p.merged_sha ?? null }; },
     patchId: async (_w, _base, head) => { const p = [...prs.values()].find((x) => x.head === head)!; return p.patch; },
     rebase: async (w, num) => { const p = pr(w, num); rebases.push(key(w.repo, num)); p.head = `${p.head.slice(0, 32)}ffffffff`; p.behind = 0; if (p.rebasePatch) p.patch = p.rebasePatch; },
-    merge: async (w, num, head) => { const p = pr(w, num); if (p.head !== head) throw new Error("head changed"); merges.push({ key: key(w.repo, num), head }); p.state = "merged"; p.merged_sha = "9".repeat(40); return { sha: p.merged_sha }; },
+    merge: async (w, num, head) => { const p = pr(w, num); if (p.head !== head) throw new Error("head changed"); merges.push({ key: key(w.repo, num), head }); if (p.queue) return { sha: null, merged: false }; p.state = "merged"; p.merged_sha = "9".repeat(40); return { sha: p.merged_sha, merged: true }; },
   };
 }
 const providers = { github: stub("github"), gitlab: stub("gitlab") };
@@ -43,7 +44,7 @@ beforeAll(() => {
   db = open(`${root}/t.db`);
   terminal.check = () => null;
 });
-afterAll(() => { closeDb(db); rmSync(root, { recursive: true, force: true }); delete process.env.CHAOS_OPS_DIR; });
+afterAll(() => { terminal.check = realCheck; closeDb(db); rmSync(root, { recursive: true, force: true }); delete process.env.CHAOS_OPS_DIR; });
 beforeEach(() => {
   n++;
   merges = []; rebases = [];
@@ -202,6 +203,31 @@ test("a patch the forge can't show in full stops a rebase before it happens", as
   expect(merges).toEqual([]);
 });
 
+test("a required check passes only when every check of that name passed", async () => {
+  const t = train(`t${n}`, entry("org/app", 2, H2));
+  approveTrain(t.what);
+  prs.get("org/app#2")!.checks = [{ name: "test", state: "pass" }, { name: "test", state: "fail" }];
+  const r = await run(PANE, t.name);
+  expect(r.reason).toContain("failed: test");
+  expect(merges).toEqual([]);
+});
+
+test("a merge the forge only queued stops the train with a queued row; the rerun finds it merged and goes on", async () => {
+  const t = train(`t${n}`, entry("org/app", 1, H1) + entry("org/app", 2, H2));
+  const a = approveTrain(t.what);
+  prs.get("org/app#1")!.queue = true;
+  const r = await run(PANE, t.name);
+  expect(r.outcome).toBe("stopped");
+  expect(r.steps.map((s) => s.outcome)).toEqual(["queued", "stopped"]);
+  expect(r.reason).toContain("queued by the forge");
+  expect(ledgerRows(db).some((x) => x.title === `queue org/app#1 at aaaaaaaa (train ${t.name})`)).toBe(true);
+  Object.assign(prs.get("org/app#1")!, { queue: false, state: "merged" });
+  const again = await run(PANE, t.name);
+  expect(again.outcome).toBe("done");
+  expect(again.steps.map((s) => s.outcome)).toEqual(["already merged", "merged"]);
+  expect(get(db, a.id).used).toBe(1);
+});
+
 test("the train file refuses what it can't bind", () => {
   expect(() => parseTrain("x", `[[pr]]\nprovider = "github"\nrepo = "org/app"\nnumber = 1\nhead = "aaaaaaaa"\nchecks = ["t"]`)).toThrow(/full 40-character head/);
   expect(() => parseTrain("x", `[[pr]]\nprovider = "gitlab"\nrepo = "g/app"\nnumber = 1\nhead = "${H1}"\nchecks = ["t"]\nmethod = "rebase"`)).toThrow(/GitLab merges with merge or squash/);
@@ -218,7 +244,7 @@ test("the adapters merge pinned to the head and never push", async () => {
     if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") return { code: 0, err: "", out: JSON.stringify({ url: "u", state: "MERGED", headRefOid: H1, baseRefName: "main", mergeable: "UNKNOWN", statusCheckRollup: [], mergeCommit: { oid: H2 } }) };
     return { code: 0, err: "", out: JSON.stringify({ merge_commit_sha: H2 }) };
   };
-  expect((await github(runner).merge({ repo: "org/app" }, 1, H1, "squash")).sha).toBe(H2);
+  expect(await github(runner).merge({ repo: "org/app" }, 1, H1, "squash")).toEqual({ sha: H2, merged: true });
   expect(seen[0]).toEqual(["gh", "pr", "merge", "1", "--repo", "org/app", "--squash", "--match-head-commit", H1]);
   await gitlab(runner).merge({ repo: "grp/sub/app", host: "git.example" }, 4, H3, "squash");
   expect(seen.at(-1)).toEqual(["glab", "api", "--hostname", "git.example", "-X", "PUT", "projects/grp%2Fsub%2Fapp/merge_requests/4/merge", "-f", `sha=${H3}`, "-f", "squash=true"]);

@@ -110,7 +110,7 @@ export async function spawnAgent(db: Database, ctx: Ctx, a: SpawnIn, d: Deps = d
     throw new BoardError(`${root} isn't a trusted folder for the agent CLI, so a session there would stop at the trust prompt`, "forbidden",
       `the owner opens the agent CLI once in ${root} and accepts the trust prompt; then spawn again`);
   const branch = String(a.branch ?? `feat/${name}`).trim();
-  if (!/^[\w./-]{1,100}$/.test(branch) || branch.includes("..")) throw bad(`"${branch}" isn't a branch name`, `--branch feat/${name}`);
+  if (!/^\w[\w./-]{0,99}$/.test(branch) || branch.includes("..")) throw bad(`"${branch}" isn't a branch name`, `--branch feat/${name}`);
   const project = a.project != null && a.project !== "" ? String(a.project).trim().toLowerCase() : null;
   if (project && !/^[a-z0-9][a-z0-9._-]{0,23}$/.test(project)) throw bad(`"${project}" isn't a project id`, "--project atlas");
   const window = a.window != null && a.window !== "" ? String(a.window) : undefined;
