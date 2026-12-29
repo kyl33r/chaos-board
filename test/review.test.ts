@@ -38,7 +38,7 @@ describe("what waits for review", () => {
   test("chosen differs from recommended: it goes another way, not merely reports the outcome", async () => {
     const d = (chosen: string, recommended: string) => differs({ chosen, recommended });
     // the same path, or an outcome of it
-    expect([d("LRU.", "lru"), d("x", ""), d("merged !12 pinned 1a2b3c4d", "merge after checks"), d("accepted", "fix 1, 2, 3"), d("installed with a backup", "install after review"),
+    expect([d("LRU.", "lru"), d("x", ""), d("merged !123 pinned 1a2b3c4d", "merge after checks"), d("accepted", "fix 1, 2, 3"), d("installed with a backup", "install after review"),
       d("option A shipped: a 160-day window", "owner picks: (A) a dated re-declare"), d("parked", "park; keep the records"), d("relayed approvals and agent tokens built", "relayed approvals + per-agent tokens; publishes and logins stay out")])
       .toEqual([false, false, false, false, false, false, false, false]);
     // another way
