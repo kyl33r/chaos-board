@@ -42,6 +42,11 @@ chaos approve --what "merge train batch-1 at 3f9c0a12b7de4a6f81c2d3e4f5a6b7c8" -
 ```
 
 Read the list (`chaos train show <name>`) before you type the line: the line names the digest, not the entries.
+When a pane asks for the approval (`chaos approval request --what "merge train <name> at <digest>"`), its card in
+the Decide lane of Approvals lists the entries under the line, in merge order: repo, ref and head sha (12
+characters), read from the train file as it is now. If the file no longer hashes to the digest the pane asked
+about, the card says the list changed and the pane must ask again; if the file can't be read, it says why. The
+same entries are in the row's brief, so `chaos needs` shows them too.
 
 The digest is a hash of every field that decides what merges: each entry's provider, repo, number, head, required
 checks, method, rebase setting and host, in order. It is 32 hex characters (128 bits). Editing anything in the list changes the digest, so the old

@@ -68,10 +68,21 @@
         catch (err) { toast(`Not approved: ${err.message}`); }
       } }, "Approve with Face ID"),
     h("button", { type: "button", "data-op": "ui:passkey", onclick: async (e) => { e.stopPropagation(); try { await Passkey.decline(r.clean.id); toast(`Request ${r.clean.id} declined`); load(); } catch (err) { toast(err.message); } } }, "Decline"));
+  /** A merge train ask (needs.ts trainEntries): every entry it would merge (repo, ref, head sha), not only its digest. */
+  const trainList = (r) => {
+    const t = r.clean?.train;
+    if (!t) return null;
+    if (t.error) return h("p", { class: "ntrain bad small" }, `train ${t.name}: ${t.error}`);
+    return h("div", { class: `ntrain${t.matches ? "" : " changed"}` },
+      h("p", { class: "small muted" }, t.matches ? `train ${t.name} at ${t.digest.slice(0, 12)}: ${t.entries.length} entr${t.entries.length === 1 ? "y" : "ies"}, merged in this order`
+        : `train ${t.name}: the list changed since the ask (its digest is now ${t.digest.slice(0, 12)}), so this approval wouldn't cover it; the pane asks again`),
+      h("table", { class: "ntraintbl" }, h("thead", {}, h("tr", {}, h("th", {}, "#"), h("th", {}, "repo"), h("th", {}, "ref"), h("th", {}, "head"))),
+        h("tbody", {}, ...t.entries.map((e, i) => h("tr", {}, h("td", {}, String(i + 1)), h("td", {}, e.repo), h("td", { class: "mono" }, e.ref.slice(e.repo.length)), h("td", { class: "mono" }, e.sha))))));
+  };
   const cleanRow = (r) => Row({
     ref: null, projects: { pane: r.pane }, cls: "nrow needs ncleanrow", attrs: { "data-key": r.key, "data-n": shown.indexOf(r) },
     title: [h("span", { class: "nsrc src-clean" }, srcOf(r)), " ", r.title],
-    brief: r.brief,
+    brief: r.brief, body: trainList(r),
     pills: [h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)), r.pane ? h("span", { class: "muted small" }, `from ${r.pane}`) : null],
     cta: phoneApproval(r) ? [approvalButtons(r)] : isApproval(r) ? [h("code", { class: "nlinetext" }, r.clean.apply), copyBtn(r.clean.apply)] : [
       h("code", { class: "nlinetext" }, r.clean.apply),
@@ -286,6 +297,7 @@
       v.unblocks ? h("span", { class: "nunb muted", title: `unblocks ${v.unblocks}` }, `→ ${clip(v.unblocks, 40)} `, rowMedia(r, ref)) : h("span", { class: "nunb" }, rowMedia(r, ref)),
       cta,
       h("button", { class: "nmore", "data-op": "ui:view", type: "button", "aria-expanded": String(isOpen), title: isOpen ? "hide the actions" : "all its actions", onclick: toggle }, isOpen ? "▾" : "▸")),
+      !isOpen && r.source === "clean" ? trainList(r) : null,
       isOpen ? (r.source === "close" ? closeRow(r) : r.source === "clean" ? cleanRow(r) : r.source === "decision" ? decisionRow(r) : fullRow(r, n)) : null];
   }
   function grouped() {

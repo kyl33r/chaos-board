@@ -55,3 +55,9 @@
 /* The passkey line atop Grants (passkey.ts): enrol this phone, or which key approves. */
 .gpasskey { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 0 12px; }
 .gpasskey .pkcode { font-family: ui-monospace, Menlo, monospace; font-size: 1.4em; letter-spacing: .12em; }
+/* A merge train ask: the entries it would merge, in order (needs.ts trainEntries). */
+.ntrain { margin: 2px 0 6px 2.5rem; font-size: 0.75rem; }
+.ntrain.changed > p, .ntrain.bad { color: var(--warn); }
+.ntraintbl { border-collapse: collapse; }
+.ntraintbl th, .ntraintbl td { padding: 1px 10px 1px 0; text-align: left; white-space: nowrap; }
+.ntraintbl th { color: var(--muted); font-weight: 400; }

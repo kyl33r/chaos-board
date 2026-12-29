@@ -5,7 +5,8 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { closeDb, open, type Ctx } from "../store";
-import { approve, check, get, terminal } from "../owner-approvals";
+import { approve, check, get, request, terminal } from "../owner-approvals";
+import { needsList } from "../needs";
 import { all as ledgerRows } from "../decisions";
 import { digestOf, loadTrain, parseTrain, runTrain } from "../train";
 import { github, gitlab, type Check, type Provider, type ProviderId } from "../forge";
@@ -249,4 +250,17 @@ test("the adapters merge pinned to the head and never push", async () => {
   await gitlab(runner).merge({ repo: "grp/sub/app", host: "git.example" }, 4, H3, "squash");
   expect(seen.at(-1)).toEqual(["glab", "api", "--hostname", "git.example", "-X", "PUT", "projects/grp%2Fsub%2Fapp/merge_requests/4/merge", "-f", `sha=${H3}`, "-f", "squash=true"]);
   expect(seen.some((a) => a.includes("push") || a.includes("--force"))).toBe(false);
+});
+
+test("the Decide card of a pane's train ask lists the entries (repo, ref, sha), and says when the list changed", () => {
+  const t = train(`t${n}`, entry("org/app", 1, H1) + entry("org/lib", 3, H3));
+  const ask = request(db, PANE, { what: t.what });
+  const row = () => needsList(db).find((r) => r.key === `approval:${ask.id}`)!;
+  expect(row().clean!.train).toEqual({ name: t.name, digest: t.digest, matches: true, entries: [{ repo: "org/app", ref: "org/app#1", sha: H1.slice(0, 12) }, { repo: "org/lib", ref: "org/lib#3", sha: H3.slice(0, 12) }] });
+  expect(row().brief).toContain(`2 entries: org/app#1 @ ${H1.slice(0, 12)}, org/lib#3 @ ${H3.slice(0, 12)}`);
+  train(t.name, entry("org/app", 1, H1) + entry("org/app", 2, H2)); // edited after the ask
+  expect(row().clean!.train!.matches).toBe(false);
+  expect(row().brief).toContain("the train's list changed since the ask");
+  rmSync(`${root}/ops/${t.name}.train.toml`);
+  expect(row().clean!.train!.error).toContain(`no train "${t.name}"`);
 });

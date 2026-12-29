@@ -17,12 +17,27 @@ import { viewFacts } from "./needs-view";
 import { pendingOwner } from "./decisions";
 import { approveLine, pendingRequests as pendingApprovalRequests } from "./owner-approvals";
 import { passkeysOn } from "./passkey";
+import { loadTrain, refOf } from "./train";
+
+/**
+ * What a merge train approval covers (docs/merge-train.md), so the Decide card shows the entries and not only the
+ * digest: each entry's repo, ref and head sha as the train file lists them now, and whether that list still hashes
+ * to the digest the pane asked about (an edited list needs a new ask). Null for any other ask.
+ */
+export function trainEntries(db: Database, binding: Record<string, string | number>): { name: string; digest: string; matches: boolean; entries: { repo: string; ref: string; sha: string }[]; error?: string } | null {
+  if (typeof binding.train !== "string") return null;
+  const name = binding.train, digest = String(binding.digest ?? "");
+  try {
+    const t = loadTrain(db, name);
+    return { name, digest: t.digest, matches: t.digest.startsWith(digest) && digest.length >= 7, entries: t.entries.map((e) => ({ repo: e.repo, ref: refOf(e), sha: e.head.slice(0, 12) })) };
+  } catch (e) { return { name, digest, matches: false, entries: [], error: (e as Error).message }; }
+}
 
 export interface NeedRow {
   source: "item" | "prompt" | "pane" | "close" | "clean" | "decision"; // decision: a ledger row pending the owner (decisions.ts); close: a request to close a focus (focus-close.ts); clean: a request to remove worktrees (storage-clean.ts)
   key?: string; // the row's key when it has no item id: close:<request>
   request?: { id: number; tag: string; goal: number | null; items: number; by: string; expired: boolean };
-  clean?: { id: number; host: string; remove: number; upper: number; by: string; expired: boolean; apply: string; expires_at?: number; expiry?: string | null; refile?: string; passkey?: boolean };
+  clean?: { id: number; host: string; remove: number; upper: number; by: string; expired: boolean; apply: string; expires_at?: number; expiry?: string | null; refile?: string; passkey?: boolean; train?: ReturnType<typeof trainEntries> };
   decision?: { id: number; project: string; kind: string; recommended: string; by: string; line: string }; // line: what the owner types to apply it
   goals?: number[]; // the goals a row with no item id belongs to (a decision's links)
   id: number | null; // item id (items and prompts)
@@ -91,13 +106,18 @@ export function needsList(db: Database, o: { sort?: string; desc?: boolean } = {
   });
   // A pane's request for an owner approval (owner-approvals.ts): the owner types the line (or, with passkeys on, approves on the phone).
   const phone = passkeysOn(db);
-  for (const r of pendingApprovalRequests(db)) rows.push({
-    source: "clean", key: `approval:${r.id}`, id: null, title: `Approve: ${r.what} (for ${r.pane})`,
-    brief: `${r.pane} asks${r.why ? `: ${r.why}` : ""} · single use, 24 h${r.expired ? " · expired: the pane asks again" : ""}`,
-    pane: r.pane, closed_owner: null, handoff: null, table: null, tags: [], link: "/approvals#decide",
-    created_at: r.at, updated_at: r.at, status: "needs", pane_tags: [], pane_states: [],
-    clean: { id: r.id, host: "", remove: 0, upper: 0, by: r.by, expired: r.expired, apply: approveLine(r.id), passkey: phone },
-  });
+  for (const r of pendingApprovalRequests(db)) {
+    const train = r.kind === "merge-train" ? trainEntries(db, r.binding) : null;
+    const covers = !train ? "" : train.error ? ` · train file unreadable: ${train.error}` : !train.matches ? " · the train's list changed since the ask: its digest is now " + train.digest.slice(0, 12) + ", so the pane asks again"
+      : ` · ${train.entries.length} entr${train.entries.length === 1 ? "y" : "ies"}: ${train.entries.map((e) => `${e.ref} @ ${e.sha}`).join(", ")}`;
+    rows.push({
+      source: "clean", key: `approval:${r.id}`, id: null, title: `Approve: ${r.what} (for ${r.pane})`,
+      brief: `${r.pane} asks${r.why ? `: ${r.why}` : ""} · single use, 24 h${r.expired ? " · expired: the pane asks again" : ""}${covers}`,
+      pane: r.pane, closed_owner: null, handoff: null, table: null, tags: [], link: "/approvals#decide",
+      created_at: r.at, updated_at: r.at, status: "needs", pane_tags: [], pane_states: [],
+      clean: { id: r.id, host: "", remove: 0, upper: 0, by: r.by, expired: r.expired, apply: approveLine(r.id), passkey: phone, ...(train ? { train } : {}) },
+    });
+  }
   // A ledger row pending the owner (docs/decisions.md): decided on Approvals → Ledger, with chaos decide supersede.
   const isGoal = db.query<{ kind: string }, [number]>("SELECT kind FROM items WHERE id = ?");
   for (const d of pendingOwner(db)) rows.push({
