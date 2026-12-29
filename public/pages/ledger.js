@@ -197,7 +197,7 @@
     }
 
     // ---- review mode ----
-    const reviewBases = () => (q().get("rbasis") ?? data().review?.bases?.join(",") ?? BASES.filter((b) => b !== "owner").join(",")).split(",").filter(Boolean);
+    const reviewBases = () => (q().get("rbasis") ?? data().review?.bases?.join(",") ?? BASES.join(",")).split(",").filter(Boolean);
     /** The units review shows, oldest first: a run (its head and the unreviewed rows in it) or one row. */
     function units() {
       const bases = new Set(reviewBases()), differsOnly = q().get("differs") === "1";

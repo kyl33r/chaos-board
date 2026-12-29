@@ -177,9 +177,9 @@ names, or a goal it links to), and in `chaos mine`. Its ask is the line that rec
 The owner granted agents wide autonomy and goes back over what they did. Review is the ledger read that way: the
 rows agents wrote on their own that he hasn't reviewed yet, oldest first.
 
-- **What waits.** Current rows written by an agent (not the owner's own rows, not grants, not review rows) on every
-  basis except the owner's word: grant, standing, judgment, default and owner-only. Rows that quote the owner's
-  word (`--basis owner:"…"`) show when that basis is picked.
+- **What waits.** Every current row an agent wrote, whatever its basis: an agent's row that cites the owner's word
+  (`--basis owner:"merge as you deem fit"`) is exactly what he goes back over. Rows the owner wrote himself, grants
+  (the Grants lane reviews those) and review rows stay out. The basis chips narrow it.
 - **A review is a row.** OK, Question, Reverse and Link each write the owner's own row (kind `review`, basis
   `owner`, the verdict in `review`). Whether a row is reviewed, and the cursor, are worked out from those rows on
   every read; nothing is a flag that changes. A row a later row supersedes is a new row, so a correction waits for

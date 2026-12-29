@@ -24,16 +24,17 @@ const decide = async (a: Record<string, unknown>, ctx: Ctx = agent) => ((await c
 const queued = (o = {}) => queue(db, o).units.flatMap((u) => u.rows.map((r) => r.id));
 
 describe("what waits for review", () => {
-  test("rows agents wrote, oldest first; the owner's own word and his own rows stay out by default", async () => {
+  test("every row an agent wrote, oldest first, on any basis (the owner's word included); the owner's own rows stay out", async () => {
     const a = await decide({ title: "Pick the cache", recommended: "lru", chosen: "lru" });
     const b = await decide({ title: "Merge it", basis: "owner:merge it" });
     await decide({ title: "Owner's own note", basis: "owner" }, OWNER);
     const c = await decide({ title: "Use the fast path", recommended: "take the slow path", chosen: "took the fast path, it was quicker", basis: "default" });
-    expect(queued()).toEqual([a.id, c.id]);
+    expect(queued()).toEqual([a.id, b.id, c.id]);
     expect(queued({ basis: "owner" })).toEqual([b.id]);
+    expect(queued({ basis: "judgment,default" })).toEqual([a.id, c.id]);
     const qv = queue(db);
     expect(qv.last).toBeNull();
-    expect(qv.new_since).toBe(2);
+    expect(qv.new_since).toBe(3);
   });
   test("chosen differs from recommended: it goes another way, not merely reports the outcome", async () => {
     const d = (chosen: string, recommended: string) => differs({ chosen, recommended });
@@ -60,13 +61,13 @@ describe("reviewing", () => {
     expect((await refusal(call(db, "decide", { title: "fake review", project: "alpha", kind: "review", basis: "owner" }, agent))).code).toBe("invalid");
   });
   test("OK on the page writes the owner's row; the row leaves the queue and the cursor moves", async () => {
-    const [first, second] = queued();
+    const [first, ...rest] = queued();
     const r = ((await call(db, "decide.ok", { ids: String(first) }, PAGE)) as any).decision;
     expect(r).toMatchObject({ kind: "review", basis: "owner", by: "owner", review: { v: "ok", ids: [first] } });
-    expect(queued()).toEqual([second]);
+    expect(queued()).toEqual(rest);
     const qv = queue(db);
     expect(qv.last?.id).toBe(r.id);
-    expect(qv.new_since).toBe(0); // the one left was written before the review
+    expect(qv.new_since).toBe(0); // the ones left were written before the review
     expect(reviewFacts(db, all(db)).facts[first].reviewed).toMatchObject({ v: "ok", by: r.id });
     expect(verify(db)).toMatchObject({ ok: true });
   });
@@ -74,7 +75,7 @@ describe("reviewing", () => {
     const d = await decide({ title: "Later call" });
     expect(queue(db).new_since).toBe(1);
     const r = ((await call(db, "decide.ok", { ids: queued().join(",") }, OWNER)) as any).decision;
-    expect(r.review.ids).toHaveLength(2);
+    expect(r.review.ids).toHaveLength(3);
     expect(r.review.ids).toContain(d.id);
     expect(queued()).toEqual([]);
   });
@@ -162,7 +163,7 @@ describe("permissions and the CLI", () => {
       await run(b.env, ["decide", "Pick a name", "--project", "beta", "--kind", "decision", "--recommended", "keep the short name", "--chosen", "picked a longer one", "--basis", "judgment"], { pane: "pane-b" });
       const r = await run(b.env, ["decide", "review"]);
       expect(r.code).toBe(0);
-      expect(r.stdout).toContain("never reviewed · 1 to review");
+      expect(r.stdout).toContain("never reviewed · 1 to review (basis: every basis)");
       expect(r.stdout).toContain("≠ recommended");
       expect(r.stdout).toContain("chaos decide ok 1");
       const refused = await run(b.env, ["decide", "ok", "1"], { pane: "pane-b" });

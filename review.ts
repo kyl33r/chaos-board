@@ -16,8 +16,10 @@ type Out = L.Out;
 
 // ---- what the review reads ----
 
-/** The bases the review shows by default: everything but the owner's own word. */
-export const REVIEW_BASES = L.BASES.filter((b) => b !== "owner");
+/** The bases the review shows by default: every one. An agent's row that cites the owner's word (a merge train
+ *  running on "merge as you deem fit") is exactly what the owner wants to go back over; his own rows stay out by
+ *  actor (reviewable), not by basis. The basis chips narrow it. */
+export const REVIEW_BASES: readonly L.Basis[] = L.BASES;
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").replace(/[\s.;,:!]+$/, "").trim();
 const words = (s: string) => s.toLowerCase().match(/[a-z0-9]+/g) ?? [];
@@ -222,7 +224,7 @@ export function cursorText(last: { id: number; at: number } | null, newSince: nu
   return last ? `last reviewed ${localStamp(last.at * 1000)} (D${last.id}), ${newSince} new since` : "never reviewed";
 }
 export function queueText(qv: ReturnType<typeof queue>): string {
-  const head = `${cursorText(qv.last, qv.new_since)} · ${qv.count} to review (basis: ${qv.bases.join(", ")})`;
+  const head = `${cursorText(qv.last, qv.new_since)} · ${qv.count} to review (basis: ${qv.bases.length === L.BASES.length ? "every basis" : qv.bases.join(", ")})`;
   if (!qv.units.length) return `${head}\nnothing waits for your review`;
   const line = (r: Out, pre = "") => `${pre}${L.lineOf(r)}${differs(r) ? " | ≠ recommended" : ""}${qv.seen.has(r.id) ? ` | reviewed ${qv.seen.get(r.id)!.v}` : ""}`;
   const lines = qv.units.flatMap((u) => u.run == null ? [line(u.rows[0])]
@@ -303,7 +305,7 @@ const s = (description: string) => ({ type: "string" as const, description });
 export const COMMANDS: Command[] = [
   {
     name: "decide.review", tool: "decide_review",
-    summary: "What waits for the owner's review: the rows agents wrote on their own (every basis but the owner's word, by default), oldest first, a run folded under its start row, with the cursor (last reviewed, N new since) and a mark where chosen differs from recommended. Read-only.",
+    summary: "What waits for the owner's review: every row an agent wrote (any basis, the owner's word included; not grants, not the owner's own rows), oldest first, a run folded under its start row, with the cursor (last reviewed, N new since) and a mark where chosen differs from recommended. Read-only.",
     props: { goal: { type: "integer", description: "only rows that belong to this goal" }, basis: s(`only these bases, comma-separated (default ${REVIEW_BASES.join(",")})`), differs: { type: "boolean", description: "only rows whose chosen differs from recommended" },
       project: s("only this project"), text: s("only rows whose words contain this"), all: { type: "boolean", description: "include rows already reviewed" } },
     run: (db, a) => { const qv = queue(db, a); return { units: qv.units, count: qv.count, last: qv.last, new_since: qv.new_since, bases: qv.bases, compact: queueText(qv) }; },

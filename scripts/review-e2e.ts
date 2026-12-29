@@ -40,6 +40,7 @@ const push = did(agent(["decide", "builder: pushed", "--project", "other", "--ki
 const finish = did(agent(["decide", "finish", String(start), "--status", "applied", "--chosen", "landed", "--evidence", "abc1234def"]));
 const loose = did(agent(["decide", "Rename a flag", "--project", "other", "--kind", "decision", "--basis", "default", "--chosen", "renamed"]));
 const ownersWord = did(agent(["decide", "Merge it", "--project", "other", "--kind", "merge", "--basis", "owner:merge it"]));
+const ownersOwn = did(cli(["decide", "Owner's own call", "--project", "other", "--kind", "decision", "--basis", "owner"]));
 
 const server = Bun.spawn(["bun", `${import.meta.dir}/../cli.ts`, "serve"], { env, stdout: "ignore", stderr: "ignore" });
 const browser = Bun.spawn([BROWSER, "--headless=new", `--remote-debugging-port=${CDP}`, `--user-data-dir=${dir}/profile`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdout: "ignore", stderr: "ignore" });
@@ -80,7 +81,7 @@ try {
   await sleep(300);
   await shot("lane");
   const c0 = (await cards()) as number[];
-  check("review shows the agents' rows as cards, oldest first; the owner's word stays out", c0[0] === differs && c0.includes(finish) && c0.includes(push) && c0.includes(loose) && !c0.includes(ownersWord), c0);
+  check("review shows every row an agent wrote, oldest first, the owner's word included; the owner's own row stays out", c0[0] === differs && c0.includes(finish) && c0.includes(push) && c0.includes(loose) && c0.includes(ownersWord) && !c0.includes(ownersOwn), c0);
   check("the run shows once, headed by its finish row, its push inside", !c0.includes(start) && (await ev(`!!document.querySelector('#ledger .lrununit article.lcard[data-id="${finish}"]') && !!document.querySelector('#ledger .lrunrows article.lcard[data-id="${push}"]')`)) === true);
   const card = await ev(`(() => { const c = document.querySelector('#ledger article.lcard[data-id="${differs}"]'); return { sides: [...c.querySelectorAll('.lside .clabel')].map(x => x.textContent), chosen: c.querySelector('.lcho .lsidetext')?.textContent, badge: !!c.querySelector('.ldiffers'), mr: c.querySelector('.levidence a.lref')?.getAttribute('href') }; })()`);
   check("a card has Recommended and Chosen side by side, in full", JSON.stringify(card.sides) === '["Recommended","Chosen"]' && card.chosen === "took the slow path, it was safer", card);
