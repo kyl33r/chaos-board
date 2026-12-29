@@ -142,6 +142,7 @@
   }
   async function loadGrants() {
     try { grants = (await (await fetch("/api/grants")).json()).grants ?? []; } catch { grants = null; }
+    try { selfGrants = await (await fetch("/api/grants/self")).json(); } catch { selfGrants = null; }
     renderGrants();
     renderTop();
   }
@@ -169,16 +170,47 @@
           }, 3000);
         } }, "Enroll this phone"));
   }
+  // Agent self-grants (grant-ledger.ts): every grant an agent made for itself, newest first, with a Revoke button, and a
+  // count since the owner's last review. The filter is on by default; off shows every grant in force. Remembered per viewer.
+  let selfGrants = null;
+  const SELF_KEY = "chaos.approvals.selfGrants";
+  const selfOn = () => { try { return localStorage.getItem(SELF_KEY) !== "off"; } catch { return true; } };
+  const setSelf = (on) => { try { localStorage.setItem(SELF_KEY, on ? "on" : "off"); } catch {} renderGrants(); };
+  function selfBlock() {
+    const v = selfGrants;
+    const n = v?.since_review ?? 0;
+    const head = h("div", { class: "gself-head" },
+      h("label", { class: "chip gself-filter", title: "show only the grants agents made for themselves" },
+        h("input", { type: "checkbox", "data-op": "grants.review", checked: selfOn(), onchange: (e) => setSelf(e.target.checked) }), " agent self-grants"),
+      v ? h("span", { class: `chip${n ? " hot" : ""}`, title: v.last_review ? `last reviewed D${v.last_review.id}, ${new Date(v.last_review.at * 1000).toLocaleString()}` : "never reviewed" },
+        `${n} agent self-grant${n === 1 ? "" : "s"} since your last review`) : h("span", { class: "muted small" }, "couldn't read the grant ledger"),
+      v ? h("button", { class: "chip", type: "button", "data-op": "grants.reviewed", disabled: !n, onclick: async () => {
+        const r = await op("grants.reviewed", {}, { refresh: false });
+        if (r.ok) { toast(r.result.compact); loadGrants(); }
+      } }, "Mark reviewed") : null);
+    if (!selfOn()) return [head];
+    if (!v) return [head];
+    if (!v.rows.length) return [head, h("p", { class: "muted" }, "No agent has granted itself anything.")];
+    return [head, h("div", { class: "glist gself" }, ...v.rows.map((g) => h("div", { class: `grow g-self state-${g.state}`, "data-id": `D${g.id}` },
+      h("span", { class: "nsrc" }, g.source),
+      h("span", { class: "gwhat" }, h("b", {}, g.command), h("span", { class: "muted small" }, ` · ${g.pane ?? "no pane"} · ${g.harness}${g.wrapper ? ` via ${g.wrapper}` : ""} · ${g.agent_token}${g.holder ? ` · for ${g.holder}` : ""}`)),
+      h("span", { class: "guntil", title: new Date(g.at * 1000).toLocaleString() }, g.state === "live" ? (g.until ? `until ${new Date(g.until * 1000).toLocaleDateString()}` : "until revoked") : g.state, h("span", { class: "muted small" }, ` D${g.id}`)),
+      h("span", { class: "grevoke" }, g.can_revoke ? h("button", { class: "chip hot", type: "button", "data-op": "grants.revoke", onclick: async () => {
+        const r = await op("grants.revoke", { id: String(g.id) }, { refresh: false });
+        if (r.ok) { toast(r.result.compact); loadGrants(); }
+      } }, "Revoke") : g.state === "live" ? [h("code", {}, g.revoke), copyBtn(g.revoke, "type this at a terminal")] : null))))];
+  }
   /** Every grant in force (grants.ts): what it allows, for whom, until when, and the exact line that revokes it. */
   function renderGrants() {
     if (!grantsEl) return;
     if (pkState === null && globalThis.Passkey) { pkState = false; loadPasskey(); }
-    if (!grants) { grantsEl.replaceChildren(h("p", { class: "muted" }, "couldn't read the grants")); return; }
-    if (!grants.length) { grantsEl.replaceChildren(...[passkeyBlock(), h("p", { class: "muted" }, "No grant in force. The owner grants at a terminal: ", h("code", {}, "chaos ops grant …"), ", ", h("code", {}, "chaos perms allow --external … --until 7d"), ", ", h("code", {}, "chaos identity grant …"), ", ", h("code", {}, "chaos resources <kind> grant …"), ", ", h("code", {}, "chaos decide grant …"))].filter(Boolean)); return; }
+    if (selfOn()) { grantsEl.replaceChildren(...[passkeyBlock(), ...selfBlock()].filter(Boolean)); return; }
+    if (!grants) { grantsEl.replaceChildren(...selfBlock(), h("p", { class: "muted" }, "couldn't read the grants")); return; }
+    if (!grants.length) { grantsEl.replaceChildren(...[passkeyBlock(), ...selfBlock(), h("p", { class: "muted" }, "No grant in force. The owner grants at a terminal: ", h("code", {}, "chaos ops grant …"), ", ", h("code", {}, "chaos perms allow --external … --until 7d"), ", ", h("code", {}, "chaos identity grant …"), ", ", h("code", {}, "chaos resources <kind> grant …"), ", ", h("code", {}, "chaos decide grant …"))].filter(Boolean)); return; }
     // The project scope narrows the ledger's grants to their project's; a grant for all projects, or an op or rule
     // grant (no project), always shows.
     const inScope = (g) => !g.project || g.project === "all" || Projects.inScope({ name: g.project });
-    grantsEl.replaceChildren(...[passkeyBlock()].filter(Boolean), h("div", { class: "glist" }, ...grants.filter(inScope).map((g) => {
+    grantsEl.replaceChildren(...[passkeyBlock(), ...selfBlock()].filter(Boolean), h("div", { class: "glist" }, ...grants.filter(inScope).map((g) => {
       const under = g.source === "ledger" ? globalThis.LedgerLane?.rowsUnder?.(g.title) : null;
       return h("div", { class: `grow g-${g.source}${g.until != null && g.until - Date.now() / 1000 < 86400 ? " soon" : ""}`, "data-source": g.source, "data-id": g.id },
         h("span", { class: "nsrc" }, SOURCE[g.source] ?? g.source),

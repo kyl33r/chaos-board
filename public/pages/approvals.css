@@ -36,6 +36,9 @@
 .approvals .grow { display: grid; grid-template-columns: 7.5em minmax(12em, 1fr) 11em minmax(0, 30em); gap: 10px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); min-width: 0; }
 .approvals .grow > .nsrc { justify-self: start; }
 .approvals .grow:last-child { border-bottom: 0; }
+.approvals .gself-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 8px; }
+.approvals .gself-filter { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.approvals .gself .state-revoked, .approvals .gself .state-expired { opacity: 0.65; }
 .approvals .grow.soon .guntil { color: var(--warn); }
 .approvals .grow .gwhat { min-width: 0; overflow-wrap: anywhere; }
 .approvals .grow .grevoke { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
