@@ -276,6 +276,10 @@
     || (a.view?.rank ?? Infinity) - (b.view?.rank ?? Infinity) || a.created_at - b.created_at;
   /** The row's attachments (public/media.js): an item's, or a pending ledger row's. */
   const rowMedia = (r, ref) => (r.source === "decision" ? Media.thumbs("decision", r.decision.id, 3) : ref ? Media.thumbs("item", ref.id, 3) : null);
+  /** Its merge or go already happened another way (resolved.ts): a mark with the evidence and the line that closes it. Nothing is closed for you. */
+  const resolvedMark = (r) => (r.resolved ? h("span", { class: "nresolved" },
+    h("span", { class: "chip hot", title: `${r.resolved.why} · ${r.resolved.evidence}. Close it with the line, or keep it.` }, "resolved elsewhere"),
+    copyBtn(r.resolved.close, `copy the line that closes it: ${r.resolved.close}`, "Copy close")) : null);
   function lineRow(r) {
     const v = r.view ?? { ask_kind: "decide", line: r.title }, key = keyOf(r), n = shown.indexOf(r);
     const ref = r.id !== null ? { kind: "item", id: r.id, rev: r.revision } : r.request?.goal != null ? { kind: "item", id: r.request.goal } : null;
@@ -294,6 +298,7 @@
       v.stale ? h("span", { class: "nage nstale", title: `stale: nothing has happened on it for ${v.idle_d} days (asked ${new Date(r.created_at * 1000).toLocaleString()}). Still live? Close it, or report why it waits` }, `${v.idle_d}d`)
         : h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)),
       h(v.ask_kind === "type" ? "code" : "span", { class: "nlinetext", title: v.line }, clip(v.line, 100)),
+      resolvedMark(r),
       v.unblocks ? h("span", { class: "nunb muted", title: `unblocks ${v.unblocks}` }, `→ ${clip(v.unblocks, 40)} `, rowMedia(r, ref)) : h("span", { class: "nunb" }, rowMedia(r, ref)),
       cta,
       h("button", { class: "nmore", "data-op": "ui:view", type: "button", "aria-expanded": String(isOpen), title: isOpen ? "hide the actions" : "all its actions", onclick: toggle }, isOpen ? "▾" : "▸")),

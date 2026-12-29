@@ -18,6 +18,7 @@ import { pendingOwner } from "./decisions";
 import { approveLine, pendingRequests as pendingApprovalRequests } from "./owner-approvals";
 import { passkeysOn } from "./passkey";
 import { loadTrain, refOf } from "./train";
+import { resolvedElsewhere, type Resolved } from "./resolved";
 
 /**
  * What a merge train approval covers (docs/merge-train.md), so the Decide card shows the entries and not only the
@@ -55,6 +56,8 @@ export interface NeedRow {
   link: string;
   created_at: number;
   updated_at: number;
+  /** Its merge or go already happened another way (resolved.ts): why, the evidence, and the line that closes it. Marked, never closed. */
+  resolved?: Resolved;
 }
 
 /** Every choice waiting on the owner, enriched with the facts the filter needs (status, pane tags and states). */
@@ -128,6 +131,8 @@ export function needsList(db: Database, o: { sort?: string; desc?: boolean } = {
     goals: d.links.filter((x) => isGoal.get(x)?.kind === "goal"),
     decision: { id: d.id, project: d.project, kind: d.kind, recommended: d.recommended, by: d.by, line: `chaos decide supersede ${d.id} --status applied --basis owner` },
   });
+  // Rows whose merge or go already happened elsewhere are marked, never dropped: the owner closes them.
+  try { const res = resolvedElsewhere(db, rows); for (const r of rows) { const x = res.get(r.key ?? `item:${r.id}`); if (x) r.resolved = x; } } catch { /* the marks are a hint; the list stands without them */ }
   const key = o.sort === "updated" ? "updated_at" : "created_at";
   return rows.sort((a, b) => (o.desc === false ? a[key] - b[key] : b[key] - a[key]) || (b.id ?? 0) - (a.id ?? 0));
 }

@@ -498,6 +498,28 @@ FYI (1)
 `needs-view.ts` works out each row's facts, served on `/api/needs` as `view` and `focus`;
 `test/needs-view.test.ts` tests them.
 
+### Resolved elsewhere
+
+A row stays in Decide until the owner (or its pane) closes it, even when what it asks for already happened another
+way. `resolved.ts` marks such a row **resolved elsewhere**, with why, the evidence, and a Copy button for the one
+line that closes it. It never closes or hides a row: a wrong match costs a look, never a lost ask. A row is marked
+when:
+
+- an approval request's exact action was approved directly (`chaos approve --what …` instead of the request), for
+  the same pane, after the request;
+- a merge it asks for (a request `merge <ref> at <sha>`, or an item or pending ledger row that says "merge" and
+  names a PR, an MR or a commit) has an applied `merge` row in the ledger naming the same ref (a bare `#N` that is
+  an item on the board counts as the item, not a PR) or the same sha (prefixes match). The owner's approval row, a
+  train's queued or stopped row, and a reversed row don't count as merges;
+- every entry of a merge train it asks about has such a merge row;
+- a pending ledger row is cited by a later row on the owner's word (`D<id>` in its title, choice, evidence or why);
+- the item a "go #N" names is done, archived or deleted.
+
+The close lines: `chaos approval decline <id>` for a request, `chaos decide supersede <id> --status applied --basis
+owner --why "resolved elsewhere: …"` for a ledger row, `chaos item done <id> "resolved elsewhere: …"` for an item.
+`chaos needs stale` lists the marked rows with their evidence and close lines; `chaos needs` and `/api/needs`
+carry the mark as `resolved`.
+
 ### What reaches you, and how
 
 Everything that waits on the owner shows on Approvals and counts in its tab's badge. Only two events also raise a

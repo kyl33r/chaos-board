@@ -61,3 +61,6 @@
 .ntraintbl { border-collapse: collapse; }
 .ntraintbl th, .ntraintbl td { padding: 1px 10px 1px 0; text-align: left; white-space: nowrap; }
 .ntraintbl th { color: var(--muted); font-weight: 400; }
+/* A row whose merge or go happened elsewhere (resolved.ts): marked, with its close line; never closed for the owner. */
+.nresolved { display: inline-flex; align-items: center; gap: 0.25rem; flex: none; }
+.nresolved .chip { font-size: 0.6875rem; }
