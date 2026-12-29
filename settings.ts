@@ -44,6 +44,7 @@ export const SCHEMA: Record<string, Spec> = {
   "spawn.provider": { kind: "enum", values: ["cmux"], default: "cmux", group: "agents", help: "where chaos spawn starts sessions" },
   "spawn.ready_pattern": { kind: "string", default: "for shortcuts", group: "agents", help: "a regex the session's screen matches once the agent CLI reads input; chaos spawn pastes the brief then" },
   "spawn.trust_file": { kind: "string", default: "~/.claude.json", group: "agents", help: "the agent CLI's config holding its trusted folders (only the trust flags are read)" },
+  "spawn.brief_roots": { kind: "string[]", default: [], group: "agents", help: "folders chaos spawn reads a brief from; a brief anywhere else (a symlink is followed first) is refused. Empty = the board's data folder (data.dir) and the user's cache folder" },
   "spawn.repos": { kind: "record", default: {}, group: "agents", help: "short name → checkout path, for chaos spawn --repo" },
   "follow.providers": { kind: "string[]", default: [], group: "agents", help: "step pollers that run: github, gitlab, fleetq (none by default); an item whose link is a PR, an MR or fleetq:<job> moves when it merges or finishes (docs/follow.md)" },
   "follow.interval_s": { kind: "int", default: 300, min: 30, max: 86400, group: "agents", help: "seconds between two passes of one step poller" },

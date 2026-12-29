@@ -9,6 +9,8 @@ export const DEFAULTS = {
   /** The database: the only setting outside the database itself (override with CHAOS_DB). */
   db: `${xdgData}/chaos-board/chaos.db`,
   dataDir: `${xdgData}/chaos-board`,
+  /** The user's cache folder: with data.dir, where chaos spawn reads a brief from unless spawn.brief_roots says otherwise. */
+  cacheDir: process.env.XDG_CACHE_HOME || `${home}/.cache`,
   claudeDir: `${home}/.claude`,
   port: 4790,
   portMin: 1024,

@@ -5,13 +5,14 @@
 // that would sit on a trust prompt: the owner trusts the worktrees root once, and every worktree under it is trusted.
 // Checks come first; nothing is created until they pass.
 import type { Database } from "bun:sqlite";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { Command } from "./api";
 import { BoardError, logEvent, ops, type Ctx } from "./store";
 import { expand, getSetting } from "./settings";
 import { nowS } from "./clock";
 import * as ledger from "./decisions";
+import { DEFAULTS } from "./defaults";
 
 import { realRunner, type Runner } from "./forge";
 
@@ -64,6 +65,20 @@ export function trustedByConfig(file: string, path: string): boolean {
   }
 }
 
+/** The folders a brief may come from (spawn.brief_roots; empty: data.dir and the user's cache folder), each resolved. */
+export function briefRoots(db: Database): string[] {
+  const set = getSetting(db, "spawn.brief_roots") as string[];
+  const roots = set.length ? set : [String(getSetting(db, "data.dir")), DEFAULTS.cacheDir];
+  return roots.map((r) => { const p = resolve(expand(r)); try { return realpathSync(p); } catch { return p; } });
+}
+
+/** Is this file inside one of the roots, after its symlinks are followed? (A link in a root to a file elsewhere is outside.) */
+export function briefAllowed(file: string, roots: string[]): boolean {
+  let real: string;
+  try { real = realpathSync(file); } catch { return false; }
+  return roots.some((r) => real === r || real.startsWith(r.endsWith("/") ? r : `${r}/`));
+}
+
 export interface Deps { run: Runner; provider: SessionProvider; trusted: (path: string) => boolean; sleep: (ms: number) => Promise<void>; readyS: number }
 const defaults = (db: Database): Deps => ({
   run: realRunner, provider: PROVIDERS[String(getSetting(db, "spawn.provider"))] ?? PROVIDERS.cmux,
@@ -96,6 +111,10 @@ export async function spawnAgent(db: Database, ctx: Ctx, a: SpawnIn, d: Deps = d
   if (!briefIn) throw bad("--brief names the file with the agent's brief", "--brief ./brief.md");
   const brief = resolve(expand(briefIn));
   if (!existsSync(brief) || !statSync(brief).isFile()) throw new BoardError(`no brief at ${brief}`, "not_found", "--brief <a file>");
+  const roots = briefRoots(db);
+  if (!briefAllowed(brief, roots))
+    throw new BoardError(`${brief} is outside the folders a brief may come from (${roots.join(", ")})`, "forbidden",
+      "put the brief in one of them, or the owner adds its folder: chaos settings set spawn.brief_roots '[\"<folder>\", …]'");
   if (statSync(brief).size > 100_000) throw bad(`${brief} is over 100 KB: a brief is pasted into a composer`, "trim it, and link the rest by path");
   const text = readFileSync(brief, "utf8");
   const model = String(a.model ?? getSetting(db, "spawn.model")).trim();

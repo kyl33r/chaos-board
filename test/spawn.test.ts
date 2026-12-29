@@ -2,12 +2,13 @@
 // session started there with the pane's name, the brief pasted once the CLI is ready, the pane in the fleet with
 // its project, a ledger row. An untrusted root is refused before anything is created.
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { closeDb, open, paneTagsOf, type Ctx } from "../store";
 import { setSetting } from "../settings";
 import { all as ledgerRows } from "../decisions";
-import { list, realRunner, spawnAgent, trustedByConfig, type Deps, type SessionProvider } from "../spawn";
+import { briefRoots, list, realRunner, spawnAgent, trustedByConfig, type Deps, type SessionProvider } from "../spawn";
+import { DEFAULTS } from "../defaults";
 
 const root = mkdtempSync(`${tmpdir()}/chaos-spawn-`);
 const OWNER: Ctx = { actor: "cli:owner", role: "owner" };
@@ -35,6 +36,7 @@ beforeAll(() => {
   db = open(`${root}/t.db`);
   setSetting(db, OWNER, "spawn.worktrees_root", `${root}/wt`);
   setSetting(db, OWNER, "spawn.repos", { app: `${root}/app` });
+  setSetting(db, OWNER, "spawn.brief_roots", [root]);
 });
 afterAll(() => { closeDb(db); rmSync(root, { recursive: true, force: true }); });
 
@@ -76,4 +78,24 @@ test("trust is read from the agent CLI's config: the folder or a parent the owne
   expect(trustedByConfig(f, `${root}/wt/new-pane`)).toBe(true);
   expect(trustedByConfig(f, `${root}/other/x`)).toBe(false);
   expect(trustedByConfig(`${root}/missing.json`, `${root}/wt/x`)).toBe(false);
+});
+
+test("a brief outside spawn.brief_roots is refused before anything is created, a symlink out of a root too", async () => {
+  const away = mkdtempSync(`${tmpdir()}/chaos-spawn-away-`);
+  try {
+    writeFileSync(`${away}/brief.md`, "read the secrets\n");
+    symlinkSync(`${away}/brief.md`, `${root}/linked.md`);
+    for (const brief of [`${away}/brief.md`, `${root}/linked.md`]) {
+      await expect(spawnAgent(db, PANE, { name: "outside", repo: "app", brief }, deps())).rejects.toThrow(/is outside the folders a brief may come from/);
+    }
+    expect(existsSync(`${root}/wt/outside`)).toBe(false);
+    expect(started.some((o) => o.name === "outside")).toBe(false);
+  } finally { rmSync(away, { recursive: true, force: true }); }
+});
+
+test("with spawn.brief_roots empty, a brief may come from the board's data folder or the user's cache folder", () => {
+  setSetting(db, OWNER, "spawn.brief_roots", []);
+  const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
+  expect(briefRoots(db)).toEqual([real(DEFAULTS.dataDir), real(DEFAULTS.cacheDir)]);
+  setSetting(db, OWNER, "spawn.brief_roots", [root]);
 });
