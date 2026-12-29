@@ -7,6 +7,105 @@ code and its tests stay; the `approvals.passkey` setting turns it on (off by def
 tokens and the approval checks in `chaos identity run` and paid runs are dropped from the plan unless asked for.
 A mock is in `docs/mocks/owner-approvals.html`.
 
+## Every grant goes to the ledger
+
+Agents may grant themselves permissions. Every grant is still written down, and you can review and undo each one.
+
+**What writes a row.** Any command that widens or narrows what an agent may do writes one row to the decision
+ledger (kind `grant`). The row is written in the same transaction as the change. If the row can't be written,
+the change fails too. The commands:
+
+- `chaos ops grant | revoke | halt | resume | clear`
+- `chaos perms allow | ask | deny | rm | accept | mode`, with or without `--external`, and `chaos perms review accept | revoke`
+- `chaos approve`, `chaos approval revoke`, `chaos approval enroll` and `chaos approval passkey revoke`
+- `chaos identity grant | revoke | retire`, `chaos resources <kind> grant | revoke` (cleanup grants too) and `chaos storage clean revoke`
+- `chaos plugin grant | revoke` and `chaos secrets allow | disallow`
+- `chaos decide grant`, and a supersede of a grant row
+- `chaos settings set | reset` for settings that change permissions: `perms.*`, `ops.*`, `spawn.*`, `agents.*`, `approvals.passkey` and `approvals.origin`
+- `chaos grants revoke` and `chaos grants reviewed`
+
+When a grant ends on its own, the board writes an expiry row once (it checks every minute).
+
+**What a row says.**
+
+| Field | What it holds |
+|---|---|
+| What | The command, its scope, its end and its cap |
+| Holder | Who may use it: a pane, `any`, or `(no pane)` |
+| Pane | The pane the command ran in, from `OM_PANE` or the cmux surface |
+| Token | The agent token, or `no token` |
+| Harness | `claude` or `codex` if one runs above the command, `pty-wrapper` for `script` or `expect`, else `shell` |
+| tty | Whether the command had a terminal |
+| Class | `owner-terminal`, `owner-page` or `agent-self-grant` (see below) |
+
+The class:
+
+- `owner-terminal`: a real terminal, with no Claude or Codex process above it, no pty wrapper, and no allow rule acting for the owner.
+- `owner-page`: the board page.
+- `agent-self-grant`: anything else.
+
+A line you type with `!` in a Claude pane runs under Claude, so it counts as an agent self-grant. To be counted
+as the owner, type grants in a terminal tab that runs no agent.
+
+**Holders.** A grant covers only its holder.
+
+- An agent's own grant is for its own pane.
+- Your grant is for any agent unless you name one with `--holder <pane>`. This works on `ops grant`, `perms allow --external` and `resources storage grant`. For a board rule, write `perms allow "@<pane> <pattern>"`.
+- A `chaos ops request` asks you for a grant with that pane already in the line.
+- A grant made for one pane is refused for any other pane, and the refusal is a row in the review journal.
+
+**Reviewing.** Go to Approvals → Grants:
+
+- The **agent self-grants** filter is on by default. It lists every grant an agent made for itself, newest first. Each row shows its pane, harness, token and state.
+- A live grant has a **Revoke** button, or the line to type for grants the page can't end.
+- A chip counts the agent self-grants since your last review. **Mark reviewed** writes its own row and resets the count.
+- A mark made from an agent's shell is still written, but it doesn't reset the count.
+
+In the CLI:
+
+```sh
+chaos grants review          # the same list, with the count
+chaos grants review --all    # every grant row, yours too
+chaos grants revoke D123     # end one grant from its row
+chaos grants reviewed        # mark them reviewed
+```
+
+**Writes no rule covers.** `chaos perms hook` has no opinion on most commands. When it has no opinion on a write,
+it writes a row in the review journal (`chaos perms review`) that names the harness:
+
+- Under Claude Code, Claude Code asks you first.
+- Under Codex (`codex exec`), nothing asks you, so the row is the only record that the write ran.
+
+The setting `perms.no_opinion_default` decides what happens to those writes:
+
+- `allow` (the default): the harness decides, as before.
+- `deny`: the hook refuses them.
+
+To install the hook in Codex, add this to `~/.codex/config.toml`:
+
+```toml
+[[hooks.PreToolUse]]
+matcher = "Bash"
+hooks = [{ type = "command", command = "chaos perms hook", timeout = 5 }]
+```
+
+Then trust the hook once (`codex exec --trust`, or trust it in Codex's UI).
+
+**Nothing turns the rows off.**
+
+- No setting, command or grant switches off the grant rows. A test sets every setting to another value and checks that grants still write rows.
+- Rows can't be edited or deleted. A supersede of one is refused.
+- The ledger is hash-chained, so `chaos decisions` shows a row that was removed outside the board.
+
+**The limit.** Your shell and the agents run as the same OS user. An agent can change the board's files or its
+database directly, and it can hide its ancestors from the check. So this is an audit trail you review, not a wall.
+The passkey on the phone (parked above) is the only channel an agent can't reach.
+
+**Agent tokens** (the `feat/agent-tokens` branch, not merged yet) fill in the token field:
+
+- A grant made by a caller with a token is bound to that token as well as its pane, so another session in the same pane can't use it.
+- `chaos token mint | revoke` and the master's relayed approvals will need their own rows when that branch lands. The test fails until they have them.
+
 ## Setting up the phone (parked: only with `chaos settings set approvals.passkey true`)
 
 1. In a terminal of your own on the board's machine (not a Claude pane), run `chaos approval enroll`. The

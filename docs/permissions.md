@@ -172,8 +172,22 @@ command) into a folder on PATH first (README, "Install and run"). `chaos perms m
 
 It prints Claude Code's `hookSpecificOutput` for allow, ask and deny, and nothing for no opinion. Each
 allow, ask and deny is a row in the review journal (class `external`, the command with the value guard
-applied and its working directory). No opinion isn't journaled: it is every other Bash call. An allow
-whose row can't be written is withdrawn.
+applied and its working directory). An allow whose row can't be written is withdrawn.
+
+**Writes with no opinion.** A no-opinion line that writes is a journal row too (class `external-write`,
+decision `passed`). The row's actor names the harness found above the hook: `hook:claude:…` or
+`hook:codex:…`. A line counts as a write unless it is one plain read: `ls`, `cat`, `grep`, `git status`,
+`gh pr view` and the like. A line with operators counts as a write. Plain reads are not journaled.
+
+Under Claude Code, a no-opinion write gets Claude Code's own prompt. `codex exec` doesn't prompt, so the
+row is the only record. The setting `perms.no_opinion_default` decides what the hook does with these writes:
+
+- `allow` (the default): no opinion, as before.
+- `deny`: refuse them, journaled as `refused`.
+
+The hook works in Codex with the same input. docs/owner-approvals.md, "Every grant goes to the ledger", shows
+how to install it there. An allow rule can name its holder (`--holder <pane>`). For another pane the rule asks
+instead of allowing, and the ask is journaled.
 
 **Keep denies in settings.json too.** A hook allow can't beat a settings deny or ask rule, and a hook can
 fail open; a settings deny holds in every mode. `chaos perms list` shows whether each external deny is also
