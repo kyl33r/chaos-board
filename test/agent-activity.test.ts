@@ -111,8 +111,8 @@ describe("decide finish", () => {
 describe("the pages", () => {
   test("the Ledger lane opens with Active agents; the Focus page's head carries the count", () => {
     const ledger = readFileSync(`${ROOT}/public/pages/ledger.js`, "utf8");
-    expect(ledger).toContain('h("div", { id: "ledger-active", class: "lactive" }');
-    expect(ledger.indexOf("activeStrip(),")).toBeLessThan(ledger.indexOf('h("div", { id: "ledger-basis" }'));
+    expect(ledger).toContain('id: goal == null ? "ledger-active" : null, class: "lactive"');
+    expect(ledger.indexOf("rev ? null : activeStrip(),")).toBeLessThan(ledger.indexOf('id: goal == null ? "ledger-basis" : null'));
     const goals = readFileSync(`${ROOT}/public/pages/goals.js`, "utf8");
     expect(goals).toContain('fetch("/api/decisions/active")');
     expect(goals).toContain('href: "/approvals#ledger-active"');

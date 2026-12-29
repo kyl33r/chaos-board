@@ -33,7 +33,48 @@
 .ledger-lane .ldetail { padding: 4px 0 8px 4.5em; font-size: 13px; display: flex; flex-direction: column; gap: 2px; }
 .ledger-lane .ichip { border: 1px solid var(--accent, var(--text)); border-radius: 4px; padding: 0 4px; margin-right: 3px; text-decoration: none; }
 .ledger-lane .lgroup h3 { margin: 12px 0 2px; }
+/* Review (ledger.js renderReview): one card per row, Recommended and Chosen side by side, runs folded. */
+.ledger-lane .lreviewbtn.hot { border-color: var(--warn); color: var(--warn); }
+.ledger-lane .lreviewbtn.on { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.ledger-lane .ldiff, .ledger-lane .lrev { font-size: 10px; padding: 0 4px; margin-left: 4px; }
+.ledger-lane .lrev { color: var(--good, var(--accent)); }
+.ledger-lane .lrevbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 6px 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); position: sticky; top: var(--gp-top, 0); z-index: 2; }
+.ledger-lane .lrevbases { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.ledger-lane .lrevbases .chip.on, .ledger-lane .lrevbar > .chip.on { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.ledger-lane .lkeys { margin: 0 0 6px; }
+.ledger-lane .lcard { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 8px 0; background: var(--bg); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ledger-lane .lcard.sel { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ledger-lane .lcard.differs { border-left: 4px solid var(--warn); }
+.ledger-lane .lcard.done { opacity: .7; }
+.ledger-lane .lcard.child { margin-left: 18px; }
+.ledger-lane .lcardhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+.ledger-lane .lcardtitle { flex: 1 1 18em; min-width: 0; overflow-wrap: anywhere; }
+.ledger-lane .lcardmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.ledger-lane .lsides { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ledger-lane .lside { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; min-width: 0; }
+.ledger-lane .lsidetext { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.ledger-lane .lcard.differs .lcho { border-color: var(--warn); background: var(--warn-bg); }
+.ledger-lane .lcardfacts { display: flex; flex-direction: column; gap: 2px; }
+.ledger-lane .levidence { overflow-wrap: anywhere; }
+.ledger-lane .lref { font-family: var(--mono, monospace); }
+.ledger-lane .lsha { font-size: 11px; border: 1px dashed var(--line); border-radius: 4px; background: none; color: inherit; padding: 0 3px; cursor: copy; }
+.ledger-lane .lgoals { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.ledger-lane .lgoal { text-decoration: none; }
+.ledger-lane .lhow, .ledger-lane .lhowchip { font-size: 10px; color: var(--muted); font-style: normal; }
+.ledger-lane .lcardbtns { display: flex; flex-wrap: wrap; gap: 6px; }
+.ledger-lane .lform { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; border-top: 1px dashed var(--line); padding-top: 6px; }
+.ledger-lane .lform p { flex-basis: 100%; margin: 0; }
+.ledger-lane .lqtext { flex-basis: 100%; min-height: 4em; font: inherit; }
+.ledger-lane .lfield { display: flex; align-items: center; gap: 6px; flex: 1 1 16em; font-size: 12px; }
+.ledger-lane .lfield input { flex: 1; min-width: 0; }
+.ledger-lane .lformbtns { display: flex; gap: 6px; flex-basis: 100%; }
+.ledger-lane .lrununit { border-left: 3px solid var(--line); padding-left: 8px; margin: 10px 0; }
+.ledger-lane .lrunlabel { margin: 2px 0; }
+.ledger-lane .lrun > summary, .ledger-lane .lrunkids > summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.ledger-lane .lrunrows { padding-left: 12px; }
 @media (max-width: 720px) {
+  .ledger-lane .lsides { grid-template-columns: 1fr; }
+  .ledger-lane .lcard.child { margin-left: 6px; }
   .ledger-lane .lhead { grid-template-columns: 4em 1fr 7em; }
   .ledger-lane .lagent { grid-template-columns: 4em 1fr 5em; }
   .ledger-lane .lagent .ltag, .ledger-lane .lagent .ltitle { display: none; }

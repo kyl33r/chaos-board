@@ -5,7 +5,7 @@
 //                      with its exact line and Copy), and the denied tool calls (public/pages/denied.js);
 //   Review  (#review)  what to read: the rows whose lane is review (needs-view.ts laneOf: an FYI, a report, an ask
 //                      to review or read);
-//   Ledger  (#ledger)  the decision trail (public/pages/ledger.js, mounted as it is);
+//   Ledger  (#ledger)  the decision trail (public/pages/ledger.js, mounted as it is), with its Review mode (?review=1);
 //   Grants  (#grants)  every grant in force with its end and the line that revokes it (/api/grants, grants.ts),
 //                      and the allow rules (#rules).
 // Shared filters (pane, tag, time) apply to Decide, Review and the denied calls; Waiting on you has its own sort.
@@ -440,6 +440,7 @@
   function onKey(e) {
     if (!root || e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.("input, select, textarea")) return;
     if (document.querySelector("#help.open")) return;
+    if (globalThis.Ledger?.wantsKeys?.()) return; // the Ledger's review has the keys (public/pages/ledger.js)
     const act = Keymap.action(e);
     const tab = e.key === "Tab" && !e.shiftKey && document.activeElement === document.body;
     if (act === "table.rank_up" || act === "table.rank_down" || tab) {

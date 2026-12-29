@@ -10,6 +10,10 @@
   const OPEN = ["approve", "trash", "submit", "open"];
   let root = null, timer = null, unsubscribe = null, data = { goals: [] }, loaded = false;
   let agents = null; // the ledger's rows in progress (/api/decisions/active): the head's Active agents chip
+  let reviews = null; // what waits for the owner's review (/api/decisions/review): the head's chip and each goal's count
+  // Each goal's Ledger (public/pages/ledger.js, the same component as the Approvals lane, scoped to the goal): its
+  // <details> lives across renders, and the Ledger mounts while it is open.
+  const ledgers = new Map(); // goal id → { el, body, sum, inst }
   let closing = null; // the "Close focus" panel open now: { goal, tag, preview, chosen: Map id → action, request? }
   let fromUrl = new URLSearchParams(location.search).get("close"); // ?close=<tag>[&request=N]: open that close once loaded
   const collapsed = new Set(); // phases the owner folded in the list view; kept across polls
@@ -23,6 +27,7 @@
   async function load() {
     try { data = await (await fetch("/api/goals")).json(); loaded = true; } catch { toast("couldn't load the focus goals", "err"); }
     try { agents = await (await fetch("/api/decisions/active")).json(); } catch { agents = null; }
+    try { reviews = await (await fetch("/api/decisions/review")).json(); } catch { reviews = null; }
     if (fromUrl) {
       const tag = fromUrl, req = (data.requests ?? []).find((r) => r.tag === tag && String(r.id) === new URLSearchParams(location.search).get("request"));
       fromUrl = null;
@@ -61,6 +66,29 @@
   const stepAnchor = (g, s) => `g-${g.id}-s${s.id}`;
   const nextOf = (g, shown) => { const ids = new Set(shown.map((s) => s.id)); return (g.next ?? []).filter((id) => ids.has(id)).map((id) => g.steps.find((s) => s.id === id)); };
   const needsIn = (g) => g.steps.filter((s) => s.needs_you && s.state !== "done").length;
+  const toReview = (g) => reviews?.goals?.[g.id] ?? 0;
+  /** The goal's Ledger section: folded until opened; opening it mounts the Ledger, in review mode while rows wait. */
+  function ledgerFor(g) {
+    let x = ledgers.get(g.id);
+    if (!x) {
+      const sum = h("summary", {}), body = h("div", { class: "gledgerbody" });
+      const el = h("details", { class: "gledger", id: `g-${g.id}-ledger` }, sum, body);
+      x = { el, body, sum, inst: null };
+      el.addEventListener("toggle", () => {
+        if (el.open && !x.inst) { x.inst = Ledger.create({ goal: g.id, review: toReview(g) > 0 }); x.inst.mount(body); }
+        else if (!el.open && x.inst) { x.inst.unmount(); x.inst = null; body.replaceChildren(); }
+      });
+      ledgers.set(g.id, x);
+    }
+    const n = toReview(g);
+    x.sum.replaceChildren(h("b", {}, "Ledger"), h("span", { class: "muted" }, " decisions and actions on this goal"), n ? h("span", { class: "chip hot gtoreview" }, ` ${n} to review`) : null);
+    return x.el;
+  }
+  function openLedger(g) {
+    const el = ledgerFor(g);
+    el.open = true;
+    el.scrollIntoView({ block: "start" });
+  }
   function goal(g, shown) {
     const land = g.landing ?? { done: g.progress.done, total: g.progress.total, text: `${g.progress.done} of ${g.progress.total} done` };
     const pct = land.total ? Math.round((100 * land.done) / land.total) : 0;
@@ -74,6 +102,7 @@
         g.why && g.status === "open" ? h("span", { class: "gbadge g-why", title: "why it ranks here: pinned, then blocking, then items waiting on its steps, then recent" }, g.why) : null,
         h("span", { class: "gcount", title: land.gates ? "gate steps done of all gate steps; later steps don't count" : "steps done of all steps; later steps don't count" }, land.text),
         g.status === "done" ? h("span", { class: "spill st-done" }, "goal done") : null,
+        toReview(g) ? h("button", { class: "chip hot gtoreview", type: "button", "data-op": "decisions", title: "ledger rows on this goal you haven't reviewed: open its Ledger in review mode", onclick: () => openLedger(g) }, `${toReview(g)} to review`) : null,
         g.status === "open" && focusTag(g) ? h("button", { class: "fclose-btn", "data-op": "focus.close", onclick: () => openClose(g) }, "Close focus") : null),
       h("div", { class: "gbar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct), "aria-label": `${g.title}: ${land.text}` }, h("span", { style: `width:${pct}%` })),
       summary(g),
@@ -83,7 +112,8 @@
       !g.steps.length ? h("p", { class: "muted small" }, `No steps yet: chaos step add ${g.id} "<step>" --gate`) : null,
       rest.length ? h("details", { class: "gmore-steps", open: opened.has(moreKey), ontoggle: (e) => { if (e.target.open) opened.add(moreKey); else opened.delete(moreKey); } },
         h("summary", {}, `${rest.length} more`, h("span", { class: "muted" }, ` (${rest.filter((s) => s.state === "done").length} done${rest.some((s) => s.role === "later") ? `, ${rest.filter((s) => s.role === "later").length} later` : ""})`)),
-        h("div", { class: "items" }, rest.map((s) => step(s)))) : null);
+        h("div", { class: "items" }, rest.map((s) => step(s)))) : null,
+      ledgerFor(g));
   }
 
   // ---- group pills: one shortcut per visible group, sticky; the current group's pill follows the scroll ----
@@ -344,7 +374,7 @@
   }
   // #g-<id>[-s<step>] in the URL: open that group (even past the limit) and scroll to it.
   function restoreHash() {
-    const m = /^#g-(\d+)(?:-s\d+)?$/.exec(location.hash);
+    const m = /^#g-(\d+)(?:-s\d+|-ledger)?$/.exec(location.hash);
     if (!m) return;
     const id = Number(m[1]);
     if (!data.goals.some((g) => g.id === id)) return;
@@ -354,6 +384,7 @@
     const el = document.getElementById(location.hash.slice(1)) ?? document.getElementById(`g-${id}`);
     el?.scrollIntoView({ block: "start" });
     el?.classList.add("jump-flash");
+    if (location.hash.endsWith("-ledger")) { const g = data.goals.find((x) => x.id === id); if (g) openLedger(g); }
   }
   // Go mode (public/gomode.js): g then 1–5 jumps to group N, in pill order.
   const goTargets = () => (root && viewNow() === "cards" ? visibleGroups().slice(0, 5).map(([g]) => ({ label: g.title, run: () => jumpTo(g.id) })) : []);
@@ -386,7 +417,11 @@
     const agentChip = agents ? h("a", { "data-op": "decisions", class: `chip fagents${agents.stale ? " hot" : ""}`, href: "/approvals#ledger-active",
       title: agents.count ? `${agents.count} ledger row${agents.count === 1 ? "" : "s"} in progress${agents.stale ? `, ${agents.stale} over ${agents.stale_h} h` : ""}` : "no agent has a row in progress" },
       `${agents.count} agent${agents.count === 1 ? "" : "s"} active${agents.stale ? ` · ${agents.stale} stale` : ""}`) : null;
-    const head = h("div", { class: "sect-head" }, h("h2", {}, "Focus ", h("span", { class: "muted" }, "your major asks, and the steps getting each one there")), agentChip, toggle);
+    // The ledger rows waiting for the owner's review (docs/decisions.md, "Review"): opens the review on Approvals.
+    const reviewChip = reviews ? h("a", { "data-op": "decisions", class: `chip freview${reviews.count ? " hot" : ""}`, href: "/approvals?review=1#ledger",
+      title: reviews.last ? `last reviewed ${new Date(reviews.last.at * 1000).toLocaleString()} (D${reviews.last.id}), ${reviews.new_since} new since` : "never reviewed" },
+      `${reviews.count} decision${reviews.count === 1 ? "" : "s"} to review`) : null;
+    const head = h("div", { class: "sect-head" }, h("h2", {}, "Focus ", h("span", { class: "muted" }, "your major asks, and the steps getting each one there")), agentChip, reviewChip, toggle);
     const empty = h("div", { class: "muted pad gempty" }, !loaded ? "Loading…" : data.goals.length ? "Nothing matches the filters." :
       h("p", {}, "No goals yet. Make one: ", h("code", {}, 'chaos item add Work "Ship the beta" --kind goal'), ", then attach its steps: ", h("code", {}, 'chaos item update <id> --parent <goal> --contributes "what it adds"')));
     const body = !shown.length ? empty : view === "list" ? listBody(ids) : [pills(groups, hidden), ...groups.map(([g, st]) => goal(g, st)), moreGroups(hidden)];
@@ -409,6 +444,6 @@
       unsubscribe = Filter.subscribe("goals", render);
     },
     reload: () => load(),
-    unmount() { clearInterval(timer); unsubscribe?.(); removeEventListener("resize", stickBelowBars); removeEventListener("scroll", onScroll, true); narrow?.removeEventListener?.("change", render); root = null; },
+    unmount() { clearInterval(timer); unsubscribe?.(); for (const x of ledgers.values()) x.inst?.unmount(); ledgers.clear(); removeEventListener("resize", stickBelowBars); removeEventListener("scroll", onScroll, true); narrow?.removeEventListener?.("change", render); root = null; },
   };
 })();

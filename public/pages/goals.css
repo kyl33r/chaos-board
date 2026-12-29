@@ -86,3 +86,6 @@
 .goals .gpn { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .goals .gpn.hot { color: var(--warn); }
 @media (max-width: 720px) { .goals .gprow { grid-template-columns: 1fr 1fr; } .goals .gpnext { grid-column: 1 / -1; } }
+.goals .gledger { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 4px; }
+.goals .gledger > summary { cursor: pointer; font-size: 13px; }
+.goals .gtoreview { font-size: 11px; }
