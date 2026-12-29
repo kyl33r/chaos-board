@@ -31,7 +31,7 @@
         queued ? h("td", { class: "n muted" }, String(n + 1)) : null,
         h("td", { class: "mono" }, j.id, j.heavy ? h("span", { class: "ctag" }, "heavy") : null, j.priority !== "normal" ? h("span", { class: "ctag" }, j.priority) : null),
         h("td", {}, [j.repo, j.check].filter(Boolean).join(" / ") || h("span", { class: "muted" }, "command")),
-        h("td", {}, [j.label, j.pane && `pane ${j.pane}`].filter(Boolean).join(" · ") || h("span", { class: "muted" }, "–")),
+        h("td", {}, [j.label, j.pane && `pane ${j.pane}`].filter(Boolean).join(" · ") || h("span", { class: "muted" }, "–"), " ", globalThis.Projects?.badgeFor({ item: j.item, items: j.items, pane: j.pane }) ?? null),
         h("td", { class: "n" }, age(j.age_s)),
         h("td", { class: "n" }, gb(j.memory_bytes))))));
   }
@@ -376,7 +376,7 @@
           h("td", {}, x.key, x.pid ? h("span", { class: "muted" }, ` pid ${x.pid}`) : null),
           h("td", { class: "mono", title: x.label }, x.label, x.note ? h("span", { class: "muted" }, ` · ${x.note}`) : null,
             x.disk?.delta != null ? h("span", { class: `rdisk${x.disk.delta < -GiB ? " hotText" : " muted"}`, title: `main disk free: ${gb(x.disk.start)} at the start, ${gb(x.disk.end)} ${x.ended_at ? "at the end" : "now"}` }, ` · disk ${x.disk.delta < 0 ? "−" : "+"}${gb(Math.abs(x.disk.delta))}`) : null),
-          h("td", {}, itemLinks(x.items), x.pane ? h("span", { class: "muted" }, ` ${x.pane}`) : null),
+          h("td", {}, itemLinks(x.items), x.pane ? h("span", { class: "muted" }, ` ${x.pane}`) : null, " ", globalThis.Projects?.badgeFor({ items: x.items, pane: x.pane }) ?? null),
           h("td", { class: "n" }, age((x.ended_at ?? runs.at) - x.started_at)),
           h("td", { class: "n" }, age(runs.at - x.last_beat)),
           h("td", {}, h("span", { class: `chip${x.state === "stale" || x.state === "failed" ? " hot" : ""}` }, x.state)))))) : h("p", { class: "muted cempty" }, "no runs open"));
