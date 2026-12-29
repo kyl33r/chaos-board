@@ -96,6 +96,8 @@ describe("go mode", () => {
     expect(Keymap.goAction(ev("3"))).toBe("go.group3");
     expect(Keymap.action(ev("3"))).not.toBe("go.group3");
     expect(Keymap.goAction(ev("t"))).toBe("tags.manage");
+    expect(Keymap.goAction(ev("p"))).toBe("go.project");
+    expect(Keymap.action(ev("p"))).not.toBe("go.project");
     expect(Keymap.goAction(ev("$", { shiftKey: true }))).toBe("go.stats");
     expect(Keymap.displayFor("go.group1")).toBe("g 1");
   });

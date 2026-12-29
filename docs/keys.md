@@ -103,3 +103,4 @@ bottom (docs/layout.md, "Order"). The numbers below are the built-in order.
 | `g m` | `go.map` | Map (game mode on) |
 | `g ,` | `go.settings` | Settings |
 | `g t` | `tags.manage` | Tags: list, rename, merge, colour |
+| `g p` | `go.project` | Project scope: then 0 all, 1-9 or a project's first letter |

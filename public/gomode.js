@@ -1,6 +1,6 @@
 // Go mode (docs/keys.md "Go to"): press the go.mode key (g), then one more key. 1–5 jump to Focus task group N,
 // letters open a page (g a Approvals, g b Board, …) or an Approvals lane (g d Decide, g v Review, g l Ledger,
-// g G Grants), g t the tags manager. While the mode is on, a small which-key
+// g G Grants), g t the tags manager, g p the project scope (then 0, 1-9 or a letter, as after P). While the mode is on, a small which-key
 // hint lists every target and its key; Esc, a 1.5 s pause or an unknown key cancels. It never starts while you
 // type in a field or while a dialog is open. The keys live in the keymap's "go" scope, so they are rebindable in
 // Settings and never clash with the single keys (plain 3 still opens nav page 3). A page offers its own targets:
@@ -28,6 +28,7 @@
       if (a.scope !== "go" || a.id.startsWith("go.group")) continue;
       const p = a.page ?? a.id.slice(3);
       if (a.id === "tags.manage") out.push({ id: a.id, label: "Tags", group: "Tools", run: () => globalThis.openTagManager?.() });
+      else if (a.id === "go.project") { if (globalThis.Projects?.list().length) out.push({ id: a.id, label: "Project scope", group: "Tools", run: () => globalThis.Projects.startPick() }); }
       else if (!meta[p] || globalThis.Pages?.[p]?.enabled?.() === false) continue;
       else if (a.anchor) out.push({ id: a.id, label: a.label.replace(/^.*: | lane$/g, ""), group: meta[p].label ?? p, run: () => lane(p, a.anchor) });
       else out.push({ id: a.id, label: meta[p].label ?? a.label, group: "Pages", run: () => showPage(p, true) });
@@ -75,7 +76,7 @@
   }
 
   const typing = (e) => !!e.target?.closest?.("input, textarea, select, [contenteditable]");
-  const busy = () => !!document.querySelector("#jump.open, #help.open, #palette.open, #tagpick.open, #tagman.open") || globalThis.tourActive?.() || (typeof movePending !== "undefined" && movePending);
+  const busy = () => !!document.querySelector("#jump.open, #help.open, #palette.open, #tagpick.open, #tagman.open") || globalThis.Projects?.picking?.() || globalThis.tourActive?.() || (typeof movePending !== "undefined" && movePending);
   if (typeof addEventListener === "function") addEventListener("keydown", (e) => {
     const K = globalThis.Keymap;
     if (isOn()) {

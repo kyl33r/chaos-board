@@ -3,7 +3,7 @@
 // project in its colour with its needs-you count; a click picks only that project (again: back to All),
 // Shift/Ctrl/Cmd-click adds or drops one. The choice is the shared filter's projects (filterbar.js: ?p= and
 // this viewer's saved scope), so every page's adapter applies it. P then 0-9 or a project's first letter
-// switches from the keyboard. Projects.badge(ids) is the one project badge every page draws on its rows.
+// switches from the keyboard (so does g p in go mode: Projects.startPick). Projects.badge(ids) is the one project badge every page draws on its rows.
 (() => {
   const POLL_MS = 30_000;
   let list = []; // /api/projects: [{ id, title, color, needs, blocking, agents, runs, tokens_today, next }]
@@ -75,10 +75,12 @@
       else if (e.key !== "Escape") toast(`no project for ${e.key}`);
       return render();
     }
-    if (list.length && Keymap.action(e) === "scope.pick") { e.preventDefault(); e.stopImmediatePropagation(); picking = true; render(); }
+    if (list.length && Keymap.action(e) === "scope.pick") { e.preventDefault(); e.stopImmediatePropagation(); startPick(); }
   }, true);
+  /** The picker the P key starts: the next key picks (0 all, 1-9, a first letter); nothing while there are no projects. */
+  function startPick() { if (!list.length) return false; picking = true; render(); return true; }
 
-  globalThis.Projects = Object.freeze({ scope: () => Filter.scope(), pick: (ids) => Filter.setScope(ids), badge, badgeFor: (facts) => badge(of(facts)), of, inScope, color, title, list: () => list, reload: load });
+  globalThis.Projects = Object.freeze({ scope: () => Filter.scope(), pick: (ids) => Filter.setScope(ids), badge, badgeFor: (facts) => badge(of(facts)), of, inScope, startPick, picking: () => picking, color, title, list: () => list, reload: load });
   Filter.subscribe("*scope", render);
   load();
   setInterval(load, POLL_MS);

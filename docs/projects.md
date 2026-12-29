@@ -23,6 +23,7 @@ The row under the header shows All, then one pill per project in its colour, wit
 | Shift-click (or Ctrl/Cmd-click) | Add or drop that project. |
 | `P`, then `0` | All projects. |
 | `P`, then `1`-`9` or a first letter | That project. |
+| `g p` (go mode), then the same keys | The same as `P`. |
 | Type `project:a,b` in the filter | Sets the scope. |
 
 The scope lives in the URL as `?p=atlas,beacon`, beside the filter's `?f=`, and in this viewer's saved choice

@@ -77,6 +77,7 @@
     { id: "go.map", op: "game.map", group: "Go to", scope: "go", label: "Map (game mode on)", key: "m" },
     { id: "go.settings", op: "settings.list", group: "Go to", scope: "go", label: "Settings", key: "," },
     { id: "tags.manage", op: "tag.list", group: "Go to", scope: "go", label: "Tags: list, rename, merge, colour", key: "t" },
+    { id: "go.project", op: "projects", group: "Go to", scope: "go", label: "Project scope: then 0 all, 1-9 or a project's first letter", key: "p" },
   ];
   /**
    * Pages and sections folded into another, read through when a saved order or keymap names them: Needs and the
