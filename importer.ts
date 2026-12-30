@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { CONFIG } from "./config";
 import { deriveRunStates, logEvent } from "./store";
 import { syncSources } from "./sources";
+import { noteSurfaces } from "./panes-audit";
 
 const dataDir = () => CONFIG.dataDir;
 
@@ -56,7 +57,7 @@ interface LivePane {
 }
 
 /** Claude panes only: a terminal surface whose tty runs an interactive Claude session. */
-async function livePanes(): Promise<(LivePane[] & { surfaces: Set<string>; refs: Map<string, string> }) | null> {
+async function livePanes(): Promise<(LivePane[] & { surfaces: Set<string>; refs: Map<string, string>; tree: unknown }) | null> {
   let tree: any;
   try {
     tree = JSON.parse(await sh(["cmux", "tree", "--all", "--json", "--id-format", "both"])); // ids survive a cmux restart
@@ -93,7 +94,7 @@ async function livePanes(): Promise<(LivePane[] & { surfaces: Set<string>; refs:
           // A pane is stored by its surface UUID (never the per-run surface:N ref).
           if (se) out.push({ name: paneNameOf(se.name, s.title ?? "", s.ref), workspace: ws.title ?? "", surface: s.id ?? s.ref, state: se.status, session: se });
         }
-  return Object.assign(out, { surfaces, refs });
+  return Object.assign(out, { surfaces, refs, tree });
 }
 
 export async function syncPanes(db: Database) {
@@ -119,6 +120,7 @@ export async function syncPanes(db: Database) {
     const inTree = db.query("UPDATE panes SET in_tree = ? WHERE name = ? AND in_tree != ?");
     for (const r of db.query<{ name: string; surface: string }, []>("SELECT name, surface FROM panes").all()) { const v = live.surfaces.has(r.surface) ? 1 : 0; inTree.run(v, r.name, v); }
     deriveRunStates(db);
+    noteSurfaces(db, live.tree, now); // first seen, for the panes audit's ages
     migrateMaster(db, live);
   })();
   await (await import("./submit")).deliverQueued(db).catch(() => {}); // the board's queue: deliver to panes now idle

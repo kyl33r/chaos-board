@@ -1,0 +1,14 @@
+#!/bin/sh
+# A fake cmux for tests: answers reads from JSON files in $FAKE_CMUX_DIR (tree.json, top.json, identify.json),
+# accepts the close and move commands, and appends every call to $FAKE_CMUX_DIR/calls.log. Nothing real moves.
+d="${FAKE_CMUX_DIR:?FAKE_CMUX_DIR is not set}"
+printf '%s\n' "$*" >> "$d/calls.log"
+case "$*" in
+  "tree "*) cat "$d/tree.json" ;;
+  "--json top"*|"top "*) cat "$d/top.json" ;;
+  "identify"*) cat "$d/identify.json" ;;
+  close-surface*|close-workspace*|move-surface*)
+    if [ -f "$d/refuse" ]; then echo "Error: refused by the fake" >&2; exit 1; fi
+    echo "OK" ;;
+  *) echo "fake cmux: no answer for: $*" >&2; exit 2 ;;
+esac
