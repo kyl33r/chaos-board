@@ -423,6 +423,9 @@ for a risk confirmation; high risk is a label.
 - Send to pane is one click; bulk Send N has no batches (2026-12-10).
 - No Allow rule option: the page gets a denied call to its pane, nothing else (2026-12-10).
 
+Every grant, whatever store keeps it, is made, listed, changed and ended with one command, `chaos grant`; how
+long grants last is the setting `grants.max_duration`. See docs/grants.md.
+
 ## The Approvals page (the owner, 2026-12-28)
 
 Approvals (key 1, `/approvals`) is the old Needs and Ledger pages folded into one. It has four lanes that scroll

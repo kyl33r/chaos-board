@@ -29,7 +29,7 @@ export interface GrantRow {
 
 const hasTable = (db: Database, name: string) => !!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
 const hasColumn = (db: Database, table: string, col: string) => !!db.query(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(col);
-const day = (s: number) => localDay(s * 1000);
+const day = (s: number) => (require("./grant-duration") as typeof import("./grant-duration")).untilText(s);
 const B = PRODUCT.cli;
 const json = (s: unknown): string[] => { try { const v = JSON.parse(String(s)); return Array.isArray(v) ? v.map(String) : []; } catch { return []; } };
 

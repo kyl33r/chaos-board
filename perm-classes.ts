@@ -18,7 +18,7 @@ export const CLASSES: Klass[] = [
       "run", "compute", "procs", "proc tag", "proc untag", "schedules", "schedule sources", "schedule requests", "schedule drop",
       "game", "focus close preview", "focus close request", "focus close notices", "focus close notify", "storage", "storage clean request", "storage clean grants", "storage clean revoke", "resources", "version next", "jobs", "cleanup", "fleet", "plugin list", "plugin grants", "plugin revoke",
       "service status", "train show", "train list", "spawn list", "follow list", "follow poll",
-      "decide", "decide supersede", "decide start", "decide finish", "decide list", "decide kind", "decide review", "decisions", "decision", "grants",
+      "decide", "decide supersede", "decide start", "decide finish", "decide list", "decide kind", "decide review", "decisions", "decision", "grants", "grant list", "grant show", "grant explain", "grant kinds", "grant can",
       "layout", "card",
       "canvas", // the canvas service: drawing a view, a node's details, your own pins and selection (canvas.ts)
       "attach", "shot", "media list", "media show", "media open", "media verify", "media clean request",

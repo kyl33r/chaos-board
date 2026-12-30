@@ -182,7 +182,7 @@ export async function editExternalRules(db: Database, ctx: Ctx, o: { tty: boolea
   ownerAtTty(ctx, o, `${verb} --external`);
   const cur = loadRules(db);
   if (!cur.trusted) throw new BoardError(`${cur.path} changed outside the board`, "conflict", `check it: ${PRODUCT.cli} perms list; then trust it: ${PRODUCT.cli} perms accept`);
-  const r = editExternal(cur.file.external, verb, spec);
+  const r = editExternal(cur.file.external, verb, spec, { maxDays: (require("./grant-duration") as typeof import("./grant-duration")).maxDays(db, "perms.external") });
   if (r.rule && r.rule.decision === "allow") {
     const holder = gl.holderFor(gl.callerOf(db, ctx), spec.holder);
     if (holder !== gl.ANY) r.rule.holder = holder;

@@ -32,7 +32,7 @@ import * as gl from "./grant-ledger";
 import { live as liveToken } from "./agent-tokens";
 
 const DAY_S = 86_400;
-export const DEFAULT_S = DAY_S, MAX_S = 7 * DAY_S, MAX_USES = 5;
+export const DEFAULT_S = DAY_S, MAX_USES = 5;
 /** Who may write an approval row: the owner at a terminal (until a passkey is enrolled), or a passkey on the owner's phone. */
 export const OWNER_CHANNELS = ["cli:owner", "passkey:owner", "page:owner"] as const;
 /** Every channel an approval row may be written by: the owner's, and the master relaying the owner's quoted words. */
@@ -196,16 +196,10 @@ export const approvedText = (x: Approval) => `A${x.id}: "${x.what}" for ${x.pane
 
 // ---- approving ----
 
-function untilOf(v: unknown, now: number): number {
+function untilOf(db: Database, v: unknown, now: number): number {
   if (v == null || v === "") return now + DEFAULT_S;
-  const s = String(v).trim();
-  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?$/.exec(s);
-  const h = /^(\d+)\s*h$/i.exec(s);
-  const t = h ? now + Number(h[1]) * 3600 : m ? Math.floor((m[4] ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) : new Date(+m[1], +m[2] - 1, +m[3], 23, 59, 59)).getTime() / 1000) : NaN;
-  if (Number.isNaN(t)) throw new BoardError(`--until is a date (2027-01-07), a date and time, or hours (12h); got "${s}"`, "invalid", "--until 12h");
-  if (t <= now) throw new BoardError(`--until ${s} has passed`, "invalid", "a time in the future");
-  if (t - now > MAX_S) throw new BoardError(`--until ${s} is more than 7 days away`, "invalid", "an approval lasts at most 7 days");
-  return t;
+  // A date, a date and time, a duration (12h, 14d, 3mo) or none; clamped to grants.max_duration (grant-duration.ts).
+  return (require("./grant-duration") as typeof import("./grant-duration")).untilFor(db, "approvals", String(v).trim(), now);
 }
 
 /** Write an approval as the given owner channel. Callers prove the channel first (the terminal check, or a passkey signature). */
@@ -254,7 +248,7 @@ export function approve(db: Database, ctx: Ctx, a: { request?: unknown; what?: u
   if (act.kind === "go" || act.kind === "hold") item(db, Number(act.binding.item));
   const uses = a.uses == null || a.uses === "" ? 1 : Number(a.uses);
   if (!Number.isInteger(uses) || uses < 1 || uses > MAX_USES) throw new BoardError(`--uses is 1 to ${MAX_USES}`, "invalid", "--uses 1");
-  return record(db, ctx, "cli:owner", { act, pane, until: untilOf(a.until, now), uses, request: reqId }, now);
+  return record(db, ctx, "cli:owner", { act, pane, until: untilOf(db, a.until, now), uses, request: reqId }, now);
 }
 
 /**
@@ -276,7 +270,7 @@ export function relay(db: Database, ctx: Ctx, a: { what?: unknown; for?: unknown
   if (!quote.trim()) throw new BoardError("--quote is the owner's exact words, verbatim", "invalid", `--quote "<what the owner typed>"`);
   if (quote.length > QUOTE_MAX) throw new BoardError(`--quote is at most ${QUOTE_MAX} characters`, "invalid", "quote the words that approve this action");
   if (act.kind === "go" || act.kind === "hold") item(db, Number(act.binding.item));
-  return record(db, ctx, "relayed:master", { act, pane, until: untilOf(a.until, now), uses: 1, relay: { quote, relayed_by: t.pane, token_id: t.id } }, now);
+  return record(db, ctx, "relayed:master", { act, pane, until: untilOf(db, a.until, now), uses: 1, relay: { quote, relayed_by: t.pane, token_id: t.id } }, now);
 }
 
 export function decline(db: Database, ctx: Ctx, id: number, now = nowS()) {
@@ -303,7 +297,7 @@ export function get(db: Database, id: number): Approval {
  */
 export function whyNot(db: Database, a: Approval, now = nowS(), o: { spent?: boolean } = {}): string | null {
   if (a.revoked_at != null) return `A${a.id} was revoked`;
-  if (a.until <= now) return `A${a.id} expired ${localDay(a.until * 1000)}`;
+  if ((require("./grant-duration") as typeof import("./grant-duration")).effectiveUntil(db, "approvals", a.at, a.until) <= now) return `A${a.id} expired ${localDay(Math.min(a.until, (require("./grant-duration") as typeof import("./grant-duration")).effectiveUntil(db, "approvals", a.at, a.until)) * 1000)}`;
   if (!o.spent && a.used >= a.uses) return `A${a.id} is used up (${a.used} of ${a.uses})`;
   if (a.digest !== digestOf(a)) return `A${a.id}'s row doesn't match its digest: ignored`;
   const j = db.query<{ actor: string; command: string }, [number]>("SELECT actor, command FROM perm_journal WHERE id = ?").get(a.journal);

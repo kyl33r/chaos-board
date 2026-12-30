@@ -119,15 +119,12 @@ export function capacity(db: Database, facts: Record<string, Facts>, machine: st
 
 export interface Grant { id: number; holder: string; machine: string; kind: Kind; max_amount: number; until: number; granted_by: string; at: number; journal: number; revoked_at: number | null; revoked_by: string | null }
 const grantLine = (g: Pick<Grant, "holder" | "machine" | "kind" | "max_amount" | "until">) => `resources ${g.kind} grant ${g.machine} --holder ${g.holder} --max ${g.max_amount} --until ${new Date(g.until * 1000).toISOString()}`;
-const MAX_GRANT_S = 14 * 86_400;
-export function grant(db: Database, ctx: Ctx, kind: Kind, machine: string, o: { holder: string; max: string; until: string }, now = nowS()) {
+export function grant(db: Database, ctx: Ctx, kind: Kind, machine: string, o: { holder: string; max: string; until?: string }, now = nowS()) {
   ensureAlloc(db);
   if (!ownerAtTerminal(ctx)) throw new BoardError("only the owner, at a terminal, makes a standing grant", "forbidden", `the owner types: chaos resources ${kind} grant ${machine} --holder … --max … --until YYYY-MM-DD`);
   const holder = o.holder.trim();
   if (!holder) throw new BoardError("a grant names one holder", "invalid", "--holder <pane> or --holder #<item>");
-  const until = Math.floor(Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(o.until) ? `${o.until}T23:59:59` : o.until) / 1000);
-  if (!Number.isFinite(until) || until <= now) throw new BoardError(`--until ${o.until} isn't a future date`, "invalid", "--until 2027-01-07");
-  if (until - now > MAX_GRANT_S) throw new BoardError("a standing grant lasts at most 14 days", "invalid", "grant again when it ends");
+  const until = (require("./grant-duration") as typeof import("./grant-duration")).untilFor(db, `resources.${kind}`, o.until, now);
   const max = parseAmount(kind, o.max);
   const g = { holder, machine: machine.toLowerCase(), kind, max_amount: max, until };
   const id = gl.inTx(db, () => {
@@ -139,13 +136,16 @@ export function grant(db: Database, ctx: Ctx, kind: Kind, machine: string, o: { 
   return { grant: { id, ...g }, compact: `standing grant ${id}: ${holder} may allocate up to ${fmt(kind, max)} of ${kind} on ${g.machine} until ${localStamp(until * 1000)} without asking` };
 }
 /** A grant counts only while live, unrevoked, and bound to the owner's journal row with the chain intact. */
-function liveGrant(db: Database, holder: string, machine: string, kind: Kind, now: number): Grant | null {
+export function liveGrant(db: Database, holder: string, machine: string, kind: Kind, now: number): Grant | null {
   const g = db.query<Grant, [string, string, string, number]>("SELECT * FROM resource_grants WHERE holder = ? AND machine = ? AND kind = ? AND revoked_at IS NULL AND until > ? ORDER BY id DESC LIMIT 1").get(holder, machine, kind, now);
-  if (!g) return null;
+  if (!g || (require("./grant-duration") as typeof import("./grant-duration")).effectiveUntil(db, `resources.${kind}`, g.at, g.until) <= now) return null;
   const j = db.query<{ actor: string; command: string }, [number]>("SELECT actor, command FROM perm_journal WHERE id = ?").get(g.journal);
   if (!j || j.actor !== "cli:owner" || j.command !== redact(grantLine(g))) return null;
   return verifyJournal(db).ok ? g : null;
 }
+/** What a holder has allocated of a kind on a machine now (the part of a standing grant it has used). */
+export const heldUnder = (db: Database, holder: string, machine: string, kind: Kind) =>
+  db.query<{ s: number | null }, [string, string, string]>("SELECT SUM(amount) AS s FROM resource_allocations WHERE holder = ? AND machine = ? AND kind = ? AND state = 'active'").get(holder, machine, kind)!.s ?? 0;
 export function revokeGrant(db: Database, ctx: Ctx, id: number, now = nowS()) {
   ensureAlloc(db);
   const g = db.query<Grant, [number]>("SELECT * FROM resource_grants WHERE id = ?").get(id);
@@ -187,7 +187,7 @@ export function allocate(db: Database, ctx: Ctx, facts: Record<string, Facts>, k
   if (amount > c.headroom) throw new BoardError(`only ${fmt(kind, c.headroom)} of ${kind} is free on ${key} (ceiling ${fmt(kind, c.ceiling)}, ${fmt(kind, c.allocated)} allocated): no over-commit`, "conflict", `ask for less, or release one: chaos resources ${kind} allocations ${key}`);
   const plan = JSON.stringify({ holder, amount, hours });
   const g = liveGrant(db, holder, key, kind, now);
-  const held = g ? db.query<{ s: number | null }, [string, string, string]>("SELECT SUM(amount) AS s FROM resource_allocations WHERE holder = ? AND machine = ? AND kind = ? AND state = 'active'").get(holder, key, kind)!.s ?? 0 : 0;
+  const held = g ? heldUnder(db, holder, key, kind) : 0;
   if (g && held + amount <= g.max_amount) {
     const id = Number(db.run("INSERT INTO resource_requests (kind, verb, host, by, reason, plan, at, expires_at, state) VALUES (?, 'allocate', ?, ?, ?, ?, ?, ?, 'applied')", [kind, key, ctx.actor, reason, plan, now, now]).lastInsertRowid);
     const until = Math.min(now + hours * 3600, g.until);

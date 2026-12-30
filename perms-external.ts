@@ -37,7 +37,11 @@ export interface ExtRule {
   holder?: string;
 }
 
+/** The longest an external allow lasted before grants.max_duration; the default when a policy names no maximum is that setting's. */
 export const MAX_DAYS = 14;
+const DEFAULT_MAX_DAYS = 90;
+/** "9999-12-31": an allow with no expiry (grants.max_duration none). */
+export const NO_EXPIRY_DAY = "9999-12-31";
 const DECISIONS = ["deny", "ask", "allow"] as const;
 const BOARD_NAMES = new Set([PRODUCT.cli, "board", "chaos"]);
 const RUNS_ANOTHER = new Set(["sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "env", "xargs", "sudo", "doas", "exec", "command", "builtin", "nohup", "time", "nice", "source", "."]);
@@ -110,6 +114,8 @@ export interface Policy {
   pane?: string | null;
   /** [board] deny/ask, for a `chaos …` segment of the line: the matching rule's decision, or null. */
   board: (line: string) => "deny" | "ask" | null;
+  /** The longest an allow may run past the day it was added (grants.max_duration.perms.external), null for no limit; default 90. */
+  maxDays?: number | null;
 }
 
 /**
@@ -180,18 +186,20 @@ export function decideExternal(p: Policy, cmd: string, cwd: string, o: { today?:
   if (push?.never) return { decision: "ask", rule: hits[0].id, reason: `${push.never}: never approved by a rule; the owner decides` };
   const failed: Outcome[] = [];
   for (const r of hits) {
-    const f = scopeFails(r, g.argv, dir, day, git, push);
+    const f = scopeFails(r, g.argv, dir, day, git, push, p.maxDays);
     if (!f) return { decision: "allow", rule: r.id, reason: `the owner's rule ${r.id}${r.capability ? ` (capability ${r.capability})` : ""}, until ${r.until}` };
     failed.push(f);
   }
   return failed.find((f) => f.decision === "ask") ?? failed[0];
 }
 
-function scopeFails(r: ExtRule, argv: string[], dir: string, day: string, git: Git, push: ReturnType<typeof readPush>): Outcome | null {
+function scopeFails(r: ExtRule, argv: string[], dir: string, day: string, git: Git, push: ReturnType<typeof readPush>, maxDays: number | null | undefined): Outcome | null {
+  const max = maxDays === undefined ? DEFAULT_MAX_DAYS : maxDays;
   const ask = (why: string): Outcome => ({ decision: "ask", rule: r.id, reason: `rule ${r.id} matches, but ${why}: the owner decides` });
   if (!r.until || !r.added_at) return ask("it has no expiry");
   if (r.until < day) return ask(`it expired on ${r.until}`);
-  if (days(r.added_at, r.until) > MAX_DAYS) return ask(`its expiry is more than ${MAX_DAYS} days after it was added`);
+  if (max != null && r.until !== NO_EXPIRY_DAY && days(r.added_at, r.until) > max) return ask(`its expiry is more than ${max} days after it was added`);
+  if (max != null && r.until === NO_EXPIRY_DAY) return ask(`it has no expiry and grants.max_duration is ${max} days`);
   const write = r.class !== "read" || !!push;
   if (write && !r.repo_id) return ask("a write needs a repository scope");
   if (write && r.argv.includes("**") && !r.wide) return ask("a write with ** needs the owner's --wide");
@@ -276,7 +284,7 @@ export function decideEdit(p: Policy, file: string, scope: EditScope, o: { today
   if (!hits.length) return none("no edit rule matches");
   const failed: Outcome[] = [];
   for (const r of hits) {
-    const f = scopeFails(r, argv, dir, day, git, null);
+    const f = scopeFails(r, argv, dir, day, git, null, p.maxDays);
     if (!f) return { decision: "allow", rule: r.id, reason: `the owner's rule ${r.id} (${r.argv.join(" ")} in ${r.repo}), until ${r.until}` };
     failed.push(f);
   }
@@ -288,7 +296,7 @@ export function policyOf(db: Database): Policy & { trusted: boolean } {
   const { loadRules, decide } = require("./perms") as typeof import("./perms");
   const l = loadRules(db);
   const external = l.trusted ? l.file.external : l.file.external.filter((r) => r.decision === "deny");
-  return { external, trusted: l.trusted, pane: (require("./grant-ledger") as typeof import("./grant-ledger")).paneFromEnv(db), board: (line) => { const d = decide(l.rules, line).decision; return d === "deny" || d === "ask" ? d : null; } };
+  return { external, trusted: l.trusted, maxDays: (require("./grant-duration") as typeof import("./grant-duration")).maxDays(db, "perms.external"), pane: (require("./grant-ledger") as typeof import("./grant-ledger")).paneFromEnv(db), board: (line) => { const d = decide(l.rules, line).decision; return d === "deny" || d === "ask" ? d : null; } };
 }
 
 const JOURNALED = { allow: "allowed", deny: "refused", ask: "asked" } as const;
@@ -359,13 +367,20 @@ export function hook(db: Database, input: HookInput, o: { today?: string; git?: 
 
 export interface ExtSpec { pattern?: string; id?: string; class?: string; repo?: string; remote?: string; branch?: string; until?: string; capability?: string; wide?: boolean }
 
-/** "7d" or a date: the YYYY-MM-DD an expiry means; at most MAX_DAYS from today. */
-export function parseUntil(s: string, now = today()): string {
-  const m = /^(\d+)d$/.exec(s.trim());
-  const d = m ? new Date(Date.parse(now) + Number(m[1]) * DAY).toISOString().slice(0, 10) : /^\d{4}-\d{2}-\d{2}$/.test(s.trim()) && !Number.isNaN(Date.parse(s)) ? s.trim() : null;
-  if (!d) throw new BoardError(`--until takes 7d or a date (YYYY-MM-DD); got "${s}"`, "invalid", `--until ${MAX_DAYS}d`);
-  if (d < now) throw new BoardError(`--until ${d} is already past`, "invalid", `--until ${MAX_DAYS}d`);
-  if (days(now, d) > MAX_DAYS) throw new BoardError(`an external allow lasts at most ${MAX_DAYS} days; ${d} is ${days(now, d)} days away`, "invalid", `--until ${MAX_DAYS}d`);
+/**
+ * "7d", "3mo", a date or none: the YYYY-MM-DD an expiry means. Past the maximum (grants.max_duration, null: none) it
+ * is clamped to it with a note; left out it is the maximum (none: NO_EXPIRY_DAY).
+ */
+export function parseUntil(s: string | undefined, now = today(), maxDays: number | null = DEFAULT_MAX_DAYS): string {
+  const gd = require("./grant-duration") as typeof import("./grant-duration");
+  const plus = (n: number) => new Date(Date.parse(now) + n * DAY).toISOString().slice(0, 10);
+  if (s == null || s === "") return maxDays == null ? NO_EXPIRY_DAY : plus(maxDays);
+  const v = s.trim(), dur = gd.parseDuration(v);
+  if (dur === null) { if (maxDays == null) return NO_EXPIRY_DAY; gd.note(`--until none is past the ${maxDays}-day maximum (grants.max_duration): it ends ${plus(maxDays)} instead`); return plus(maxDays); }
+  const d = dur !== undefined ? plus(Math.max(1, Math.round(dur / 86_400))) : /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null;
+  if (!d) throw new BoardError(`--until takes 7d, 3mo, a date (YYYY-MM-DD) or none; got "${s}"`, "invalid", "--until 14d");
+  if (d < now) throw new BoardError(`--until ${d} is already past`, "invalid", "--until 14d, or leave it out for the maximum");
+  if (maxDays != null && days(now, d) > maxDays) { gd.note(`--until ${d} is past the ${maxDays}-day maximum (grants.max_duration): it ends ${plus(maxDays)} instead`); return plus(maxDays); }
   return d;
 }
 
@@ -373,7 +388,7 @@ const expand = (p: string) => (p.startsWith("~/") || p === "~" ? `${process.env.
 const bad = (msg: string, hint: string) => new BoardError(msg, "invalid", hint);
 
 /** A new rule from the owner's words, validated; scope facts (repo identity, push URL) read now, from git. */
-export function buildRule(rules: ExtRule[], decision: ExtDecision, s: ExtSpec, o: { today?: string; git?: Git } = {}): ExtRule {
+export function buildRule(rules: ExtRule[], decision: ExtDecision, s: ExtSpec, o: { today?: string; git?: Git; maxDays?: number | null } = {}): ExtRule {
   const git = o.git ?? realGit, day = o.today ?? today();
   const B = PRODUCT.cli;
   const argv = patternWords(s.pattern ?? "");
@@ -400,8 +415,7 @@ export function buildRule(rules: ExtRule[], decision: ExtDecision, s: ExtSpec, o
   if (s.class !== undefined && s.class !== "read" && s.class !== "write") throw bad("--class is read or write", "--class read");
   if (push && s.class === "read") throw bad("a push is a write", "drop --class read");
   rule.class = (s.class as "read" | "write" | undefined) ?? "write";
-  if (!s.until) throw bad(`an allow needs --until (at most ${MAX_DAYS} days)`, `--until ${MAX_DAYS}d`);
-  rule.until = parseUntil(s.until, day);
+  rule.until = parseUntil(s.until, day, o.maxDays === undefined ? DEFAULT_MAX_DAYS : o.maxDays);
   rule.added_at = day;
   if (argv.includes("**") && rule.class === "write") {
     if (!s.wide) throw bad("** in a write allow covers more than you can see: type --wide to mean it", "write the exact command instead");
@@ -424,7 +438,7 @@ export function buildRule(rules: ExtRule[], decision: ExtDecision, s: ExtSpec, o
 }
 
 /** The rules after one edit: allow|ask|deny adds (replacing the same pattern and decision); rm removes by id. */
-export function editExternal(rules: ExtRule[], verb: ExtDecision | "rm", s: ExtSpec, o: { today?: string; git?: Git } = {}): { rules: ExtRule[]; rule: ExtRule | null } {
+export function editExternal(rules: ExtRule[], verb: ExtDecision | "rm", s: ExtSpec, o: { today?: string; git?: Git; maxDays?: number | null } = {}): { rules: ExtRule[]; rule: ExtRule | null } {
   if (verb === "rm") {
     const id = s.id ?? s.pattern ?? "";
     if (!rules.some((r) => r.id === id)) throw new BoardError(`no external rule ${id}`, "not_found", `${PRODUCT.cli} perms list shows each rule's id`);

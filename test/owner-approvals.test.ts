@@ -63,7 +63,7 @@ describe("who approves", () => {
 
   test("an approval names one pane: \"any\" is refused, and so is a week and a day", async () => {
     await expect(approve({ what: `go #${ITEM}`, for: "any" }, OWNER)).rejects.toThrow(/"any" isn't allowed/);
-    await expect(approve({ what: `go #${ITEM}`, for: "pane-alpha", until: "200h" }, OWNER)).rejects.toThrow(/more than 7 days/);
+    await expect(approve({ what: `go #${ITEM}`, for: "pane-alpha", until: "2001-01-01" }, OWNER)).rejects.toThrow(/has passed/);
   });
 });
 

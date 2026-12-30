@@ -44,6 +44,9 @@ const ALIASES: Alias[] = [
   { words: "step show", command: "show", positional: ["id"], summary: "Same as show: step show <id>." },
   { words: "table create", command: "table.new", positional: ["name"], summary: "Same as table new." },
   { words: "decide list", command: "decisions", positional: [], summary: "Same as decisions: decide list [--active] [--goal …] [--project …] [--kind …]; --active lists the rows in progress with their age." },
+  { words: "grant revoke", command: "grants.revoke", positional: ["id"], summary: "End a grant by its id (G42): the store's own revoke. Anyone may: it only takes access away." },
+  { words: "grant review", command: "grants.review", positional: [], summary: "The agent self-grants since the owner's last review (--all: every grant row)." },
+  { words: "grant reviewed", command: "grants.reviewed", positional: [], summary: "Mark every agent self-grant so far as reviewed (the owner)." },
   { words: "storage clean list", command: "resources.storage.history", positional: ["machine"], summary: "Same as resources storage history: the last 20 clean and allocation requests with their state." },
   { words: "storage clean requests", command: "resources.storage.history", positional: ["machine"], summary: "Same as storage clean list." },
 ];
@@ -534,7 +537,7 @@ async function opsCommand(argv: string[]) {
     }
     if (verb === "grant") {
       const g = o.grant(db, ctx, { tty: TTY, op: need("grant"), until: String(flags.until ?? ""), cap: flags.cap === undefined ? undefined : Number(flags.cap), holder: flags.holder === undefined ? undefined : String(flags.holder) });
-      return say(`granted ${g.op} to ${g.holder ?? "any"} until ${new Date(g.until * 1000).toLocaleString()}${g.cap_usd != null ? `, cap $${g.cap_usd}` : ""}, bound to digest ${g.digest.slice(0, 12)}\nan edit to the op file voids it · journal #${g.journal} · in the ledger (chaos grants review)`);
+      return say(`granted ${g.op} to ${g.holder ?? "any"} ${(await import("./grant-duration")).noExpiry(g.until) ? "with no expiry" : `until ${new Date(g.until * 1000).toLocaleString()}`}${g.cap_usd != null ? `, cap $${g.cap_usd}` : ""}, bound to digest ${g.digest.slice(0, 12)}\nan edit to the op file voids it · journal #${g.journal} · in the ledger (chaos grants review)`);
     }
     if (verb === "revoke") { const n = o.revoke(db, ctx, need("revoke")); return say(n ? `revoked ${name}` : `${name} had no live grant`); }
     if (verb === "halt") { const h = o.halt(db, ctx); return say(`halted: stopped ${h.stopped.length ? h.stopped.join(", ") : "nothing running"}; revoked ${h.revoked.length ? h.revoked.join(", ") : "no grants"}\nops stay halted until the owner types: ${B} ops resume`); }
@@ -705,7 +708,7 @@ const CLI_ONLY: Record<string, string[]> = {
     `${B} ops dry-run <op> [--arg value…]\n      The checks and the dry-run step only. Nothing changes; no grant needed.`,
     `${B} ops run <op> [--arg value…]\n      Run it: checks, dry run, then apply, verify, and the rollback when verify fails. An agent needs a live grant; destructive, merge, release and publish ops only prepare and print the owner's line.`,
     `${B} ops request <op> [--arg value…]\n      A dry run that also asks the owner for a grant on Approvals, with the exact line to type.`,
-    `${B} ops grant <op> --until YYYY-MM-DD [--cap USD] [--holder PANE|any]\n      The owner, at a terminal: a grant of at most 14 days, bound to the op's digest (an edit voids it) and to its holder (default: the pane it is typed in; any: every agent). --cap for spend ops. Every grant is a ledger row (${B} grants review).`,
+    `${B} ops grant <op> [--until YYYY-MM-DD|30d|none] [--cap USD] [--holder PANE|any]\n      The owner, at a terminal: a grant until --until (clamped to grants.max_duration, which it defaults to), bound to the op's digest (an edit voids it) and to its holder (default: the pane it is typed in; any: every agent). --cap for spend ops. Every grant is a ledger row (${B} grants review).`,
     `${B} ops revoke <op>\n      Anyone: end its grant.`,
     `${B} ops halt\n      Anyone: stop running ops (they roll back), revoke every grant, refuse runs until resume.`,
     `${B} ops resume\n      The owner, at a terminal: lift a halt.`,
@@ -718,6 +721,17 @@ const CLI_ONLY: Record<string, string[]> = {
     `${B} service status [--json]\n      Installed, running, pid, port, last exit, and whether the board answers.`,
     `${B} service logs [--lines N]\n      The owner: the last lines of the server's log (logs/serve.log next to the database).`,
   ],
+  grant: [
+    `${B} grant <domain> <resource…> <target> [--kinds …] [--until 14d|DATE] [--holder PANE] [--cap …] [--dry-run]\n      One grammar for every grant: resources, identity, perms, ops, secrets, approvals, plugins, ledger. It runs the store's own command, with its checks (the owner, at a terminal) and its ledger row. --dry-run prints that command. docs/grants.md`,
+    `${B} grant resources storage all --kinds caches,fleetq-workspaces --until 14d\n      e.g. clear every cache class and old fleetq workspaces on every machine without asking (aliases: brew, npm, workspaces…).`,
+    `${B} grant identity github <name> --holder <pane> --scope gh --until 14d · ${B} grant perms external "git push origin HEAD:main" --repo DIR --remote origin --branch main --until 14d · ${B} grant ops <op> --cap '$10' --until 7d\n      More examples; ${B} grant kinds lists every domain's grammar.`,
+    `${B} grant kinds [<domain> [<resource>]]\n      What a grant can name, with aliases and did-you-mean.`,
+    `${B} grant edit <G42> [--kinds +a,-b | --kinds a,b] [--until 30d|DATE|none] [--holder PANE] [--older-than N] [--cap …]\n      Make the same grant with these changes (the rest stays) and end the old one.`,
+    `Defaults: --until is grants.max_duration (90d by default; none = no expiry), clamped to it with a note; cleanup ages per kind (fleetq workspaces 2 days, archives and CI scratch 7).`,
+    `${B} grant list [--domain D] [--resource R] [--holder PANE] [--self] [--all] · ${B} grant show <G42> · ${B} grant revoke <G42>\n      Every grant in one shape, one grant, end one (anyone may revoke).`,
+    `${B} grant explain "<command>" [--for PANE] [--cwd DIR] · ${B} grant explain --what "<action>" --for PANE\n      Every gate the command meets and why it would run or not ("covered by grant G42 until …").`,
+    `${B} grant can <pane> · ${B} grant review · ${B} grant reviewed\n      What a pane can do; the agent self-grants since your last review; mark them reviewed.`,
+  ],
   perms: [
     `${B} perms list\n      The rules: allow, ask and deny command patterns, and the file they live in.`,
     `${B} perms check <command…>\n      Which rule decides that command for an agent, and why.`,
@@ -726,7 +740,7 @@ const CLI_ONLY: Record<string, string[]> = {
     `${B} perms accept\n      The owner, at a terminal: trust the file after editing it by hand.`,
     `${B} perms mode [explicit|audit]\n      Show or set the mode (the owner, at a terminal). explicit: an agent's command with no rule gets its own checks. audit: it goes by class (perm-classes.ts): board work runs, A-gate classes are refused, secrets, perms, settings and backups need an exact rule.`,
     `${B} perms review [--since 2h|1d|DATE] [--by PANE] [--denied] [--needs] [--short] [--json]\n      The review journal: every decision about an agent's command, either mode, hash-chained. Never a value.`,
-    `${B} perms allow --external "<command>" --until 14d [--class read|write] [--repo DIR] [--remote R --branch B] [--capability NAME] [--holder PANE] [--wide]\n      The owner, at a terminal: allow a command outside the board, for the Claude Code hook. --holder binds it to one pane (an agent's own rule is always bound to its pane). Words match words: * one word, ** any words, --flag* a prefix. At most 14 days; a write needs --repo (the repository itself, by identity, not the folder name); a push also --remote and --branch. A force push is never allowed.`,
+    `${B} perms allow --external "<command>" [--until 14d] [--class read|write] [--repo DIR] [--remote R --branch B] [--capability NAME] [--holder PANE] [--wide]\n      The owner, at a terminal: allow a command outside the board, for the Claude Code hook. --holder binds it to one pane (an agent's own rule is always bound to its pane). Words match words: * one word, ** any words, --flag* a prefix. --until is clamped to grants.max_duration (its default); a write needs --repo (the repository itself, by identity, not the folder name); a push also --remote and --branch. A force push is never allowed.`,
     `${B} perms ask|deny --external "<pattern>"\n      The owner, at a terminal: ask first, or refuse, everywhere. Deny is checked on every part of a command line (pipes, &&, sh -c).`,
     `${B} perms rm --external <id>\n      The owner, at a terminal: remove an external rule (ids in perms list).`,
     `${B} perms hook\n      A Claude Code PreToolUse hook (Bash, and Edit/Write when perms.edit_hook is on): reads its JSON on stdin; allows only an owner-added, scoped, unexpired rule's exact command; journals each allow, ask and deny; prints nothing (no opinion) otherwise, and journals each write it has no opinion on with the harness (perms.no_opinion_default deny refuses them). Works in Codex too (docs/permissions.md). --dry "<command>" [--cwd DIR] shows the decision without journaling.`,
@@ -782,6 +796,44 @@ function helpFor(words: string[]): { text: string } | { error: BoardError } {
   return { error: new BoardError(`no command "${words.join(" ")}"`, "invalid", `${B} help`) };
 }
 
+/** The words after `chaos grant` that are its own commands; anything else is a domain (grant-commands.ts). */
+const GRANT_SUBS = new Set(["list", "show", "revoke", "review", "reviewed", "explain", "kinds", "can"]);
+/** Set once the old-form hint had its chance, so a translated grant line doesn't print it for its own store command. */
+let hinted = false;
+
+/** chaos grant <domain> <resource…> <target> [flags]: translated into the store's own command and run through it. */
+async function grantCommand(argv: string[]) {
+  const gc = await import("./grant-commands");
+  const dash = argv.indexOf("--");
+  const { words, flags } = parse(dash < 0 ? argv.slice(1) : argv.slice(1, dash));
+  try {
+    const db = open();
+    const isEdit = words[0] === "edit";
+    const t = isEdit ? gc.editLine(db, words[1], flags) : gc.translate(words, flags, dash < 0 ? [] : argv.slice(dash + 1));
+    for (const n of t.notes) process.stderr.write(`${B}: ${n}\n`);
+    hinted = true;
+    const lastRow = () => db.query<{ id: number | null }, []>("SELECT max(id) AS id FROM decisions WHERE audit != '' AND json_extract(audit, '$.event') = 'grant'").get()?.id ?? 0;
+    const before = (() => { try { return lastRow(); } catch { return 0; } })();
+    const extra = [...(flags.json !== undefined ? ["--json"] : []), ...(flags.reason !== undefined ? ["--reason", String(flags.reason)] : [])];
+    const at = t.argv.indexOf("--");
+    t.argv.splice(at < 0 ? t.argv.length : at, 0, ...extra);
+    if (flags.dry_run) return say(`${B} ${t.argv.map((x) => (/[\s"'$]/.test(x) ? JSON.stringify(x) : x)).join(" ")}`);
+    await main(t.argv);
+    if (process.exitCode) return;
+    let made = 0;
+    try { made = lastRow(); } catch { /* no ledger */ }
+    if (isEdit && "old" in t) {
+      const old = (t as { old: { id: string; revoke: string | null } }).old;
+      const still = (await import("./grant-model")).grantById(db, old.id);
+      if (still?.state === "live") {
+        if (/^G\d+$/.test(old.id)) await main(["grant", "revoke", old.id]);
+        else say(`The old grant ${old.id} stands until it ends; end it now: ${old.revoke}`);
+      }
+    }
+    if (made > before && !(words[0] === "resources" && words[1] === "storage" && !isEdit)) say(`Tweak it: ${B} grant edit G${made} --until … --holder …${words[0] === "resources" && words[1] === "storage" ? " --kinds +…/-…" : ""} · ${B} grant show G${made} · ${B} grant revoke G${made}`);
+  } catch (e) { failPlain(e); }
+}
+
 // ---- main ----
 
 async function main(argv: string[]) {
@@ -802,12 +854,14 @@ async function main(argv: string[]) {
     if (argv.includes("--json")) return say(JSON.stringify({ ok: true, release: v.RELEASE, schema: v.SCHEMA, db_schema: file, code: v.codeVersion() }));
     return say(`${B} ${v.versionLine()}${file !== v.SCHEMA ? ` · the database is at schema ${file}` : ""}`);
   }
+  if (!hinted) { hinted = true; const gc = await import("./grant-commands"); if (gc.newFormOf(argv)) gc.aliasHint(open(), argv, (x) => { process.stderr.write(x); }); }
   if (argv[0] === "secrets" && ["run", "allow", "disallow"].includes(argv[1] ?? "")) return secretsCommand(argv);
   if (argv[0] === "identity" && (argv[1] === "run" || argv[1] === "login")) return identityCommand(argv);
   if (argv[0] === "approve" && !argv.includes("--help") && !argv.includes("-h")) return approveCommand(argv);
   if (argv[0] === "owner" && ["login", "sessions", "logout"].includes(argv[1] ?? "") && !argv.includes("--help")) return ownerCommand(argv);
   if (argv[0] === "approval" && (argv[1] === "enroll" || argv[1] === "passkey") && !argv.includes("--help")) return passkeyCommand(argv);
   if (argv[0] === "token" && argv[1] === "mint" && !argv.slice(0, argv.includes("--") ? argv.indexOf("--") : undefined).some((x) => x === "--help" || x === "-h")) return tokenMintCommand(argv);
+  if (argv[0] === "grant" && argv[1] && !GRANT_SUBS.has(argv[1])) return grantCommand(argv);
   if (argv[0] === "perms") return permsCommand(argv);
   if (argv[0] === "ops") return opsCommand(argv);
   if (argv[0] === "service") return serviceCommand(argv);
@@ -987,6 +1041,7 @@ async function main(argv: string[]) {
 
 try {
   await main(process.argv.slice(2));
+  for (const n of (await import("./grant-duration")).drainNotes()) process.stderr.write(`${B}: ${n}\n`);
 } catch (e) {
   const out = errorOut(e);
   console.error(`${B}: ${out.error.message}${out.error.fix ? `\n  fix: ${out.error.fix}` : ""}`);

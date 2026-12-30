@@ -21,7 +21,9 @@ describe("migrating Claude Code rules", () => {
   });
   test("parseUntil", () => {
     expect(parseUntil("14d", DAY)).toBe("2027-01-07");
-    expect(() => parseUntil("2027-01-09", DAY)).toThrow(/at most 14/);
+    expect(parseUntil("2027-01-09", DAY, 14)).toBe("2027-01-07"); // past the maximum: clamped, never refused
+    expect(parseUntil(undefined, DAY, 14)).toBe("2027-01-07"); // left out: the maximum
+    expect(parseUntil("none", DAY, null)).toBe("9999-12-31");
   });
 });
 

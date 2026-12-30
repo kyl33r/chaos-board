@@ -384,9 +384,8 @@ export function healthAlert(db: Database, i: Identity, now = nowS()): number | n
 // ---- grants ----
 
 export interface IGrant { id: number; identity: string; holder: string; scope: string[]; until: number; granted_by: string; at: number; journal: number; revoked_at: number | null; revoked_by: string | null }
-const MAX_GRANT_S = 14 * 86_400;
 export const grantLine = (g: Pick<IGrant, "identity" | "holder" | "scope" | "until">) => `identity grant ${g.identity} --holder ${g.holder} --scope ${JSON.stringify(g.scope)} --until ${new Date(g.until * 1000).toISOString()}`;
-export function grantIdentity(db: Database, ctx: Ctx, id: string, o: { holder: string; scope?: string[]; until: string }, now = nowS()) {
+export function grantIdentity(db: Database, ctx: Ctx, id: string, o: { holder: string; scope?: string[]; until?: string }, now = nowS()) {
   ensureIdentities(db);
   if (!ownerAtTerminal(ctx)) throw new BoardError("only the owner, at a terminal, grants an identity", "forbidden", `the owner types: ${B} identity grant ${id} --holder … --until YYYY-MM-DD`);
   const i = getIdentity(db, id);
@@ -395,9 +394,7 @@ export function grantIdentity(db: Database, ctx: Ctx, id: string, o: { holder: s
   if (i.location.kind === "default" && (i.provider === "github" || i.provider === "gitlab")) throw new BoardError(`${id} uses the shared default config, which any pane can switch: give it its own directory first`, "invalid", `${B} identity add ${i.provider} <name>, then ${B} identity login ${i.provider} --name <name>`);
   const scope = (o.scope ?? []).map((s) => s.trim().replace(/\s+/g, " ")).filter(Boolean);
   if (i.route === "api-key" && !scope.length) throw new BoardError("an API-key identity's grant names the commands it covers", "invalid", '--scope "bun run search"');
-  const until = Math.floor(Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(o.until) ? `${o.until}T23:59:59` : o.until) / 1000);
-  if (!Number.isFinite(until) || until <= now) throw new BoardError(`--until ${o.until} isn't a future date`, "invalid", "--until 2027-01-07");
-  if (until - now > MAX_GRANT_S) throw new BoardError("a grant lasts at most 14 days", "invalid", "grant again when it ends");
+  const until = (require("./grant-duration") as typeof import("./grant-duration")).untilFor(db, "identity", o.until, now);
   const g = { identity: id, holder, scope, until };
   const gid = gl.inTx(db, () => {
     const journal = append(db, { actor: ctx.actor, session: ctx.session ?? null, pane: "", mode: "identity", command: grantLine(g), class: "identity", decision: "allowed", by: "owner", exit: 0 });
@@ -415,6 +412,7 @@ export function liveGrants(db: Database, id: string, holder: string, now = nowS(
   if (!rows.length) return [];
   const chain = verifyJournal(db).ok;
   return rows.filter((g) => {
+    if ((require("./grant-duration") as typeof import("./grant-duration")).effectiveUntil(db, "identity", g.at, g.until) <= now) return false;
     const j = db.query<{ actor: string; command: string }, [number]>("SELECT actor, command FROM perm_journal WHERE id = ?").get(g.journal);
     return chain && !!j && j.actor === "cli:owner" && j.command === redact(grantLine(g));
   });
@@ -615,9 +613,9 @@ export const COMMANDS: Command[] = [
   {
     name: "identity.grant", tool: "identity_grant", write: true,
     summary: "Let one holder (a pane, or #item) run commands as an identity (the owner, at a terminal): optional --scope command prefixes (required for API-key identities), until --until (at most 14 days). Bound to its journal row; every use is logged; anyone can revoke it.",
-    props: { id: idProp, holder: { type: "string", description: "the one holder it covers" }, scope: { type: "array", items: { type: "string" }, description: "command prefixes, e.g. \"gh pr\" (none: any command)" }, until: { type: "string", description: "YYYY-MM-DD, at most 14 days ahead" }, reason },
-    required: ["id", "holder", "until"], positional: ["id"],
-    run: (db, a, ctx) => grantIdentity(db, ctx, String(a.id), { holder: String(a.holder), scope: Array.isArray(a.scope) ? a.scope.map(String) : a.scope ? [String(a.scope)] : [], until: String(a.until) }),
+    props: { id: idProp, holder: { type: "string", description: "the one holder it covers" }, scope: { type: "array", items: { type: "string" }, description: "command prefixes, e.g. \"gh pr\" (none: any command)" }, until: { type: "string", description: "YYYY-MM-DD, a duration (14d, 3mo) or none; clamped to grants.max_duration, which it defaults to ahead" }, reason },
+    required: ["id", "holder"], positional: ["id"],
+    run: (db, a, ctx) => grantIdentity(db, ctx, String(a.id), { holder: String(a.holder), scope: Array.isArray(a.scope) ? a.scope.map(String) : a.scope ? [String(a.scope)] : [], until: a.until == null ? undefined : String(a.until) }),
   },
   {
     name: "identity.revoke", tool: "identity_revoke", write: true, summary: "Revoke an identity grant (anyone: revoking only ever removes access).",

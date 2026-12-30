@@ -77,7 +77,9 @@ describe("the grant", () => {
   test("only the owner at a terminal grants; at most 14 days; known kinds only; it's a ledger grant row too", async () => {
     expect((await refusal(call(db, "resources.storage.grant", { machine: here, kinds: ["ci-scratch"], older_than: 7, until: day(3) }, agent))).message).toBe("only the owner, at a terminal, grants cleanups");
     expect((await refusal(call(db, "resources.storage.grant", { machine: here, kinds: ["worktrees"], older_than: 7, until: day(3) }, OWNER))).message).toMatch(/not a cleanup kind: worktrees/);
-    expect((await refusal(call(db, "resources.storage.grant", { machine: here, kinds: ["ci-scratch"], older_than: 7, until: day(20) }, OWNER))).message).toMatch(/more than 14 days/);
+    const far = (await call(db, "resources.storage.grant", { machine: here, kinds: ["ci-scratch"], older_than: 7, until: day(200) }, OWNER)) as any;
+    expect(far.grant.until).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 90 * 86_400 + 60); // clamped to grants.max_duration, never refused
+    await call(db, "storage.clean.revoke", { grant: far.grant.id }, OWNER);
     const g = (await call(db, "resources.storage.grant", { machine: here, kinds: ["ci-scratch", "fleetq-archives"], older_than: 7, until: day(3) }, OWNER)) as any;
     expect(g.grant).toMatchObject({ kinds: ["ci-scratch", "fleetq-archives"], older_than_d: 7 });
     expect(ledger.grantNamed(db, g.grant.name)).toMatchObject({ kind: "grant", scope: expect.stringContaining("ci-scratch, fleetq-archives") });

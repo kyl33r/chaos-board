@@ -318,8 +318,8 @@ export const COMMANDS: Command[] = [
   {
     name: "grants.revoke", tool: "grants_revoke", write: true,
     summary: "End a grant from its grant-ledger row (D<id>): the store's own revoke (ops, identity, approval, cleanup, resources, plugin, an allow rule). Anyone may: it only takes access away. Writes the revoke row.",
-    props: { id: { type: "string", description: "the grant's ledger row: D123 or 123" } }, required: ["id"], positional: ["id"],
-    run: (db, a, ctx) => revokeRow(db, ctx, Number(String(a.id).replace(/^d/i, ""))),
+    props: { id: { type: "string", description: "the grant's ledger row: G123, D123 or 123" } }, required: ["id"], positional: ["id"],
+    run: (db, a, ctx) => revokeRow(db, ctx, Number(String(a.id).replace(/^[dg]/i, ""))),
   },
 ];
 

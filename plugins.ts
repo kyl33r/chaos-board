@@ -59,7 +59,7 @@ export interface Grant { id: number; plugin: string; permissions: string; manife
 const grantLine = (g: Pick<Grant, "plugin" | "permissions" | "until" | "manifest_digest" | "binary_digest">) =>
   `plugin grant ${g.plugin} ${g.permissions} --until ${new Date(g.until * 1000).toISOString()} manifest ${g.manifest_digest.slice(0, 16)} binary ${g.binary_digest.slice(0, 16)}`;
 export const grantHint = (m: Manifest) => `${PRODUCT.cli} plugin grant ${m.id} ${m.permissions.join(" ")}`;
-const MAX_DAYS = 90, DEFAULT_DAYS = 30;
+const DEFAULT_DAYS = 30;
 
 function manifest(id: string): Manifest {
   const m = BUILTIN[id];
@@ -75,11 +75,12 @@ export function grant(db: Database, ctx: Ctx, id: string, perms: string[], expir
   if (!want.length) throw new BoardError("name the permissions to grant", "invalid", grantHint(m));
   const extra = want.filter((p) => !m.permissions.includes(p));
   if (extra.length) throw new BoardError(`${id} doesn't ask for ${extra.join(", ")}`, "invalid", `it asks for: ${m.permissions.join(" ")}`);
-  const d = /^(\d{1,3})d$/.exec(expires)?.[1];
-  if (!d || +d < 1 || +d > MAX_DAYS) throw new BoardError(`--expires ${expires}: give 1d to ${MAX_DAYS}d`, "invalid", `--expires ${DEFAULT_DAYS}d`);
+  const gd = require("./grant-duration") as typeof import("./grant-duration");
+  if (gd.parseDuration(expires) === undefined) throw new BoardError(`--expires ${expires}: a duration (30d, 3mo) or none`, "invalid", `--expires ${DEFAULT_DAYS}d`);
+  const until = gd.untilFor(db, "plugins", expires, now);
   const f = deps.locate(m.binary);
   if (!f) throw new BoardError(`${m.binary} isn't installed here`, "not_found", `install ${m.binary}, then grant`);
-  const g = { plugin: id, permissions: want.join(","), until: now + +d * 86_400, manifest_digest: manifestDigest(m), binary_digest: f.digest };
+  const g = { plugin: id, permissions: want.join(","), until, manifest_digest: manifestDigest(m), binary_digest: f.digest };
   const gid = gl.inTx(db, () => {
     const journal = append(db, { actor: ctx.actor, session: ctx.session ?? null, pane: "", mode: "plugins", command: grantLine(g), class: "plugins", decision: "allowed", by: "owner", exit: 0 });
     const n = Number(db.run("INSERT INTO plugin_grants (plugin, permissions, manifest_digest, binary_digest, until, granted_by, at, journal) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -104,7 +105,7 @@ export function revoke(db: Database, ctx: Ctx, id: number, now = nowS()) {
 /** Why a grant doesn't count now, or null when it does. */
 function whyNot(db: Database, g: Grant, m: Manifest, f: Found | null, now: number, chainOk: boolean): string | null {
   if (g.revoked_at) return "revoked";
-  if (g.until <= now) return "expired";
+  if ((require("./grant-duration") as typeof import("./grant-duration")).effectiveUntil(db, "plugins", g.at, g.until) <= now) return "expired";
   if (g.manifest_digest !== manifestDigest(m)) return "the manifest changed";
   if (!f) return `${m.binary} isn't installed`;
   if (g.binary_digest !== f.digest) return `${m.binary} changed since the grant`;
@@ -177,8 +178,8 @@ const P = { plugin: { type: "string", description: "the plugin id (fleetq)" } } 
 export const COMMANDS: Command[] = [
   { name: "plugin.list", summary: "The plugins the board knows: whether each is installed, its version, its contract and whether the board speaks it, what it asks for and what the owner granted. Read-only.",
     props: {}, run: (db) => { const ps = list(db); return { plugins: ps, compact: ps.map((p) => `${p.id} ${p.path ? (p.version ?? "?") : "not installed"} · ${p.contracts.join(",")} ${p.contract_ok ? "✓" : "✗"} · granted: ${p.granted.join(", ") || "none"}${p.grant_line ? ` · ${p.grant_line}` : ""}`).join("\n") }; } },
-  { name: "plugin.grant", write: true, summary: "Grant a plugin exact permissions (the owner only, typed at a terminal), for --expires days (default 30d, at most 90d). Bound to the plugin's manifest and binary: a new binary drops it.",
-    props: { ...P, permissions: { type: "string", description: "the permissions, space or comma separated (jobs.read queues.read)" }, expires: { type: "string", description: "how long: 1d to 90d (default 30d)" } },
+  { name: "plugin.grant", write: true, summary: "Grant a plugin exact permissions (the owner only, typed at a terminal), for --expires (default 30d; a duration or none, clamped to grants.max_duration). Bound to the plugin's manifest and binary: a new binary drops it.",
+    props: { ...P, permissions: { type: "string", description: "the permissions, space or comma separated (jobs.read queues.read)" }, expires: { type: "string", description: "how long: 30d, 3mo or none (default 30d; clamped to grants.max_duration)" } },
     required: ["plugin", "permissions"], positional: ["plugin", "permissions"], run: (db, a, ctx) => grant(db, ctx, a.plugin, String(a.permissions).split(/\s+/), a.expires ?? `${DEFAULT_DAYS}d`) },
   { name: "plugin.grants", summary: "Every plugin grant, newest first, and why each one no longer counts (expired, revoked, binary changed). Read-only.",
     props: { plugin: { ...P.plugin, description: "only this plugin" } },

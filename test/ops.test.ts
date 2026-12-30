@@ -66,7 +66,7 @@ test("a grant is the owner's at a terminal, at most 14 days, never for destructi
   expect(() => ops.grant(db, agent, { tty: false, op: "app-pin", until: soon })).toThrow("only the owner, at a terminal");
   expect(() => ops.grant(db, owner, { tty: false, op: "app-pin", until: soon })).toThrow("only the owner, at a terminal");
   expect(() => ops.grant(db, { ...owner, granted: "allow ops *" }, { tty: true, op: "app-pin", until: soon })).toThrow("only the owner, at a terminal");
-  expect(() => ops.grant(db, owner, { tty: true, op: "app-pin", until: new Date((now + 20 * 86400) * 1000).toISOString().slice(0, 10) })).toThrow("more than 14 days");
+  expect(ops.grant(db, owner, { tty: true, op: "app-pin", until: new Date((now + 200 * 86400) * 1000).toISOString().slice(0, 10) }).until).toBeLessThanOrEqual(now + 90 * 86400 + 60); // clamped to grants.max_duration
   expect(() => ops.grant(db, owner, { tty: true, op: "app-pin", until: "2001-01-01" })).toThrow("has passed");
   expect(() => ops.grant(db, owner, { tty: true, op: "scratch-clean", until: soon })).toThrow("no grant can cover it");
   const g = ops.grant(db, owner, { tty: true, op: "app-pin", until: soon });

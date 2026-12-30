@@ -48,7 +48,7 @@ function resolveExe(cmd: string): string | null {
   try { return realpathSync(p); } catch { return null; }
 }
 
-function allowedFor(db: Database, name: string, argv: string[]): boolean {
+export function allowedFor(db: Database, name: string, argv: string[]): boolean {
   const exe = resolveExe(argv[0]);
   if (!exe) return false;
   return db.query<{ argv: string }, [string]>("SELECT argv FROM secret_allow WHERE name = ?").all(name).some((r) => {

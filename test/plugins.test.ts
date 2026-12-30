@@ -20,9 +20,10 @@ describe("grants", () => {
     for (const ctx of [{ actor: "cli:pane-a", role: "agent" }, { ...OWNER, browser: true }, { ...OWNER, granted: "rule 3" }, { actor: "cli", role: "owner" }] as Ctx[])
       expect(() => grant(db, ctx, "fleetq", ["jobs.read"])).toThrow("only the owner, at a terminal");
   });
-  test("a grant names permissions the manifest asks for, and lasts 1 to 90 days", () => {
+  test("a grant names permissions the manifest asks for, and lasts at most grants.max_duration", () => {
     expect(() => grant(db, OWNER, "fleetq", ["jobs.submit"])).toThrow("doesn't ask for jobs.submit");
-    expect(() => grant(db, OWNER, "fleetq", ["jobs.read"], "120d")).toThrow("1d to 90d");
+    expect(grant(db, OWNER, "fleetq", ["jobs.read"], "120d").grant.until).toBeLessThanOrEqual(Math.floor(Date.now() / 1000) + 90 * 86_400 + 60); // clamped to grants.max_duration
+    expect(() => grant(db, OWNER, "fleetq", ["jobs.read"], "soon")).toThrow("a duration (30d, 3mo) or none");
     expect(() => grant(db, OWNER, "nope", ["jobs.read"])).toThrow("no plugin nope");
     binary = null;
     expect(() => grant(db, OWNER, "fleetq", ["jobs.read"])).toThrow("isn't installed");

@@ -19,7 +19,6 @@ import { BoardError, type Ctx } from "./store";
 import { nowS } from "./clock";
 import * as gl from "./grant-ledger";
 
-export const MAX_GRANT_S = 14 * 86400;
 export type Outcome = "ok" | "dry-run" | "prepared" | "refused" | "failed" | "rolled-back" | "rollback-failed" | "halted";
 
 // ---- the executor: the only thing that touches a machine (tests pass a fake) -------------------------
@@ -140,7 +139,8 @@ export function grantFor(db: Database, op: Op, now = nowS(), who?: { pane: strin
   if (!live.length) return { why: `${op.name} has no grant` };
   const g = who ? live.find((x) => gl.holderCovers(x.holder, x.holder_token, who)) : live[0];
   if (!g) return { why: `${op.name}'s grant is for ${live[0].holder}, not ${who!.pane ?? "a caller with no pane"}: a grant covers only its holder` };
-  if (g.until <= now) return { why: `${op.name}'s grant expired ${day(g.until)}` };
+  const end = (require("./grant-duration") as typeof import("./grant-duration")).effectiveUntil(db, "ops", g.at, g.until);
+  if (end <= now) return { why: `${op.name}'s grant expired ${day(end)}${end < g.until ? " (grants.max_duration was lowered)" : ""}` };
   if (g.digest !== op.digest) return { why: `${op.name} changed since its grant (digest ${g.digest.slice(0, 8)} → ${op.digest.slice(0, 8)}): the owner grants it again` };
   if (g.version != null && g.version !== v) return { why: `${op.name} was changed and put back since its grant (version ${g.version} → ${v}): the owner grants it again` };
   const j = db.query<{ actor: string; command: string }, [number]>("SELECT actor, command FROM perm_journal WHERE id = ?").get(g.journal);
@@ -161,7 +161,6 @@ export function parseUntil(s: string, now = nowS()): number {
   const d = m[4] ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) : new Date(+m[1], +m[2] - 1, +m[3], 23, 59, 59);
   const t = Math.floor(d.getTime() / 1000);
   if (t <= now) throw new BoardError(`--until ${s} has passed`, "invalid", "a date in the future");
-  if (t - now > MAX_GRANT_S) throw new BoardError(`--until ${s} is more than 14 days away`, "invalid", "a grant lasts at most 14 days; grant again when it ends");
   return t;
 }
 
@@ -170,7 +169,7 @@ export function grant(db: Database, ctx: Ctx, o: { tty: boolean; op: string; unt
   const op = findOp(db, o.op);
   if (op.approval === "free") throw new BoardError(`${op.name} is a read op: it needs no grant`, "invalid", `chaos ops run ${op.name}`);
   if (op.approval === "owner-line") throw new BoardError(`${op.name} is ${op.class}: no grant can cover it; it prepares and prints your line`, "forbidden", `chaos ops run ${op.name}`);
-  const until = parseUntil(o.until, now);
+  const until = (require("./grant-duration") as typeof import("./grant-duration")).untilFor(db, "ops", o.until, now);
   let cap: number | null = null;
   if (op.spend) {
     if (!(Number(o.cap) > 0)) throw new BoardError(`${op.name} spends: give the grant a cap`, "invalid", `chaos ops grant ${op.name} --until ${o.until} --cap ${op.spend.cap_usd}`);

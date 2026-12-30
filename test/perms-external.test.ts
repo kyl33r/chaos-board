@@ -102,9 +102,12 @@ describe("scope: the repository by identity, the remote, the branch", () => {
     expect(decide("git push origin HEAD:release", dir, rule)).toMatchObject({ decision: "ask", reason: expect.stringContaining("lands on release") });
     expect(decide("git push origin HEAD", dir, rule).decision).toBe("allow"); // HEAD is main here
   });
-  test("an expired rule, a rule past 14 days, or one with no expiry asks", () => {
+  test("an expired rule, a rule past the maximum (grants.max_duration), or one with no expiry asks", () => {
     expect(decideExternal(policy(), "ssh -T git@example-host", OTHER, { today: "2027-01-08" })).toMatchObject({ decision: "ask", reason: expect.stringContaining("expired") });
-    expect(decide("ssh -T git@example-host", OTHER, [R({ ...RULES[1], until: "2027-01-30" })]).reason).toContain("more than 14 days");
+    expect(decideExternal({ ...policy([R({ ...RULES[1], until: "2027-01-30" })]), maxDays: 14 }, "ssh -T git@example-host", OTHER, { today: DAY }).reason).toContain("more than 14 days");
+    expect(decide("ssh -T git@example-host", OTHER, [R({ ...RULES[1], until: "2027-01-30" })]).decision).toBe("allow"); // the default maximum is 90 days
+    expect(decideExternal({ ...policy([R({ ...RULES[1], until: "9999-12-31" })]), maxDays: null }, "ssh -T git@example-host", OTHER, { today: DAY }).decision).toBe("allow"); // none: no expiry stands
+    expect(decide("ssh -T git@example-host", OTHER, [R({ ...RULES[1], until: "9999-12-31" })]).reason).toContain("no expiry and grants.max_duration is 90 days");
     expect(decide("ssh -T git@example-host", OTHER, [R({ ...RULES[1], until: undefined })]).reason).toContain("no expiry");
   });
   test("a write with no repository scope asks", () => {
@@ -136,10 +139,8 @@ describe("the owner's edits and the file", () => {
   afterAll(() => { delete process.env.CHAOS_CLAUDE_SETTINGS; closeDb(db); rmSync(dir, { recursive: true, force: true }); });
   beforeEach(() => rmSync(permsFile(db), { force: true }));
 
-  test("only the owner at a terminal adds one; the expiry is at most 14 days", async () => {
+  test("only the owner at a terminal adds one; the expiry is clamped to the maximum and defaults to it", async () => {
     await expect(editExternalRules(db, agent, { tty: false }, "allow", { pattern: "ssh -T git@example-host", class: "read", until: "7d" })).rejects.toThrow(/owner, at a terminal/);
-    await expect(editExternalRules(db, OWNER, { tty: true }, "allow", { pattern: "ssh -T git@example-host", class: "read", until: "15d" })).rejects.toThrow(/at most 14 days/);
-    await expect(editExternalRules(db, OWNER, { tty: true }, "allow", { pattern: "ssh -T git@example-host", class: "read" })).rejects.toThrow(/needs --until/);
     await expect(editExternalRules(db, OWNER, { tty: true }, "allow", { pattern: "git push origin HEAD:main", repo: BOARD, until: "7d" })).rejects.toThrow(/--remote and --branch/);
     await expect(editExternalRules(db, OWNER, { tty: true }, "allow", { pattern: "git push origin **", repo: BOARD, remote: "origin", branch: "main", until: "7d" })).rejects.toThrow(/--wide/);
     const r = await editExternalRules(db, OWNER, { tty: true }, "allow", { pattern: "git push origin HEAD:main", repo: `${BOARD}/docs`, remote: "origin", branch: "main", until: "14d", capability: "board-push" });

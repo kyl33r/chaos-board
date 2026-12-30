@@ -138,6 +138,15 @@ export const SCHEMA: Record<string, Spec> = {
   "panes.audit_merge_max_tabs": { kind: "int", default: 3, min: 1, max: 50, group: "integrations", help: "chaos panes audit suggests merging a workspace of at most this many tabs into a bigger one of its project or label prefix" },
   "panes.cmux_state_file": { kind: "string", default: "~/Library/Application Support/cmux/session-com.cmuxterm.app.json", group: "integrations", help: "cmux's saved session; chaos panes audit reads only each markdown tab's file path from it. Empty = none" },
   "panes.denied_minutes": { kind: "int", default: 60, min: 5, max: 1440, group: "integrations", help: "a pane counts as denied while it has new Denied rows from this many minutes" },
+  "grants.max_duration": { kind: "string", default: "90d", group: "agents", help: "how long a grant may last at most (docs/grants.md): a duration (14d, 3mo, 90d) or none for no expiry. Every grant command clamps --until to it and says so; without --until a grant lasts this long. Per domain: grants.max_duration.<domain>[.<resource>]" },
+  "grants.max_duration.resources": { kind: "string?", default: null, group: "agents", help: "grants.max_duration for resources grants only (a duration or none); unset: the wider key's" },
+  "grants.max_duration.resources.storage": { kind: "string?", default: null, group: "agents", help: "grants.max_duration for resources storage grants only (a duration or none); unset: the wider key's" },
+  "grants.max_duration.identity": { kind: "string?", default: null, group: "agents", help: "grants.max_duration for identity grants only (a duration or none); unset: the wider key's" },
+  "grants.max_duration.perms": { kind: "string?", default: null, group: "agents", help: "grants.max_duration for perms grants only (a duration or none); unset: the wider key's" },
+  "grants.max_duration.perms.external": { kind: "string?", default: null, group: "agents", help: "grants.max_duration for perms external grants only (a duration or none); unset: the wider key's" },
+  "grants.max_duration.ops": { kind: "string?", default: null, group: "agents", help: "grants.max_duration for ops grants only (a duration or none); unset: the wider key's" },
+  "grants.max_duration.approvals": { kind: "string?", default: null, group: "agents", help: "grants.max_duration for approvals grants only (a duration or none); unset: the wider key's" },
+  "grants.max_duration.plugins": { kind: "string?", default: null, group: "agents", help: "grants.max_duration for plugins grants only (a duration or none); unset: the wider key's" },
   "perms.no_opinion_default": { kind: "enum", values: ["allow", "deny"], default: "allow", group: "agents", help: "what chaos perms hook does with a write no rule covers: allow = no opinion, the harness decides (Claude Code prompts; Codex exec runs it), deny = refuse it. Either way each one is a journal row naming the harness (docs/permissions.md)" },
   "perms.edit_hook": { kind: "enum", values: ["off", "worktrees", "checkouts"], default: "off", group: "agents", help: "whether chaos perms hook decides Claude Code's Edit and Write calls by the owner's Edit rules: worktrees = only in a repo's linked worktrees, checkouts = any checkout of it (docs/permissions.md, \"File edits\"); the hook's matcher must include Edit|Write" },
   "schedules.ours": { kind: "string[]", default: [], group: "integrations", help: "launchd labels and unit names that start with one of these are ours on the Schedules page (e.g. com.example.); the board's own and GitLab's always are" },
@@ -263,7 +272,7 @@ function guardUiOnly(ctx: Ctx, key: string) {
 }
 
 /** Settings that widen or narrow what an agent may do: a change to one is a grant-ledger row (grant-ledger.ts). */
-export const PERMISSION_SETTING = /^(perms\.|ops\.|spawn\.|agents\.|identit|secrets\.|plugins?\.|approvals\.(passkey|origin)$)/;
+export const PERMISSION_SETTING = /^(grants\.|perms\.|ops\.|spawn\.|agents\.|identit|secrets\.|plugins?\.|approvals\.(passkey|origin)$)/;
 const ledgerSetting = (db: Database, ctx: Ctx, key: string, command: string, scope: string) => {
   const gl = require("./grant-ledger") as typeof import("./grant-ledger");
   gl.record(db, ctx, { event: "grant", source: "settings", ref: key, command, scope });
@@ -272,6 +281,11 @@ const ledgerSetting = (db: Database, ctx: Ctx, key: string, command: string, sco
 export function setSetting(db: Database, ctx: Ctx, key: string, raw: unknown) {
   guardUiOnly(ctx, key);
   const v = check(key, parseValue(key, raw));
+  if (key.startsWith("grants.max_duration") && v != null) {
+    const gd = require("./grant-duration") as typeof import("./grant-duration");
+    if (gd.parseDuration(v) === undefined) throw new BoardError(`${key} is a duration (14d, 3mo, 90d) or none; got "${v}"`, "invalid", `chaos settings set ${key} 90d`);
+    for (const l of gd.checkSetting(db, key, v)) gd.note(l); // what lowering the cap does to the overrides and the live grants
+  }
   const before = getSetting(db, key);
   if (PERMISSION_SETTING.test(key) && JSON.stringify(before) !== JSON.stringify(v)) {
     const gl = require("./grant-ledger") as typeof import("./grant-ledger");
