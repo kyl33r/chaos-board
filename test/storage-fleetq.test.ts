@@ -47,6 +47,10 @@ describe("the classification", () => {
     expect(c["cache/old"]).toMatchObject({ action: "clean", does: "delete", pane: "pane-a", recreate: "the next job that needs the repo clones it again" });
     expect(c["lane/idle"]).toMatchObject({ action: "clean", does: "archive (restorable)", recreate: "fleetq restore lane/idle", pane: null });
     expect(c["cache/new"].why).toBe("used 1 d ago (under --min-age 7 d)");
+    // a repo cache is cloned again by the next job that needs it: idle storage.fleetq_cache_idle_d (default 1) is enough
+    expect(candidates(READ, here, 7, NOW, 1).find((x) => x.name === "cache/new")).toMatchObject({ action: "clean", does: "delete" });
+    expect(candidates(READ, here, 7, NOW, 2).find((x) => x.name === "cache/new")!.why).toBe("used 1 d ago (under storage.fleetq_cache_idle_d 2 d)");
+    expect(candidates(READ, here, 7, NOW, 1).find((x) => x.name === "lane/idle")!.action).toBe(candidates(READ, here, 7, NOW).find((x) => x.name === "lane/idle")!.action); // lanes keep --min-age
     expect(c["job/run"].why).toBe("in use: a running job");
     expect(c["lane/kept"].why).toBe("pinned");
     expect(c["lane/x@1"].why).toBe("already archived");
@@ -73,6 +77,7 @@ describe("fleetq clean", () => {
 
 describe("a request, and the owner's apply", () => {
   test("idle workspaces frozen as a plan; rechecked at apply; fleetq's refusal shown; each pane told how it comes back", async () => {
+    await call(db, "settings.set", { key: "storage.fleetq_cache_idle_d", value: "7" }, OWNER); // the cache rule has its own test
     const r = (await request(db, agent, here, { candidates: [], olderThanD: 7, reason: "disk low", fleetq: async () => READ }));
     expect(r.request.fleetq!.clean.map((c) => c.name).sort()).toEqual(["cache/old", "lane/idle"]);
     expect(r.request.fq_count).toBe(2);

@@ -27,6 +27,7 @@ import { getSetting } from "./settings";
 import { BoardError, cacheGet, cachePut, type Ctx } from "./store";
 import { CACHES, DISK_SCRIPT, cacheSizeScript, forHost, parseDisk, parseScan, record, storageByHost } from "./storage";
 import { sendNotice, tables } from "./focus-close";
+import * as repos from "./storage-repos";
 import { paneOfPid } from "./procs";
 import { end as runEnd, list as runList, paneItems, start as runStart } from "./runs";
 import * as fq from "./storage-fleetq";
@@ -53,88 +54,19 @@ function argvFor(host: string, script: string): { argv: string[]; local: boolean
   return { argv: hostArgv(CONFIG.hostProbe, t, script), local: false };
 }
 
-// ---- the audit ----
+// ---- the audit (storage-repos.ts) ----
 
-const PLAIN = /^[\w.@+ \/~-]+$/;
-const shPath = (p: string) => {
-  if (!PLAIN.test(p) || p.split("/").includes("..")) throw new BoardError(`can't use the path "${p}"`, "invalid", "~, ~/folder or /absolute/folder, plain characters only");
-  return p === "~" ? '"$HOME"' : p.startsWith("~/") ? `"$HOME/${p.slice(2)}"` : `"${p}"`;
+const shPath = (p: string) => repos.shPath(p, (m) => new BoardError(m, "invalid", "~, ~/folder or /absolute/folder, plain characters only"));
+export const { auditScript, parseAudit } = repos;
+/** The audit's rule, with each process's pane. */
+export const classify = (a: repos.Audit, host: string, minAgeD: number, nowS?: number, reach?: repos.Reach, fleetqPaths?: Set<string>) => repos.classify(a, host, minAgeD, nowS, reach, paneOfPid, fleetqPaths);
+/** The paths of fleetq's workspaces on a host (a fresh read, else the last one): fleetq's to clean, never the audit's. */
+const fleetqPathsOn = (host: string, fr: fq.Read | null) => {
+  const r = fr?.ok ? fr : fq.lastRead();
+  return new Set((r?.workspaces ?? []).filter((w) => w.host.toLowerCase() === host.toLowerCase()).map((w) => w.path.replace(/\/+$/, "")));
 };
-
-/** Facts for each repository found under the roots (or for exactly these folders): one tab-separated line each. */
-export function auditScript(o: { roots?: string[]; depth?: number; only?: string[] }): string {
-  const list = o.only ? `printf '%s\\n' ${o.only.map((p) => shPath(`${p}/.git`)).join(" ")}`
-    : `for r in ${(o.roots ?? ["~"]).map(shPath).join(" ")}; do find "$r" -maxdepth ${o.depth ?? 4} \\( -name node_modules -o -name Library -o -name .Trash -o -name .cache \\) -prune -o -name .git -print -prune 2>/dev/null; done`;
-  return 'echo "#home $HOME"; echo "#cwd"; lsof -d cwd -Fpn 2>/dev/null; echo "#repos"; ' +
-    `${list} | while IFS= read -r g; do d=\${g%/.git}; [ -e "$g" ] || { printf 'gone\\t%s\\n' "$d"; continue; }; ` +
-    'if [ -f "$g" ]; then k=worktree; else k=clone; fi; ' +
-    'b=$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null); ' +
-    'dirty=$(git -C "$d" status --porcelain -uno 2>/dev/null | wc -l | tr -d " "); ' +
-    'untr=$(git -C "$d" status --porcelain -unormal 2>/dev/null | grep -c "^??"); ' +
-    'ahead=$(git -C "$d" rev-list --count HEAD --not --remotes 2>/dev/null); ' +
-    'last=$(git -C "$d" log -1 --format=%ct 2>/dev/null); ' +
-    'common=$(cd "$d" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P); ' +
-    'size=""; [ "$k" = worktree ] && size=$(nice -n 19 du -sk "$d" 2>/dev/null | cut -f1); ' +
-    'printf "repo\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n" "$d" "$k" "$b" "$dirty" "$untr" "$ahead" "$last" "$common" "$size"; done; echo "#end"';
-}
-
-export interface Fact { path: string; kind: "worktree" | "clone"; branch: string; dirty: number; untracked: number; unpushed: number | null; last_commit_at: number | null; common_dir: string; size: number | null; gone?: boolean }
-export interface Audit { home: string | null; repos: Fact[]; cwd: { pid: number; path: string }[] }
-
-export function parseAudit(out: string): Audit {
-  const home = /^#home (.+)$/m.exec(out)?.[1] ?? null;
-  const cwdPart = (out.split(/^#cwd$/m)[1] ?? "").split(/^#repos$/m)[0];
-  const cwd: Audit["cwd"] = [];
-  let pid = 0;
-  for (const l of cwdPart.split("\n")) {
-    if (l.startsWith("p")) pid = Number(l.slice(1));
-    else if (l.startsWith("n/") && pid) cwd.push({ pid, path: l.slice(1) });
-  }
-  const repos: Fact[] = [];
-  for (const l of (out.split(/^#repos$/m)[1] ?? "").split("\n")) {
-    const f = l.split("\t");
-    if (f[0] === "gone") repos.push({ path: f[1], kind: "worktree", branch: "", dirty: 0, untracked: 0, unpushed: null, last_commit_at: null, common_dir: "", size: null, gone: true });
-    if (f[0] !== "repo" || f.length < 10) continue;
-    const n = (s: string) => (/^\d+$/.test(s) ? Number(s) : null);
-    repos.push({ path: f[1], kind: f[2] === "worktree" ? "worktree" : "clone", branch: f[3], dirty: n(f[4]) ?? 0, untracked: n(f[5]) ?? 0, unpushed: n(f[6]), last_commit_at: n(f[7]), common_dir: f[8], size: n(f[9]) == null ? null : n(f[9])! * 1024 });
-  }
-  return { home, repos, cwd };
-}
-
-export interface Candidate extends Fact {
-  display: string; // ~/… when under the home folder
-  age_d: number | null;
-  in_use: { pid: number; pane: string | null }[];
-  owner: string | null; // the pane whose process works in it
-  action: "remove" | "keep";
-  why: string[]; // why it is kept, or what makes it safe to remove
-  recreate: string | null;
-}
-
-/** Each repository with its action: remove only a clean, pushed, unused linked worktree older than minAgeD. */
-export function classify(a: Audit, host: string, minAgeD: number, nowS = Math.floor(Date.now() / 1000)): Candidate[] {
-  return a.repos.filter((r) => !r.gone).map((r) => {
-    const display = a.home && (r.path === a.home || r.path.startsWith(`${a.home}/`)) ? `~${r.path.slice(a.home.length)}` : r.path;
-    const in_use = a.cwd.filter((c) => c.path === r.path || c.path.startsWith(`${r.path}/`)).map((c) => ({ pid: c.pid, pane: paneOfPid(host, c.pid) }));
-    const age_d = r.last_commit_at == null ? null : Math.floor((nowS - r.last_commit_at) / 86_400);
-    const why: string[] = [];
-    if (r.kind === "clone") why.push("a clone, not a linked worktree: the board removes worktrees only");
-    if (r.dirty) why.push(`${r.dirty} tracked change${r.dirty === 1 ? "" : "s"}`);
-    if (r.untracked) why.push(`${r.untracked} untracked file${r.untracked === 1 ? "" : "s"}`);
-    if (r.unpushed == null) why.push("couldn't count commits on no remote");
-    else if (r.unpushed) why.push(`${r.unpushed} commit${r.unpushed === 1 ? "" : "s"} on no remote`);
-    if (in_use.length) why.push(`in use: ${in_use.map((u) => `pid ${u.pid}${u.pane ? ` (${u.pane})` : ""}`).join(", ")}`);
-    if (r.branch === "HEAD" || !r.branch) why.push("detached HEAD: no branch to recreate it from");
-    if (age_d != null && age_d < minAgeD) why.push(`last commit ${age_d} d ago (under --min-age ${minAgeD} d)`);
-    const action = why.length ? "keep" : "remove";
-    const repo = r.common_dir.replace(/\/\.git$/, "");
-    return {
-      ...r, display, age_d, in_use, owner: in_use.find((u) => u.pane)?.pane ?? null, action,
-      why: action === "remove" ? [`clean, pushed, unused, last commit ${age_d ?? "?"} d ago`] : why,
-      recreate: r.kind === "worktree" && r.branch && r.branch !== "HEAD" ? `git -C ${repo} worktree add ${r.path} ${r.branch}` : null,
-    };
-  });
-}
+export type { Audit, Candidate, Fact } from "./storage-repos";
+type Candidate = repos.Candidate;
 
 /** How tests (and nothing else) swap fleetq's read. */
 type FqRead = () => Promise<fq.Read>;
@@ -146,39 +78,98 @@ export async function sizeCaches(db: Database, host: string, only?: string[], ru
   if (out == null || !/^#end$/m.test(out)) return null;
   return parseScan(out).caches.map((c) => ({ path: c.path, bytes: c.bytes, what: c.hint!.what, cmd: forHost(c.hint!.cmd, host) }));
 }
-export async function candidates(db: Database, host: string, o: { roots?: string[]; minAgeD?: number; only?: string[]; fleetq?: FqRead | false; sizeCaches?: boolean } = {}, run: Exec = exec) {
+export async function candidates(db: Database, host: string, o: { roots?: string[]; minAgeD?: number; only?: string[]; fleetq?: FqRead | false; sizeCaches?: boolean; anchors?: string[]; sizes?: boolean } = {}, run: Exec = exec) {
   const roots = o.roots?.length ? o.roots : (getSetting(db, "storage.candidate_roots") as string[]) ?? ["~"];
   const minAgeD = o.minAgeD ?? Number(getSetting(db, "storage.candidate_min_age_d") ?? 7);
-  const { argv } = argvFor(host, auditScript({ roots, depth: Number(getSetting(db, "storage.candidate_depth") ?? 4), only: o.only }));
+  for (const p of [...roots, ...(o.only ?? [])]) shPath(p);
+  const budgetS = Number(getSetting(db, "storage.scan_timeout_s") ?? 180);
+  const { argv } = argvFor(host, auditScript({ roots, depth: Number(getSetting(db, "storage.candidate_depth") ?? 4), only: o.only, budgetS: budgetS - 15 }));
   const sized = o.sizeCaches ? sizeCaches(db, host, undefined, run) : Promise.resolve(null); // alongside the audit
-  const { out } = await reach(argv, Number(getSetting(db, "storage.scan_timeout_s") ?? 180) * 1000, run);
+  // fleetq's workspaces on this machine (a provider of its own: no fleetq here, and the worktrees still work).
+  const off = getSetting(db, "storage.fleetq") === false;
+  const frP = o.fleetq === false ? Promise.resolve(null) : off ? Promise.resolve({ installed: true, ok: false, error: "the fleetq provider is off (storage.fleetq)", at: Date.now(), hosts: [], workspaces: [] } as fq.Read) : (o.fleetq ?? (() => fq.read()))();
+  const { out } = await reach(argv, (budgetS + 30) * 1000, run);
   if (out == null || !/^#end$/m.test(out)) throw new BoardError(`the audit of ${host} didn't finish`, "conflict", "try fewer --roots, or raise storage.scan_timeout_s");
   const a = parseAudit(out);
-  const list = classify(a, host, minAgeD);
+  const fr = await frP;
+  const fqPaths = fleetqPathsOn(host, fr);
+  const held = await reachOf(a, host, minAgeD, fr, fqPaths, o.anchors ?? [], budgetS, run);
+  let list = classify(a, host, minAgeD, undefined, held, fqPaths);
+  // du of the removable clones (worktrees were measured in the audit), inside the same budget.
+  const unsized = o.sizes === false ? [] : list.filter((c) => c.action === "remove" && c.size == null).map((c) => c.path);
+  let sizesCut = false;
+  if (unsized.length) {
+    const s = (await reach(argvFor(host, repos.sizeScript(unsized, budgetS)).argv, (budgetS + 30) * 1000, run)).out ?? "";
+    const got = repos.parseSizes(s);
+    sizesCut = !/^#end$/m.test(s) || /^#cut$/m.test(s);
+    list = list.map((c) => (got.has(c.path) ? { ...c, size: got.get(c.path)! } : c));
+  }
   // Known caches (requestable: the owner clears them) measured now when asked, else from the last folder scan.
   const live = await sized;
   const known = new Set(CACHES.map((c) => c.path));
   const caches = (live ?? storageByHost(db)[host.toLowerCase()]?.suggestions ?? []).map((c) => ({ ...c, requestable: known.has(c.path) }));
-  // fleetq's workspaces on this machine (a provider of its own: no fleetq here, and the worktrees still work).
-  const off = getSetting(db, "storage.fleetq") === false;
-  const fr = o.fleetq === false ? null : off ? { installed: true, ok: false, error: "the fleetq provider is off (storage.fleetq)", at: Date.now(), hosts: [], workspaces: [] } : await (o.fleetq ?? (() => fq.read()))();
-  const fsum = fq.summary(fr, host, minAgeD);
-  const fc = fr && fsum.managed ? fq.candidates(fr, host, minAgeD) : [];
+  const fsum = fq.summary(fr, host, minAgeD, Date.now(), fqCacheIdleD(db, minAgeD));
+  const fc = fr && fsum.managed ? fq.candidates(fr, host, minAgeD, Date.now(), fqCacheIdleD(db, minAgeD)) : [];
   if (fr?.ok) cachePut("storage:fleetq", fr);
   const fleetq = { ...fsum, candidates: fc, reclaim: fc.filter((c) => c.action === "clean").reduce((s, c) => s + (c.size_bytes ?? 0), 0),
     refs_note: "fleetq checks refs at clean time: it refuses a cache whose refs or stash hold unpushed work, and anything pinned or in use" };
-  return { host, roots, min_age_d: minAgeD, candidates: list, gone: a.repos.filter((r) => r.gone).map((r) => r.path), caches, caches_measured: live != null, reclaim_upper: list.filter((c) => c.action === "remove").reduce((s, c) => s + (c.size ?? 0), 0), fleetq };
+  return { host, roots, min_age_d: minAgeD, candidates: list, gone: a.repos.filter((r) => r.gone).map((r) => r.path), caches, caches_measured: live != null,
+    reclaim_upper: list.filter((c) => c.action === "remove").reduce((s, c) => s + (c.size ?? 0), 0), audit_cut: /^#cut$/m.test(out), reach_cut: held.cut, sizes_cut: sizesCut, fleetq };
+}
+
+/** A repo cache is regenerable (fleetq clones it again): idle this many days is enough, however long --min-age is. */
+const fqCacheIdleD = (db: Database, minAgeD: number) => Math.min(minAgeD, Number(getSetting(db, "storage.fleetq_cache_idle_d") ?? 1));
+
+/**
+ * Pass 2 for the repositories whose only blocker is commits on no pushed ref. The stores asked: bare
+ * repositories under the roots (a hub something pushes into; never a fleetq workspace, which fleetq deletes),
+ * each pending repository's local-path remotes and worktree repository, every working repository with a
+ * network remote, and the stores a plan froze (apply asks those again). A clone from a lasting bundle also asks
+ * its bundle.
+ */
+async function reachOf(a: repos.Audit, host: string, minAgeD: number, fr: fq.Read | null, fqPaths: Set<string>, frozen: string[], budgetS: number, run: Exec): Promise<repos.Reach & { cut: boolean }> {
+  const pending = classify(a, host, minAgeD, undefined, { ...repos.NO_REACH, all: true }, fqPaths).filter((c) => c.action === "remove" && c.unpushed);
+  if (!pending.length) return { ...repos.NO_REACH, cut: false };
+  // fleetq's workspaces are bare too, and fleetq deletes them: they never stand for anything. Without a read of
+  // them (fleetq manages this machine but didn't answer, and none is kept) no bare repository counts.
+  const fqRead = fr?.ok ? fr : fq.lastRead();
+  const baresOk = fqRead != null || !(fr?.installed ?? fq.installed());
+  // fleetq's repo cache folder holds caches fleetq no longer lists too (an orphan is still fleetq's): none counts.
+  const fqCacheDirs = [...new Set((fqRead?.workspaces ?? []).filter((w) => w.kind === "cache").map((w) => w.path.replace(/\/[^/]+\/?$/, "")))];
+  const fleetqOwns = (p: string) => fqPaths.has(p) || fqCacheDirs.some((d) => p.startsWith(`${d}/`));
+  const bares = baresOk ? a.found.filter((f) => f.kind === "bare" && !fleetqOwns(f.path)).map((f) => f.path) : [];
+  const own = pending.flatMap((c) => [...c.remotes.filter((r) => r.url.startsWith("/") && !r.url.endsWith(".bundle")).map((r) => r.url.replace(/\/+\.?$/, "")), ...(c.kind === "worktree" && c.common_dir ? [c.common_dir.replace(/\/\.git$/, "")] : [])])
+    .filter((p) => !fleetqOwns(p));
+  const network = a.found.filter((f) => f.kind === "clone" && f.remotes.some((r) => repos.isNetworkUrl(r.url))).map((f) => f.path);
+  const anchors = [...new Set([...frozen, ...bares, ...own, ...network])];
+  const tips = [...new Set(pending.flatMap((c) => [c.head, ...c.tips]).filter(Boolean))];
+  const bundles = pending.filter((c) => c.kind === "clone").flatMap((c) => {
+    const u = c.remotes.find((r) => r.name === "origin")?.url ?? "";
+    return repos.lastingBundle(u) ? [{ path: c.path, bundle: u, tips: [...new Set([c.head, ...c.tips].filter(Boolean))] }] : [];
+  });
+  const out = (await reach(argvFor(host, repos.reachScript(tips, anchors, bundles, budgetS)).argv, (budgetS + 30) * 1000, run)).out ?? "";
+  const got = repos.parseReach(out, a.home);
+  return { ...got, cut: got.cut || !/^#end$/m.test(out) };
+}
+
+/** "3 worktrees", "2 clones", "1 worktree and 4 clones". */
+export function repoCount(cs: { kind: string }[]): string {
+  const w = cs.filter((c) => c.kind !== "clone").length, k = cs.length - w;
+  return [w ? `${w} worktree${w === 1 ? "" : "s"}` : "", k ? `${k} clone${k === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ") || "0 repositories";
 }
 
 function candidatesText(r: Awaited<ReturnType<typeof candidates>>): string {
   const rm = r.candidates.filter((c) => c.action === "remove"), keep = r.candidates.filter((c) => c.action === "keep");
+  const unsized = rm.filter((c) => c.size == null).length;
   return [
-    `${r.host}: ${r.candidates.length} repositories under ${r.roots.join(", ")}: ${rm.length} removable worktrees, up to ${gb(r.reclaim_upper)} (${UPPER})`,
-    ...(rm.length ? ["", "REMOVABLE", ...rm.map((c) => `  ${c.display}  ${c.branch}  ${gb(c.size)}  last commit ${c.age_d} d ago`)] : []),
+    `${r.host}: ${r.candidates.length} repositories under ${r.roots.join(", ")}: ${rm.length ? `${repoCount(rm)} removable` : "none removable"}, up to ${gb(r.reclaim_upper)}${unsized ? ` (${unsized} not measured in the time budget)` : ""} (${UPPER})`,
+    ...(r.audit_cut ? [`  the audit stopped at storage.scan_timeout_s after ${r.candidates.length} repositories: the rest weren't audited, so none of them is removable (raise the setting, or narrow --roots)`] : []),
+    ...(r.reach_cut ? ["  the reach check stopped at storage.scan_timeout_s: some repositories stay kept as unproven"] : []),
+    ...(rm.length ? ["", "REMOVABLE", ...rm.sort((x, y) => (y.size ?? 0) - (x.size ?? 0)).map((c) => `  ${c.display}  ${c.kind}  ${c.branch === "HEAD" ? c.head.slice(0, 8) : c.branch}  ${gb(c.size)}  last used ${c.age_d} d ago${c.held_by ? `  kept in ${c.held_by}` : ""}`)] : []),
     ...(keep.length ? ["", "KEPT", ...keep.map((c) => `  ${c.display}  ${c.kind}${c.size != null ? `  ${gb(c.size)}` : ""}: ${c.why.join("; ")}`)] : []),
     ...(r.caches.length ? ["", `REGENERABLE CACHES (${r.caches_measured ? "measured now" : "from the last scan"}): the board clears the board-run ones with the tool's own command on apply; the rest need you`, ...r.caches.map((x) => `  ${gb(x.bytes)} ${x.what}${x.requestable ? ` [${x.path}]` : ""}: ${boardCaches.classOf(x.path) ? boardCaches.classOf(x.path)!.cmd : `needs you (${x.cmd})`}`)] : []),
     "", ...fleetqLines(r.fleetq),
-    "", rm.length ? `ask the owner: chaos storage clean request ${r.host} --candidates ${rm.map((c) => c.display).join(",")} --reason "…"` : "no worktrees to remove",
+    "", rm.length ? `ask the owner: chaos storage clean request ${r.host} ${rm.length > 10 ? `--all-removable${r.roots.join(",") === "~" ? "" : ` --roots ${r.roots.join(",")}`}` : `--candidates ${rm.map((c) => c.display).join(",")}`} --reason "…"` : "no worktrees or clones to remove",
     ...(r.caches.some((c) => c.requestable) ? [`caches: add --caches <path>,<path> (the bracketed paths) to the request`] : []),
   ].join("\n");
 }
@@ -330,7 +321,7 @@ export function expiryNote(r: { id: number; expires_at: number }, now = Math.flo
   if (left > EXPIRY_WARN_S) return null;
   return `expires in ${left < 3600 ? `${Math.max(1, Math.round(left / 60))} min` : `${Math.round(left / 3600)} h`} (${localStamp(r.expires_at * 1000)}): apply before then, or ${refileLine(r.id)}`;
 }
-export const cleanTitle = (r: CleanRequest) => `Clean ${r.host}: ${[r.remove ? `${r.remove} worktree${r.remove === 1 ? "" : "s"}, up to ${gb(r.upper)} (du upper bound; df measures each batch)` : null, r.fq_count ? `${r.fq_count} fleetq workspace${r.fq_count === 1 ? "" : "s"}, about ${gb(r.fq_bytes)} (fleetq's measure)` : null, r.scratch_count ? `${r.scratch_count} CI scratch folder${r.scratch_count === 1 ? "" : "s"}, about ${gb(r.scratch_bytes)} (du)` : null, r.archive_count ? `${r.archive_count} fleetq archive${r.archive_count === 1 ? "" : "s"} purged, ${gb(r.archive_bytes)}` : null, r.caches.length ? `${r.caches.length} cache${r.caches.length === 1 ? "" : "s"}, up to ${gb(r.cache_bytes)}` : null].filter(Boolean).join("; ") || "nothing to remove"}`;
+export const cleanTitle = (r: CleanRequest) => `Clean ${r.host}: ${[r.remove ? `${repoCount(r.plan.filter((c) => c.action === "remove"))}, up to ${gb(r.upper)} (du upper bound; df measures each batch)` : null, r.fq_count ? `${r.fq_count} fleetq workspace${r.fq_count === 1 ? "" : "s"}, about ${gb(r.fq_bytes)} (fleetq's measure)` : null, r.scratch_count ? `${r.scratch_count} CI scratch folder${r.scratch_count === 1 ? "" : "s"}, about ${gb(r.scratch_bytes)} (du)` : null, r.archive_count ? `${r.archive_count} fleetq archive${r.archive_count === 1 ? "" : "s"} purged, ${gb(r.archive_bytes)}` : null, r.caches.length ? `${r.caches.length} cache${r.caches.length === 1 ? "" : "s"}, up to ${gb(r.cache_bytes)}` : null].filter(Boolean).join("; ") || "nothing to remove"}`;
 
 /** An agent (or anyone) asks: the chosen worktrees, audited now, frozen as one pending plan. */
 export async function request(db: Database, ctx: Ctx, host: string, a: { candidates: string[]; reason: string; allRemovable?: boolean; roots?: string[]; minAgeD?: number; workspaces?: string[]; olderThanD?: number; caches?: string[]; fleetq?: FqRead; fleetqRun?: Exec; scratchOlderThanD?: number; scratchPaths?: string[]; archivesOlderThanD?: number; archiveNames?: string[] }, run: Exec = exec, now = Math.floor(Date.now() / 1000)) {
@@ -347,14 +338,15 @@ export async function request(db: Database, ctx: Ctx, host: string, a: { candida
   const caches = wantCaches.length ? await sizeCaches(db, host, wantCaches, run) : [];
   if (caches == null) throw new BoardError(`couldn't measure the caches on ${host}`, "conflict", "try again, or raise storage.scan_timeout_s");
   const audit = a.allRemovable ? await allRemovable(db, host, a, run)
-    : a.candidates.length ? await candidates(db, host, { only: a.candidates, minAgeD: a.minAgeD, fleetq: false }, run) : { candidates: [] as Candidate[], gone: [] as string[] }; // ~/… expands on the machine
+    : a.candidates.length ? await candidates(db, host, { only: a.candidates, minAgeD: a.minAgeD, fleetq: false, roots: a.roots?.length ? a.roots : undefined }, run) : { candidates: [] as Candidate[], gone: [] as string[] }; // ~/… expands on the machine
   const plan = audit.candidates;
   let fleetq: FqPlan | null = null;
   if (wantFq) {
     const r = await (a.fleetq ?? (() => fq.read()))();
     const s = fq.summary(r, host, a.olderThanD ?? a.minAgeD ?? 7);
     if (!s.managed) throw new BoardError(`no fleetq workspaces to clean on ${host}: ${s.note}`, "invalid", "the worktrees alone: --candidates");
-    const all = fq.candidates(r, host, a.olderThanD ?? a.minAgeD ?? Number(getSetting(db, "storage.candidate_min_age_d") ?? 7));
+    const days = a.olderThanD ?? a.minAgeD ?? Number(getSetting(db, "storage.candidate_min_age_d") ?? 7);
+    const all = fq.candidates(r, host, days, Date.now(), fqCacheIdleD(db, days));
     const named = a.workspaces?.length ? all.filter((c) => a.workspaces!.includes(c.name)) : all;
     const missing = (a.workspaces ?? []).filter((n) => !all.some((c) => c.name === n));
     if (missing.length) throw new BoardError(`fleetq has no workspace ${missing.slice(0, 3).join(", ")} on ${host}`, "not_found", "chaos storage candidates lists them");
@@ -378,10 +370,10 @@ export async function request(db: Database, ctx: Ctx, host: string, a: { candida
     const missing = (a.archiveNames ?? []).filter((n) => !all.some((x) => x.name === n));
     if (missing.length) throw new BoardError(`fleetq has no archive ${missing.slice(0, 3).join(", ")} on ${host}`, "not_found", "fleetq archives --host <machine>");
   }
-  for (const g of audit.gone) plan.push({ path: g, display: g, kind: "worktree", branch: "", dirty: 0, untracked: 0, unpushed: null, last_commit_at: null, common_dir: "", size: null, age_d: null, in_use: [], owner: null, action: "keep", why: ["not there (or not a repository)"], recreate: null });
+  for (const g of audit.gone) plan.push({ path: g, display: g, kind: "worktree", branch: "", dirty: 0, untracked: 0, unpushed: null, last_commit_at: null, common_dir: "", size: null, head: "", tips: [], stash: false, linked: 0, active_at: null, remotes: [], ignored: 0, ignored_eg: [], age_d: null, in_use: [], owner: null, unique: false, held_by: null, stores: [], action: "keep", why: ["not there (or not a repository)"], recreate: null });
   db.run("UPDATE resource_requests SET state = 'superseded' WHERE kind = 'storage' AND verb = 'clean' AND host = ? AND state = 'pending'", [host.toLowerCase()]);
   const id = Number(db.run("INSERT INTO resource_requests (kind, host, by, reason, plan, at, expires_at) VALUES ('storage', ?, ?, ?, ?, ?, ?)",
-    [host.toLowerCase(), ctx.actor, reason, JSON.stringify({ worktrees: plan, fleetq, caches, scratch: scratchRows, archives: archiveRows, min_age_d: a.minAgeD ?? null }), now, now + REQUEST_TTL_S]).lastInsertRowid);
+    [host.toLowerCase(), ctx.actor, reason, JSON.stringify({ worktrees: plan, fleetq, caches, scratch: scratchRows, archives: archiveRows, min_age_d: a.minAgeD ?? null, roots: a.roots?.length ? a.roots : null }), now, now + REQUEST_TTL_S]).lastInsertRowid);
   const r = out(db.query<any, [number]>("SELECT * FROM resource_requests WHERE id = ?").get(id), now);
   const cover = coverage(db, r, now);
   return { request: r, apply: applyLine(id), grant: cover.grant ? { id: cover.grant.id, name: cover.grant.name, covers: !cover.missing.length, missing: cover.missing } : null,
@@ -394,7 +386,7 @@ async function allRemovable(db: Database, host: string, a: { candidates: string[
   const full = await candidates(db, host, { roots: a.roots?.length ? a.roots : undefined, minAgeD: a.minAgeD, fleetq: false }, run);
   const named = new Set(a.candidates);
   const plan = full.candidates.filter((c) => c.action === "remove" || named.has(c.path) || named.has(c.display));
-  if (!plan.some((c) => c.action === "remove")) throw new BoardError(`no removable worktree on ${host} (${full.candidates.length} audited, each kept)`, "conflict", `chaos storage candidates ${host} says why each is kept`);
+  if (!plan.some((c) => c.action === "remove")) throw new BoardError(`no removable worktree or clone on ${host} (${full.candidates.length} audited, each kept)`, "conflict", `chaos storage candidates ${host} says why each is kept`);
   return { candidates: plan, gone: [] as string[] };
 }
 
@@ -408,7 +400,7 @@ export async function refile(db: Database, ctx: Ctx, id: number, run: Exec = exe
   const fqNames = r.fleetq ? [...r.fleetq.clean, ...r.fleetq.keep].map((c) => c.name) : [];
   const raw = JSON.parse(row.plan), minAgeD = Array.isArray(raw) ? undefined : raw.min_age_d ?? undefined;
   const got = await request(db, ctx, r.host, {
-    candidates: r.plan.map((c) => c.path), minAgeD, workspaces: fqNames, caches: r.caches.map((c) => c.path),
+    candidates: r.plan.map((c) => c.path), minAgeD, roots: Array.isArray(raw) ? undefined : raw.roots ?? undefined, workspaces: fqNames, caches: r.caches.map((c) => c.path),
     scratchPaths: r.scratch.map((x) => x.path), archiveNames: r.archives.map((x) => x.name),
     reason: `${r.reason.replace(/ \(refiled from request \d+\)$/, "")} (refiled from request ${id})`, fleetq: o.fleetq, fleetqRun: o.fleetqRun,
   }, run, now);
@@ -467,13 +459,16 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
     under = c.grant;
   }
   const want = r.plan.filter((c) => c.action === "remove");
-  // Check each again: anything that changed since the plan (changes, files, commits, a process in it) stays.
-  const fresh = new Map(want.length ? (await candidates(db, r.host, { only: want.map((c) => c.path), minAgeD: 0, fleetq: false }, run)).candidates.map((c) => [c.path, c]) : []);
+  // Check each again, with the stores that held its commits: anything that changed since the plan (changes,
+  // files, commits no store holds, a process in it, a moved HEAD or branch, a git use) stays.
+  const roots = (JSON.parse(row.plan).roots as string[] | undefined) ?? undefined;
+  const fresh = new Map(want.length ? (await candidates(db, r.host, { only: want.map((c) => c.path), minAgeD: 0, fleetq: false, roots, anchors: [...new Set(want.flatMap((c) => c.stores ?? []))], sizes: false }, run)).candidates.map((c) => [c.path, c]) : []);
   const rows: { c: Candidate; action: string; batch: number | null; freed: number | null }[] = [];
   const go: Candidate[] = [];
   for (const c of want) {
     const f = fresh.get(c.path);
-    const changed = !f ? ["it is gone"] : [f.dirty ? `${f.dirty} tracked changes` : "", f.untracked ? `${f.untracked} untracked files` : "", f.unpushed ? `${f.unpushed} commits on no remote` : "", f.unpushed == null ? "commits on no remote unknown" : "", f.in_use.length ? `in use by pid ${f.in_use.map((u) => u.pid).join(", ")}` : "", f.branch !== c.branch ? `branch now ${f.branch}` : ""].filter(Boolean);
+    const changed = !f ? ["it is gone"] : f.action === "keep" ? f.why : [f.branch !== c.branch ? `branch now ${f.branch}` : "", c.head && f.head !== c.head ? "HEAD moved" : "",
+      c.kind === "clone" && repos.signature(f) !== repos.signature(c) ? "a branch moved" : "", c.active_at != null && (f.active_at ?? 0) > c.active_at ? "used since the plan" : ""].filter(Boolean);
     if (changed.length) rows.push({ c, action: `skipped: changed since the plan (${changed.join("; ")})`, batch: null, freed: null });
     else go.push(c);
   }
@@ -484,10 +479,10 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
     for (const [p, cid] of w.cards) carded.set(p, cid);
     return w.missing;
   };
-  const noCard = await card(go.map((c) => ({ kind: "worktree", path: c.path, label: c.display, by: c.owner, why: c.why.join("; "), recipe: c.recreate, common_dir: c.common_dir, bytes: c.size })));
+  const noCard = await card(go.map((c) => ({ kind: c.kind === "clone" ? "clone" : "worktree", path: c.path, label: c.display, by: c.owner, why: c.why.join("; "), recipe: c.recreate, common_dir: c.common_dir, bytes: c.size, held: c.held_by ?? null })));
   for (const c of go.filter((x) => noCard.has(x.path))) { rows.push({ c, action: `skipped: no recovery card (${noCard.get(c.path)})`, batch: null, freed: null }); go.splice(go.indexOf(c), 1); }
   const minFree = Number(getSetting(db, "storage.clean_min_batch_mb") ?? 256) * 1024 ** 2;
-  const runRec = runStart(db, ctx, { label: `storage clean ${r.host}: ${[go.length ? `${go.length} worktrees` : "", r.fleetq?.clean.length ? `${r.fleetq.clean.length} fleetq workspaces` : "", r.scratch_count ? `${r.scratch_count} scratch folders` : "", r.archive_count ? `${r.archive_count} archives` : ""].filter(Boolean).join(", ") || "nothing"} (request ${id}${under ? `, grant ${under.id}` : ""})`, machine: r.host });
+  const runRec = runStart(db, ctx, { label: `storage clean ${r.host}: ${[go.length ? repoCount(go) : "", r.fleetq?.clean.length ? `${r.fleetq.clean.length} fleetq workspaces` : "", r.scratch_count ? `${r.scratch_count} scratch folders` : "", r.archive_count ? `${r.archive_count} archives` : ""].filter(Boolean).join(", ") || "nothing"} (request ${id}${under ? `, grant ${under.id}` : ""})`, machine: r.host });
   const notes: string[] = [];
   const main = async () => { const d = await reach(argvFor(r.host, DISK_SCRIPT).argv, 20_000, run); const p = d.out ? parseDisk(d.out, Date.now()) : null; if (p) record(db, r.host, p); return p?.main?.free ?? null; };
   let stopped: string | null = null;
@@ -495,14 +490,14 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
     const batch = go.slice(b * BATCH, b * BATCH + BATCH);
     if (stopped) { for (const c of batch) rows.push({ c, action: `not attempted: ${stopped}`, batch: null, freed: null }); continue; }
     const before = await main();
-    const script = batch.map((c) => `if git --git-dir=${shq(c.common_dir)} worktree remove ${shq(c.path)} 2>/tmp/chaos-wt-err.$$; then echo "ok ${c.path}"; else echo "fail ${c.path} $(head -c 200 /tmp/chaos-wt-err.$$ | tr '\\n' ' ')"; fi; rm -f /tmp/chaos-wt-err.$$`).join("; ") + '; echo "#end"';
+    const script = batch.map((c) => (c.kind === "clone" ? repos.removeCloneSnippet(c) : `if git --git-dir=${shq(c.common_dir)} worktree remove ${shq(c.path)} 2>/tmp/chaos-wt-err.$$; then echo "ok ${c.path}"; else echo "fail ${c.path} $(head -c 200 /tmp/chaos-wt-err.$$ | tr '\\n' ' ')"; fi; rm -f /tmp/chaos-wt-err.$$`)).join("; ") + '; echo "#end"';
     const res = (await reach(argvFor(r.host, script).argv, 300_000, run)).out ?? "";
     const after = await main();
     const freed = before != null && after != null ? after - before : null;
     const ok = batch.filter((c) => res.split("\n").includes(`ok ${c.path}`));
     for (const c of batch) {
       const fail = new RegExp(`^fail ${c.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} (.*)$`, "m").exec(res)?.[1];
-      rows.push({ c, action: ok.includes(c) ? "removed (branch kept)" : `not removed: ${fail?.trim() || "no answer"}`, batch: b + 1, freed });
+      rows.push({ c, action: ok.includes(c) ? (c.kind === "clone" ? "removed (clone; the recreate line clones it again)" : "removed (branch kept)") : `not removed: ${fail?.trim() || "no answer"}`, batch: b + 1, freed });
     }
     notes.push(`batch ${b + 1}: ${ok.length}/${batch.length} removed, df ${gb(before)} → ${gb(after)} free (${freed == null ? "not measured" : `${freed >= 0 ? "+" : "−"}${gb(Math.abs(freed))}`})`);
     db.run("UPDATE runs SET note = ?, last_beat = ? WHERE id = ?", [notes.join("; ").slice(0, 900), Math.floor(Date.now() / 1000), runRec.id]);
@@ -613,7 +608,7 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
   };
   db.run("UPDATE resource_requests SET state = 'applied', run_id = ?, result = ? WHERE id = ?", [runRec.id, JSON.stringify(result), id]);
   const notices = notify(db, ctx, r, rows, fqRows);
-  const did = [result.removed ? `${result.removed} worktree${result.removed === 1 ? "" : "s"} removed` : "", result.fleetq?.cleaned ? `${result.fleetq.cleaned} fleetq workspace${result.fleetq.cleaned === 1 ? "" : "s"} cleaned` : "",
+  const did = [result.removed ? `${repoCount(rows.filter((x) => x.action.startsWith("removed")).map((x) => x.c))} removed` : "", result.fleetq?.cleaned ? `${result.fleetq.cleaned} fleetq workspace${result.fleetq.cleaned === 1 ? "" : "s"} cleaned` : "",
     result.scratch?.removed ? `${result.scratch.removed} scratch folder${result.scratch.removed === 1 ? "" : "s"} removed` : "", result.archives?.purged ? `${result.archives.purged} archive${result.archives.purged === 1 ? "" : "s"} purged` : ""].filter(Boolean);
   const kept = rows.filter((x) => !x.action.startsWith("removed")).length + fqRows.filter((x) => !(x.action === "deleted" || x.action.startsWith("archived"))).length + scRows.filter((x) => x.action !== "removed").length + arRows.filter((x) => !x.action.startsWith("purged")).length;
   const deleted = rows.filter((x) => x.action.startsWith("removed")).reduce((a, x) => a + (x.c.size ?? 0), 0) + fqRows.reduce((a, x) => a + (x.freed ?? 0), 0)
@@ -638,7 +633,7 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
     scratch_rows: scRows, archive_rows: arRows,
     compact: [compactHead, ...notes.map((n) => `  ${n}`), ...(stopped ? [`  stopped: ${stopped}`] : []), ...(cardsLine ? [`  ${cardsLine}`] : []), ...boardCaches.cacheLines(cacheRes.rows), ...cacheLeft.map((c) => `  ${c.what}: needs you (${c.cmd}): open it in a terminal`)].join("\n") };
 }
-const shq = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
+const shq = repos.shq;
 
 /**
  * Several requests, in order. Each is checked and applied on its own (audited again, under the owner or a
@@ -673,7 +668,7 @@ function notify(db: Database, ctx: Ctx, r: CleanRequest, wtRows: { c: Candidate;
   for (const pane of [...new Set(rows.map((x) => x.owner).filter((o): o is string => !!o))].sort()) {
     const mine = rows.filter((x) => x.owner === pane);
     const t = tables(head, mine.map(line));
-    const intro = `To ${pane}: the owner cleaned ${r.host} (request ${r.id}, asked by ${r.by}). Your ${mine.length} worktree${mine.length === 1 ? "" : "s"} and workspace${mine.length === 1 ? "" : "s"}:`;
+    const intro = `To ${pane}: the owner cleaned ${r.host} (request ${r.id}, asked by ${r.by}). Your ${mine.length} repositor${mine.length === 1 ? "y" : "ies"} and workspace${mine.length === 1 ? "" : "s"}:`;
     const item = paneItems(db, pane)[0] ?? null;
     if (sendNotice(db, ctx, { ref: r.id, kind: "clean", pane, item, plain: `${intro}\n${t.plain}`, md: `${intro}\n\n${t.md}` })) sent.push({ pane, item });
   }
@@ -690,8 +685,8 @@ const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : String(v ?? "")
 export const COMMANDS: Command[] = [
   {
     name: "storage.candidates", tool: "storage_candidates",
-    summary: `Audit a machine's git worktrees and clones under --roots (default storage.candidate_roots): tracked changes, untracked files, commits on no remote, last commit age, any process working in it (and its pane). A clean, pushed, unused worktree older than --min-age days is removable; the rest are kept with why. Plus regenerable caches with the command to run (never run by the board). Read-only. Sizes: ${UPPER}.`,
-    props: { machine: { type: "string", description: "the machine (default: this one)" }, roots: { type: "array", items: { type: "string" }, description: "folders to search, comma-separated (~/code,~/work)" }, min_age: { type: "integer", description: "days since the last commit before a worktree can go (default storage.candidate_min_age_d)" },
+    summary: `Audit a machine's git worktrees and clones under --roots (default storage.candidate_roots): tracked changes, untracked files, commits on no remote, last commit age, any process working in it (and its pane). A clean, unused worktree or clone whose commits a pushed ref or a store on the machine holds (a bare hub, its bundle), unused --min-age days, is removable; the rest are kept with why. Plus regenerable caches with the command to run (never run by the board). Read-only. Sizes: ${UPPER}.`,
+    props: { machine: { type: "string", description: "the machine (default: this one)" }, roots: { type: "array", items: { type: "string" }, description: "folders to search, comma-separated (~/code,~/work)" }, min_age: { type: "integer", description: "days unused (last commit and last git use) before a worktree or clone can go (default storage.candidate_min_age_d)" },
       caches: { type: "boolean", description: "also measure the known caches now (du), instead of showing the last folder scan's" },
       scratch: { type: "boolean", description: "also list CI scratch folders (target-*, fleetq-*, wt-*) under storage.scratch_roots" },
       archives: { type: "boolean", description: "also list fleetq's archives (purgeable)" } },
@@ -719,10 +714,10 @@ export async function audit(db: Database, host: string, a: { roots?: unknown; mi
 const COMMANDS_REST: Command[] = [
   {
     name: "storage.clean.request", tool: "storage_clean_request", write: true, noTx: true,
-    summary: "Ask the owner to remove worktrees, clean fleetq workspaces or clear known caches: audits the chosen ones now and freezes the plan (what goes, what stays and why, the pane working in each) as one row on Approvals and the Compute page. Only the owner applies it; it expires in 24 h.",
+    summary: "Ask the owner to remove worktrees and clones, clean fleetq workspaces or clear known caches: audits the chosen ones now and freezes the plan (what goes, what stays and why, the pane working in each) as one row on Approvals and the Compute page. Only the owner applies it; it expires in 24 h.",
     props: {
       machine: { type: "string", description: "the machine (default: this one)" },
-      candidates: { type: "array", items: { type: "string" }, description: "the worktree folders, comma-separated (from storage candidates)" },
+      candidates: { type: "array", items: { type: "string" }, description: "the worktree and clone folders, comma-separated (from storage candidates)" },
       workspaces: { type: "array", items: { type: "string" }, description: "fleetq workspaces by name, comma-separated (from storage candidates)" },
       older_than: { type: "integer", description: "every fleetq workspace idle at least this many days that fleetq would clean (not pinned, not in use)" },
       caches: { type: "array", items: { type: "string" }, description: "known caches by path, comma-separated (from storage candidates --caches); on apply the board clears the board-run ones with the tool's own command" },
@@ -732,7 +727,7 @@ const COMMANDS_REST: Command[] = [
       scratch: { type: "array", items: { type: "string" }, description: "CI scratch folders by path, comma-separated (from storage candidates --scratch)" },
       archives_older_than: { type: "integer", description: "every fleetq archive at least this many days old, purged (deleted: no restore)" },
       archives: { type: "array", items: { type: "string" }, description: "fleetq archives by name (name@stamp), comma-separated" },
-      all_removable: { type: "boolean", description: "every worktree the audit marks removable (storage candidates), none typed" },
+      all_removable: { type: "boolean", description: "every worktree and clone the audit marks removable (storage candidates), none typed" },
       roots: { type: "array", items: { type: "string" }, description: "with --all-removable: folders to audit, comma-separated (default storage.candidate_roots)" },
     },
     required: ["reason"], positional: ["machine"],
@@ -742,7 +737,7 @@ const COMMANDS_REST: Command[] = [
   },
   {
     name: "storage.clean", tool: "storage_clean", write: true, noTx: true,
-    summary: "Apply a clean request (the owner, typed at a terminal; or an agent under the owner's cleanup grant for that machine when it covers every row; never the page): each worktree checked again, the unchanged ones removed with git worktree remove in batches of 5 (branches kept), df before and after each batch in a run record, stopping when a batch frees under storage.clean_min_batch_mb; each owning pane gets a table with the line that recreates its worktree. A recovery card is written for every path before it goes (chaos storage restore). --all: every open clean request on every machine. Without --apply: the plan.",
+    summary: "Apply a clean request (the owner, typed at a terminal; or an agent under the owner's cleanup grant for that machine when it covers every row; never the page): each worktree and clone checked again, the unchanged ones removed in batches of 5 (a worktree with git worktree remove, branch kept; a clone whole, with HEAD and branch tips checked again first), df before and after each batch in a run record, stopping when a batch frees under storage.clean_min_batch_mb; each owning pane gets a table with the line that recreates each. A recovery card is written for every path before it goes (chaos storage restore). --all: every open clean request on every machine. Without --apply: the plan.",
     props: { request: { type: "array", items: { type: "string" }, description: "the clean request's number, or several: --request 4,5 or --request 4 5 (applied in order)" }, more: { type: "string", description: "more request numbers" }, apply: { type: "boolean", description: "do it (the owner, or an agent under a cleanup grant)" },
       all: { type: "boolean", description: "every open, unexpired clean request on every machine, whatever their numbers (without --apply: the list and the total)" } },
     positional: ["more"],

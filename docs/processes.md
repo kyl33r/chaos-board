@@ -133,9 +133,13 @@ full. The rate needs at least three samples across an hour.
 - once, when the main disk goes low and the last scan is over an hour old, so the alert can name the
   biggest folders.
 
-A scan runs `du -xk -d 2` over the home folder, on one filesystem, at `nice -n 19`. It also sizes each known
-cache folder. Only one scan runs at a time, across all machines, and a scan stops after
-`storage.scan_timeout_s` seconds (default 180). The page shows the last scan's age and how long it took.
+A scan runs `du -xk` two levels deep over the home folder, on one filesystem, at `nice -n 19`, one top-level
+folder at a time, so each folder's sizes come back as it finishes. The last good scan's biggest folders go first.
+It also sizes each known cache folder. Only one scan runs at a time, across all machines. The script keeps its own
+budget, `storage.scan_timeout_s` (default 180) less 10 seconds: past it, a running `du` is stopped and its finished
+subfolders stand for it (a lower bound), and the folders not reached are named. A full home with hundreds of
+repositories still answers with what it reached ("partial: … not reached: …"), and the next scan starts with this
+one's biggest. The page shows the last scan's age and how long it took.
 `du` counts an APFS clone (a copy-on-write file) in full, so every size is an upper bound.
 
 A scan suggests commands for space that can be regenerated:
@@ -182,31 +186,47 @@ action path from the CLI, MCP and the page.
 | `chaos storage recovery [<request>] [--machine M]` | `storage_recovery` | anyone | The recovery cards of cleaned paths. Read-only. |
 | `chaos storage restore <request\|path> [--apply]` | `storage_restore` | anyone | Shows the cards; with `--apply`, restores into fresh folders. |
 
-**The audit.** For each repository under the roots (`storage.candidate_roots`, default `~`, searched
-`storage.candidate_depth` levels deep, skipping `node_modules`), the audit reads:
+**The audit** (`storage-repos.ts`) runs in three read-only passes on the machine, each inside
+`storage.scan_timeout_s`. Git never fetches during it (`GIT_NO_LAZY_FETCH`: a partial clone would otherwise fetch a
+missing object from its remote) and never prompts.
 
-- tracked changes (`git status --porcelain -uno`);
-- untracked files;
-- commits on no remote (`git rev-list --count HEAD --not --remotes`);
-- the last commit's age;
-- each process whose working folder is in it (`lsof -d cwd`), and the pane that owns that process;
-- its size (`du -sk`), an upper bound.
+1. **Facts.** For each repository under the roots (`storage.candidate_roots`, default `~`, searched
+   `storage.candidate_depth` levels deep, skipping `node_modules`): tracked changes, untracked files and ignored
+   files (one `git status --porcelain --ignored`), a stash, commits on no pushed ref (HEAD, and a clone's every
+   branch, against the refs of its network remotes only: https, ssh, `git@host:path`), the last commit, the last
+   git use (the newest of `index`, `HEAD`, `logs/HEAD`, `FETCH_HEAD`), every process whose working folder or
+   program is in it (`lsof -d cwd,txt`) and its pane, and a worktree's size. The walk also lists every repository's
+   remotes and alternates, and the bare repositories.
+2. **Reach.** For a repository whose only blocker is commits on no pushed ref, the board asks the stores on the
+   machine whether they hold every tip, with one `git rev-list` per store: the network remotes' refs of any working
+   repository there, any ref of a bare repository (a hub that something pushes into, such as an offload repo; a
+   fleetq workspace never counts, since fleetq deletes it), the repository's own local-path remotes, and, for a
+   clone from a bundle file in a lasting folder (not `/tmp`), that bundle when it has no prerequisites. A tip a store
+   holds is not unpushed work. A hub counts by its refs only, never by a worktree's HEAD, and a worktree's own
+   repository never counts as its store (it holds the worktree's branch whatever was pushed).
+3. **Sizes.** `du -sk` of each removable clone, niced, until the budget runs out (the rest show "?").
 
-A linked worktree can be removed only when it has none of the first four facts above against it, no
-process works in it, its branch is named, and its last commit is at least `--min-age` days old (default
-`storage.candidate_min_age_d`, 7). Everything else is kept, and each kept row says why, for example "1 commit
-on no remote" or "in use: pid 4242 (pane-a)". A clone is never removed: the board removes linked worktrees
-only. The audit also lists the regenerable caches from the last scan, each with its command.
+A worktree or a clone can be removed only when it has no tracked changes, no untracked files, no stash, no ignored
+file that a build makes again (`node_modules`, `.venv`, `dist`, `target` and similar are; an `.env`, a local
+database or a log is not), every tip pushed or held by a store, no process in it, and it is unused for at least
+`--min-age` days (default `storage.candidate_min_age_d`, 7), counting its last git use as well as its last commit.
+A clone also stays when other repositories borrow its objects (alternates), clone from it (it is their origin), or
+are its linked worktrees, and when it sits in a hidden folder (`~/.codex/…`: an app keeps it). A repository inside
+a fleetq workspace (an adopted lane) stays for fleetq to clean, which archives it. Each kept row says
+why, for example "no pushed ref or store on this machine holds HEAD (12 commits on no network remote)" or "in use:
+pid 4242 (pane-a)"; a removable one says where its commits are ("kept in ~/hub/repo.git (a bare hub's refs)").
+The audit also lists the regenerable caches from the last scan, each with its command.
 
 **Sizes are upper bounds.** `du` counts an APFS clone (a copy-on-write file, such as a `node_modules` that a
 package manager cloned) in full. The sum of `du` sizes can exceed what the disk holds, and removing them can
 free much less. Space freed is measured by `df` on the APFS container (or the `/` volume), before and after
 each batch.
 
-**The request** names the worktrees and a reason. The board audits them again and freezes the plan: what
-goes, what stays and why, and the pane working in each. The plan shows as one row on Approvals, in `chaos
-mine`, and on the machine's Compute card: "Clean <machine>: N worktrees, up to X GB (du upper bound; df
-measures each batch)", with the exact line the owner types to apply it and a Copy button. A new request for
+**The request** names the worktrees and clones (`--candidates`, or `--all-removable` with `--roots` to narrow it
+to the scratch folders) and a reason. The board audits them again and freezes the plan: what goes, what stays and
+why, the pane working in each, and the stores that held each one's commits. The plan shows as one row on Approvals,
+in `chaos mine`, and on the machine's Compute card: "Clean <machine>: 2 worktrees and 40 clones, up to X GB (du upper
+bound; df measures each batch)", with the exact line the owner types to apply it and a Copy button. A new request for
 the same machine replaces the old one, and a request expires after 24 hours.
 
 **Caches the board clears** (`storage-caches.ts`). Each board-run class is cleared with the tool's own command, or
@@ -279,9 +299,13 @@ whole request (see "Cleanup grants"). Otherwise an agent, the master, the board 
 mode lets through are all refused ("only the owner, at a terminal, applies a cleanup"). Audit mode classes `storage clean` as A7, and `storage clean
 request` as P2. Apply:
 
-1. audits each worktree in the plan again, and skips one that changed since the plan (new changes, untracked
-   files, local commits, a process in it, a different branch), naming why;
-2. removes the rest in batches of 5 with `git worktree remove`, never `--force`, so the branch stays;
+1. audits each worktree and clone in the plan again, asking the stores the plan named, and skips one that changed
+   since the plan (new changes, untracked files, commits no store holds, a process in it, a different branch, a
+   moved HEAD or branch, a git use since), naming why;
+2. removes the rest in batches of 5: a worktree with `git worktree remove`, never `--force`, so the branch stays; a
+   clone whole, and only when, checked again on the machine just before, it is still a clone (a `.git` folder, not
+   a symlink) under the home folder, clean, with no stash and the same HEAD and branch tips as planned. Its
+   recovery card (kind `clone`) holds the line that clones it again from its remote, the hub or the bundle;
 3. measures the main disk with `df` before and after each batch, and writes each batch to a run record ("batch
    1: 5/5 removed, df 20.1 GB → 21.3 GB free (+1.2 GB)");
 4. stops when a batch frees less than `storage.clean_min_batch_mb` (default 256 MB), and marks the rest "not
@@ -451,8 +475,10 @@ fleetq, the job queue, keeps workspaces on each host it manages:
 
 `storage-fleetq.ts` reads them with `fleetq workspaces --json` on the machine that runs the board, which
 answers for every host fleetq manages. A workspace can be cleaned only when it is live, not pinned, not in
-use, and idle for at least the age (default `storage.candidate_min_age_d`, 7 days). Sizes are fleetq's own
-measure.
+use, and idle for at least the age (default `storage.candidate_min_age_d`, 7 days). A repo cache needs only
+`storage.fleetq_cache_idle_d` (default 1 day): fleetq deletes it and the next job that needs the repo clones it
+again, and fleetq refuses one whose refs or stash hold unpushed work. Auto-clean keeps its own ages
+(`storage.autoclean_age_d`). Sizes are fleetq's own measure.
 
 fleetq's rules always hold. It refuses anything pinned or in use, and a repo cache whose refs or stash hold
 unpushed work. The board can't see refs ahead of time, so it shows each refusal in the result.

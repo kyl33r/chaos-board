@@ -1,0 +1,1 @@
+**fleetq repo caches can be requested after one idle day.** A repo cache is cloned again by the next job that needs it, so `storage candidates` and `--older-than` requests count a cache cleanable after `storage.fleetq_cache_idle_d` (default 1) instead of `--min-age` (7). Auto-clean keeps `storage.autoclean_age_d`.

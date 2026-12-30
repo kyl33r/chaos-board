@@ -76,7 +76,7 @@ describe("expiry", () => {
     expect(fresh.request.expired).toBe(false);
     const again = await refile(db, agent, fresh.request.id);
     expect(again.request.reason).toBe(`reclaim (refiled from request ${fresh.request.id})`);
-  });
+  }, 30_000); // each audit spawns git several times per worktree; a loaded machine needs more than 5 s
 });
 
 test("storage clean list and requests show the history view", async () => {

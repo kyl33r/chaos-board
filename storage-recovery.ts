@@ -4,6 +4,8 @@
 //     and its hash, fleetq's restore line, the job and commit), plus a gzip copy of the small logs in it;
 //   a git worktree: branch, HEAD, upstream, and a git bundle of ONLY its unpushed commits and a patch of its
 //     uncommitted changes (a removable worktree normally has neither: then the card is the recipe);
+//   a git clone: the recipe (git clone from its remote, the hub or the bundle that holds its commits, and HEAD);
+//     a removable clone holds nothing else, so a clone with uncommitted changes gets no card and stays;
 //   anything else (a purged fleetq archive): the manifest only.
 // Each card is a row in the board's database and a small gzip'd JSON file in the backups folder, which is on the
 // machine that runs the board (never inside a path being cleaned), capped in size and age, oldest dropped first.
@@ -22,7 +24,7 @@ import { BoardError, type Ctx } from "./store";
 import * as ledger from "./decisions";
 import { localStamp } from "./clock";
 
-export type CardKind = "worktree" | "fleetq-workspace" | "ci-scratch" | "fleetq-archive" | "package-cache";
+export type CardKind = "worktree" | "clone" | "fleetq-workspace" | "ci-scratch" | "fleetq-archive" | "package-cache";
 /** How a card gets its path back: the recipe (regenerable), a bundle and patch (git), a copy (small logs), or nothing (manifest). */
 export type Recover = "recipe" | "bundle" | "copy" | "manifest";
 
@@ -33,6 +35,7 @@ export interface Target {
   why: string; // why it was cleanable
   recipe: string | null; // the line that regenerates it, when there is one
   common_dir?: string; // a worktree's repository
+  held?: string | null; // a clone's: the store that holds its commits when no remote of its own does (the audit proved it)
   bytes?: number | null; // the plan's size, kept when the host has nothing to say about the path
 }
 export interface GitFacts { branch: string; head: string; upstream: string; unpushed: number | null; dirty: number; common_dir: string; remote: string }
@@ -186,7 +189,9 @@ export async function writeCards(db: Database, host: string, request: number | n
     // cleanup goes on; only a read that never answered keeps a path.
     // Unique work is never deleted through a cleanup: only a worktree's card carries it (a bundle and a patch), and the
     // worktree path removes only clean, pushed ones unless the owner asks for that one path (storage clean-path).
-    if (t.kind !== "worktree" && f.git && ((f.git.unpushed ?? 1) > 0 || f.git.dirty > 0)) {
+    // A clone's commits may sit on no remote of its own and still be held (a hub, its bundle): the audit named the store.
+    const held = t.kind === "clone" && !!t.held;
+    if (t.kind !== "worktree" && f.git && ((!held && (f.git.unpushed ?? 1) > 0) || f.git.dirty > 0)) {
       missing.set(t.path, f.git.unpushed == null ? "a repository whose commits on no remote couldn't be counted" : f.git.unpushed ? `holds ${f.git.unpushed} unpushed commit${f.git.unpushed === 1 ? "" : "s"}` : `holds ${f.git.dirty} uncommitted change${f.git.dirty === 1 ? "" : "s"}`);
       continue;
     }
@@ -204,7 +209,7 @@ export async function writeCards(db: Database, host: string, request: number | n
     const recover: Recover = bundle || patch ? "bundle" : t.kind === "fleetq-archive" ? "manifest" : copy && !t.recipe ? "copy" : t.recipe || f.lock || t.kind === "worktree" ? "recipe" : copy ? "copy" : "manifest";
     const recipe = t.kind === "worktree" && f.git ? (t.recipe ?? `git --git-dir=${f.git.common_dir} worktree add ${t.path} ${f.git.branch && f.git.branch !== "HEAD" ? f.git.branch : f.git.head}`) : recipeOf(t, f);
     const madeBy = [t.by, f.git?.branch && f.git.branch !== "HEAD" ? `branch ${f.git.branch}` : null, f.git?.head ? `HEAD ${f.git.head.slice(0, 12)}` : null,
-      f.git ? (f.git.unpushed === 0 ? `pushed${f.git.upstream ? ` (${f.git.upstream})` : ""}` : f.git.unpushed == null ? "push state unknown" : `${f.git.unpushed} unpushed`) : null].filter(Boolean).join(" · ");
+      f.git ? (f.git.unpushed === 0 ? `pushed${f.git.upstream ? ` (${f.git.upstream})` : ""}` : held ? `held in ${t.held}` : f.git.unpushed == null ? "push state unknown" : `${f.git.unpushed} unpushed`) : null].filter(Boolean).join(" · ");
     const id = Number(db.run(`INSERT INTO cleanup_cards (request, host, kind, path, label, bytes, files, newest, made_by, why, recover, recipe, git, lock, kept, at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [request, host.toLowerCase(), t.kind, t.path, t.label, f.bytes, f.files, f.newest, madeBy, t.why, recover, recipe,
       f.git ? JSON.stringify({ ...f.git, common_dir: f.git.common_dir || t.common_dir || "" }) : null, f.lock ? JSON.stringify(f.lock) : null, JSON.stringify(kept), now]).lastInsertRowid);

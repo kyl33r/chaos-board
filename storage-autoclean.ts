@@ -145,9 +145,9 @@ export async function scanMachine(db: Database, host: string, trigger: string, r
     const kept = keeps(db, host), rows: Row[] = [];
     const add = (x: Omit<Row, "section" | "terminal">, section: Row["section"]) => rows.push({ ...x, section: kept.has(x.path) && section === "needs" ? "kept" : section, terminal: termLine(host, x.path) });
     for (const c of r.candidates) {
-      const unique = c.dirty || c.untracked || c.unpushed || c.unpushed == null;
-      if (unique) add({ cls: c.kind === "clone" ? "git clone with unique work" : "git worktree with unique work", label: c.display, path: c.path, bytes: c.size, age_d: c.age_d, why: c.why.join("; "), clean: c.kind === "worktree" ? cleanPathLine(host, c.path) : null }, "needs");
+      if (c.unique) add({ cls: c.kind === "clone" ? "git clone with unique work" : "git worktree with unique work", label: c.display, path: c.path, bytes: c.size, age_d: c.age_d, why: c.why.join("; "), clean: c.kind === "worktree" ? cleanPathLine(host, c.path) : null }, "needs");
       else if (c.kind === "worktree" && c.action === "remove" && (c.age_d ?? 0) >= minWt) add({ cls: "git worktree, clean and pushed", label: c.display, path: c.path, bytes: c.size, age_d: c.age_d, why: `${c.why.join("; ")}; worktrees are never auto-cleaned`, clean: cleanPathLine(host, c.path) }, "needs");
+      else if (c.kind === "clone" && c.action === "remove" && (c.age_d ?? 0) >= minWt) add({ cls: "git clone, clean and pushed or held", label: c.display, path: c.path, bytes: c.size, age_d: c.age_d, why: `${c.why.join("; ")}; clones are never auto-cleaned`, clean: `chaos storage clean request ${host} --candidates ${c.path} --reason "…"` }, "needs");
     }
     for (const c of fqAll) {
       if (done.has(c.name) || c.in_use || c.pinned || c.state !== "live" || c.kind === "archive") continue;

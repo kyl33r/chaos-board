@@ -29,6 +29,7 @@ export const run: Exec = async (argv, timeoutMs) => {
 };
 
 const which = () => (typeof Bun !== "undefined" ? Bun.which("fleetq") : null);
+export const installed = () => !!which();
 
 /** One read of every host's workspaces (retried twice when fleetq's socket is busy). */
 export async function read(call: Exec = run, now = Date.now(), installed = !!which()): Promise<Read> {
@@ -66,7 +67,7 @@ export interface Summary {
   by_kind: Record<string, { count: number; bytes: number }>; pinned: number; in_use: number; archived: number; measured_at: number | null; cmd: string | null;
 }
 /** One host's workspaces in a line's worth of numbers, and the command that cleans the old ones. */
-export function summary(r: Read | null, host: string, days: number, now = Date.now()): Summary {
+export function summary(r: Read | null, host: string, days: number, now = Date.now(), cacheDays = days): Summary {
   const empty = (note: string): Summary => ({ managed: false, note, count: 0, bytes: 0, older: { count: 0, bytes: 0, days }, by_kind: {}, pinned: 0, in_use: 0, archived: 0, measured_at: null, cmd: null });
   if (!r) return empty("fleetq workspaces not read yet");
   if (!r.installed || !r.ok) return empty(r.error ?? "fleetq didn't answer");
@@ -76,7 +77,7 @@ export function summary(r: Read | null, host: string, days: number, now = Date.n
   const ws = r.workspaces.filter((w) => w.host.toLowerCase() === host.toLowerCase());
   const by_kind: Summary["by_kind"] = {};
   for (const w of ws) { const k = (by_kind[w.kind] ??= { count: 0, bytes: 0 }); k.count++; k.bytes += w.size_bytes ?? 0; }
-  const old = ws.filter((w) => now - w.last_used_ms >= days * DAY && w.state === "live" && !w.pinned && !w.in_use);
+  const old = ws.filter((w) => now - w.last_used_ms >= (w.kind === "cache" ? cacheDays : days) * DAY && w.state === "live" && !w.pinned && !w.in_use);
   return {
     managed: true, note: null, count: ws.length, bytes: sum(ws), older: { count: old.length, bytes: sum(old), days }, by_kind,
     pinned: ws.filter((w) => w.pinned).length, in_use: ws.filter((w) => w.in_use).length, archived: ws.filter((w) => w.state === "archived").length,
@@ -95,11 +96,15 @@ const DOES: Record<Kind, [string, (w: Workspace) => string]> = {
   archive: ["keep (an archive; --purge deletes it)", () => "-"],
 };
 
-/** Each workspace on a host with its action: clean only what is live, unpinned, unused, and idle for minAgeD days. */
-export function candidates(r: Read, host: string, minAgeD: number, now = Date.now()): FqCandidate[] {
+/**
+ * Each workspace on a host with its action: clean only what is live, unpinned, unused, and idle for minAgeD
+ * days; a repo cache (deleted, and cloned again by the next job that needs it) after cacheIdleD days.
+ */
+export function candidates(r: Read, host: string, minAgeD: number, now = Date.now(), cacheIdleD = minAgeD): FqCandidate[] {
   return r.workspaces.filter((w) => w.host.toLowerCase() === host.toLowerCase()).map((w) => {
     const age_d = Math.floor((now - w.last_used_ms) / DAY);
-    const why = w.pinned ? "pinned" : w.in_use ? (w.in_use_by ?? "in use") : w.state === "archived" ? "already archived" : w.kind === "archive" ? "an archive" : age_d < minAgeD ? `used ${age_d} d ago (under --min-age ${minAgeD} d)` : "";
+    const min = w.kind === "cache" ? cacheIdleD : minAgeD;
+    const why = w.pinned ? "pinned" : w.in_use ? (w.in_use_by ?? "in use") : w.state === "archived" ? "already archived" : w.kind === "archive" ? "an archive" : age_d < min ? `used ${age_d} d ago (under ${w.kind === "cache" && cacheIdleD !== minAgeD ? "storage.fleetq_cache_idle_d" : "--min-age"} ${min} d)` : "";
     const [does, back] = DOES[w.kind] ?? ["clean", () => "-"];
     return { ...w, age_d, pane: paneOf(w.owner), action: why ? "keep" : "clean", why: why || `idle ${age_d} d, not pinned, not in use`, does: why ? "-" : does, recreate: back(w) };
   }).sort((a, b) => (b.size_bytes ?? 0) - (a.size_bytes ?? 0));
