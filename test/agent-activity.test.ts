@@ -53,7 +53,7 @@ describe("the active list", () => {
     const r = ((await call(db, "decide", { title: "sweeper: prune the caches", project: "beta", kind: "run", basis: "default", status: "in progress" }, pane)) as any).decision;
     expect(r.agent).toBe("");
     expect(active(db).find((x) => x.id === r.id)!.agent).toBe("sweeper");
-    await call(db, "decide.finish", { id: r.id, status: "applied" }, pane);
+    await call(db, "decide.finish", { id: r.id, status: "applied", chosen: "pruned" }, pane);
   });
   test("stale after ledger.active_stale_h hours (default 6)", async () => {
     const now = Math.floor(Date.now() / 1000);

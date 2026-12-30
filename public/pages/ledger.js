@@ -35,6 +35,22 @@
   const countBy = (rows, f) => rows.reduce((m, r) => m.set(f(r), (m.get(f(r)) ?? 0) + 1), new Map());
   const span = (s) => (s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h${Math.floor((s % 3600) / 60) ? ` ${Math.floor((s % 3600) / 60)}m` : ""}` : `${Math.floor(s / 86400)}d${Math.floor((s % 86400) / 3600) ? ` ${Math.floor((s % 86400) / 3600)}h` : ""}`);
   const ago = (t) => span(Math.max(0, Math.floor(Date.now() / 1000) - t));
+  /**
+   * A field as the page shows it (docs/decisions.md, "Fields"): recorded, or muted for a row written before rows had
+   * to carry it. An action row reads a blank recommended as "action" and a blank chosen from its evidence; a chosen
+   * its status doesn't call for yet (in progress, held) reads "not yet". Null for a grant or a review.
+   */
+  const ONLY_PATH = "only path";
+  const clip = (s, w) => (s.length > w ? `${s.slice(0, w - 1)}…` : s);
+  function shown(r, k) {
+    if (r[k]) return { text: r[k], recorded: true };
+    if (r.kind === "grant" || r.kind === "review") return null;
+    if (k === "recommended" && r.action) return { text: "action", title: "an action row: no other path was recorded" };
+    if (k === "chosen" && !(r.missing ?? []).includes("chosen")) return { text: "not yet", title: `a row ${r.shown_status} says what was chosen when it ends` };
+    if (k === "chosen" && r.action && r.evidence) return { text: `action: ${clip(r.evidence, 90)}`, title: "not recorded at write time; this is its evidence" };
+    return { text: "not recorded", title: "not recorded at write time" };
+  }
+  const shownEl = (f) => (f.recorded ? f.text : h("span", { class: "muted lunrec", title: f.title }, f.text));
   /** A row the review asks about (review.ts reviewable): current, by an agent, not a grant, not a review. */
   const reviewable = (r) => r.current && !r.review && r.kind !== "review" && r.kind !== "grant" && r.by !== "owner";
 
@@ -160,6 +176,7 @@
       const isOpen = open.has(r.id) || String(r.id) === q().get("d");
       const toggle = () => { isOpen ? open.delete(r.id) : open.add(r.id); if (String(r.id) === q().get("d")) setParam("d", "", false); else renderResults(); };
       const fact = (k, v) => (v ? h("div", {}, h("span", { class: "muted" }, `${k}: `), v) : null);
+      const field = (k, name) => { const f = shown(r, name); return f ? fact(k, shownEl(f)) : null; };
       const f = facts(r);
       return h("div", { class: `lrow s-${slug(r.shown_status)}${r.current ? "" : " old"}${isOpen ? " open" : ""}`, id: `ledger${goal ?? ""}-d${r.id}` },
         h("button", { class: "lhead", type: "button", "data-op": "decision", "aria-expanded": String(isOpen), onclick: toggle },
@@ -167,11 +184,11 @@
           h("span", { class: "ltag", style: Projects.of({ name: r.project }).length ? `--pc:${Projects.color(Projects.of({ name: r.project })[0])};border-left:3px solid var(--pc)` : "" }, r.project), h("span", { class: "ltag" }, r.kind),
           h("span", { class: `chip lst` }, r.shown_status),
           h("span", { class: "ltitle" }, r.title, f.differs ? h("span", { class: "chip ldiff", title: "chosen differs from recommended" }, " ≠") : null, f.reviewed ? h("span", { class: "chip lrev", title: `reviewed ${f.reviewed.v} (D${f.reviewed.by})` }, ` ✓`) : null),
-          h("span", { class: "lchosen muted" }, r.kind === "grant" ? r.scope : r.chosen || (r.recommended ? `recommends ${r.recommended}` : "")),
+          h("span", { class: "lchosen muted" }, r.kind === "grant" ? r.scope : r.chosen || (r.recommended && r.recommended !== ONLY_PATH ? `recommends ${r.recommended}` : shown(r, "chosen")?.text ?? "")),
           h("span", { class: "lbasis", title: data().bases[r.basis] }, r.basis_text), h("span", { class: "muted lby" }, r.by)),
         Media.thumbs("decision", r.id, 3), // beside the head, not in it: a button can't hold buttons
         isOpen ? h("div", { class: "ldetail" },
-          fact("Recommended", r.recommended), fact("Chosen", r.chosen),
+          field("Recommended", "recommended"), field("Chosen", "chosen"),
           fact("Basis", `${data().bases[r.basis]}${r.basis_ref ? `: ${r.basis_ref}` : ""}${r.grant_id ? ` (D${r.grant_id})` : ""}`),
           fact("Status", `${r.shown_status}${r.status_why ? ` (${r.status_why})` : ""}`),
           fact("Agent", r.agent), fact("Running", r.current && r.active_since != null ? `for ${span(Math.max(0, Math.floor(Date.now() / 1000) - r.active_since))}` : ""), fact("Ran", r.ran_s != null ? span(r.ran_s) : ""),
@@ -200,8 +217,8 @@
     const reviewBases = () => (q().get("rbasis") ?? data().review?.bases?.join(",") ?? BASES.join(",")).split(",").filter(Boolean);
     /** The units review shows, oldest first: a run (its head and the unreviewed rows in it) or one row. */
     function units() {
-      const bases = new Set(reviewBases()), differsOnly = q().get("differs") === "1";
-      const rows = kept().filter((r) => reviewable(r) && bases.has(r.basis) && !facts(r).reviewed && (!differsOnly || facts(r).differs));
+      const bases = new Set(reviewBases()), differsOnly = q().get("differs") === "1", missingOnly = q().get("missing") === "1";
+      const rows = kept().filter((r) => reviewable(r) && bases.has(r.basis) && !facts(r).reviewed && (!differsOnly || facts(r).differs) && (!missingOnly || r.missing?.length));
       const all = data().rows, m = new Map();
       for (const r of rows) {
         const f = facts(r), k = f.run != null ? `r${f.run}` : `d${r.id}`;
@@ -252,7 +269,8 @@
     /** One review card: the row in full, Recommended and Chosen side by side, and the owner's actions. */
     function card(r, n, extra = {}) {
       const f = facts(r), pending = !f.reviewed && reviewable(r);
-      const side = (label, v, cls) => h("div", { class: `lside ${cls}` }, h("div", { class: "clabel" }, label), v ? h("div", { class: "lsidetext" }, v) : h("div", { class: "muted small" }, "not recorded"));
+      const side = (label, name, cls) => { const v = shown(r, name) ?? { text: "not recorded" };
+        return h("div", { class: `lside ${cls}` }, h("div", { class: "clabel" }, label), v.recorded ? h("div", { class: "lsidetext" }, v.text) : h("div", { class: "muted small lunrec", title: v.title ?? "" }, v.text)); };
       const unlinked = !f.goals.some((x) => x.how === "link");
       return h("article", { class: `lcard s-${slug(r.shown_status)}${f.differs ? " differs" : ""}${pending ? "" : " done"}${n === sel ? " sel" : ""}${extra.child ? " child" : ""}`, "data-n": n ?? "", "data-id": r.id, id: `lcard${goal ?? ""}-${r.id}`,
         onclick: (e) => { if (n != null && !e.target.closest("button, a, input, textarea, select")) { sel = n; keyOwner = self; paintSel(); } } },
@@ -261,12 +279,13 @@
           h("b", { class: "lcardtitle" }, r.title),
           f.differs ? h("span", { class: "chip hot ldiffers", title: "chosen was set and differs from the recommended path" }, "differs from recommended") : null,
           howMark(r),
+          r.missing?.length ? h("span", { class: "chip lmissing", title: "written before rows had to carry these fields" }, `${r.missing.join(", ")} not recorded`) : null,
           f.reviewed ? h("span", { class: "chip lrev" }, `reviewed: ${f.reviewed.v}`) : null),
         h("div", { class: "lcardmeta small" },
           h("span", { class: "ltag", style: Projects.of({ name: r.project }).length ? `--pc:${Projects.color(Projects.of({ name: r.project })[0])};border-left:3px solid var(--pc)` : "" }, r.project),
           h("span", { class: "ltag" }, r.kind), h("span", {}, r.agent ? `${r.agent} · ${r.by}` : r.by),
           h("span", { class: "muted", title: new Date(r.at * 1000).toLocaleString() }, `${stamp(r.at)} (${ago(r.at)} ago)`), goalBadges(r)),
-        h("div", { class: "lsides" }, side("Recommended", r.recommended, "lrec"), side("Chosen", r.chosen, "lcho")),
+        h("div", { class: "lsides" }, side("Recommended", "recommended", "lrec"), side("Chosen", "chosen", "lcho")),
         h("div", { class: "lcardfacts small" },
           h("div", {}, h("span", { class: "muted" }, "Basis: "), `${data().bases[r.basis]}${r.basis_ref ? `: ${r.basis_ref}` : ""}${r.grant_id ? ` (D${r.grant_id})` : ""}`),
           h("div", {}, h("span", { class: "muted" }, "Status: "), h("span", { class: "chip lst" }, r.shown_status), r.status_why ? ` ${r.status_why}` : "", r.ran_s != null ? h("span", { class: "muted" }, ` · ran ${span(r.ran_s)}`) : null),
@@ -302,6 +321,7 @@
           h("span", { class: "lrevbases" }, ...BASES.map((b) => h("button", { type: "button", "data-op": "ui:view", class: `chip${bases.has(b) ? " on" : ""}`, title: `show rows on the basis ${d.bases[b]}`,
             onclick: () => { const nb = new Set(bases); nb.has(b) ? nb.delete(b) : nb.add(b); setParam("rbasis", [...nb].join(",") === (d.review?.bases ?? []).join(",") ? "" : [...nb].join(",") || "none", false); } }, d.bases[b]))),
           h("button", { type: "button", "data-op": "ui:view", class: `chip${q().get("differs") === "1" ? " on" : ""}`, title: "only rows whose chosen differs from recommended", onclick: () => setParam("differs", q().get("differs") === "1" ? "" : "1", false) }, "≠ differs only"),
+          h("button", { type: "button", "data-op": "ui:view", class: `chip${q().get("missing") === "1" ? " on" : ""}`, title: "only rows missing recommended or chosen (written before rows had to carry them)", onclick: () => setParam("missing", q().get("missing") === "1" ? "" : "1", false) }, "missing fields"),
           h("button", { type: "button", class: "chip", "data-op": "decide.ok", disabled: !n, title: "mark every row shown here reviewed (A)", onclick: () => markAll() }, `Mark all shown reviewed (${n})`)),
         h("p", { class: "muted small lkeys" }, "j/k move · o OK · q question · r reverse · A mark all shown reviewed"),
         ...(cards.length ? cards : [h("p", { class: "muted pad" }, data().rows.length ? "Nothing waits for your review here." : "No decisions yet.")]));
@@ -433,6 +453,6 @@
     return self;
   }
   /** True while a Ledger in review mode holds the keys and is on screen: other pages' j/k handlers leave the key to it. */
-  globalThis.Ledger = { create, reload: loadShared, wantsKeys: () => keyOwner?.wantsKeys() ?? false };
+  globalThis.Ledger = { create, reload: loadShared, wantsKeys: () => keyOwner?.wantsKeys() ?? false, shown };
   globalThis.LedgerLane = create();
 })();

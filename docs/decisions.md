@@ -31,6 +31,33 @@ MCP and the Ledger lane of the Approvals page read the same rows.
 later row reverses it. Lists show the current rows (the end of each chain); `--all` and the page's History box
 show the rest.
 
+## Fields
+
+Every row a pane writes says what was recommended and what was chosen, so the owner never reads two blank columns.
+`decide`, `decide start`, `decide finish`, `decide supersede`, `decide import` and the API check it at write time:
+
+- A row that is `applied` or `pending owner` needs `--chosen` (for an action row, what was done: `merged !123 at
+  1a2b3c4d`; for a row waiting on the owner, `waits on the owner: …`). A `recommendation` is exempt: its chosen is
+  the owner's to give.
+- A decision kind (`decision`, `recommendation`, `design`, `policy`, `rule`, `settings`, `spend`, `release`,
+  `identity`) needs `--recommended`.
+- Any other kind is an action row (`run`, `merge`, `publish`, `cleanup`, …). Without `--recommended` it records
+  `only path`, and the command's output says so. A chosen of an action row is never judged against `only path`.
+- A reversal, a grant and the owner's review rows are outside the rule.
+
+A refusal names the missing flag and the line that fixes it. Rows written before the rule may still lack a field:
+`missing` on each row lists which. The Ledger lane, the Review cards and each goal's Ledger show such a field as
+`not recorded` in muted text; an action row shows `action` for its recommended path and its evidence for what it
+did. The "differs from recommended" badge needs a recorded recommended path, so it never marks those rows. The
+review's **missing fields** chip (`chaos decide review --missing`) shows only them.
+
+`chaos decide backfill-fields` (the owner or the master) fills in the chosen field. For each current row that is
+applied or pending owner with no chosen, it reads what was done from the title (less the agent before its colon)
+and the sha its evidence lands on, and writes a supersede row with that chosen, `only path` as an action row's
+recommended path, and the reason `backfill: field not recorded at write time`. It never edits a row. A decision row
+with no recommended path is skipped, because nothing in the row says what was recommended. `--dry-run` (the
+default) lists what it would write; `--apply` writes it.
+
 ## Basis
 
 | Typed | Means |
@@ -114,7 +141,7 @@ many are stale) that opens the strip.
 | Who | May |
 | --- | --- |
 | an agent pane | add rows (attributed to it, basis required), supersede rows, add kinds, read |
-| the master | the same, and import a ledger file |
+| the master | the same, import a ledger file and backfill fields |
 | the owner, at a terminal | everything: record or revoke a grant, mark a row `reversed`, import, review |
 | the owner, on the page | review: OK, Question, Reverse (a row he reverses, never a grant) and Link to goal |
 
@@ -130,9 +157,10 @@ chaos decide "<title>" --project P --kind K --recommended "…" --chosen "…" -
   [--status applied] [--why "…"] [--evidence "…"] [--link 12,34] [--at 2026-01-05]
 chaos decide supersede <id> [--status … --chosen … --evidence … --why … --basis …]
 chaos decide start "<title>" --project P [--agent A] [--kind run] [--basis …] [--evidence …] [--link …]
-chaos decide finish <id> --status applied|"pending owner"|held [--chosen … --why … --evidence …]
+chaos decide finish <id> --status applied|"pending owner"|held [--chosen … --recommended … --why … --evidence …]
+chaos decide backfill-fields [--dry-run | --apply]               # the owner or the master (see Fields)
 chaos decide list [--active] [--goal <id>] [the decisions filters]
-chaos decide review [--goal <id>] [--basis a,b] [--differs] [--project …] [--all]   # what waits for the owner's review
+chaos decide review [--goal <id>] [--basis a,b] [--differs] [--missing] [--project …] [--all]   # what waits for the owner's review
 chaos decide ok <id>[,<id>…]                                    # the owner: mark reviewed
 chaos decide question <id> "<question>"                         # the owner: a needs-you item linked to the row
 chaos decide reverse <id> --why "…" [--chosen "…"]              # the owner: supersede with status reversed

@@ -40,6 +40,15 @@ export const KINDS: readonly { kind: string; summary: string }[] = [
   { kind: "review", summary: "the owner's review of rows: OK, a question, or a link to a goal (review.ts; the owner only)" },
 ];
 
+/** The kinds that record a choice between paths: a row of one names the recommended path (docs/decisions.md, "Fields"). */
+export const DECISION_KINDS: ReadonlySet<string> = new Set(["decision", "recommendation", "design", "policy", "rule", "settings", "spend", "release", "identity"]);
+/** Kinds written by their own commands (decide grant, the grant ledger, the owner's review), outside the field rule. */
+const OWN_WRITER_KINDS: ReadonlySet<string> = new Set(["grant", "review"]);
+/** What an action row (any kind that isn't a decision) records as its recommended path when it names none. */
+export const ONLY_PATH = "only path";
+/** An action row: one of a kind that records what was done, not a choice between paths. */
+export const isAction = (kind: string) => !DECISION_KINDS.has(kind) && !OWN_WRITER_KINDS.has(kind);
+
 /** What a row's state is. `superseded` is never stored: a row a later row supersedes reads that way. */
 export const STATUSES = ["applied", "in progress", "pending", "pending owner", "held", "reversed"] as const;
 export type Status = (typeof STATUSES)[number];
@@ -90,6 +99,10 @@ export interface Out extends Omit<Row, "links" | "excludes" | "prev" | "hash" | 
   active_since: number | null;
   /** A row that ends an in-progress run (chaos decide finish): how long it ran, in seconds. */
   ran_s: number | null;
+  /** An action row (isAction): the page reads a blank recommended as "action" and a blank chosen from its evidence. */
+  action: boolean;
+  /** The fields a row should carry and doesn't (missingFields): rows written before the field rule. */
+  missing: Field[];
 }
 
 const FIELDS = ["at", "project", "kind", "title", "recommended", "chosen", "basis", "basis_ref", "grant_id", "actor", "status", "status_why",
@@ -155,6 +168,18 @@ export function verify(db: Database): { ok: true; rows: number } | { ok: false; 
 export const byOf = (actor: string) => (actor === "cli:owner" || actor === "cli" || actor === "ui" ? "owner" : actor.replace(/^(?:cli|mcp):/, ""));
 export const basisText = (b: Basis, ref: string) => (ref ? `${b}:${ref}` : b);
 
+export type Field = "recommended" | "chosen";
+/** The statuses whose row says what was chosen or done. */
+const CHOSEN_STATUSES: ReadonlySet<string> = new Set(["applied", "pending owner"]);
+/** Must a row of this kind and status say what was chosen? A recommendation's chosen is the owner's to give. */
+const needsChosen = (kind: string, status: string) => CHOSEN_STATUSES.has(status) && kind !== "recommendation" && !OWN_WRITER_KINDS.has(kind);
+
+/** The fields a current row should carry and doesn't: recommended on every row but a grant or review, chosen per needsChosen. */
+export function missingFields(r: Pick<Row, "kind" | "status" | "recommended" | "chosen">): Field[] {
+  if (OWN_WRITER_KINDS.has(r.kind) || r.status === "reversed") return [];
+  return [...(!r.recommended ? ["recommended" as const] : []), ...(!r.chosen && needsChosen(r.kind, r.status) ? ["chosen" as const] : [])];
+}
+
 function outOf(r: Row, next: Map<number, Row>, before: Out | null): Out {
   const later = next.get(r.id) ?? null;
   const shown = later ? (later.reverses === r.id ? "reversed" : "superseded") : r.status;
@@ -162,7 +187,8 @@ function outOf(r: Row, next: Map<number, Row>, before: Out | null): Out {
   const wasActive = before?.status === "in progress" ? before.active_since : null;
   return { ...rest, audit: r.audit ? JSON.parse(r.audit) as Audit : null, review: rv ? JSON.parse(rv) as Review : null, agent: r.agent ?? "", links: JSON.parse(r.links), excludes: r.excludes ? r.excludes.split("\n") : [], current: !later, shown_status: shown,
     superseded_by: later?.id ?? null, by: byOf(r.actor), basis_text: basisText(r.basis, r.basis_ref),
-    active_since: r.status === "in progress" ? wasActive ?? r.at : null, ran_s: r.status !== "in progress" && wasActive != null ? Math.max(0, r.at - wasActive) : null };
+    active_since: r.status === "in progress" ? wasActive ?? r.at : null, ran_s: r.status !== "in progress" && wasActive != null ? Math.max(0, r.at - wasActive) : null,
+    action: isAction(r.kind), missing: r.audit || r.review ? [] : missingFields(r) };
 }
 
 export function all(db: Database): Out[] {
@@ -304,13 +330,13 @@ function build(db: Database, ctx: Ctx, a: DecideIn, base?: Out, w: WriteOpts = {
   // The owner reverses a row at a terminal, or from the page through the review's Reverse (review.ts reviewer()).
   if (status === "reversed" && !(w.review?.v === "reverse" && isReviewer(ctx))) ownerOnly(ctx, "marks a row reversed");
   const b = a.basis != null ? basisFor(db, a.basis) : base ? { basis: base.basis, basis_ref: base.basis_ref, grant_id: base.grant_id } : basisFor(db, a.basis);
+  const f = fieldsFor(kind, status, text(a.recommended ?? base?.recommended, "recommended", 500), text(a.chosen ?? base?.chosen, "chosen", 500));
   return {
     at: a.at != null ? atOf(a.at) : nowS(),
     project: text(a.project ?? base?.project, "project", 60, true),
     kind,
     title: text(a.title ?? base?.title, "title", 200, true),
-    recommended: text(a.recommended ?? base?.recommended, "recommended", 500),
-    chosen: text(a.chosen ?? base?.chosen, "chosen", 500),
+    ...f,
     ...b,
     actor: ctx.actor,
     status,
@@ -326,6 +352,27 @@ function build(db: Database, ctx: Ctx, a: DecideIn, base?: Out, w: WriteOpts = {
     agent: text(a.agent ?? base?.agent, "agent", 60),
     review: w.review ? JSON.stringify(w.review) : "",
   };
+}
+
+/**
+ * The field rule, at write time (docs/decisions.md, "Fields"): a row applied or pending the owner says what was
+ * chosen or done; a decision kind names the recommended path; an action row that names none records ONLY_PATH. A
+ * reversal (the owner's call on a row as it stands) and the rows grants and reviews write are outside it.
+ */
+function fieldsFor(kind: string, status: Status, recommended: string, chosen: string): { recommended: string; chosen: string } {
+  if (status === "reversed" || OWN_WRITER_KINDS.has(kind)) return { recommended, chosen };
+  if (!chosen && needsChosen(kind, status))
+    bad(`a row that is ${status} says what was chosen or done: --chosen is required`, `pass --chosen "<what was done, e.g. merged !123 at 1a2b3c4d>"${status === "pending owner" ? ' (or "waits on the owner: …")' : ""}`);
+  if (!recommended && DECISION_KINDS.has(kind))
+    bad(`a ${kind} row names the recommended path: --recommended is required`, `pass --recommended "<the path you recommended>" (an action with no alternative is a kind such as run, merge or publish, where it defaults to "${ONLY_PATH}")`);
+  return { recommended: recommended || ONLY_PATH, chosen };
+}
+
+/** The line a write adds when it filled recommended with ONLY_PATH itself, so the caller sees it. */
+function defaultedNote(db: Database, a: DecideIn, r: Out): string {
+  if (r.recommended !== ONLY_PATH || String(a.recommended ?? "").trim()) return "";
+  if (r.supersedes != null && get(db, r.supersedes).recommended === ONLY_PATH) return "";
+  return `\nrecommended: "${ONLY_PATH}" (an action row with no --recommended; pass --recommended "…" to name the path)`;
 }
 
 export function decide(db: Database, ctx: Ctx, a: DecideIn): Out {
@@ -472,6 +519,54 @@ export function addKind(db: Database, ctx: Ctx, kind: unknown, summary: unknown)
   return { kind: k, summary: s };
 }
 
+// ---- backfilling the fields rows were written without ----
+
+/** The reason every backfill row carries: the row it supersedes was written before the field rule. */
+export const BACKFILL_WHY = "backfill: field not recorded at write time";
+const SHA = /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/;
+/** The commit an evidence line lands on: the far end of a range (a..b), else its first sha. */
+const shaIn = (evidence: string) => /\b([0-9a-f]{7,40})\.\.([0-9a-f]{7,40})\b/.exec(evidence)?.[2] ?? SHA.exec(evidence)?.[0] ?? "";
+
+/** What an action row did, read from its title (less the agent before its colon) and the sha its evidence lands on. */
+export function proposeChosen(r: Pick<Out, "title" | "evidence">): string {
+  const action = r.title.trim().replace(/^[\w][\w.-]{0,39}:\s+/, "");
+  const sha = SHA.test(action) ? "" : shaIn(r.evidence);
+  if (!sha) return clip(action, 500);
+  const m = /^(.*?)(\s+\([^()]*\))$/.exec(action); // "merged !123 (the fix)" → "merged !123 at 1a2b3c4d (the fix)"
+  return clip(m ? `${m[1]} at ${sha}${m[2]}` : `${action} at ${sha}`, 500);
+}
+
+export interface Backfill { id: number; kind: string; title: string; chosen: string; recommended: string; skip: string | null; row: number | null }
+
+/**
+ * The current rows that say neither what was chosen nor (for a decision kind) the recommended path, and what a
+ * backfill writes for each: a supersede row with chosen read from the row (proposeChosen), recommended ONLY_PATH
+ * for an action row, and BACKFILL_WHY. It only adds rows; a decision row without its recommended path is skipped,
+ * since nothing in the row says what was recommended. The owner or the master.
+ */
+export function backfillFields(db: Database, ctx: Ctx, apply: boolean): Backfill[] {
+  if (!isOwner(ctx) && ctx.role !== "master") throw new BoardError("only the owner or the master backfills ledger fields", "forbidden", "ask the master to run it");
+  const out: Backfill[] = all(db).filter((r) => r.current && r.missing.includes("chosen")).map((r) => {
+    const skip = !r.recommended && DECISION_KINDS.has(r.kind) ? `a ${r.kind} row: its recommended path isn't in the row; the pane that wrote it supersedes it` : null;
+    return { id: r.id, kind: r.kind, title: r.title, chosen: proposeChosen(r), recommended: r.recommended || ONLY_PATH, skip, row: null };
+  });
+  if (!apply) return out;
+  const write = () => { for (const b of out.filter((x) => !x.skip)) {
+    const old = get(db, b.id);
+    b.row = supersede(db, ctx, b.id, { chosen: b.chosen, recommended: b.recommended, why: clip(old.status_why ? `${old.status_why}; ${BACKFILL_WHY}` : BACKFILL_WHY, 300) }).id;
+  } };
+  db.inTransaction ? write() : db.transaction(write).immediate();
+  return out;
+}
+
+export function backfillText(rows: Backfill[], applied: boolean): string {
+  if (!rows.length) return "every current row carries its fields: nothing to backfill";
+  const todo = rows.filter((b) => !b.skip), skipped = rows.length - todo.length;
+  return [...rows.map((b) => b.skip ? `D${b.id} skipped: ${b.skip}` : `D${b.id}${b.row ? ` → D${b.row}` : ""}  chosen "${clip(b.chosen, 90)}" · recommended "${b.recommended}"`), "",
+    applied ? `backfilled ${todo.length} (each a supersede row: ${BACKFILL_WHY})${skipped ? `, ${skipped} skipped` : ""}`
+      : `${todo.length} to backfill${skipped ? `, ${skipped} skipped` : ""}; write them: chaos decide backfill-fields --apply`].join("\n");
+}
+
 // ---- importing a ledger file ----
 
 export const TSV_COLUMNS = ["date", "project", "kind", "title", "recommended", "chosen", "basis", "status", "evidence"] as const;
@@ -514,9 +609,9 @@ export function importTsv(db: Database, ctx: Ctx, body: string, dryRun = false):
       else b = basisFor(db, basis);
       const st = fileStatus(status);
       if (st.status === "reversed") ownerOnly(ctx, "marks a row reversed");
+      const fl = fieldsFor(k, st.status, text(recommended, "recommended", 500), text(chosen, "chosen", 500));
       rows.push({ line, f: {
-        at: atOf(date), project: text(project, "project", 60, true), kind: k, title: text(title, "title", 200, true), recommended: text(recommended, "recommended", 500),
-        chosen: text(chosen, "chosen", 500), ...b, actor: ctx.actor, status: st.status, status_why: text(st.why, "why", 300), evidence: text(evidence, "evidence", 2000),
+        at: atOf(date), project: text(project, "project", 60, true), kind: k, title: text(title, "title", 200, true), ...fl, ...b, actor: ctx.actor, status: st.status, status_why: text(st.why, "why", 300), evidence: text(evidence, "evidence", 2000),
         scope: "", excludes: "", links: "[]", supersedes: null, reverses: null, import_key: key,
       } });
     } catch (e) {
@@ -589,7 +684,7 @@ export function detailText(db: Database, r: Out): string {
     row("Status", `${r.shown_status}${r.status_why ? ` (${r.status_why})` : ""}${r.superseded_by ? ` by D${r.superseded_by}` : ""}`),
     row("Project", r.project), row("Kind", r.kind), row("When", day(r.at)), row("By", r.by), row("Agent", r.agent),
     row("Running", r.current && r.active_since != null ? `for ${spanText(Math.max(0, nowS() - r.active_since))}` : null), row("Ran", r.ran_s != null ? spanText(r.ran_s) : null),
-    row("Recommended", r.recommended), row("Chosen", r.chosen),
+    row("Recommended", r.recommended || (r.missing.includes("recommended") ? "not recorded" : "")), row("Chosen", r.chosen || (r.missing.includes("chosen") ? "not recorded" : "")),
     row("Basis", `${BASIS_LABEL[r.basis]}${r.basis_ref ? `: ${r.basis_ref}` : ""}${g ? ` (D${g.id})` : ""}`),
     row("Scope", r.scope), row("Excludes", r.excludes.join("; ")),
     row("Evidence", r.evidence), row("Links", r.links.map((x) => `#${x}`).join(" ")),
@@ -629,15 +724,15 @@ const ROW_PROPS = {
 export const COMMANDS: Command[] = [
   {
     name: "decide", tool: "decide", write: true,
-    summary: `Add a row to the decision ledger: what was decided or done, the recommended path, what was chosen, on what basis (${BASIS_FORMS}), its status and evidence. Attributed to the calling pane; append-only (correct with decide supersede).`,
+    summary: `Add a row to the decision ledger: what was decided or done, the recommended path, what was chosen, on what basis (${BASIS_FORMS}), its status and evidence. A row applied or pending the owner needs --chosen; a decision kind (${[...DECISION_KINDS].join(", ")}) needs --recommended, and an action row without one records "${ONLY_PATH}". Attributed to the calling pane; append-only (correct with decide supersede).`,
     props: { title: s("what was decided or done"), ...ROW_PROPS }, required: ["title", "project", "kind", "basis"], positional: ["title"],
-    run: (db, a, ctx) => { const r = decide(db, ctx, a); return { decision: r, compact: lineOf(r) }; },
+    run: (db, a, ctx) => { const r = decide(db, ctx, a); return { decision: r, compact: `${lineOf(r)}${defaultedNote(db, a, r)}` }; },
   },
   {
     name: "decide.supersede", tool: "decide_supersede", write: true,
     summary: "Correct or move on a row: a new row that supersedes it, with what changed (--status, --chosen, --evidence, …) and the rest carried over. --status reversed is the owner's only.",
     props: { id: { type: "integer", description: "the row (D<id>)" }, title: s("a new title"), ...ROW_PROPS }, required: ["id"], positional: ["id"],
-    run: (db, a, ctx) => { const { id, ...rest } = a; const r = supersede(db, ctx, Number(id), rest); return { decision: r, compact: lineOf(r) }; },
+    run: (db, a, ctx) => { const { id, ...rest } = a; const r = supersede(db, ctx, Number(id), rest); return { decision: r, compact: `${lineOf(r)}${defaultedNote(db, rest, r)}` }; },
   },
   {
     name: "decide.start", tool: "decide_start", write: true,
@@ -645,18 +740,18 @@ export const COMMANDS: Command[] = [
     props: { title: s("what the agent is doing"), agent: s("the agent's name (default: the title's word before a colon)"), project: ROW_PROPS.project, kind: ROW_PROPS.kind, basis: ROW_PROPS.basis,
       recommended: ROW_PROPS.recommended, why: ROW_PROPS.why, evidence: ROW_PROPS.evidence, link: ROW_PROPS.link, status: s("in progress, the only status a started row has (its end is decide finish)") },
     required: ["title", "project"], positional: ["title"],
-    run: (db, a, ctx) => { const r = start(db, ctx, a); return { decision: r, id: r.id, compact: `D${r.id}  in progress  ${r.project}  ${r.title} | ${r.agent ? `agent ${r.agent}, ` : ""}pane ${r.by}\nfinish it: chaos decide finish ${r.id} --status applied --chosen "…" --evidence "…"` }; },
+    run: (db, a, ctx) => { const r = start(db, ctx, a); return { decision: r, id: r.id, compact: `D${r.id}  in progress  ${r.project}  ${r.title} | ${r.agent ? `agent ${r.agent}, ` : ""}pane ${r.by}${defaultedNote(db, a, r)}\nfinish it: chaos decide finish ${r.id} --status applied --chosen "…" --evidence "…"` }; },
   },
   {
     name: "decide.finish", tool: "decide_finish", write: true,
     summary: "End a row in progress: a row that supersedes it with how it ended (--status applied, pending owner or held), what was done, the evidence, and how long it ran.",
     props: { id: { type: "integer", description: "the row in progress (D<id>)" }, status: s("how it ended: applied, pending owner, held (reversed: the owner's only)"),
-      chosen: ROW_PROPS.chosen, why: ROW_PROPS.why, evidence: ROW_PROPS.evidence, link: ROW_PROPS.link },
+      recommended: ROW_PROPS.recommended, chosen: ROW_PROPS.chosen, why: ROW_PROPS.why, evidence: ROW_PROPS.evidence, link: ROW_PROPS.link },
     required: ["id", "status"], positional: ["id"],
     run: (db, a, ctx) => {
       const { id, ...rest } = a;
       const r = finish(db, ctx, Number(id), rest);
-      return { decision: r, ran_s: r.ran_s, compact: `${lineOf(r)}${r.ran_s != null ? `\nran ${spanText(r.ran_s)} (D${r.supersedes} → D${r.id})` : ""}` };
+      return { decision: r, ran_s: r.ran_s, compact: `${lineOf(r)}${defaultedNote(db, rest, r)}${r.ran_s != null ? `\nran ${spanText(r.ran_s)} (D${r.supersedes} → D${r.id})` : ""}` };
     },
   },
   {
@@ -681,6 +776,16 @@ export const COMMANDS: Command[] = [
       if (!(await f.exists())) throw new BoardError(`no file at ${a.file}`, "not_found", "pass the path of the .tsv file");
       const r = importTsv(db, ctx, await f.text(), !!a.dry_run);
       return { ...r, compact: `${a.dry_run ? `checked ${r.rows} new` : `added ${r.added.length}`}, skipped ${r.skipped.length} already in the ledger` };
+    },
+  },
+  {
+    name: "decide.backfill-fields", tool: "decide_backfill_fields", write: true,
+    summary: `Backfill the fields rows were written without (the owner or the master): each current row applied or pending the owner with no chosen gets a supersede row with chosen read from its title and evidence, recommended "${ONLY_PATH}" for an action row, and the reason "${BACKFILL_WHY}". Only adds rows; --dry-run (the default) lists them, --apply writes them.`,
+    props: { dry_run: { type: "boolean", description: "list what it would write (the default)" }, apply: { type: "boolean", description: "write the supersede rows" } },
+    run: (db, a, ctx) => {
+      if (a.apply && a.dry_run) bad("--dry-run and --apply together", "pass one: --dry-run lists, --apply writes");
+      const rows = backfillFields(db, ctx, !!a.apply);
+      return { rows, applied: !!a.apply, compact: backfillText(rows, !!a.apply) };
     },
   },
   {

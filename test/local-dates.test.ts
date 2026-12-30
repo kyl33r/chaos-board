@@ -8,9 +8,9 @@ const env = { ...board.env, TZ: "Pacific/Kiritimati" };
 afterAll(() => board.cleanup());
 
 test("a ledger row shows its local date; --at without a zone is local; the stored time stays UTC", async () => {
-  const utc = await run(env, ["decide", "ship it", "--project", "demo", "--kind", "decision", "--basis", "judgment", "--at", "2026-12-27T15:00:00Z", "--json"]);
+  const utc = await run(env, ["decide", "ship it", "--project", "demo", "--kind", "decision", "--basis", "judgment", "--recommended", "ship", "--chosen", "shipped", "--at", "2026-12-27T15:00:00Z", "--json"]);
   expect(utc.out.decision.at).toBe(Date.UTC(2026, 11, 27, 15) / 1000);
-  const local = await run(env, ["decide", "local day", "--project", "demo", "--kind", "decision", "--basis", "judgment", "--at", "2026-12-28", "--json"]);
+  const local = await run(env, ["decide", "local day", "--project", "demo", "--kind", "decision", "--basis", "judgment", "--recommended", "ship", "--chosen", "shipped", "--at", "2026-12-28", "--json"]);
   expect(local.out.decision.at).toBe(Date.UTC(2026, 11, 27, 10) / 1000); // local midnight on the 28th is 10:00 UTC on the 27th
   const lines = (await run(env, ["decisions"])).stdout;
   expect(lines).toMatch(/D1 +2026-12-28 /);

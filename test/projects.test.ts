@@ -28,8 +28,8 @@ await op("item.tag", { id: nested, tags: "+atlas" });
 await op("goal.link", { goal: beacon, item: push });
 await op("item.tag", { id: tagged, tags: "+beacon" });
 await op("pane.tags", { pane: "beacon-web", tags: "+beacon" });
-await op("decide", { title: "Merge tile fix", project: "Atlas", kind: "merge", basis: "owner", status: "pending owner" });
-await op("decide", { title: "Rota import", project: "beacon", kind: "design", basis: "owner", status: "applied" });
+await op("decide", { title: "Merge tile fix", project: "Atlas", kind: "merge", basis: "owner", chosen: "waits on the owner", status: "pending owner" });
+await op("decide", { title: "Rota import", project: "beacon", kind: "design", basis: "owner", recommended: "import it", chosen: "imported", status: "applied" });
 
 describe("membership: one index for every page", () => {
   const ix = projectIndex(db);

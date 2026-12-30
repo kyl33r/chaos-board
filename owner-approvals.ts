@@ -199,7 +199,7 @@ function recordIn(db: Database, ctx: Ctx, by: (typeof OWNER_CHANNELS)[number], o
   const journal = append(db, { actor: by, session: ctx.session ?? null, pane: "", mode: "approval", command: journalLine({ ...base, digest }), class: "approval", decision: "allowed", by: "owner", exit: 0 });
   const id = Number(db.run("INSERT INTO owner_approvals (at, kind, what, binding, pane, until, uses, by, digest, journal, proof, request_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     [now, base.kind, base.what, JSON.stringify(o.act.binding), base.pane, base.until, base.uses, by, digest, journal, o.proof ?? null, o.request ?? null]).lastInsertRowid);
-  const row = ledger.decide(db, ctx, { kind: ledgerKind(base.kind), project: "all", title: `Owner approved: ${base.what} (for ${base.pane})`, chosen: base.what,
+  const row = ledger.decide(db, ctx, { kind: ledgerKind(base.kind), project: "all", title: `Owner approved: ${base.what} (for ${base.pane})`, recommended: base.what, chosen: base.what,
     basis: `owner:approval A${id}`, status: "pending", why: `A${id}: ${base.uses} use${base.uses === 1 ? "" : "s"} until ${localDay(base.until * 1000)}; the pane runs chaos approval check --use` });
   db.run("UPDATE owner_approvals SET ledger_id = ? WHERE id = ?", [row.id, id]);
   if (o.request != null) db.run("UPDATE approval_requests SET state = 'approved', approval_id = ?, decided_at = ?, decided_by = ? WHERE id = ?", [id, now, by, o.request]);
@@ -287,7 +287,7 @@ export function check(db: Database, ctx: Ctx, a: { pane?: unknown; what?: unknow
   return db.transaction(() => {
     const n = db.run("UPDATE owner_approvals SET used = used + 1 WHERE id = ? AND used < uses AND revoked_at IS NULL", [live.id]).changes;
     if (!n) return { ok: false, approval: get(db, live.id), why: `A${live.id} was used up a moment ago` } as CheckOut;
-    const row = ledger.decide(db, ctx, { kind: ledgerKind(live.kind), project: "all", title: live.what, chosen: live.what, basis: `owner:approval A${live.id}`, status: "in progress",
+    const row = ledger.decide(db, ctx, { kind: ledgerKind(live.kind), project: "all", title: live.what, recommended: live.what, chosen: live.what, basis: `owner:approval A${live.id}`, status: "in progress",
       why: `${pane} used owner approval A${live.id} (${live.used + 1} of ${live.uses})` });
     db.run("INSERT INTO approval_uses (approval_id, at, pane, ledger_id) VALUES (?, ?, ?, ?)", [live.id, now, pane, row.id]);
     logEvent(db, ctx, {}, `owner approval A${live.id} used by ${pane}`);

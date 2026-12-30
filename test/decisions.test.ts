@@ -57,11 +57,11 @@ describe("writing rows", () => {
     const e = await refusal(decide({ title: "Logo pass", project: "beta", kind: "branding", basis: "default" }));
     expect(e.fix).toBe('add it: chaos decide kind branding "<what it is>" (chaos decisions kinds lists them)');
     await call(db, "decide.kind", { kind: "branding", summary: "logos and names" }, agent);
-    expect((await decide({ title: "Logo pass", project: "beta", kind: "branding", basis: "default" })).kind).toBe("branding");
+    expect((await decide({ title: "Logo pass", project: "beta", kind: "branding", basis: "default", chosen: "new logo" })).kind).toBe("branding");
     expect((await refusal(call(db, "decide.kind", { kind: "branding", summary: "again" }, agent))).code).toBe("conflict");
   });
   test("a secret value is refused, not stored", async () => {
-    const e = await refusal(decide({ title: "Rotate", project: "beta", kind: "identity", basis: "default", evidence: "API_TOKEN=abc123def456" }));
+    const e = await refusal(decide({ title: "Rotate", project: "beta", kind: "identity", basis: "default", recommended: "rotate it", chosen: "rotated", evidence: "API_TOKEN=abc123def456" }));
     expect(e.message).toBe("--evidence looks like it holds a secret value");
   });
   test("a recommendation starts pending the owner", async () => {

@@ -70,9 +70,9 @@ describe("marking", () => {
     expect(row(`item:${id}`)!.resolved!.why).toBe(`#${target} is done`);
   });
   test("a pending ledger row the owner's later row cites is marked, with the supersede line", async () => {
-    const d = await decide({ title: "Storage reserve 15% to 8%", project: "alpha", kind: "settings", recommended: "8%", basis: "judgment", status: "pending owner" });
+    const d = await decide({ title: "Storage reserve 15% to 8%", project: "alpha", kind: "settings", recommended: "8%", chosen: "waits on the owner", basis: "judgment", status: "pending owner" });
     expect(row(`decision:${d.id}`)!.resolved).toBeUndefined();
-    const o = await decide({ title: "Reserve set to 8%", project: "alpha", kind: "settings", chosen: `8%, as D${d.id} recommended`, basis: "owner" }, OWNER);
+    const o = await decide({ title: "Reserve set to 8%", project: "alpha", kind: "settings", recommended: "8%", chosen: `8%, as D${d.id} recommended`, basis: "owner" }, OWNER);
     const r = row(`decision:${d.id}`)!;
     expect(r.resolved!.why).toMatch(new RegExp(`^the owner decided it in D${o.id} `));
     expect(r.resolved!.close).toBe(`chaos decide supersede ${d.id} --status applied --basis owner --why "resolved elsewhere: ${r.resolved!.why}"`);

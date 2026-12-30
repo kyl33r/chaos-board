@@ -20,7 +20,7 @@ const PAGE: Ctx = { actor: "ui", role: "owner", browser: true };
 const agent: Ctx = { actor: "cli:pane-a", role: "agent" };
 const viaRule: Ctx = { actor: "cli:pane-a", role: "owner", granted: "decide ok" };
 const refusal = async (p: Promise<unknown>) => { try { await p; } catch (e) { return errorOut(e).error as { code: string; message: string; fix: string }; } throw new Error("not refused"); };
-const decide = async (a: Record<string, unknown>, ctx: Ctx = agent) => ((await call(db, "decide", { project: "alpha", kind: "decision", basis: "judgment", ...a }, ctx)) as any).decision;
+const decide = async (a: Record<string, unknown>, ctx: Ctx = agent) => ((await call(db, "decide", { project: "alpha", kind: "decision", basis: "judgment", recommended: "go ahead", chosen: "done", ...a }, ctx)) as any).decision;
 const queued = (o = {}) => queue(db, o).units.flatMap((u) => u.rows.map((r) => r.id));
 
 describe("what waits for review", () => {

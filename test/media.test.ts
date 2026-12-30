@@ -108,7 +108,7 @@ describe("--attach on the reporting commands", () => {
     const r = (await call(db, "item.report", { id, text: "pushed the fix", attach: [file("r.png", png(6, 6, [], 3))] }, agent)) as any;
     expect(r.attachments[0]).toMatchObject({ kind: "report", target: r.report });
     expect(r.attachments[0].path).toBeUndefined(); // the local path stays out of results
-    const d = (await call(db, "decide", { title: "Ship the gallery", project: "demo", kind: "design", basis: "judgment", attach: [file("d.png", png(7, 7, [], 4))] }, agent)) as any;
+    const d = (await call(db, "decide", { title: "Ship the gallery", project: "demo", kind: "design", basis: "judgment", recommended: "ship it", chosen: "shipped", attach: [file("d.png", png(7, 7, [], 4))] }, agent)) as any;
     expect(d.decision.media).toBe(d.attachments[0].sha256);
     expect(d.compact).toContain("attached");
     const done = (await call(db, "item.done", { id, evidence: "merged", attach: [file("d2.png", png(8, 8, [], 5))] }, agent)) as any;
@@ -157,7 +157,7 @@ describe("trust: the chains catch a swap", () => {
   });
 
   test("decision rows written before media still verify: the hashes join the digest only when present", async () => {
-    await call(db, "decide", { title: "No files", project: "demo", kind: "design", basis: "judgment" }, agent);
+    await call(db, "decide", { title: "No files", project: "demo", kind: "design", basis: "judgment", recommended: "one page", chosen: "one page" }, agent);
     expect(verify(db).decisions.ok).toBe(true);
   });
 });

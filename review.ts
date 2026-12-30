@@ -35,7 +35,7 @@ const optionOf = (s: string) => (/\boption\s*\(?([a-d1-9])\b/i.exec(s) ?? /^\s*(
  * accepted, landed, …), it shares under a third of the recommendation's words.
  */
 export function differs(r: Pick<Out, "chosen" | "recommended">): boolean {
-  if (!r.chosen || !r.recommended) return false;
+  if (!r.chosen || !r.recommended || r.recommended === L.ONLY_PATH) return false; // not recorded, or an action with no other path: nothing to judge
   const c = norm(r.chosen), rec = norm(r.recommended);
   if (c === rec) return false;
   const has = (s: string, w: string) => new RegExp(`\\b${w.slice(0, Math.max(4, w.length - 2))}`).test(s);
@@ -190,7 +190,7 @@ export function reviewFacts(db: Database, rows: Out[]) {
 
 // ---- the queue ----
 
-export interface QueueOpts { goal?: number; basis?: string | string[]; all?: boolean; differs?: boolean; project?: string; text?: string }
+export interface QueueOpts { goal?: number; basis?: string | string[]; all?: boolean; differs?: boolean; missing?: boolean; project?: string; text?: string }
 export interface Unit { run: number | null; head: Out; rows: Out[] }
 
 /** What waits for the owner's review, oldest first, folded by run: each unit is a run (its head row and the rows in it) or one row. */
@@ -201,7 +201,7 @@ export function queue(db: Database, o: QueueOpts = {}) {
   const goalOf = o.goal != null ? goalsOf(db, rows, runs, rv.linked).of : null;
   if (o.goal != null && !db.query("SELECT 1 FROM items WHERE id = ? AND kind = 'goal'").get(o.goal)) throw new BoardError(`#${o.goal} isn't a goal`, "not_found", "chaos goals lists them");
   const q = o.text?.trim().toLowerCase();
-  const keep = (r: Out) => reviewable(r) && bases.includes(r.basis) && (o.all || !rv.seen.has(r.id)) && (!o.differs || differs(r))
+  const keep = (r: Out) => reviewable(r) && bases.includes(r.basis) && (o.all || !rv.seen.has(r.id)) && (!o.differs || differs(r)) && (!o.missing || r.missing.length > 0)
     && (!o.project || r.project.toLowerCase() === o.project.trim().toLowerCase()) && (!goalOf || (goalOf.get(r.id) ?? []).some((x) => x.goal === o.goal))
     && (!q || [r.title, r.recommended, r.chosen, r.evidence, r.status_why].some((s) => s.toLowerCase().includes(q)));
   const units = new Map<string, Unit>();
@@ -226,7 +226,7 @@ export function cursorText(last: { id: number; at: number } | null, newSince: nu
 export function queueText(qv: ReturnType<typeof queue>): string {
   const head = `${cursorText(qv.last, qv.new_since)} · ${qv.count} to review (basis: ${qv.bases.length === L.BASES.length ? "every basis" : qv.bases.join(", ")})`;
   if (!qv.units.length) return `${head}\nnothing waits for your review`;
-  const line = (r: Out, pre = "") => `${pre}${L.lineOf(r)}${differs(r) ? " | ≠ recommended" : ""}${qv.seen.has(r.id) ? ` | reviewed ${qv.seen.get(r.id)!.v}` : ""}`;
+  const line = (r: Out, pre = "") => `${pre}${L.lineOf(r)}${differs(r) ? " | ≠ recommended" : ""}${r.missing.length ? ` | ${r.missing.join(", ")} not recorded` : ""}${qv.seen.has(r.id) ? ` | reviewed ${qv.seen.get(r.id)!.v}` : ""}`;
   const lines = qv.units.flatMap((u) => u.run == null ? [line(u.rows[0])]
     : [line(u.head, u.rows.includes(u.head) ? "" : "(run) "), ...u.rows.filter((r) => r !== u.head).map((r) => line(r, "  └ "))]);
   const ids = qv.units.flatMap((u) => u.rows.map((r) => r.id));
@@ -307,6 +307,7 @@ export const COMMANDS: Command[] = [
     name: "decide.review", tool: "decide_review",
     summary: "What waits for the owner's review: every row an agent wrote (any basis, the owner's word included; not grants, not the owner's own rows), oldest first, a run folded under its start row, with the cursor (last reviewed, N new since) and a mark where chosen differs from recommended. Read-only.",
     props: { goal: { type: "integer", description: "only rows that belong to this goal" }, basis: s(`only these bases, comma-separated (default ${REVIEW_BASES.join(",")})`), differs: { type: "boolean", description: "only rows whose chosen differs from recommended" },
+      missing: { type: "boolean", description: "only rows missing a field (recommended, or chosen on a row applied or pending the owner), written before the field rule" },
       project: s("only this project"), text: s("only rows whose words contain this"), all: { type: "boolean", description: "include rows already reviewed" } },
     run: (db, a) => { const qv = queue(db, a); return { units: qv.units, count: qv.count, last: qv.last, new_since: qv.new_since, bases: qv.bases, compact: queueText(qv) }; },
   },
