@@ -531,6 +531,15 @@ function tableOverviewCard(t, rank, isInbox) {
     rest > 0 ? h("a", { "data-op": "focus", class: "gwmore", href }, `+${rest} more`) : null), (id) => op("item.move", { id, table: t.name }), null);
 }
 
+/** A table's overview card by table id, for the Board's grid (public/layout.js); null before the board is read. */
+globalThis.BoardTables = {
+  card(id) {
+    if (!S) return null;
+    const t = [...S.focus, S.inbox].find((x) => x.id === id);
+    return t ? tableOverviewCard(t, t === S.inbox ? 0 : S.focus.indexOf(t) + 1, t === S.inbox) : null;
+  },
+};
+
 /** The breadcrumb over a table's page and an item's page: Board › Launch › 3. Title. */
 function renderCrumbs(names = {}) {
   const el = document.getElementById("crumbs");
@@ -576,7 +585,8 @@ function render(s) {
   // ?view=needs: the Full list of Next 3 (public/next.js), its filters in the URL; the tables stay hidden.
   if (viewKey() === "needs") NextView.table(document.getElementById("focus"));
   else if (viewKey() === "columns" && GROUP === "tag") document.getElementById("focus").replaceChildren(...tagColumns(focusTables));
-  else if (!SCOPE && viewKey() === "list") document.getElementById("focus").replaceChildren(h("div", { class: "tcards" }, ...focusTables.map((t) => tableOverviewCard(t, s.focus.indexOf(t) + 1, false)), tableOverviewCard(s.inbox, 0, true)));
+  // The overview's table cards are cards on the Board's grid when it draws (public/layout.js); else they are drawn here.
+  else if (!SCOPE && viewKey() === "list") document.getElementById("focus").replaceChildren(globalThis.BoardLayout?.active() ? "" : h("div", { class: "tcards" }, ...focusTables.map((t) => tableOverviewCard(t, s.focus.indexOf(t) + 1, false)), tableOverviewCard(s.inbox, 0, true)));
   else document.getElementById("focus").replaceChildren(...focusTables.map((t) => tableCard(t, s.focus.indexOf(t) + 1, t === s.inbox)));
   if (!ITEM_PAGE && ROUTE.view !== "move") renderCrumbs(); // a move page (public/pages/move.js) draws its own trail
   document.getElementById("parked").replaceChildren(...s.parked.map((t) =>
@@ -596,7 +606,7 @@ function render(s) {
   if (drawerOpen() && drawerFor != null) loadDrawer(drawerFor);
   clampPills();
   if (first) applyView();
-  globalThis.Glance?.render(); // the glance's Your moves and table counts read this state
+  globalThis.Glance?.render(); // the glance's Your moves, table counts and the grid's table cards read this state
 }
 
 /** Is the person typing? Only a text box that holds text holds back a live refresh (not an empty reply box, not a checkbox). */

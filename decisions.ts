@@ -37,6 +37,7 @@ export const KINDS: readonly { kind: string; summary: string }[] = [
   { kind: "status", summary: "a status or report format" },
   { kind: "panes", summary: "opening, closing or routing panes" },
   { kind: "kind", summary: "a kind registry change" },
+  { kind: "card", summary: "a Board card added, changed, moved or removed (cards.ts)" },
   { kind: "review", summary: "the owner's review of rows: OK, a question, or a link to a goal (review.ts; the owner only)" },
 ];
 
