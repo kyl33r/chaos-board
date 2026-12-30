@@ -175,7 +175,7 @@ export function serve(port: number) {
       // A tag whose focus was closed (and not reopened) is dropped, and named, so a fresh page never starts
       // on a finished focus; Settings flags the stale default until the owner resets it.
       if (url.pathname === "/api/filter-defaults") return Response.json((await import("./settings")).filterDefaults(db));
-      const path = PAGE_URLS.includes(url.pathname) || /^\/(?:work\/)?item\/\d+$/.test(url.pathname) || /^\/work\/board\/t\/[^/]+$/.test(url.pathname) || /^\/work\/move\/\d+$/.test(url.pathname) || /^\/map\/[a-z][a-z-]*$/.test(url.pathname) ? "/index.html" : url.pathname;
+      const path = PAGE_URLS.includes(url.pathname) || /^\/(?:work\/)?item\/\d+$/.test(url.pathname) || /^\/work\/board\/t\/[^/]+$/.test(url.pathname) || /^\/work\/move\/\d+$/.test(url.pathname) || /^\/work\/board\/(compute|moves|running|goals|spend|schedules|review|health)$/.test(url.pathname) || /^\/map\/[a-z][a-z-]*$/.test(url.pathname) ? "/index.html" : url.pathname;
       if (path.includes("..")) return new Response("no", { status: 400 });
       const f = Bun.file(PUBLIC + path);
       if (!(await f.exists())) return new Response("not found", { status: 404 });

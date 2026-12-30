@@ -127,6 +127,14 @@ describe("the compute strip", () => {
     expect([one().state, one().causes]).toEqual(["red", ["memory pressure critical"]]);
     expect(G.cardTitle(one())).toContain("red, act now: memory pressure critical");
   });
+  test("the attention line: every alert across machines, red first, each in a few words with its cause beside it", () => {
+    const c = compute();
+    c.hosts[1].disk.min_free_bytes = 200 * 2 ** 30; // build-1 under its floor: red
+    const list = G.attention(G.strip(M.merge(c, worldRuns())));
+    expect(list.map((a: any) => [a.key, a.state, a.short])).toEqual([["build-1", "red", "disk 180G free · under floor"], ["gpu-box", "amber", "disk 94% full"]]);
+    expect(list[0].why).toContain("under the 200G floor");
+    expect(G.attention(G.strip(M.merge(compute(), worldRuns())))).toEqual([{ key: "gpu-box", name: "gpu-box", here: false, state: "amber", why: "storage 6.2% free", short: "disk 94% full" }]);
+  });
   test("with no poller read, CPU comes from the last probe's top processes and says so", () => {
     const card = G.strip(M.merge(compute(), worldRuns()))[0]; // build-mac: no summed CPU; ps saw node 88% and chromium 31%
     expect([card.cpu, card.cpu_src]).toEqual([10, "top processes"]); // 119 over 12 cores
@@ -243,5 +251,11 @@ describe("levels: a page is a view and its params", () => {
     expect(R.up({ view: "move", params: { id: 7 } })).toEqual({ view: "board", params: {} });
     expect(R.crumbs(item, { item: "3. Wire the login form" }).map((c: any) => c.label)).toEqual(["Board", "Launch", "3. Wire the login form"]);
     expect([R.nested({ view: "board", params: {} }), R.nested(item)]).toEqual([false, true]);
+    for (const c of Object.keys(R.CARDS)) {
+      expect(R.parse(R.href(c, {}))).toEqual({ view: c, params: {} }); // each card's own view: /work/board/<card>
+      expect([R.isCard({ view: c }), R.up({ view: c, params: {} })]).toEqual([true, { view: "board", params: {} }]);
+    }
+    expect(R.parse("/work/board/nonsense")).toBeNull();
+    expect(R.crumbs({ view: "running", params: {} }).map((c: any) => c.label)).toEqual(["Board", "Running now"]);
   });
 });

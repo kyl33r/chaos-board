@@ -1,13 +1,15 @@
-// The Board's glance (docs/board-glance.md): every subpage as one widget at the top of the Board page, so the work in
-// flight reads in one look. Row 1 the compute strip; row 2 Your moves | Running now; row 3 Goals; row 4 the tiles
-// (Spend, Schedules, Review, Health, Panes); the tables follow. Each widget is the one frame (Glance.widget): a
-// headline, its top rows numbered, a link through to its page, and one line when empty. Widgets read the data their
-// pages already serve (no new endpoint, no new server loop) at a slow pace, and only while the Board is on screen;
-// GlanceCore (public/glance-core.js) holds the pure folding. The project scope applies to every row it can name.
+// The Board's glance (docs/board-glance.md): every subpage as one card at the top of the Board page, so the work in
+// flight reads in one look. Row 1 the compute attention line; row 2 Your moves | Running now; row 3 Goals; row 4 the
+// tiles (Spend, Schedules, Review, Health, Panes); the table cards follow. Each card is the one frame (Glance.widget):
+// a headline, at most three one-line rows, numbers first, and one line when empty. A click anywhere on a card opens its
+// own view (/work/board/<card>, public/cardviews.js); a row opens its own page, or a popover when a page would be too
+// much. Cards read the data their pages already serve (no new endpoint, no server loop) at a slow pace, only while the
+// Board is on screen; GlanceCore (public/glance-core.js) holds the pure folding. The project scope applies to every row.
 (() => {
   const root = document.getElementById("glance");
   if (!root) return;
   const C = globalThis.GlanceCore;
+  const ROUTE_NOW = Route.parse(location.pathname, location.search) ?? { view: "board", params: {} };
   const D = {}; // source → its last answer
   const at = {}; // source → when it was read (ms)
   // Each source and how often the glance reads it. The subpages' own cadence is the same or faster.
@@ -25,6 +27,7 @@
     health: { url: "/api/health", every: 60_000 },
     spend: { url: "/api/stats?by=item&since=24h", every: 300_000 },
     spend7: { url: "/api/stats?by=item&since=7d", every: 300_000 },
+    spendProj: { url: "/api/stats?by=project&since=7d", every: 300_000, only: "spend" }, // the Spend view's per-project table
   };
   // The Panes tile calls `chaos panes audit` only on a board whose registry has it (/api/ops says so).
   const PANES_AUDIT = "panes.audit";
@@ -32,97 +35,136 @@
 
   const age = (s) => (s == null ? "–" : s < 90 ? `${Math.round(s)}s` : s < 5400 ? `${Math.round(s / 60)}m` : s < 172800 ? `${(s / 3600).toFixed(1)}h` : `${Math.round(s / 86400)}d`);
   const tok = (n) => (n == null ? "–" : n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}K`);
+  const usd = (x) => (x == null ? "$–" : `$${x < 10 ? x.toFixed(2) : Math.round(x)}`);
   const inScope = (facts) => globalThis.Projects?.inScope(facts) ?? true;
   const midnight = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return Math.floor(d / 1000); };
   const copy = (line, what) => navigator.clipboard?.writeText(line).then(() => toast(`copied: ${line}${what ? ` (${what})` : ""}`), () => toast("couldn't copy", "err"));
   const pref = (k) => { try { return localStorage.getItem(k); } catch { return null; } }; // per-viewer display choices
   const setPref = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
   const onBoard = () => (typeof currentPage !== "function" || currentPage() === "board") && document.visibilityState !== "hidden";
+  const viewHref = (v) => Route.href(v, {});
+  const top = (xs, k) => ({ shown: xs.slice(0, k), more: Math.max(0, xs.length - k) });
+  const ROWS = 3; // rows a card shows on the overview; the rest are in its view
+
+  // ---- the popover: the detail of a small thing (a machine alert, a stat), with a link to its page ----
+  let pop = null;
+  function closePopover() { pop?.remove(); pop = null; removeEventListener("mousedown", awayPop, true); }
+  function awayPop(e) { if (pop && !pop.contains(e.target)) closePopover(); }
+  /** o: { title, state, facts: [[label, value]], text, link: {href, label, op} }. Esc or a click elsewhere closes it. */
+  function popover(anchor, o) {
+    closePopover();
+    pop = h("div", { class: "gpop", role: "dialog", "aria-label": o.title, tabindex: "-1" },
+      h("div", { class: "gpophead" }, o.state ? h("span", { class: `gdot s-${o.state}` }) : null, h("b", {}, o.title),
+        h("button", { type: "button", class: "gpopx", "data-op": "ui:close", "aria-label": "close", onclick: closePopover }, "✕")),
+      o.text ? h("p", { class: "gpoptext" }, o.text) : null,
+      o.facts?.length ? h("dl", { class: "gpopfacts" }, ...o.facts.filter(Boolean).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])) : null,
+      o.link ? h("a", { "data-op": o.link.op ?? "focus", class: "gpoplink", href: o.link.href }, `${o.link.label} ›`) : null);
+    const b = anchor.getBoundingClientRect();
+    pop.style.cssText = `top:${b.bottom + scrollY + 4}px;left:${Math.max(8, Math.min(b.left + scrollX, innerWidth - 340))}px`;
+    document.body.append(pop);
+    pop.focus();
+    pop.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); closePopover(); anchor.focus?.(); } });
+    setTimeout(() => addEventListener("mousedown", awayPop, true));
+  }
 
   // ---- the one frame ----
   /**
-   * A widget: { id, title, href (its page, filtered), headline, state (green|amber|red), rows (Nodes), more (how many
-   * rows it left out), empty (the one line it shows with no rows), body (a Node instead of rows), sub (a muted line under
-   * the head), tools (small controls at the head's end), op (the data-op of its links), cls }.
+   * A card: { id, view (its own view's route name), title, headline, state (green|amber|red), rows (Nodes), more (rows
+   * left out), empty (the one line it shows with no rows), body (a Node instead of rows), sub (a muted line), tools (small
+   * controls at the head's end), op (the data-op of its links), cls }. A click anywhere on it that isn't a link or a
+   * button opens its view; so does Enter when it has focus (j/k move between cards).
    */
   function widget(o) {
+    const href = o.view ? viewHref(o.view) : o.href;
     const empty = !o.body && !(o.rows ?? []).length;
-    const title = h("a", { "data-op": o.op ?? "focus", class: "gwtitle", href: o.href, title: `open ${o.title}` }, o.title);
-    if (empty) return h("section", { class: `gw gw-${o.id} gw-empty${o.cls ? ` ${o.cls}` : ""}`, "data-widget": o.id },
-      o.state ? h("span", { class: `gdot s-${o.state}`, role: "img", "aria-label": o.state }) : null, title, h("span", { class: "muted" }, o.empty ?? "nothing"), h("span", { class: "spacer" }), o.tools ?? null);
+    const title = h("a", { "data-op": o.op ?? "focus", class: "gwtitle", href, title: `open ${o.title}` }, o.title);
+    const card = (cls, ...kids) => h("section", { class: `gw gw-${o.id}${cls}${o.cls ? ` ${o.cls}` : ""}`, "data-widget": o.id, "data-card": href, tabindex: "0", "aria-label": `${o.title}: ${o.headline ?? o.empty ?? ""}`,
+      onclick: (e) => { if (!e.target.closest("a, button, input, select, summary, .gpop")) location.href = href; } }, ...kids);
+    if (empty) return card(" gw-empty", o.state ? h("span", { class: `gdot s-${o.state}`, role: "img", "aria-label": o.state }) : null, title, h("span", { class: "muted gwone" }, o.empty ?? "nothing"), h("span", { class: "spacer" }), o.tools ?? null);
     const head = h("div", { class: "gwhead" }, o.state ? h("span", { class: `gdot s-${o.state}`, role: "img", "aria-label": o.state }) : null, title,
       o.headline ? h("span", { class: "gwheadline" }, o.headline) : null, h("span", { class: "spacer" }), o.tools ?? null);
-    return h("section", { class: `gw gw-${o.id}${o.state ? ` s-${o.state}` : ""}${o.cls ? ` ${o.cls}` : ""}`, "data-widget": o.id }, head,
+    return card(o.state ? ` s-${o.state}` : "", head,
       o.sub ? h("div", { class: "gwsub muted" }, o.sub) : null,
       o.body ?? h("ol", { class: "gwrows" }, ...o.rows),
-      o.more ? h("a", { "data-op": o.op ?? "focus", class: "gwmore", href: o.href }, `+${o.more} more`) : null);
+      o.more ? h("a", { "data-op": o.op ?? "focus", class: "gwmore", href }, `+${o.more} more`) : null);
   }
-  /** A widget row: its number, its state dot, the text (a link through), muted facts after it, small actions at the end. */
+  /** A row: its number, its state dot, the text (its own page, or a popover via onclick), muted facts, small actions. One line. */
   function row(o) {
     return h("li", { class: `gwrow${o.state ? ` s-${o.state}` : ""}`, ...(o.n != null ? { value: String(o.n) } : {}), title: o.title ?? null },
       o.n != null ? h("span", { class: "gwn" }, String(o.n)) : null,
       o.state ? h("span", { class: `gdot s-${o.state}`, role: "img", "aria-label": o.state }) : null,
-      o.href || o.onclick ? h("a", { "data-op": o.op ?? "focus", class: "gwtext", href: o.href ?? "#", onclick: o.onclick ? (e) => { e.preventDefault(); o.onclick(); } : null }, o.text) : h("span", { class: "gwtext" }, o.text),
+      o.href || o.onclick ? h("a", { "data-op": o.op ?? "focus", class: "gwtext", href: o.href ?? "#", onclick: o.onclick ? (e) => { e.preventDefault(); o.onclick(e.currentTarget); } : null }, o.text) : h("span", { class: "gwtext" }, o.text),
       o.meta?.length ? h("span", { class: "gwmeta muted" }, o.meta.filter(Boolean).join(" · ")) : null,
       o.acts ?? null);
   }
-  const top = (xs, k) => ({ shown: xs.slice(0, k), more: Math.max(0, xs.length - k) });
 
-  // ---- row 1: the compute strip ----
-  function computeStrip(ms) {
-    if (!ms) return h("section", { class: "gw gw-compute gw-empty" }, h("span", { class: "gwtitle" }, "Compute"), h("span", { class: "muted" }, "reading machines…"));
-    const cards = C.strip(ms);
+  // ---- row 1: compute, as what needs attention across every machine ----
+  const machinesOf = () => (D.compute ? Machines.merge(D.compute, D.runs) : null);
+  function computeCard(ms) {
+    if (!ms) return widget({ id: "compute", view: "compute", op: "compute", title: "Compute", empty: "reading machines…" });
+    const cards = C.strip(ms), alerts = C.attention(cards);
+    const ok = cards.filter((c) => c.state === "green").length, bad = new Set(alerts.map((a) => a.key)).size;
+    const byKey = new Map(cards.map((c) => [c.key, c]));
     const worst = C.worst(cards.map((c) => c.state));
-    return h("section", { class: `gw gw-compute s-${worst}`, "data-widget": "compute", "aria-label": "Compute" },
-      h("a", { "data-op": "compute", class: "gwtitle", href: "/fleet/resources", title: "open Resources" }, "Compute"),
-      h("div", { class: "gcards" }, cards.map((c) => h("a", { "data-op": "compute", class: `gcard s-${c.state}${c.here ? " here" : ""}`, href: `/fleet/resources?m=${encodeURIComponent(c.key)}`,
-        title: `${C.cardTitle(c)}\nclick: this machine on Resources` },
-        h("span", { class: `gdot s-${c.state}` }), h("b", { class: "gcname" }, c.name),
-        ...C.cardFacts(c).map(([k, v]) => h("span", { class: "gcfact" }, h("span", { class: "muted" }, k), " ", v))))));
+    const okLine = h("span", { class: "gwmeta muted" }, `${ok} ok`);
+    if (!alerts.length) return widget({ id: "compute", view: "compute", op: "compute", title: "Compute", state: "green", empty: `${cards.length} machine${cards.length === 1 ? "" : "s"} ok` });
+    // One line: each alert as a chip, worst first; a chip opens the machine's detail in a popover.
+    return h("section", { class: `gw gw-compute s-${worst}`, "data-widget": "compute", "data-card": viewHref("compute"), tabindex: "0", "aria-label": `Compute: ${bad} of ${cards.length} machines need a look`,
+      onclick: (e) => { if (!e.target.closest("a, button, .gpop")) location.href = viewHref("compute"); } },
+      h("span", { class: `gdot s-${worst}` }),
+      h("a", { "data-op": "compute", class: "gwtitle", href: viewHref("compute") }, "Compute"),
+      h("span", { class: "gwheadline" }, `${bad} of ${cards.length} need a look`),
+      h("span", { class: "gattn" }, ...alerts.slice(0, 4).map((a) => h("button", { "data-op": "compute", type: "button", class: `gachip s-${a.state}`, title: a.why,
+        onclick: (e) => { e.stopPropagation(); machinePopover(e.currentTarget, byKey.get(a.key)); } }, h("b", {}, a.name), " ", a.short))),
+      alerts.length > 4 ? h("a", { "data-op": "compute", class: "gwmore", href: viewHref("compute") }, `+${alerts.length - 4}`) : null,
+      okLine);
+  }
+  function machinePopover(anchor, c) {
+    popover(anchor, { title: `${c.name}${c.here ? " (this machine)" : ""}`, state: c.state,
+      facts: [...C.cardFacts(c).map(([k, v]) => [k, v]), ...c.alerts.map((a) => [a.state === "red" ? "act now" : "look soon", a.why])],
+      link: { href: `/fleet/resources?m=${encodeURIComponent(c.key)}`, label: "open on Resources", op: "compute" } });
   }
 
   // ---- row 2: Your moves | Running now ----
   /** A move's own page when this board has one (route move {id}); until then its row on Focus. */
   const moveHref = (m) => (globalThis.Moves?.hasPage ? Route.href("move", { id: m.ids?.[0] ?? m.id }) : `/work/goals#move-${m.n}`);
   function moves() {
-    const focusMoves = "/work/goals#moves"; // every move, in order, on Focus
     if (globalThis.Moves?.data) { // the Your-moves list (public/moves.js, /api/moves): each row opens that move's page
       const ms = Moves.data.moves ?? [];
-      const { shown, more } = top(ms, 5);
-      return widget({ id: "moves", title: "Your moves", href: focusMoves, op: "goals", headline: `${ms.length} move${ms.length === 1 ? "" : "s"}`, state: ms.length ? "red" : "green",
+      const { shown, more } = top(ms, ROWS);
+      return widget({ id: "moves", view: "moves", op: "goals", title: "Your moves", headline: `${ms.length} move${ms.length === 1 ? "" : "s"}`, state: ms.length ? "red" : "green",
         more, empty: "nothing waits on you",
         rows: shown.map((m) => row({ n: m.n, text: m.title, href: moveHref(m), op: "goals", title: m.text,
-          meta: [m.cost_word, m.where_word, m.unblocks_n ? `unblocks ${m.unblocks_n}` : null],
-          acts: m.text ? h("button", { class: "gwact", type: "button", "data-op": "ui:copy-text", title: `copy: ${m.text}`, onclick: () => copy(m.text) }, "Copy") : null })) });
+          meta: [m.cost_word, m.unblocks_n ? `unblocks ${m.unblocks_n}` : null] })) });
     }
-    if (!S) return widget({ id: "moves", title: "Your moves", href: focusMoves, op: "goals", empty: "reading the board…" });
-    const all = [...S.focus, ...S.parked, S.inbox].flatMap((t) => t.items.map((i) => ({ ...i, table: t.name })));
-    const { moves: list, older } = C.movesFallback(all.filter((i) => inScope({ item: i.id, pane: i.owner_pane })));
-    const { shown, more } = top(list, 5);
-    const moveRow = (m) => row({ n: m.n, text: m.title, meta: [m.ask && m.ask !== m.title ? m.ask : null], href: Route.href("item", { id: m.id }), op: "show", title: m.ask || m.title,
-        acts: m.ask ? h("button", { class: "gwact", type: "button", "data-op": "ui:copy-text", title: `copy: ${m.ask}`, onclick: () => copy(m.ask) }, "Copy") : null });
-    // The rest, and the older ones (untouched for 3 days), are a link to Focus, where every move is listed in order.
-    const moreLink = (label, xs) => (xs.length ? h("a", { "data-op": "goals", class: "gwmore", href: focusMoves }, label) : null);
-    return widget({ id: "moves", title: "Your moves", href: focusMoves, op: "goals", headline: `${list.length} move${list.length === 1 ? "" : "s"}${older.length ? ` · ${older.length} older` : ""}`, state: list.length ? "red" : older.length ? "amber" : "green",
-      empty: "nothing waits on you",
-      body: list.length || older.length ? h("div", {}, h("ol", { class: "gwrows" }, ...shown.map(moveRow)), h("div", { class: "gwmores" }, moreLink(`+${more} more (#${shown.length + 1}–#${list.length})`, list.slice(5)), moreLink(`+${older.length} older`, older))) : null });
+    if (!S) return widget({ id: "moves", view: "moves", op: "goals", title: "Your moves", empty: "reading the board…" });
+    const { moves: list, older } = movesData();
+    const { shown, more } = top(list, ROWS);
+    return widget({ id: "moves", view: "moves", op: "goals", title: "Your moves", headline: `${list.length} move${list.length === 1 ? "" : "s"}${older.length ? ` · ${older.length} older` : ""}`, state: list.length ? "red" : older.length ? "amber" : "green",
+      more, empty: "nothing waits on you",
+      rows: shown.map((m) => row({ n: m.n, text: m.title, href: Route.href("item", { id: m.id }), op: "show", title: m.ask || m.title })) });
+  }
+  function movesData() {
+    const all = S ? [...S.focus, ...S.parked, S.inbox].flatMap((t) => t.items.map((i) => ({ ...i, table: t.name }))) : [];
+    return C.movesFallback(all.filter((i) => inScope({ item: i.id, pane: i.owner_pane })));
   }
   function hereKey() { return D.compute?.here ? String(D.compute.here).toLowerCase() : ""; }
-  function runningNow(ms) {
+  function runningData(ms) {
     const runs = (D.runs?.runs ?? []).filter((r) => inScope({ item: r.item, pane: r.pane }));
     const active = (D.active?.rows ?? []).filter((a) => inScope({ item: a.links?.[0], pane: a.by }));
-    const key = machineKey(ms);
-    const all = C.running(runs, active, { key, here: hereKey() });
-    const list = all.filter((r) => !r.stale), stale = all.length - list.length; // stale ones: a count with its link, not rows
-    const { shown, more } = top(list, 6);
+    return C.running(runs, active, { key: machineKey(ms), here: hereKey() });
+  }
+  /** Where a running row opens: its item's page, else the run record (a run or job) or the Ledger (an agent). */
+  const runHref = (r) => (r.item ? Route.href("item", { id: r.item }) : r.kind === "agent" ? `/approvals?d=${r.id}#ledger` : "/fleet/resources#runs");
+  function runningNow(ms) {
+    const all = runningData(ms);
+    const list = all.filter((r) => !r.stale), stale = all.length - list.length; // stale ones: a count, not rows
+    const { shown, more } = top(list, ROWS);
     const anyRed = list.some((r) => r.cap && r.cost != null && r.cost >= r.cap);
-    const staleChip = stale ? h("a", { "data-op": "run.list", class: "chip gstale", href: "/fleet/resources#runs", title: "runs and agents with no heartbeat or report for a while: open the run record" }, `${stale} stale`) : null;
-    return widget({ id: "running", title: "Running now", op: "jobs", href: "/fleet/jobs?state=running", headline: C.runningHeadline(list), state: anyRed ? "red" : stale ? "amber" : list.length ? "green" : null, more, empty: stale ? `nothing running · ${stale} stale` : "nothing running", tools: staleChip,
-      // A row opens its item's page when it names one; else the run record (a run or job) or the Ledger (an agent).
-      rows: shown.map((r) => row({ n: r.n, state: r.stale ? "amber" : "green", text: r.what, href: r.item ? Route.href("item", { id: r.item }) : r.kind === "agent" ? "/approvals#ledger" : "/fleet/resources#runs", op: r.item ? "show" : r.kind === "agent" ? "decisions" : "run.list",
-        title: `${r.kind === "agent" ? `agent row D${r.id}` : r.kind === "job" ? "fleetq job" : `run #${r.id}`}: ${r.what}`,
-        meta: [r.kind === "agent" ? "agent" : r.kind, r.machine, age(r.elapsed_s), r.cap ? `$${r.cost ?? 0} of $${r.cap}` : r.cost != null ? `$${r.cost}` : null, r.step ? `step ${r.step.n} of ${r.step.of}` : null, r.stale ? "stale" : null],
-        acts: r.stop ? h("button", { class: "gwact", type: "button", "data-op": "ui:copy-text", title: `copy the line that stops it: ${r.stop.line} (${r.stop.how})`, onclick: () => copy(r.stop.line, r.stop.how) }, "stop") : null })) });
+    const staleChip = stale ? h("a", { "data-op": "run.list", class: "chip gstale", href: viewHref("running"), title: "runs and agents with no heartbeat or report for a while" }, `${stale} stale`) : null;
+    return widget({ id: "running", view: "running", op: "jobs", title: "Running now", headline: C.runningHeadline(list), state: anyRed ? "red" : stale ? "amber" : list.length ? "green" : null, more, empty: stale ? `nothing running · ${stale} stale` : "nothing running", tools: staleChip,
+      rows: shown.map((r) => row({ n: r.n, state: "green", text: r.what, href: runHref(r), op: r.item ? "show" : r.kind === "agent" ? "decisions" : "run.list", title: r.what,
+        meta: [r.machine, age(r.elapsed_s), r.cap ? `$${r.cost ?? 0}/$${r.cap}` : null, r.step ? `${r.step.n}/${r.step.of}` : null] })) });
   }
   /** Fold a machine spelling the way the strip does: every spelling the merged machines carry, to its key. */
   function machineKey(ms) {
@@ -134,64 +176,64 @@
   // ---- row 3: goals ----
   function goals() {
     const lines = C.goalLines(D.goals?.goals).filter((g) => inScope({ item: g.id }));
-    const { shown, more } = top(lines, 6);
+    const { shown, more } = top(lines, ROWS);
     const needs = lines.reduce((a, g) => a + g.needs, 0);
-    return widget({ id: "goals", title: "Goals", op: "goals", href: "/work/goals", headline: `${lines.length} open${needs ? ` · ${needs} step${needs === 1 ? "" : "s"} need you` : ""}`, more, empty: "no open goals (chaos goal add)",
+    return widget({ id: "goals", view: "goals", op: "goals", title: "Goals", headline: `${lines.length} open${needs ? ` · ${needs} step${needs === 1 ? "" : "s"} need you` : ""}`, more, empty: "no open goals (chaos goal add)",
       rows: shown.map((g) => h("li", { class: "gwrow ggoal", value: String(g.rank) },
         h("span", { class: "gwn" }, String(g.rank)),
-        h("a", { "data-op": "goals", class: "gwtext ggname", href: `/work/goals#g-${g.id}`, title: g.title }, g.title),
+        h("a", { "data-op": "goals", class: "gwtext ggname", href: `${viewHref("goals")}#goal-${g.id}`, title: g.title }, g.title),
         h("span", { class: "ggbar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(g.total), "aria-valuenow": String(g.done), "aria-label": `${g.done} of ${g.total} done` }, h("span", { style: `width:${g.pct}%` })),
         h("span", { class: "gwmeta muted ggcount" }, `${g.done}/${g.total}`),
-        g.next ? h("a", { "data-op": "goals", class: "ggnext", href: `/work/goals#g-${g.id}-s${g.next.id}`, title: `next: step ${g.next.n} of ${g.total}: ${g.next.title}` },
-          h("b", {}, `step ${g.next.n} of ${g.total}`), " ", g.next.title) : h("span", { class: "muted" }, g.done >= g.total && g.total ? "all steps done" : "no next step"),
+        g.next ? h("a", { "data-op": "show", class: "ggnext", href: Route.href("item", { id: g.next.id }), title: `step ${g.next.n} of ${g.total}: ${g.next.title}` },
+          h("b", {}, `step ${g.next.n}/${g.total}`), " ", g.next.title) : h("span", { class: "muted" }, g.done >= g.total && g.total ? "all steps done" : "no next step"),
         g.needs ? h("span", { class: "gbadge2 s-red" }, `${g.needs} need you`) : null)) });
   }
 
   // ---- row 4: the tiles ----
-  function sparkline(values) {
+  function sparkline(values, o = {}) {
     if (!values || values.length < 2) return null;
-    const W = 80, H = 18, max = Math.max(...values, 1);
+    const W = o.w ?? 80, H = o.h ?? 18, max = Math.max(...values, 1);
     const pts = values.map((v, k) => `${((k / (values.length - 1)) * W).toFixed(1)},${(H - 1 - (v / max) * (H - 2)).toFixed(1)}`).join(" ");
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("width", W); svg.setAttribute("height", H); svg.setAttribute("class", "gspark");
-    svg.setAttribute("role", "img"); svg.setAttribute("aria-label", `use per hour over the last ${values.length} hours`);
+    svg.setAttribute("role", "img"); svg.setAttribute("aria-label", o.label ?? `${values.length} samples`);
     const pl = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
     pl.setAttribute("points", pts); pl.setAttribute("fill", "none"); pl.setAttribute("stroke", "currentColor"); pl.setAttribute("stroke-width", "1.5");
     svg.append(pl);
     return svg;
   }
+  /** Every pane's hourly use over the last 24 h, summed (the Spend page's own sparklines). */
+  const burnOf = () => { const lines = D.spend?.sparklines ?? []; return lines.length ? lines[0].points.map((_, k) => lines.reduce((a, l) => a + (l.points?.[k] ?? 0), 0)) : null; };
+  const identities = () => [...new Map((D.compute?.hosts ?? []).flatMap((x) => x.identities ?? []).map((i) => [i.id, i])).values()];
   function spend() {
     const day = D.spend?.usage, week = D.spend7?.usage;
-    if (!day) return widget({ id: "spend", title: "Spend", op: "stats", href: "/fleet/spend", empty: "reading usage…" });
-    // The burn: every pane's hourly use over the last 24 h, summed (the Spend page's own sparklines).
-    const lines = D.spend.sparklines ?? [], burn = lines.length ? lines[0].points.map((_, k) => lines.reduce((a, l) => a + (l.points?.[k] ?? 0), 0)) : null;
-    const rows = (day.rows ?? []).filter((r) => r.weighted != null && inScope({ item: r.id, pane: r.owner })).sort((a, b) => b.weighted - a.weighted).slice(0, 3);
-    const ids = (D.compute?.hosts ?? []).flatMap((x) => x.identities ?? []);
-    const d1 = C.dollars(day, ids), d7 = C.dollars(week, ids);
-    const usd = (x) => (x == null ? "$–" : `$${x < 10 ? x.toFixed(2) : Math.round(x)}`);
-    const head = `${usd(d1.usd)} in 24 h · ${usd(d7.usd)} in 7 d${d1.cap ? ` of $${d1.cap}/month caps` : ""}`;
-    return widget({ id: "spend", title: "Spend", op: "stats", href: "/fleet/spend", headline: head, cls: "gw-wrap",
-      sub: `tokens: 24 h ${tok(day.total?.weighted)} · 7 d ${tok(week?.total?.weighted)}${d1.usd == null ? " · dollars come from runs' spend logs; none in 24 h" : ""}`,
-      tools: sparkline(burn), empty: "no usage in 24 h",
-      rows: rows.map((r, k) => row({ n: k + 1, text: r.name, href: r.id ? `/item/${r.id}` : "/fleet/spend", op: "show", meta: [r.spend_usd != null ? `$${r.spend_usd}` : null, `${tok(r.weighted)} tokens`] })) });
+    if (!day) return widget({ id: "spend", view: "spend", op: "stats", title: "Spend", empty: "reading usage…" });
+    const rows = (day.rows ?? []).filter((r) => r.weighted != null && inScope({ item: r.id, pane: r.owner })).sort((a, b) => b.weighted - a.weighted).slice(0, ROWS);
+    const d1 = C.dollars(day, identities()), d7 = C.dollars(week, identities());
+    return widget({ id: "spend", view: "spend", op: "stats", title: "Spend", headline: `${usd(d1.usd)} 24 h · ${usd(d7.usd)} 7 d · ${tok(day.total?.weighted)} tokens`,
+      tools: sparkline(burnOf(), { label: "use per hour over 24 h" }), empty: "no usage in 24 h",
+      rows: rows.map((r, k) => row({ n: k + 1, text: r.name, href: r.id ? Route.href("item", { id: r.id }) : viewHref("spend"), op: "show", title: r.name, meta: [r.spend_usd != null ? `$${r.spend_usd}` : null, tok(r.weighted)] })) });
+  }
+  const schedulesAll = () => pref("chaos.glance.schedules") === "all";
+  function schedulesToggle(s, all) {
+    return h("button", { type: "button", class: "chip", "data-op": "ui:display", "aria-pressed": String(all), title: all ? "show only ours" : "also show the system's and others' schedules",
+      onclick: (e) => { e.stopPropagation(); setPref("chaos.glance.schedules", all ? "ours" : "all"); render(); } }, all ? "all" : `ours · +${s.others}`);
   }
   function schedulesTile() {
-    if (!D.schedules) return widget({ id: "schedules", title: "Schedules", op: "schedules", href: "/work/schedules", empty: "reading schedules…" });
-    const all = pref("chaos.glance.schedules") === "all";
-    const s = C.schedules(D.schedules.schedules, undefined, all);
-    const toggle = h("button", { type: "button", class: "chip", "data-op": "ui:display", "aria-pressed": String(all), title: all ? "show only ours" : "also show the system's and others' schedules",
-      onclick: () => { setPref("chaos.glance.schedules", all ? "ours" : "all"); render(); } }, all ? "all" : `ours · +${s.others}`);
+    if (!D.schedules) return widget({ id: "schedules", view: "schedules", op: "schedules", title: "Schedules", empty: "reading schedules…" });
+    const all = schedulesAll(), s = C.schedules(D.schedules.schedules, undefined, all);
     const when = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     const rows = [
-      ...s.failed.map((x) => ({ state: "red", text: x.name, meta: [`failed`, x.where] })),
-      ...s.never.map((x) => ({ state: "amber", text: x.name, meta: ["never ran", x.where] })),
-      ...s.next.map((x) => ({ state: null, text: x.name, meta: [`next ${when(x.next_at)}`, x.where] })),
+      ...s.failed.map((x) => ({ state: "red", x, meta: ["failed", x.where] })),
+      ...s.never.map((x) => ({ state: "amber", x, meta: ["never ran", x.where] })),
+      ...s.next.map((x) => ({ state: null, x, meta: [when(x.next_at), x.where] })),
     ];
-    const { shown, more } = top(rows, 3);
-    return widget({ id: "schedules", title: "Schedules", op: "schedules", href: "/work/schedules", state: s.shown ? s.state : null, more, tools: toggle,
+    const { shown, more } = top(rows, ROWS);
+    return widget({ id: "schedules", view: "schedules", op: "schedules", title: "Schedules", state: s.shown ? s.state : null, more, tools: schedulesToggle(s, all),
       empty: all ? "no schedules" : `none of ours · ${s.others} system and other`,
       headline: [s.failed.length ? `${s.failed.length} failed` : null, s.never.length ? `${s.never.length} never ran` : null, `${s.shown} ${all ? "in all" : "ours"}`].filter(Boolean).join(" · "),
-      rows: shown.map((r, k) => row({ n: k + 1, state: r.state, text: r.text, href: "/work/schedules", op: "schedules", meta: r.meta })) });
+      rows: shown.map((r, k) => row({ n: k + 1, state: r.state, text: r.x.name, op: "schedules", meta: r.meta, title: r.x.words,
+        onclick: (a) => popover(a, { title: r.x.name, state: r.state, facts: [["when", r.x.words], ["where", r.x.where], ["next", r.x.next_at ? new Date(r.x.next_at * 1000).toLocaleString() : "–"], ["last", `${r.x.last ?? "never"}${r.x.last_at ? ` · ${new Date(r.x.last_at * 1000).toLocaleString()}` : ""}`], ["origin", r.x.origin], r.x.note ? ["note", r.x.note] : null], link: { href: "/work/schedules", label: "open Schedules", op: "schedules" } }) })) });
   }
   function review() {
     const r = D.review, g = D.selfgrants;
@@ -199,33 +241,34 @@
     const goalsN = Object.entries(r?.goals ?? {}).sort((a, b) => b[1] - a[1]);
     const names = new Map((D.goals?.goals ?? []).map((x) => [String(x.id), x.title]));
     const rows = [
-      ...(g?.rows ?? []).slice(0, 3).map((x) => ({ state: "amber", text: `self-grant: ${x.title ?? x.name ?? "grant"}`, meta: [x.by ?? x.actor] })),
-      ...goalsN.map(([id, k]) => ({ state: null, text: names.get(id) ?? `goal #${id}`, meta: [`${k} to review`], href: `/work/goals#g-${id}` })),
+      ...(g?.rows ?? []).map((x) => ({ state: "amber", text: `self-grant: ${x.title ?? x.name ?? "grant"}`, meta: [x.by ?? x.actor] })),
+      ...goalsN.map(([id, k]) => ({ state: null, text: names.get(id) ?? `goal #${id}`, meta: [`${k} to review`] })),
     ];
-    const { shown, more } = top(rows, 3);
-    return widget({ id: "review", title: "Review", op: "decisions", href: "/approvals#ledger", state: self ? "amber" : n ? "amber" : "green", more, empty: "nothing to review",
-      headline: `${n} to review${self ? ` · ${self} new self-grant${self === 1 ? "" : "s"}` : ""}`,
-      rows: shown.map((x, k) => row({ n: k + 1, state: x.state, text: x.text, href: x.href ?? "/approvals#ledger", op: "decisions", meta: x.meta })) });
+    const { shown, more } = top(rows, ROWS);
+    return widget({ id: "review", view: "review", op: "decisions", title: "Review", state: self ? "amber" : n ? "amber" : "green", more, empty: "nothing to review",
+      headline: `${n} to review${self ? ` · ${self} self-grant${self === 1 ? "" : "s"}` : ""}`,
+      rows: shown.map((x, k) => row({ n: k + 1, state: x.state, text: x.text, href: viewHref("review"), op: "decisions", meta: x.meta })) });
+  }
+  function healthData() {
+    return C.health({ identities: identities(), grants: D.grants?.grants, secrets: D.secrets?.secrets, active: D.active?.rows, stale_h: D.active?.stale_h, failed: D.failed?.runs, midnight: midnight(), service: D.health?.service });
   }
   function healthTile() {
-    const ids = (D.compute?.hosts ?? []).flatMap((x) => x.identities ?? []);
-    const uniq = [...new Map(ids.map((i) => [i.id, i])).values()];
-    const hh = C.health({ identities: uniq, grants: D.grants?.grants, secrets: D.secrets?.secrets, active: D.active?.rows, stale_h: D.active?.stale_h, failed: D.failed?.runs, midnight: midnight(), service: D.health?.service });
-    const { shown, more } = top(hh.rows, 3);
-    return widget({ id: "health", title: "Health", op: "secret.list", href: "/system/secrets", state: hh.state, more, empty: "all well: logins, grants, secrets, agents, runs, service",
+    const hh = healthData();
+    const { shown, more } = top(hh.rows, ROWS);
+    return widget({ id: "health", view: "health", op: "secret.list", title: "Health", state: hh.state, more, empty: "all well: logins, grants, secrets, agents, runs, service",
       headline: hh.rows.length ? `${hh.rows.length} to look at` : "all well",
-      rows: shown.map((x, k) => row({ n: k + 1, state: x.state, text: x.text, href: x.href })) });
+      rows: shown.map((x, k) => row({ n: k + 1, state: x.state, text: x.text, title: x.text, href: viewHref("health"), op: "secret.list" })) });
   }
   function panesTile() {
     if (!hasPanesAudit) return null;
     const a = D.panes;
-    if (!a) return widget({ id: "panes", title: "Panes", op: "fleet", href: "/fleet#panes", empty: "reading cmux…" });
+    if (!a) return widget({ id: "panes", op: "fleet", href: "/fleet#panes", title: "Panes", empty: "reading cmux…" });
     const recs = (a.windows ?? []).flatMap((w) => w.workspaces ?? []).filter((w) => w.rec && w.rec !== "keep");
-    const { shown, more } = top(recs, 3);
+    const { shown, more } = top(recs, ROWS);
     const c = a.counts ?? {};
-    return widget({ id: "panes", title: "Panes", op: "fleet", href: "/fleet#panes", state: recs.length ? "amber" : "green", more, empty: `${c.workspaces ?? 0} workspaces, nothing to close or merge`,
+    return widget({ id: "panes", op: "fleet", href: "/fleet#panes", title: "Panes", state: recs.length ? "amber" : "green", more, empty: `${c.workspaces ?? 0} workspaces, nothing to close or merge`,
       headline: `${c.close_tabs ?? 0} to close · ${c.merge ?? 0} to merge`,
-      rows: shown.map((w, k) => row({ n: k + 1, state: "amber", text: `${w.rec}: ${w.title}`, href: "/fleet#panes", op: "fleet", meta: [w.why] })) });
+      rows: shown.map((w, k) => row({ n: k + 1, state: "amber", text: `${w.rec}: ${w.title}`, href: "/fleet#panes", op: "fleet", title: w.why })) });
   }
 
   // ---- the frame of the glance: toggle, Map link, and the rows ----
@@ -238,20 +281,44 @@
   }
   function render() {
     if (!C) return;
-    const ms = D.compute ? Machines.merge(D.compute, D.runs) : null; // the Resources page's machines, folded once per render
+    const ms = machinesOf(); // the Resources page's machines, folded once per render
+    const focused = document.activeElement?.closest?.("[data-card]")?.dataset.card;
+    if (Route.isCard(ROUTE_NOW) && globalThis.CardViews) {
+      root.replaceChildren(CardViews.render(ROUTE_NOW.view, ctx(ms)));
+      return;
+    }
     root.replaceChildren(
-      h("div", { class: "grow grow1" }, computeStrip(ms), tools()),
+      h("div", { class: "grow grow1" }, computeCard(ms), tools()),
       h("div", { class: "grow grow2" }, moves(), runningNow(ms)),
       h("div", { class: "grow grow3" }, goals()),
       h("div", { class: "grow grow4" }, spend(), schedulesTile(), review(), healthTile(), panesTile()));
+    if (focused) root.querySelector(`[data-card="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
   }
+  /** What a card's view reads: the data, the folded facts and the helpers the cards use. */
+  function ctx(ms) {
+    return { D, C, ms, render, tick, widget, row, popover, machinePopover, sparkline, copy, age, tok, usd, inScope, pref, setPref, viewHref, runHref, machineKey: () => machineKey(ms),
+      movesData, runningData: () => runningData(ms), healthData, burnOf, identities, schedulesAll, schedulesToggle };
+  }
+
+  // ---- keys on the overview: j/k move between cards (then the table cards), Enter opens the one with focus ----
+  addEventListener("keydown", (e) => {
+    if (Route.nested(ROUTE_NOW) || e.metaKey || e.ctrlKey || e.altKey || !onBoard() || e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+    if (!["j", "k", "Enter"].includes(e.key) || document.getElementById("drawer")?.classList.contains("open")) return;
+    const cards = [...document.querySelectorAll("#page-board [data-card]")].filter((el) => el.offsetParent);
+    if (!cards.length) return;
+    const i = cards.indexOf(document.activeElement);
+    if (e.key === "Enter") { if (i < 0) return; e.preventDefault(); e.stopImmediatePropagation(); location.href = cards[i].dataset.card; return; }
+    e.preventDefault(); e.stopImmediatePropagation();
+    const next = cards[Math.max(0, Math.min(cards.length - 1, i < 0 ? 0 : i + (e.key === "j" ? 1 : -1)))];
+    next.focus(); next.scrollIntoView({ block: "nearest" });
+  }, true);
 
   // ---- reading: each source at its own pace, only while the Board is on screen ----
   let busy = false;
   async function tick(force = false) {
     if (busy || !onBoard()) return;
     busy = true;
-    const now = Date.now(), due = Object.entries(SOURCES).filter(([k, s]) => force || !at[k] || now - at[k] >= s.every);
+    const now = Date.now(), due = Object.entries(SOURCES).filter(([k, s]) => (!s.only || s.only === ROUTE_NOW.view) && (force || !at[k] || now - at[k] >= s.every));
     try {
       await Promise.all(due.map(async ([k, s]) => { at[k] = now; try { const r = await fetch(s.url); if (r.ok) D[k] = await r.json(); } catch { /* keep the last answer */ } }));
       if (globalThis.Moves?.load && (force || !at.moves || now - at.moves >= 30_000)) { at.moves = now; await Moves.load(); }
@@ -260,7 +327,7 @@
       render();
     } finally { busy = false; }
   }
-  globalThis.Glance = { widget, row, render, tick, data: D };
+  globalThis.Glance = { widget, row, render, tick, popover, data: D };
   render();
   addEventListener("DOMContentLoaded", () => { tick(true); setInterval(tick, 10_000); });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") tick(); });

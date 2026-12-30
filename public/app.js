@@ -485,7 +485,9 @@ function tableOverviewCard(t, rank, isInbox) {
     h("span", { class: "inum" }, String(i.n)), Actions.statusMark(i.run_state),
     h("a", { "data-op": "show", class: "tctitle", href: Route.href("item", { id: i.id }), title: i.title }, i.title),
     ...glancePills(i));
-  return dropZone(h("section", { class: `tcard${isInbox ? " inbox" : ""}`, "data-table": t.name },
+  // The whole card opens the table's page (a click that isn't on a link, a key: Enter when it has focus).
+  return dropZone(h("section", { class: `tcard${isInbox ? " inbox" : ""}`, "data-table": t.name, "data-card": href, tabindex: "0", "aria-label": `${t.name}: ${GlanceCore.tableLine(t)}`,
+    onclick: (e) => { if (!e.target.closest("a, button")) location.href = href; } },
     h("div", { class: "tchead" },
       rank ? h("span", { class: "rank" }, String(rank)) : null,
       h("a", { "data-op": "focus", class: "tcname", href, title: `open ${t.name}` }, t.name),
@@ -534,7 +536,7 @@ function render(s) {
   if (ITEM_PAGE && drawerFor !== ITEM_PAGE && typeof renderDrawer === "function") loadItemPage();
   if (sortKey() === "tokens" && !TOKENS) loadTokens();
   renderFilterBar();
-  document.documentElement.dataset.scope = SCOPE ? "table" : "";
+  document.documentElement.dataset.scope = SCOPE ? "table" : Route.isCard(ROUTE) ? "card" : "";
   const focusTables = SCOPE ? [...s.focus, ...s.parked, s.inbox].filter((t) => t.name === SCOPE) : s.focus;
   // ?view=needs: the Full list of Next 3 (public/next.js), its filters in the URL; the tables stay hidden.
   if (viewKey() === "needs") NextView.table(document.getElementById("focus"));

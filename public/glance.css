@@ -129,3 +129,116 @@ a.gwtext:hover { text-decoration: underline; }
 .crumbs .crhere { font-weight: 700; overflow-wrap: anywhere; }
 .crumbs .crsep { color: var(--muted); }
 .crumbs .crhint { margin-left: auto; }
+
+/* a card on the overview is one click target: its view; focus shows where j/k are */
+[data-card] { cursor: pointer; }
+[data-card]:hover { border-color: var(--accent); }
+[data-card]:focus-visible, [data-card]:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.gwone { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* compute as an attention line: one chip per alert, worst first */
+.gattn { display: flex; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.gachip { font-size: 0.85em; padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); white-space: nowrap; cursor: pointer; }
+.gachip.s-red { border-color: var(--err); color: var(--err); }
+.gachip.s-amber { border-color: var(--warn); color: var(--warn); }
+.gachip b { color: var(--text); }
+
+/* the popover */
+.gpop { position: absolute; z-index: 30; width: min(330px, calc(100vw - 16px)); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px var(--shadow); padding: 8px 10px; font-size: 0.9em; }
+.gpophead { display: flex; align-items: center; gap: 6px; }
+.gpophead b { flex: 1; overflow-wrap: anywhere; }
+.gpopx { border: 0; background: none; color: var(--muted); cursor: pointer; }
+.gpoptext { margin: 4px 0; overflow-wrap: anywhere; }
+.gpopfacts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin: 6px 0; }
+.gpopfacts dt { color: var(--muted); }
+.gpopfacts dd { margin: 0; overflow-wrap: anywhere; }
+.gpoplink { color: var(--accent); text-decoration: none; font-weight: 600; }
+
+/* a card's own view: the frame */
+:root[data-scope="card"] #filterbar, :root[data-scope="card"] #page-board > section { display: none; }
+.cv { display: flex; flex-direction: column; gap: 10px; }
+.cvhead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+.cvtitle { margin: 0; font-size: 1.3em; }
+.cvstats { display: flex; gap: 6px; flex-wrap: wrap; }
+.cvstat { border: 1px solid var(--border); border-radius: 999px; padding: 1px 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cvstat.s-red { border-color: var(--err); } .cvstat.s-red b { color: var(--err); }
+.cvstat.s-amber { border-color: var(--warn); } .cvstat.s-amber b { color: var(--warn); }
+.cvstat.s-green b { color: var(--ok); }
+.cvhead .spacer { flex: 1; }
+.cvacts { display: flex; gap: 6px; flex-wrap: wrap; }
+.cvacts .chip { text-decoration: none; }
+.cvsect h3 { margin: 4px 0 6px; font-size: 0.9em; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.cvempty { margin: 0; }
+.cvlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.cvlist li { overflow-wrap: anywhere; }
+.cvtable { border-collapse: collapse; width: 100%; font-size: 0.9em; }
+.cvtable td, .cvtable th { padding: 2px 8px 2px 0; text-align: left; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.cvtable .n { text-align: right; font-variant-numeric: tabular-nums; }
+.cvgauge { display: grid; grid-template-columns: 5.5rem minmax(60px, 1fr) minmax(0, 1.4fr); align-items: center; gap: 8px; font-size: 0.88em; }
+.cvgbar { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; }
+.cvgbar > span { display: block; height: 100%; background: var(--ok); }
+.cvgauge.s-amber .cvgbar > span { background: var(--warn); }
+.cvgauge.s-red .cvgbar > span { background: var(--err); }
+.cvgtext { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+
+/* compute: panels */
+.cvpanels { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 8px; }
+.cvpanel { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; }
+.cvpanel.s-red { border-left: 3px solid var(--err); } .cvpanel.s-amber { border-left: 3px solid var(--warn); }
+.cvphead { display: flex; align-items: center; gap: 8px; }
+.cvphead .spacer { flex: 1; }
+.cvphead a.chip { text-decoration: none; font-size: 0.85em; }
+.cvalerts { list-style: none; margin: 0; padding: 0; font-size: 0.88em; }
+.cvfq { margin: 0; font-size: 0.9em; }
+
+/* your moves: the move you are on, then the queue */
+.cvcurrent { display: flex; gap: 14px; border: 1px solid var(--border); border-left: 4px solid var(--err); border-radius: 8px; background: var(--surface); padding: 12px 14px; }
+.cvcurn { font-size: 2em; font-weight: 800; color: var(--muted); font-variant-numeric: tabular-nums; }
+.cvcurbody { min-width: 0; flex: 1; }
+.cvcurbody h3 { margin: 0 0 6px; font-size: 1.15em; }
+.cvcurbody h3 a { color: var(--text); text-decoration: none; }
+.cvcurtext { display: block; white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px 8px; background: var(--bg); border-radius: 6px; }
+.cvcuracts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.cvcuracts .chip { text-decoration: none; }
+.cvqueue li { display: flex; gap: 6px; align-items: baseline; }
+.cvqueue li.on { font-weight: 700; }
+.cvqueue li.older { opacity: 0.7; }
+.cvqueue .gwn { border: 0; background: none; cursor: pointer; }
+.cvqueue a, .cvlist a { color: var(--text); }
+
+/* running now: rows by machine */
+.cvruns { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.cvrun { display: grid; grid-template-columns: 1.4rem minmax(0, 2.4fr) 3.5rem minmax(160px, 1.2fr) minmax(120px, 1fr) auto; gap: 8px; align-items: center; }
+.cvrun.stale { opacity: 0.75; }
+.cvrunwhat { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.cvrunwhat a { color: var(--text); }
+.cvrunage { font-variant-numeric: tabular-nums; text-align: right; }
+.cvrun .cvgauge { grid-template-columns: 2.6rem minmax(40px, 1fr) minmax(0, 1.2fr); }
+
+/* goals: ladders */
+.cvgoal { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); padding: 8px 10px; }
+.cvgoal .ggbar { width: 120px; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; display: inline-block; }
+.cvgoal .ggbar > span { display: block; height: 100%; background: var(--ok); }
+.cvladder { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.cvladder li { display: flex; gap: 6px; align-items: baseline; padding: 1px 6px; border-left: 3px solid transparent; }
+.cvladder li.current { border-left-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); font-weight: 600; }
+.cvladder li.s-done a { color: var(--muted); }
+.cvladder li a { color: var(--text); }
+.cvwhy { overflow-wrap: anywhere; }
+
+/* spend: the burn */
+.cvburn { display: flex; align-items: flex-end; gap: 2px; height: 90px; border-bottom: 1px solid var(--border); }
+.cvburn > span { flex: 1; background: var(--accent); min-height: 1px; border-radius: 2px 2px 0 0; }
+
+/* schedules: the next day */
+.cvtimeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.cvtimeline li { display: grid; grid-template-columns: 4rem minmax(120px, 1fr) minmax(0, 2fr); gap: 8px; align-items: center; }
+.cvtime { font-variant-numeric: tabular-nums; }
+.cvtrack { position: relative; height: 6px; background: var(--border); border-radius: 3px; }
+.cvdot { position: absolute; top: -3px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: var(--accent); }
+
+/* health: the checklist */
+.cvcheck h3 .muted { text-transform: none; letter-spacing: 0; }
+.cvfix { display: inline-flex; gap: 6px; align-items: center; margin-left: 8px; }
+.cvfix code { font-size: 0.85em; background: var(--bg); padding: 0 6px; border-radius: 4px; }
+@media (max-width: 700px) { .cvrun { grid-template-columns: 1.4rem minmax(0, 1fr) 3rem; } .cvrun > .cvgauge, .cvrun > .cvnocap, .cvrun > span:empty { display: none; } .cvpanels { grid-template-columns: minmax(0, 1fr); } }

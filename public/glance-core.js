@@ -22,27 +22,29 @@
    * its own (a Mac fills swap long before it hurts), memory pressure warn, load over the cores, CPU at 90% or more.
    */
   function stateOf(m, c) {
-    const causes = [];
+    const causes = [], alerts = [];
     let state = "green";
-    const bump = (s, why) => { causes.push(why); if (STATES.indexOf(s) > STATES.indexOf(state)) state = s; };
-    for (const x of m.hosts ?? []) if (x.probe && x.probe.ok === false) bump("red", `probe failed: ${x.probe.error ?? "no answer"}`);
-    if ((m.alerts ?? []).includes("needs-disk")) bump("red", "fleetq NEEDS-DISK");
+    // why: the cause in words (the tooltip, the compute view); short: the same in a few words, numbers first (the overview's attention line)
+    const bump = (s, why, short) => { causes.push(why); alerts.push({ state: s, why, short }); if (STATES.indexOf(s) > STATES.indexOf(state)) state = s; };
+    for (const x of m.hosts ?? []) if (x.probe && x.probe.ok === false) bump("red", `probe failed: ${x.probe.error ?? "no answer"}`, "probe failed");
+    if ((m.alerts ?? []).includes("needs-disk")) bump("red", "fleetq NEEDS-DISK", "fleetq NEEDS-DISK");
     if (c.disk?.free != null) {
       const floor = c.disk.floor ?? (c.disk.total ? 0.05 * c.disk.total : null);
-      if (floor != null && c.disk.free < floor) bump("red", `disk ${gb(c.disk.free)} free, under the ${gb(floor)} floor${c.disk.floor == null ? " (5% of the disk)" : ""}`);
+      if (floor != null && c.disk.free < floor) bump("red", `disk ${gb(c.disk.free)} free, under the ${gb(floor)} floor${c.disk.floor == null ? " (5% of the disk)" : ""}`, `disk ${gb(c.disk.free)} free · under floor`);
     }
     const lv = m.storage?.level;
-    if (lv === "low" || lv === "warn") bump("amber", `storage ${m.storage.main?.free_pct ?? "?"}% free${lv === "low" ? " (low)" : ""}`);
+    if (lv === "low" || lv === "warn") bump("amber", `storage ${m.storage.main?.free_pct ?? "?"}% free${lv === "low" ? " (low)" : ""}`, `disk ${Math.round(100 - (m.storage.main?.free_pct ?? 0))}% full`);
     const p = c.mem?.pressure;
-    if (p === "critical") bump("red", "memory pressure critical");
-    else if (p === "warn") bump("amber", "memory pressure warn");
+    if (p === "critical") bump("red", "memory pressure critical", "memory pressure critical");
+    else if (p === "warn") bump("amber", "memory pressure warn", "memory pressure warn");
     if (c.swap && c.swap.used / c.swap.total >= 0.9) {
       const scarce = c.mem && c.mem.total - c.mem.used < 0.1 * c.mem.total;
-      bump(scarce ? "red" : "amber", scarce ? `swap ${Math.round((100 * c.swap.used) / c.swap.total)}% with memory nearly gone (thrashing)` : `swap ${Math.round((100 * c.swap.used) / c.swap.total)}% (memory still free)`);
+      const pct = Math.round((100 * c.swap.used) / c.swap.total);
+      bump(scarce ? "red" : "amber", scarce ? `swap ${pct}% with memory nearly gone (thrashing)` : `swap ${pct}% (memory still free)`, scarce ? `swap ${pct}% · memory gone` : `swap ${pct}%`);
     }
-    if (c.load?.l1 != null && c.load.cores && c.load.l1 > c.load.cores) bump("amber", `load ${num(c.load.l1)} over ${c.load.cores} cores`);
-    if (c.cpu != null && c.cpu >= 90) bump("amber", `CPU ${c.cpu}%`);
-    return { state, causes };
+    if (c.load?.l1 != null && c.load.cores && c.load.l1 > c.load.cores) bump("amber", `load ${num(c.load.l1)} over ${c.load.cores} cores`, `load ${num(c.load.l1)}/${c.load.cores}`);
+    if (c.cpu != null && c.cpu >= 90) bump("amber", `CPU ${c.cpu}%`, `CPU ${c.cpu}%`);
+    return { state, causes, alerts };
   }
   /**
    * One card: CPU (the poller's summed %CPU over the cores; else the last probe's top processes, a floor), memory used
@@ -73,6 +75,11 @@
     return [...cards.filter((c) => c.here), ...cards.filter((c) => !c.here)];
   }
   const g0 = (b) => (b == null ? "–" : b >= 10 * GiB ? `${Math.round(b / GiB)}` : (b / GiB).toFixed(1)); // a number of GiB, short
+  /** What needs a look across every machine, worst first (red, then amber, then the strip's order): one line each. */
+  function attention(cards) {
+    const out = cards.flatMap((c, k) => (c.alerts ?? []).map((a) => ({ key: c.key, name: c.name, here: c.here, ...a, k })));
+    return out.sort((a, b) => STATES.indexOf(b.state) - STATES.indexOf(a.state) || a.k - b.k).map(({ k, ...a }) => a);
+  }
   /** A card's facts as short strings, in the order the strip shows them; the floor shows once the disk is within twice it. */
   function cardFacts(c) {
     return [
@@ -242,5 +249,5 @@
     return { usd: rows.length ? rows.reduce((a, r) => a + r.spend_usd, 0) : null, items: rows.length, cap: caps.length ? caps.reduce((a, x) => a + x, 0) : null };
   }
 
-  globalThis.GlanceCore = { STATES, worst, hostNamed, card, strip, cardFacts, cardTitle, numbering, badges, tableLine, money, stepOf, stopLine, running, runningHeadline, movesFallback, goalLines, schedules, health, dollars, gb };
+  globalThis.GlanceCore = { STATES, worst, hostNamed, card, strip, attention, cardFacts, cardTitle, numbering, badges, tableLine, money, stepOf, stopLine, running, runningHeadline, movesFallback, goalLines, schedules, health, dollars, gb };
 })();

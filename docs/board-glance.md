@@ -13,6 +13,7 @@ its params (`public/route.js`), so anything that shows a page can name the same 
 | --- | --- | --- | --- |
 | Overview | `board` | `/work/board` | The widgets, then one card per table (Inbox too): rank, name, glance line, the top two items as one-liners and `+N more`, a link to the table's page. No rows open in place. Parked tables are one line each, each a link. |
 | Table | `board.table` `{table}` | `/work/board/t/<table>` (the old `?table=` too) | The breadcrumb `Board › Launch`, then the table's numbered items with machine chips and status badges. |
+| Card | `compute`, `moves`, `running`, `goals`, `spend`, `schedules`, `review`, `health` | `/work/board/<card>` | That card's own view ("Card views" below). |
 | Item | `item` `{id}` | `/work/item/<id>` (the old `/item/<id>` too) | The breadcrumb `Board › Launch › 3. Title`, then the item: its actions, fields, reports, media, brief and linked docs, pane, open runs, the ledger rows that name it, and its history. |
 | Move | `move` `{id}` | `/work/move/<id>` | One of your moves in detail; the page is the Your-moves list's. Each Your moves row on the overview opens it. |
 
@@ -28,7 +29,7 @@ colour also has a word in the row or its tooltip.
 
 | Row | Widget | From | Headline and rows | Click goes to |
 | --- | --- | --- | --- | --- |
-| 1 | Compute | Resources (`/api/compute`, `/api/runs`) | One card per machine: CPU, memory used of total and pressure, swap, free disk (with fleetq's floor once it is within twice it), fleetq running and queued jobs and the memory they reserve, and its state | that machine on Resources (`?m=`) |
+| 1 | Compute | Resources (`/api/compute`, `/api/runs`) | One line of what needs a look across every machine, worst first, a few words each (`mini disk 98% full`, `emu swap 100%`), and how many are ok; when nothing does, `3 machines ok`. A chip opens a popover with that machine's facts and a link to Resources | the Compute view |
 | 2 | Your moves | the Your-moves list on Focus when it is installed; otherwise the needs-you items | `N moves · N older`; a numbered batch (keys `ask:<day>-<n>` or `k/N` titles) in its order, then the rest, pinned first, then newest; the top 5 show, each opening its move's page (`/work/move/<id>`; an item's page before the Your-moves list is installed), with Copy for its line; `+N more` and `+N older` (untouched for 3 days) link to Focus `#moves` | Focus `#moves` |
 | 2 | Running now | the run record (`/api/runs`) and agents' start rows (ledger rows of kind `run` in progress; a policy or a decision row is not work) | `N running · $spent of $cap`, and stale ones as an amber `N stale` link; each live one: what, machine, elapsed, cost of cap, step N of M, and `stop`; a row opens its item's page, else the run record or the Ledger | Jobs (running) |
 | 3 | Goals | Focus (`/api/goals`) | One line per open goal: its rank, a progress bar, done of total and its next step as "step N of M" | the goal, or the step, on Focus |
@@ -55,6 +56,24 @@ board never runs it.
 **Reads.** The widgets read the data their pages already serve, at a slower pace than those pages (30 s for compute
 and runs, 60 s for goals, review and health, 5 min for schedules, secrets and spend), and only while the Board is on
 screen. A glance read (`?glance=1`) never speeds up the process poller the way an open Resources page does.
+
+## Card views
+
+A click anywhere on an overview card (or `j`/`k` to it, then Enter) opens the card's own view at `/work/board/<card>`,
+made for its job, with the breadcrumb `Board › <card>`, its headline numbers, links to the deep pages, and the content.
+On the overview a card shows at most three one-line rows; each row opens its own page (an item, a move, a run's item, a
+ledger row), or a popover for a small thing (a machine alert, a schedule) with a link to its page.
+
+| View | Shows |
+| --- | --- |
+| Compute | What needs attention, worst first; one panel per machine with CPU, memory, swap and disk gauges, free disk over the last day, fleetq running, queued and reserved, top processes and a link to Resources; the fleetq queue. |
+| Your moves | One move at a time: its number, what to say or type, its facts, Previous and Next (`k`, `j`), Copy (`c`), Done (`o`) and its page (Enter); then the whole queue, numbered. |
+| Running now | Live runs, fleetq jobs and agents grouped by machine: elapsed, cost against cap, step N of M, the stop line; stale ones apart. |
+| Goals | Each open goal as a numbered step ladder: progress, the current step marked, blocked steps with what blocks them. |
+| Spend | Dollars for 24 h and 7 d against the monthly caps, tokens, the burn per hour over 24 h, top spenders and spend by project. |
+| Schedules | Failed and never ran first, then the next 24 hours on a timeline; ours unless toggled. |
+| Review | The Ledger's review queue (the component the Approvals page shows). |
+| Health | A checklist by kind (logins, secrets, grants, agents, runs failed today, the board service), each problem with the line that fixes it. |
 
 ## The tables
 
