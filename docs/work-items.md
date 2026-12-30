@@ -145,9 +145,15 @@ taken until we get there."
   items (`chaos goal link <goal> <item> --contributes "…"`, `chaos goal unlink`, AGENTS.md rule 8). The first
   version's single `parent_id` migrated into links on open.
 - The Focus page (2, `/focus`) is the first `ViewPolicy` (`views.ts`, `VIEWS.focus`): base kind goal, state
-  open or done. `chaos goals` and `GET /api/goals` answer it. Each goal shows done of total (dismissed steps
-  count as dropped, not in the total), a progress bar, its note, and its steps: done first (by when, with the
-  evidence and date from `item_events`), then by run state (running, queued, blocked, needs you, unowned).
+  open or done. `chaos goals` and `GET /api/goals` answer it. Each goal shows its note and its steps as one
+  numbered list in the goal's declared order (2026-12-30, the owner: "explicitly ordered so we know the order right
+  now and how far along are we"): `goal_links.seq`, the order the steps were linked in, moved only by
+  `chaos step move <goal> <step> <n>` (the owner's call, logged). Its progress reads along that order:
+  "4 of 9 steps done · now: step 5 · then: step 6", a bar, and the current step by name (later steps don't count;
+  dismissed steps leave the list). The steps before the current one fold under "steps 1–4 done", the current step
+  (highlighted) and the two after it show, the rest fold under "N more"; every step keeps its number. Done steps
+  carry the evidence and date from `item_events`. Your moves (docs/your-moves.md) head the page; each goal shows its
+  own moves, and a step a move unblocks wears "your move #n".
 - Steps are work items like any other: the same run state, status mark and filter facts as Board rows
   (filter adapter `steps` shares the Board's `itemFacts`), so the status pills count, filter and look the same
   on Board, Approvals and Focus. A page's policy only picks what is hidden by default (`hide`: the Board and

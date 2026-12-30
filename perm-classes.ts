@@ -13,7 +13,7 @@ export const CLASSES: Klass[] = [
     commands: [
       "focus", "table list", "search", "find", "show", "history", "trash", "kinds", "mine", "next", "projects", "brief", "needs", "about", "stats", "events",
       "actors list", "ops list", "view url", "link", "view", "approval request", "approval check", "approval list", "approval show", "approval revoke", "approval passkeys", "open", "prompt", "ask-master", "approvals", "denials list", "denials show", "export",
-      "item", "step", "claim", "goal", "goals", "tag", "pane tag", "pane tags", "panes",
+      "item", "step", "claim", "goal", "goals", "ask", "tag", "pane tag", "pane tags", "panes",
       "table new", "table rename", "table rank", "table park", "table unpark",
       "run", "compute", "procs", "proc tag", "proc untag", "schedules", "schedule sources", "schedule requests", "schedule drop",
       "game", "focus close preview", "focus close request", "focus close notices", "focus close notify", "storage", "storage clean request", "storage clean grants", "storage clean revoke", "resources", "version next", "jobs", "cleanup", "fleet", "plugin list", "plugin grants", "plugin revoke",

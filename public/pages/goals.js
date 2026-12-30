@@ -1,7 +1,8 @@
 // Focus (page 2): the owner's major asks (items of kind goal) and how each step moves them forward.
 // views.ts answers it (GET /api/goals, `chaos goals`): each goal's progress and its steps in order (done
-// with evidence and date, then by run state: running, queued, blocked, needs you, unowned), each saying what it
-// contributes. Steps are work items like any other: the shared Row, the shared status mark, and the shared
+// with evidence and date when done), numbered 1..N in the goal's declared order with the step it is on now marked, and
+// its progress along that order (done of total, now, next). Your moves (public/moves.js) head the page, and each goal
+// shows its own moves; a step a move unblocks wears that move's number. Each step says what it contributes. Steps are work items like any other: the shared Row, the shared status mark, and the shared
 // filter ("steps" adapter: the Board's facts), so the status pills count and filter them as on the Board.
 // The page's policy only shows done steps by default. Polls every 30 s. Two views (docs/work-items.md): List,
 // one row per step under phase headers (the default with a tag filter), and Cards, one card per goal.
@@ -28,6 +29,7 @@
     try { data = await (await fetch("/api/goals")).json(); loaded = true; } catch { toast("couldn't load the focus goals", "err"); }
     try { agents = await (await fetch("/api/decisions/active")).json(); } catch { agents = null; }
     try { reviews = await (await fetch("/api/decisions/review")).json(); } catch { reviews = null; }
+    await Moves.load();
     if (fromUrl) {
       const tag = fromUrl, req = (data.requests ?? []).find((r) => r.tag === tag && String(r.id) === new URLSearchParams(location.search).get("request"));
       fromUrl = null;
@@ -40,6 +42,8 @@
   const age = (sec) => (sec < 5400 ? `${Math.max(1, Math.round(sec / 60))}m` : sec < 129_600 ? `${Math.round(sec / 3600)}h` : `${Math.round(sec / 86_400)}d`);
   function badges(s) {
     return [
+      ...(s.state === "done" ? [] : Moves.forStep(s.id).map((m) => h("a", { class: "gbadge g-move", "data-op": "goals", href: `#move-${m.n}`, title: `your move #${m.n} unblocks it: ${m.title}`,
+        onclick: (e) => { const el = document.getElementById(`move-${m.n}`); if (el) { e.preventDefault(); el.closest("details")?.setAttribute("open", ""); el.scrollIntoView({ block: "center" }); el.classList.add("jump-flash"); } } }, `your move #${m.n}`))),
       s.role === "gate" ? h("span", { class: "gbadge g-gate", title: "a gate step: the landing bar counts it" }, "gate") : null,
       s.role === "later" ? h("span", { class: "gbadge g-later", title: "a later-phase step: not on the landing bar" }, "later") : null,
       s.state !== "done" ? h("span", { class: "gbadge", title: s.pane ? `owner pane: ${s.pane}` : "no pane owns it" }, s.pane || "nobody") : null,
@@ -48,13 +52,13 @@
     ];
   }
 
-  function step(s, anchor) {
+  function step(s, anchor, current = false) {
     const ref = { kind: "item", id: s.id, rev: s.revision };
     const word = s.state === "needs" ? "needs you" : s.state;
     const meta = s.state === "done" ? `done ${day(s.done_at)}${s.evidence ? ` · ${s.evidence}` : ""}` : s.pane && s.state !== "unowned" ? `${word} · ${s.pane}` : word;
     return Row({
-      ref, report: s.last_report, projects: { item: s.id, pane: s.pane }, cls: `gstep s-${s.state}`, attrs: { "data-id": s.id, ...(anchor ? { id: anchor } : {}) },
-      lead: Actions.statusMark(s.state),
+      ref, report: s.last_report, projects: { item: s.id, pane: s.pane }, cls: `gstep s-${s.state}${current ? " current" : ""}`, attrs: { "data-id": s.id, ...(anchor ? { id: anchor } : {}), ...(current ? { "aria-current": "step" } : {}) },
+      lead: [h("span", { class: "gsn", title: current ? `step ${s.n}: the step this goal is on now` : `step ${s.n} of the goal's order` }, String(s.n)), Actions.statusMark(s.state)],
       title: [h("span", { class: "muted" }, `#${s.id} `), s.link ? h("a", { "data-op": "open", href: s.link, target: "_blank", rel: "noreferrer" }, s.title) : s.title],
       brief: s.contributes ? h("span", { class: "gcontrib" }, s.contributes) : null,
       pills: [h("span", { class: `spill st-${s.state}`, title: meta }, meta), ...badges(s), h("span", { class: "muted small" }, s.kind)],
@@ -64,7 +68,6 @@
 
   // A task group (focus-groups.ts): its landing line and bar, its next 3 steps, the rest folded under "N more".
   const stepAnchor = (g, s) => `g-${g.id}-s${s.id}`;
-  const nextOf = (g, shown) => { const ids = new Set(shown.map((s) => s.id)); return (g.next ?? []).filter((id) => ids.has(id)).map((id) => g.steps.find((s) => s.id === id)); };
   const needsIn = (g) => g.steps.filter((s) => s.needs_you && s.state !== "done").length;
   const toReview = (g) => reviews?.goals?.[g.id] ?? 0;
   /** The goal's Ledger section: folded until opened; opening it mounts the Ledger, in review mode while rows wait. */
@@ -89,30 +92,46 @@
     el.open = true;
     el.scrollIntoView({ block: "start" });
   }
+  // A goal's steps as one numbered list in its declared order: the steps before the one it is on now fold under "steps
+  // 1–k done", the current step and the two after it show, the rest fold under "N more". Every step keeps its number.
+  function stepsOf(g, shown) {
+    const cur = g.order?.current?.id ?? null;
+    let ci = shown.findIndex((s) => s.id === cur);
+    if (ci < 0) ci = shown.findIndex((s) => s.state !== "done" && s.role !== "later");
+    if (ci < 0) ci = shown.length;
+    const before = shown.slice(0, ci), win = shown.slice(ci, ci + 3), after = shown.slice(ci + 3);
+    const ol = (xs, cls = "") => h("ol", { class: `items gsteps${cls}` }, ...xs.map((s) => h("li", { value: String(s.n) }, step(s, stepAnchor(g, s), s.id === cur))));
+    const range = (xs) => (xs.length === 1 ? `step ${xs[0].n}` : `steps ${xs[0].n}–${xs[xs.length - 1].n}`);
+    const fold = (key, xs, label) => h("details", { class: "gmore-steps", open: opened.has(key), ontoggle: (e) => { if (e.target.open) opened.add(key); else opened.delete(key); } },
+      h("summary", {}, label), ol(xs));
+    const doneN = (xs) => xs.filter((s) => s.state === "done").length;
+    return [
+      before.length ? fold(`done:${g.id}`, before, [`${range(before)} `, h("span", { class: "muted" }, doneN(before) === before.length ? "done" : `(${doneN(before)} done)`)]) : null,
+      win.length ? ol(win, " gnext") : null,
+      after.length ? fold(`more:${g.id}`, after, [`${after.length} more: ${range(after)}`, h("span", { class: "muted" }, ` (${doneN(after)} done${after.some((s) => s.role === "later") ? `, ${after.filter((s) => s.role === "later").length} later` : ""})`)]) : null,
+    ];
+  }
+  // The goal's progress along its order (public/goal-progress.js, shared with the pages that list goals).
+  const orderOf = (g) => GoalProgress.orderOf(g);
   function goal(g, shown) {
-    const land = g.landing ?? { done: g.progress.done, total: g.progress.total, text: `${g.progress.done} of ${g.progress.total} done` };
-    const pct = land.total ? Math.round((100 * land.done) / land.total) : 0;
-    const top = nextOf(g, shown), topIds = new Set(top.map((s) => s.id));
-    const rank = (s) => (s.state === "done" ? 2 : s.role === "later" ? 1 : 0);
-    const rest = shown.filter((s) => !topIds.has(s.id)).sort((a, b) => rank(a) - rank(b));
-    const moreKey = `more:${g.id}`;
     return h("section", { class: `goal${active === g.id ? " active" : ""}`, id: `g-${g.id}`, "data-id": g.id },
       h("div", { class: "ghead opens", "data-ref": `item:${g.id}`, title: "details", onclick: (e) => { if (!e.target.closest("button, a, input")) openDetails({ kind: "item", id: g.id }); } },
-        h("h3", {}, h("span", { class: "gid" }, `#${g.id} `), g.title),
+        h("h3", {}, g.rank ? h("span", { class: "grank", title: `group ${g.rank} in the Focus order` }, `${g.rank}. `) : null, h("span", { class: "gid" }, `#${g.id} `), g.title),
         g.why && g.status === "open" ? h("span", { class: "gbadge g-why", title: "why it ranks here: pinned, then blocking, then items waiting on its steps, then recent" }, g.why) : null,
-        h("span", { class: "gcount", title: land.gates ? "gate steps done of all gate steps; later steps don't count" : "steps done of all steps; later steps don't count" }, land.text),
+        GoalProgress.text(g),
+        g.landing?.gates ? h("span", { class: "gcount muted small", title: "gate steps done of all gate steps" }, g.landing.text) : null,
         g.status === "done" ? h("span", { class: "spill st-done" }, "goal done") : null,
         toReview(g) ? h("button", { class: "chip hot gtoreview", type: "button", "data-op": "decisions", title: "ledger rows on this goal you haven't reviewed: open its Ledger in review mode", onclick: () => openLedger(g) }, `${toReview(g)} to review`) : null,
         g.status === "open" && focusTag(g) ? h("button", { class: "fclose-btn", "data-op": "focus.close", onclick: () => openClose(g) }, "Close focus") : null),
-      h("div", { class: "gbar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(pct), "aria-label": `${g.title}: ${land.text}` }, h("span", { style: `width:${pct}%` })),
+      GoalProgress.bar(g),
+      GoalProgress.now(g),
       summary(g),
       closing?.goal === g.id ? closePanel() : null,
       g.note ? h("p", { class: "gnote" }, g.note) : null,
-      top.length ? h("div", { class: "items gnext" }, top.map((s) => step(s, stepAnchor(g, s)))) : !shown.length && g.steps.length ? h("p", { class: "muted small" }, "No step matches the filters.") : null,
+      Moves.strip({ goal: g.id, steps: new Set(g.steps.map((s) => s.id)), limit: 3 }),
+      !shown.length && g.steps.length ? h("p", { class: "muted small" }, "No step matches the filters.") : null,
       !g.steps.length ? h("p", { class: "muted small" }, `No steps yet: chaos step add ${g.id} "<step>" --gate`) : null,
-      rest.length ? h("details", { class: "gmore-steps", open: opened.has(moreKey), ontoggle: (e) => { if (e.target.open) opened.add(moreKey); else opened.delete(moreKey); } },
-        h("summary", {}, `${rest.length} more`, h("span", { class: "muted" }, ` (${rest.filter((s) => s.state === "done").length} done${rest.some((s) => s.role === "later") ? `, ${rest.filter((s) => s.role === "later").length} later` : ""})`)),
-        h("div", { class: "items" }, rest.map((s) => step(s)))) : null,
+      ...stepsOf(g, shown),
       ledgerFor(g));
   }
 
@@ -126,11 +145,11 @@
     const more = hidden.length ? h("a", { class: "gpill gpmore", "data-op": "goals", href: "#g-more", title: hidden.map(([g]) => g.title).join(" · "),
       onclick: (e) => { e.preventDefault(); const d = root.querySelector("#g-more"); if (d) { d.open = true; Jump.go("g-more"); } } }, `+${hidden.length} more`) : null;
     return h("nav", { class: "gpills", "aria-label": "Task groups" }, ...groups.map(([g], i) => {
-      const n = needsIn(g), land = g.landing ?? { done: g.progress.done, total: g.progress.total };
+      const n = needsIn(g), land = orderOf(g);
       return h("a", { "data-op": "goals", class: `gpill${active === g.id ? " on" : ""}`, href: `#g-${g.id}`, "data-goal": g.id, ...(active === g.id ? { "aria-current": "true" } : {}),
-        title: `${g.title}: ${g.landing?.text ?? ""}${n ? ` · ${n} need${n === 1 ? "s" : ""} you` : ""}${goKey(i) ? ` (keys ${goKey(i)})` : ""}`,
+        title: `${g.rank ? `${g.rank}. ` : ""}${g.title}: ${land.text}${n ? ` · ${n} need${n === 1 ? "s" : ""} you` : ""}${goKey(i) ? ` (keys ${goKey(i)})` : ""}`,
         onclick: (e) => { e.preventDefault(); jumpTo(g.id); } },
-        goKey(i) ? h("kbd", { class: "gpkey" }, goKey(i)) : null, h("span", { class: "gpname" }, short(g.title)),
+        goKey(i) ? h("kbd", { class: "gpkey" }, goKey(i)) : h("span", { class: "gpkey muted" }, `${g.rank ?? i + 1}.`), h("span", { class: "gpname" }, short(g.title)),
         n ? h("span", { class: "gpneeds", title: `${n} need${n === 1 ? "s" : ""} you` }, String(n)) : null,
         h("span", { class: "gpprog muted" }, `${land.done}/${land.total}`));
     }), more);
@@ -310,6 +329,7 @@
     const row = step(s);
     const chips = h("span", { class: "fchips" },
       phase != null ? h("span", { class: "fphase" }, `P${phase}`) : null,
+      h("span", { class: "fstepn muted small", title: `step ${s.n} of ${s.goal_title}` }, `step ${s.n} of #${s.goal_id}`),
       s.needs_you && s.state !== "done" ? h("span", { class: "fneeds" }, "needs you") : null,
       h("span", { class: "fowner muted small" }, s.owner_pane || s.claimed_by || "no owner"));
     row.classList.add("frow");
@@ -333,7 +353,7 @@
           focusTag(g) ? h("button", { class: "fclose-btn", "data-op": "focus.close", onclick: () => openClose(g) }, "Close focus") : null),
         summary(g), closing?.goal === g.id ? closePanel() : null, g.note ? h("p", { class: "gnote" }, g.note) : null)),
       ...order.map((p) => {
-        const rows = groups.get(p).slice().sort((a, b) => (a.state === "done") - (b.state === "done"));
+        const rows = groups.get(p).slice().sort((a, b) => a.goal_id - b.goal_id || a.n - b.n); // each goal's steps in its declared order
         const g = headGoal(p);
         const done = rows.filter((s) => s.state === "done").length;
         const key = p == null ? "" : String(p);
@@ -370,7 +390,7 @@
       h("summary", {}, h("b", {}, `${hidden.length} more group${hidden.length === 1 ? "" : "s"}`), " ", h("a", { "data-op": "goals", href: url.pathname + url.search, onclick: (e) => { e.preventDefault(); history.replaceState(history.state, "", url.pathname + url.search); render(); } }, "Full list →")),
       h("div", { class: "gmore-list" }, hidden.map(([g]) => h("div", { class: "gmore-row" },
         h("a", { "data-op": "goals", href: `#g-${g.id}`, onclick: (e) => { e.preventDefault(); jumpTo(g.id); } }, h("span", { class: "gid" }, `#${g.id} `), g.title),
-        h("span", { class: "muted small" }, ` ${g.landing?.text ?? `${g.progress.done} of ${g.progress.total} done`}${g.status === "done" ? " · done" : ""}`)))));
+        h("span", { class: "muted small" }, ` ${orderOf(g).text}${g.status === "done" ? " · done" : ""}`)))));
   }
   // #g-<id>[-s<step>] in the URL: open that group (even past the limit) and scroll to it.
   function restoreHash() {
@@ -394,11 +414,13 @@
     const shown = shownGroups(), vis = visibleGroups(shown);
     const out = [];
     for (const [g, st] of vis) {
-      out.push({ label: g.title, anchor: () => jumpTo(g.id), group: "Task group", badge: g.landing?.text });
-      for (const s of nextOf(g, st)) out.push({ label: `#${s.id} ${s.title}`, anchor: () => { jumpTo(g.id); Jump.go(stepAnchor(g, s)); }, group: g.title, badge: s.state === "needs" ? "needs you" : s.state });
+      out.push({ label: g.title, anchor: () => jumpTo(g.id), group: "Task group", badge: orderOf(g).text });
+      const cur = st.findIndex((s) => s.id === g.order?.current?.id);
+      for (const s of cur < 0 ? [] : st.slice(cur, cur + 3)) out.push({ label: `step ${s.n}: #${s.id} ${s.title}`, anchor: () => { jumpTo(g.id); Jump.go(stepAnchor(g, s)); }, group: g.title, badge: s.state === "needs" ? "needs you" : s.state });
     }
     if (root?.querySelector(".gwaiting")) out.push({ label: "Waiting on you", anchor: () => root.querySelector(".gwaiting").scrollIntoView({ behavior: "smooth" }), group: "Section" });
-    for (const [g] of shown.filter(([g]) => !vis.some(([x]) => x.id === g.id))) out.push({ label: g.title, anchor: () => jumpTo(g.id), group: "More groups", badge: g.landing?.text });
+    if (root?.querySelector("#moves")) out.push({ label: "Your moves", anchor: () => root.querySelector("#moves").scrollIntoView({ behavior: "smooth" }), group: "Section" });
+    for (const [g] of shown.filter(([g]) => !vis.some(([x]) => x.id === g.id))) out.push({ label: g.title, anchor: () => jumpTo(g.id), group: "More groups", badge: orderOf(g).text });
     return out;
   }
 
@@ -425,7 +447,7 @@
     const empty = h("div", { class: "muted pad gempty" }, !loaded ? "Loading…" : data.goals.length ? "Nothing matches the filters." :
       h("p", {}, "No goals yet. Make one: ", h("code", {}, 'chaos item add Work "Ship the beta" --kind goal'), ", then attach its steps: ", h("code", {}, 'chaos item update <id> --parent <goal> --contributes "what it adds"')));
     const body = !shown.length ? empty : view === "list" ? listBody(ids) : [pills(groups, hidden), ...groups.map(([g, st]) => goal(g, st)), moreGroups(hidden)];
-    root.replaceChildren(h("section", { class: `goals view-${view}${narrow?.matches && view === "cards" ? " tabs" : ""}` }, head, projectsBlock(), waitingBlock(), requestLines(), ...[].concat(body), closedLines()));
+    root.replaceChildren(h("section", { class: `goals view-${view}${narrow?.matches && view === "cards" ? " tabs" : ""}` }, head, loaded ? Moves.strip({ limit: 8, after: load }) : null, projectsBlock(), waitingBlock(), requestLines(), ...[].concat(body), closedLines()));
     if (view === "cards") { stickBelowBars(); watchScroll(); }
     if (loaded && !hashDone) { hashDone = true; restoreHash(); }
   }

@@ -312,7 +312,8 @@
   const resolvedMark = (r) => (r.resolved ? h("span", { class: "nresolved" },
     h("span", { class: "chip hot", title: `${r.resolved.why} · ${r.resolved.evidence}. Close it with the line, or keep it.` }, "resolved elsewhere"),
     copyBtn(r.resolved.close, `copy the line that closes it: ${r.resolved.close}`, "Copy close")) : null);
-  function lineRow(r) {
+  // pos: the row's place in the ranked list it is drawn in (its group's order), shown as its number.
+  function lineRow(r, pos) {
     const v = r.view ?? { ask_kind: "decide", line: r.title }, key = keyOf(r), n = shown.indexOf(r);
     const ref = r.id !== null ? { kind: "item", id: r.id, rev: r.revision } : r.request?.goal != null ? { kind: "item", id: r.request.goal } : null;
     const isOpen = opened.has(key);
@@ -326,6 +327,7 @@
       : null;
     return [h("div", { class: `nline k-${v.ask_kind}${v.focus ? " infocus" : ""}${isOpen ? " open" : ""}`, "data-key": key, "data-n": n },
       h("input", { "data-op": "ui:quick-reply", type: "checkbox", "aria-label": `Select ${r.title}`, checked: picked.has(key), onchange: (e) => { e.target.checked ? picked.add(key) : picked.delete(key); renderChoice(); } }),
+      h("span", { class: "nrank", title: typeof pos === "number" ? `number ${pos + 1} in this list's order` : "" }, typeof pos === "number" ? `${pos + 1}.` : ""),
       h("button", { class: "nid", "data-op": "show", type: "button", title: ref ? "open its details" : srcOf(r), onclick: () => (ref ? openDetails(ref) : toggle()) }, r.id !== null ? `#${r.id}` : srcOf(r)),
       v.stale ? h("span", { class: "nage nstale", title: `stale: nothing has happened on it for ${v.idle_d} days (asked ${new Date(r.created_at * 1000).toLocaleString()}). Still live? Close it, or report why it waits` }, `${v.idle_d}d`)
         : h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)),

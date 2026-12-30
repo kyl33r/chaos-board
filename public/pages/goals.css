@@ -7,7 +7,15 @@
 .goals .gbar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; margin: 0.45rem 0 0.35rem; }
 .goals .gbar > span { display: block; height: 100%; background: var(--ok, #2e9b57); }
 .goals .gnote { color: var(--muted); margin: 0.2rem 0 0.5rem; overflow-wrap: anywhere; }
-.goals .gstep .kind { font-weight: 700; width: 1.4rem; text-align: center; }
+.goals .item.gstep { grid-template-columns: 2.9rem minmax(0, 1fr) auto; }
+.goals .gstep > .kind { font-weight: 700; display: flex; flex-direction: row; flex-wrap: nowrap; gap: 0.3rem; align-items: center; justify-content: flex-end; white-space: nowrap; }
+.goals ol.gsteps { list-style: none; margin: 0; padding: 0; }
+.goals .gsn { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 700; min-width: 1.2rem; text-align: right; }
+.goals .gstep.current { border-left: 3px solid var(--accent, var(--text)); background: color-mix(in srgb, var(--accent, #3b82f6) 8%, transparent); }
+.goals .gstep.current .gsn { color: var(--accent, var(--text)); }
+.goals .gnow { margin: 0.1rem 0 0.35rem; overflow-wrap: anywhere; }
+.goals .grank { color: var(--muted); font-variant-numeric: tabular-nums; }
+.goals .g-move { color: var(--accent); text-decoration: none; border-color: var(--accent); }
 .goals .gstep.s-done .title { color: var(--muted); }
 .goals .gcontrib { color: var(--text); }
 .goals .gcontrib::before { content: "→ "; color: var(--muted); }

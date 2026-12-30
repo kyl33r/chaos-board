@@ -154,3 +154,19 @@ export const COMMANDS: Command[] = [
 ];
 
 export async function handle(): Promise<Response | null> { return null; }
+
+/**
+ * A done-detector's merges (moves.ts, `--done-when merged:app!123,web#45`): each ref as written (an optional repo
+ * word, # or !, the number) and the ledger's merge row that names it, or null while none does.
+ */
+export function mergedRefs(db: Database, refs: string): { ref: string; row: number | null }[] {
+  const f = facts(db);
+  return refs.split(/[\s,]+/).filter(Boolean).map((t) => {
+    const m = /^(.*?)([#!])(\d+)$/.exec(t);
+    if (!m) return { ref: t, row: null };
+    // A repo word matches a ledger ref's last path part (app matches group/app); either side without one matches any.
+    const repo = m[1] ? m[1].toLowerCase().split("/").pop()! : null, sigil = m[2], n = Number(m[3]);
+    const hit = f.merges.find((x) => x.refs.some((r) => r.sigil === sigil && r.n === n && (!repo || !r.repo || r.repo.toLowerCase().split("/").pop() === repo)));
+    return { ref: t, row: hit?.row.id ?? null };
+  });
+}

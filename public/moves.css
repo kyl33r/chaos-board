@@ -1,0 +1,29 @@
+/* Your moves (public/moves.js): the owner's next moves, numbered, at the top of Focus and on each goal. Colours come from
+   style.css variables, so every theme works. */
+.moves { border: 1px solid var(--accent, var(--border)); border-radius: 8px; background: var(--surface); padding: 0.6rem 0.9rem; margin: 0 0 1rem; }
+.moves.mvscoped { border-color: var(--border); padding: 0.45rem 0.7rem; margin: 0.5rem 0; }
+.moves .mvh { display: flex; gap: 0.6rem; align-items: baseline; flex-wrap: wrap; margin-bottom: 0.35rem; }
+.moves .mvh h3, .moves .mvh h4 { margin: 0; }
+.moves .mvlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3rem; }
+.moves .mvrow { display: grid; grid-template-columns: 1.8rem minmax(0, 1fr) auto; gap: 0.6rem; align-items: start; padding: 0.35rem 0.4rem; border-radius: 6px; border: 1px solid transparent; }
+.moves .mvrow:hover { border-color: var(--border); }
+.moves .mvrow.mvwait { opacity: 0.8; }
+.moves .mvn { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; font-size: 1.05rem; color: var(--accent, var(--text)); }
+.moves .mvbody { min-width: 0; }
+.moves .mvhead { display: flex; gap: 0.45rem; align-items: baseline; min-width: 0; }
+.moves .mvtitle { font-weight: 600; overflow-wrap: anywhere; }
+.moves .mvtext { display: block; font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; margin-top: 0.1rem; }
+.moves .mvfacts { font-size: 0.78rem; color: var(--muted); margin-top: 0.15rem; overflow-wrap: anywhere; }
+.moves .mvgoal { color: var(--accent); text-decoration: none; }
+.moves .mvafter { color: var(--warn, #8a5a00); }
+.moves .mvacts { display: flex; gap: 0.35rem; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.moves .mvcost { font-size: 0.72rem; border: 1px solid var(--border); border-radius: 999px; padding: 0 0.45rem; white-space: nowrap; }
+.moves .mvcost.c-free { color: var(--ok, #2e9b57); border-color: var(--ok, #2e9b57); }
+.moves .mvcost.c-paid { color: var(--warn, #8a5a00); border-color: var(--warn, #8a5a00); }
+.moves .mvcost.c-irreversible, .moves .mvcost.c-credential { color: var(--err, #b3261e); border-color: var(--err, #b3261e); }
+.moves .mvmembers { margin: 0.2rem 0 0; padding-left: 1.4rem; font-size: 0.8rem; }
+.moves .mvmembers li { margin: 0.1rem 0; }
+.moves .mvmembers code { overflow-wrap: anywhere; }
+.moves .mvrest > summary { cursor: pointer; color: var(--accent); font-size: 0.85rem; margin-top: 0.3rem; }
+@media (max-width: 640px) { .moves .mvrow { grid-template-columns: 1.4rem minmax(0, 1fr); } .moves .mvacts { grid-column: 2; justify-content: flex-start; } }
+.moves .mvmore { display: inline-block; color: var(--accent); text-decoration: none; font-size: 0.85rem; margin-top: 0.3rem; }

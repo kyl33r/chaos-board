@@ -67,3 +67,4 @@
 /* A row whose merge or go happened elsewhere (resolved.ts): marked, with its close line; never closed for the owner. */
 .nresolved { display: inline-flex; align-items: center; gap: 0.25rem; flex: none; }
 .nresolved .chip { font-size: 0.6875rem; }
+.nline .nrank { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 1.6rem; text-align: right; }

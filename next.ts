@@ -21,6 +21,10 @@ export interface NextRow {
   live: boolean; why: string;
   /** No activity for approvals.stale_d days (needs-view.ts). */
   stale: boolean; idle_d: number;
+  /** Where the row comes from (needs.ts) and when it was asked. */
+  source: NeedRow["source"]; created_at: number;
+  /** Its merge or go already happened another way (resolved.ts); null when not. */
+  resolved: NeedRow["resolved"] | null;
 }
 export interface FocusNext {
   focus: string | null; // its tag; null: rows in no focus. A goal with no tag is "goal:<id>".
@@ -78,6 +82,7 @@ function rowsOf(db: Database, now: number) {
     const row: NextRow = {
       id: r.id, key, title: r.title, ask: r.ask || r.title, line: r.clean ? r.clean.apply : v.line, kind: v.ask_kind, owner_only,
       unblocks_n: v.unblocks_n, unblocks: v.unblocks, pinned: v.pinned, pane: r.pane, link: r.link, age_s, live: v.live, why, stale: v.stale, idle_d: v.idle_d,
+      source: r.source, created_at: r.created_at, resolved: r.resolved ?? null,
     };
     return { row, r, created_at: r.created_at, goals: r.id != null ? links.get(r.id) ?? [] : r.goals ?? [] };
   });
