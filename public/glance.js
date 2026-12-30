@@ -278,7 +278,8 @@
     return h("div", { class: "gtools" },
       D.health?.preview ? h("span", { class: "chip gpreview", title: "a copy of the board, read only: nothing you press here reaches a pane, a host or the live board" }, "preview") : null,
       h("button", { type: "button", class: "chip", "data-op": "settings.set", "aria-pressed": String(compact), title: "row density (ui.density)", onclick: () => saveSetting("ui.density", compact ? "comfortable" : "compact").then(render) }, compact ? "compact" : "comfortable"),
-      h("a", { "data-op": "game.map", class: "chip", href: "/game/map", title: "the Map page" }, "Map ↗"));
+      h("a", { "data-op": "game.map", class: "chip", href: "/game/map", title: "the Map page" }, "Map ↗"),
+      globalThis.BoardLayout?.toggle() ?? null);
   }
   function render() {
     if (!C) return;
@@ -288,6 +289,10 @@
       root.replaceChildren(CardViews.render(ROUTE_NOW.view, ctx(ms)));
       return;
     }
+    // The widget registry: the viewer's own layout (public/layout.js, docs/board-layouts.md) places these by id; with
+    // the default layout and Customize off, it declines and the rows below are the Board.
+    const widgets = { compute: () => computeCard(ms), moves, running: () => runningNow(ms), goals, spend, schedules: schedulesTile, review, health: healthTile, panes: panesTile };
+    if (globalThis.BoardLayout?.render(root, { has: (id) => id in widgets, build: (id) => widgets[id](), tools: tools() })) return;
     root.replaceChildren(
       h("div", { class: "grow grow1" }, computeCard(ms), tools()),
       h("div", { class: "grow grow2" }, moves(), runningNow(ms)),

@@ -15,6 +15,7 @@ import { noteWatch, startPoller } from "./procs";
 import { ensureToken } from "./runs";
 import { underService } from "./service";
 import { needsReview } from "./perm-journal";
+import { PREVIEW_WRITES as LAYOUT_WRITES } from "./layouts";
 import { hashOf, overview, serveOverview, snapshot } from "./snapshot";
 
 const PUBLIC = `${import.meta.dir}/public`;
@@ -60,10 +61,13 @@ export const PREVIEW = () => process.env.CHAOS_PREVIEW === "1";
 /** The ops a preview answers over POST /api/op: what the pages read as they load. Everything else is refused. */
 const PREVIEW_OPS = new Set(["settings.list", "settings.get", "kinds", "panes.audit", "decisions"]);
 async function readOnlyOp(req: Request): Promise<boolean> {
-  if (new URL(req.url).pathname !== "/api/op") return false;
+  const path = new URL(req.url).pathname;
+  if (path === "/api/layouts" && req.method === "PUT") return true;
+  if (path !== "/api/op") return false;
   try {
     const { op } = (await req.clone().json()) as { op?: string };
-    return PREVIEW_OPS.has(String(op)) && !COMMANDS.find((x) => x.name === op)?.write;
+    // A layout write touches only the layout tables (layouts.ts), so a preview takes it: the copy's layouts are its own.
+    return (PREVIEW_OPS.has(String(op)) && !COMMANDS.find((x) => x.name === op)?.write) || LAYOUT_WRITES.has(String(op));
   } catch { return false; }
 }
 

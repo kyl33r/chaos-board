@@ -1,0 +1,39 @@
+/* Board layouts (public/layout.js, docs/board-layouts.md): the viewer's grid of widgets and the Customize bar. The grid
+   itself is gridstack's (public/vendor/gridstack.min.css); this sheet fits the glance's cards into its cells. */
+.glayout { display: flex; flex-direction: column; gap: 6px; }
+.glbar { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.glbar > .gtools { flex-direction: row; flex-wrap: wrap; }
+.glayout .grid-stack { min-height: 40px; }
+.glayout .grid-stack-item-content { display: flex; }
+.glayout .grid-stack-item-content > .gw { flex: 1; min-width: 0; overflow: auto; box-sizing: border-box; }
+.glayout .grid-stack-placeholder > .placeholder-content { border: 2px dashed var(--accent, var(--border)); border-radius: 8px; background: transparent; }
+
+/* customizing */
+.gledit { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: 1; min-width: 0; padding: 4px 6px; border: 1px dashed var(--accent, var(--border)); border-radius: 8px; background: var(--surface); }
+.gledit .chip { font-size: 0.8em; }
+.gledit .glsave { font-weight: 700; border-color: var(--ok); }
+.glsep { width: 1px; align-self: stretch; background: var(--border); }
+.glhint { font-size: 0.8em; margin-left: auto; }
+.glon { color: var(--accent, var(--text)); border-color: var(--accent, var(--border)); font-weight: 700; }
+.glmenu { position: relative; }
+.glmenu > summary { list-style: none; cursor: pointer; }
+.glmenu > summary::-webkit-details-marker { display: none; }
+.glhist { position: absolute; z-index: 200; top: calc(100% + 4px); left: 0; display: flex; flex-direction: column; gap: 2px; min-width: 18rem; padding: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: 0 4px 16px rgb(0 0 0 / 0.2); }
+.glver { text-align: left; font-size: 0.8em; padding: 2px 6px; border: 0; border-radius: 4px; background: none; color: var(--text); cursor: pointer; font-variant-numeric: tabular-nums; }
+.glver:hover:not(:disabled) { background: var(--bg); }
+.glver:disabled { color: var(--muted); cursor: default; }
+.gltray { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 2px 6px; font-size: 0.85em; }
+.gltitle { font-weight: 700; }
+.gladd { font-size: 0.85em; }
+.glayout.editing .grid-stack { background-image: linear-gradient(to right, color-mix(in srgb, var(--border) 45%, transparent) 1px, transparent 1px); background-size: calc(100% / var(--gl-cols, 12)) 100%; border-radius: 8px; }
+.glayout.editing .grid-stack-item { cursor: grab; }
+.glayout.editing .grid-stack-item:focus-visible { outline: none; }
+.glayout.editing .grid-stack-item:focus-visible > .grid-stack-item-content > .gw { outline: 2px solid var(--accent, var(--text)); outline-offset: -1px; }
+.glayout.editing .grid-stack-item-content > .gw { pointer-events: none; opacity: 0.92; }
+.glhandle { position: absolute; z-index: 101; top: 6px; right: 8px; display: flex; align-items: center; gap: 6px; padding: 1px 4px 1px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); font-size: 0.75em; box-shadow: 0 1px 4px rgb(0 0 0 / 0.15); }
+.glname { font-weight: 700; }
+.glsize { color: var(--muted); font-variant-numeric: tabular-nums; }
+.glhide { border: 0; background: none; color: var(--err); font-size: 1.1em; line-height: 1; cursor: pointer; padding: 0 2px; }
+.gllive { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.glayout .ui-resizable-handle { opacity: 0; }
+.glayout.editing .grid-stack-item:hover .ui-resizable-handle, .glayout.editing .grid-stack-item:focus-within .ui-resizable-handle { opacity: 1; }
