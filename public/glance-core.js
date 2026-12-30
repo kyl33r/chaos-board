@@ -181,7 +181,7 @@
   // ---- your moves, until the Your-moves list is on this board: the needs-you items in their order ----
   /**
    * Needs-you items as moves: a numbered batch (key ask:<day>-<n>, or a "k/N" title) first, in its own order; then the
-   * rest, pinned first, then newest. Items untouched for `olderS` (3 days) and not in a batch fold under "N older".
+   * rest, pinned first, then newest. Items untouched for `olderS` (3 days) and not in a batch are counted as "N older".
    */
   function movesFallback(items, now = Math.floor(Date.now() / 1000), olderS = 3 * 86_400) {
     const nOf = (i) => Number(/^ask:[\w.-]*?-(\d+)$/.exec(i.key ?? "")?.[1] ?? /^(\d+)\/\d+\b/.exec(i.title ?? "")?.[1] ?? NaN);

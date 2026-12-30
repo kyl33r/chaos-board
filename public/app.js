@@ -294,7 +294,6 @@ function ownerClosed(pane, handoff) {
 function statePills(i) {
   const out = [];
   if (i.priority != null) out.push(h("span", { class: `spill prio p${i.priority}`, title: "agent priority (urgency); manual order is the owner's" }, `P${i.priority}`));
-  if (i.needs_you) out.push(h("span", { class: "spill needs" }, "needs you"));
   if (i.closed_owner) out.push(ownerClosed(i.closed_owner, i.handoff));
   if (i.runs > 0) out.push(h("a", { "data-op": "run.list", class: "spill runs", href: `/fleet/resources?item=${i.id}#runs`, title: "runs open for this item (Compute page)", onclick: (e) => e.stopPropagation() }, `▶ ${i.runs} run${i.runs > 1 ? "s" : ""}`));
   if (i.procs > 0) out.push(h("a", { "data-op": "procs", class: "spill procs", href: `/fleet/resources?item=${i.id}#procs`, title: "processes running for this item (Compute page)", onclick: (e) => e.stopPropagation() }, `⚙ ${i.procs} running`));
@@ -304,6 +303,14 @@ function statePills(i) {
     if (pipe) out.push(h("span", { class: `spill pl-${pipe}` }, pipe));
   }
   return out;
+}
+
+/** The row's machine chip (machine-chip.ts: its field, its run's host, its pane's machine, else unassigned) and its status badges. */
+function glancePills(i) {
+  const c = i.machine_chip;
+  const chip = c ? h("a", { "data-op": "compute", class: `spill mchip src-${c.src}${c.here ? " here" : ""}`, href: c.machine ? `/fleet/resources?m=${encodeURIComponent(c.machine)}` : "/fleet/resources",
+    title: `${c.machine ?? "unassigned"}: ${c.why}${c.here ? " (this machine)" : ""}`, onclick: (e) => e.stopPropagation() }, c.machine ?? "unassigned") : null;
+  return [chip, ...GlanceCore.badges(i).map((b) => h("span", { class: `spill sbadge${b.state ? ` s-${b.state}` : ""}${b.word === "needs me" ? " needs" : ""}`, title: b.why }, b.word))].filter(Boolean);
 }
 
 /** The Board's item row: the one Row, with the Board's drag, select and pin parts. */
@@ -328,6 +335,8 @@ function itemRow(i, tableName, hideTag) {
       },
     },
     lead: [
+      i.n != null ? h("span", { class: "inum", title: `#${i.n} in ${tableName}'s order (its place, whatever the sort)` }, String(i.n)) : null,
+      i.moved && i.moved.to === i.n ? h("span", { class: "imoved", title: `moved ${i.moved.from} → ${i.moved.to} by ${i.moved.actor}${i.moved.reason ? `: ${i.moved.reason}` : ""} (${ago2(i.moved.at)} ago, in its history)` }, i.moved.to < i.moved.from ? `↑${i.moved.from - i.moved.to}` : `↓${i.moved.to - i.moved.from}`) : null,
       Actions.statusMark(i.run_state),
       i.pinned ? h("span", { class: "kd", title: "pinned", "aria-label": "pinned", role: "img" }, "📌") : i.kind !== "task" && i.kind !== "needs-you" ? h("span", { class: "kd", title: KIND_LABEL[i.kind] ?? i.kind, "aria-label": KIND_LABEL[i.kind] ?? i.kind, role: "img" }, KIND[i.kind] ?? "") : null,
     ].filter(Boolean),
@@ -338,7 +347,7 @@ function itemRow(i, tableName, hideTag) {
       h("button", { "data-op": "ui:menu", class: "more-btn", title: "More", "aria-label": "More actions", "aria-haspopup": "menu", onclick: (e) => { e.stopPropagation(); rowMenu(e.currentTarget, i); } }, "⋯"),
     ],
     brief: i.kind === "pr" ? "" : i.meta,
-    pills: [h("span", { class: "tagpills" }, orderTags(i.tags ?? []).filter((t) => t !== hideTag).map((t) => tagLink(t))), ...statePills(i)],
+    pills: [h("span", { class: "tagpills" }, orderTags(i.tags ?? []).filter((t) => t !== hideTag).map((t) => tagLink(t))), ...glancePills(i), ...statePills(i)],
     cta: Actions.buttons(ref, i.actions, i.owner_runs ? ["copy", "terminal", "open", "trash"] : ["approve", "trash", "submit", "open", "paste", "copy", "ask-master"], { compact: true, reason: false, queued: i.queued, pane: i.owner_pane || undefined, kind: i.kind, labels: { open: i.open ?? "Open", ...(i.owner_runs ? { copy: "📋 Copy command" } : {}) } }), // Board rows: reasons on hover and click (inline on Approvals)
   });
   return row;
@@ -393,11 +402,19 @@ function addForm(tableName) {
   }, h("input", { "data-op": "item.add", name: "title", placeholder: "+ item (start with ! if it needs you)", "aria-label": `Add item to ${tableName}` }));
 }
 
+// Tables folded to their glance line, per browser (a convenience; the server keeps nothing).
+const BOARD_FOLDED = (() => { try { return new Set(JSON.parse(localStorage.getItem("chaos.board.folded") ?? "[]")); } catch { return new Set(); } })();
+function toggleFold(name) {
+  if (BOARD_FOLDED.has(name)) BOARD_FOLDED.delete(name); else BOARD_FOLDED.add(name);
+  try { localStorage.setItem("chaos.board.folded", JSON.stringify([...BOARD_FOLDED])); } catch {}
+}
+
 function tableCard(t, rank, isInbox) {
   // The filter decides (VISIBLE); is:done brings this table's recently finished items back into view.
   const pool = FILTERING ? [...t.items, ...(S?.done ?? []).filter((d) => d.table_id === t.id && VISIBLE.has(d.id)).map(asDone)] : t.items;
   const shown = sorted(FILTERING ? pool.filter((i) => VISIBLE.has(i.id)) : pool);
-  const collapsed = FILTERING && !shown.length;
+  const folded = !FILTERING && BOARD_FOLDED.has(t.name); // folded to its glance line by the owner (this browser)
+  const collapsed = (FILTERING && !shown.length) || folded;
   const needs = t.items.filter((i) => i.needs_you).length;
   const running = t.items.filter((i) => i.run_state === "running").length;
   const name = h("span", {
@@ -418,10 +435,12 @@ function tableCard(t, rank, isInbox) {
     rank ? h("span", { class: "rank" }, String(rank)) : null,
     name,
     h("button", { "data-op": "view.url", class: "popout", title: `Open ${t.name} in a new window`, "aria-label": `Pop out ${t.name}`, onclick: () => popOut(viewUrl({ table: t.name })) }, "↗"),
-    h("span", { class: "count" }, FILTERING ? `${shown.length} of ${t.items.length} match` : `${t.items.length} item${t.items.length === 1 ? "" : "s"}`),
-    needs ? h("span", { class: "badge" }, `${needs} need${needs === 1 ? "s" : ""} you`) : null,
-    running ? h("a", { "data-op": "focus", "data-filter-link": "", href: Filter.link({ status: "running" }), class: "badge run", title: "show only running items" }, `▶ ${running} running`) : null,
+    FILTERING ? h("span", { class: "count" }, `${shown.length} of ${t.items.length} match`) : null,
+    h("span", { class: "tglance", title: "this table at a glance: its items, what needs you, what runs and where" }, GlanceCore.tableLine(t)),
+    needs ? h("a", { "data-op": "focus", "data-filter-link": "", href: Filter.link({ status: "needs" }), class: "badge", title: "show only what needs you" }, "⚠") : null,
+    running ? h("a", { "data-op": "focus", "data-filter-link": "", href: Filter.link({ status: "running" }), class: "badge run", title: "show only running items" }, "▶") : null,
     h("span", { class: "spacer" }),
+    h("button", { "data-op": "ui:display", class: "tfold", "aria-expanded": String(!folded), title: folded ? "show its items" : "fold it to its glance line", onclick: () => { toggleFold(t.name); render(S); } }, folded ? "▸" : "▾"),
     isInbox ? null : [
       h("button", { "data-op": "table.rank", title: "Rank up", onclick: () => op("table.rank", { name: t.name, to: "up" }) }, "▲"),
       h("button", { "data-op": "table.rank", title: "Rank down", onclick: () => op("table.rank", { name: t.name, to: "down" }) }, "▼"),
@@ -501,6 +520,7 @@ function render(s) {
   if (drawerOpen() && drawerFor != null) loadDrawer(drawerFor);
   clampPills();
   if (first) applyView();
+  globalThis.Glance?.render(); // the glance's Your moves and table counts read this state
 }
 
 /** Is the person typing? Only a text box that holds text holds back a live refresh (not an empty reply box, not a checkbox). */

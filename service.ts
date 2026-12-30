@@ -16,6 +16,8 @@ export const LABEL = "dev.chaos-board.serve";
 export const UNIT = "chaos-board.service";
 /** The names the Schedules page sees for the service: the launchd label, the unit without .service. */
 export const SERVICE_NAMES = [LABEL, UNIT.replace(/\.service$/, "")];
+/** Is this process the installed service (launchd names it in XPC_SERVICE_NAME; systemd sets INVOCATION_ID for its units)? */
+export const underService = (env: Record<string, string | undefined> = process.env) => env.XPC_SERVICE_NAME === LABEL || !!env.INVOCATION_ID;
 
 export type Kind = "launchd" | "systemd";
 

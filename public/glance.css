@@ -1,0 +1,107 @@
+/* The Board's glance (public/glance.js, docs/board-glance.md): rows of widgets above the tables. One colour language:
+   green ok, amber soon, red act now; every colour also has its word in a title or a label. */
+/* The Board is the master page: it takes more of a wide screen than the other pages. */
+main#page-board { max-width: 1680px; }
+.glance { display: flex; flex-direction: column; gap: 6px; margin: 0 0 8px; }
+.glance .grow { display: grid; gap: 6px; min-width: 0; }
+.glance .grow1 { grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; }
+.glance .grow2 { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.glance .grow4 { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+@media (max-width: 900px) { .glance .grow2 { grid-template-columns: minmax(0, 1fr); } }
+
+.gdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); }
+.gdot.s-green { background: var(--ok); }
+.gdot.s-amber { background: var(--warn); }
+.gdot.s-red { background: var(--err); }
+
+/* the one frame */
+.gw { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); padding: 4px 8px 5px; min-width: 0; }
+.gw.s-red { border-left: 3px solid var(--err); }
+.gw.s-amber { border-left: 3px solid var(--warn); }
+.gw-empty { display: flex; align-items: center; gap: 8px; padding: 3px 8px; color: var(--muted); min-height: 0; }
+.gwhead { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.gwhead .gdot { align-self: center; }
+.gwhead .spacer { flex: 1; }
+.gwtitle { font-weight: 700; color: var(--text); text-decoration: none; white-space: nowrap; }
+.gwtitle:hover { text-decoration: underline; }
+.gwheadline { color: var(--text); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gwrows { list-style: none; margin: 2px 0 0; padding: 0; }
+.gwrow { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 1.35rem; }
+.gwn { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 700; min-width: 1.1rem; text-align: right; flex: none; }
+.gwtext { color: var(--text); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+a.gwtext:hover { text-decoration: underline; }
+.gwmeta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 0.85em; flex: 1 1 0; min-width: 0; }
+.gwact { flex: none; font-size: 0.8em; padding: 0 6px; min-height: 1.2rem; }
+.gwmore { font-size: 0.85em; color: var(--muted); }
+
+/* row 1: the compute strip, one line on a wide screen */
+.gw-compute { display: flex; align-items: center; gap: 6px; padding: 3px 6px; overflow: hidden; }
+.gw-compute > .gwtitle { font-size: 0.85em; }
+.gcards { display: flex; gap: 4px; flex-wrap: wrap; min-width: 0; }
+.gcard { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border: 1px solid var(--border); border-radius: 6px; color: var(--text); text-decoration: none; white-space: nowrap; font-size: 0.76em; font-variant-numeric: tabular-nums; }
+.gcard:hover { background: var(--bg); }
+.gcard.s-red { border-color: var(--err); }
+.gcard.s-amber { border-color: var(--warn); }
+.gcard.here .gcname::after { content: " ⌂"; color: var(--muted); font-weight: 400; }
+.gcfact .muted { font-size: 0.85em; }
+.gtools { display: flex; flex-direction: column; gap: 3px; justify-content: center; }
+.gtools .chip { font-size: 0.8em; text-align: center; text-decoration: none; }
+.gtools .gpreview { color: var(--warn); border-color: var(--warn); font-weight: 700; }
+
+/* your moves inside its frame: the Your-moves list keeps its own look */
+.gw-moves .moves { margin: 0; border: 0; padding: 0; background: none; }
+.gw-moves .moves .mvh { display: none; }
+
+/* row 3: goals, one line each */
+.ggoal { display: grid; grid-template-columns: 1.1rem minmax(8rem, 14rem) 90px 3rem minmax(0, 1fr) auto; gap: 8px; }
+.ggname { font-weight: 600; }
+.ggbar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.ggbar > span { display: block; height: 100%; background: var(--ok); }
+.ggcount { text-align: right; flex: none; }
+.ggnext { color: var(--text); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ggnext b { font-variant-numeric: tabular-nums; }
+.gbadge2 { font-size: 0.78em; border: 1px solid var(--border); border-radius: 999px; padding: 0 6px; white-space: nowrap; }
+.gbadge2.s-red { color: var(--err); border-color: var(--err); }
+.gspark { color: var(--accent); vertical-align: middle; }
+
+/* rows of the tables: the number, the machine chip, the status badges, the glance line */
+.item:has(> .kind .inum) { grid-template-columns: auto minmax(0, 1fr) auto; }
+.item > .kind:has(.inum) { flex-direction: row; gap: 4px; }
+#page-board .item { padding-top: 0.3rem; padding-bottom: 0.3rem; row-gap: 0.15rem; }
+#page-board .item > .brief { -webkit-line-clamp: 1; }
+.item .inum { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 700; min-width: 1.4rem; text-align: right; flex: none; }
+.item .imoved { font-size: 0.75em; color: var(--accent); flex: none; }
+.spill.mchip { font-variant-numeric: tabular-nums; }
+.spill.mchip.src-none { color: var(--muted); border-style: dashed; }
+.spill.mchip.here::before { content: "⌂ "; color: var(--muted); }
+.spill.sbadge.s-green { color: var(--ok); border-color: var(--ok); }
+.spill.sbadge.s-amber { color: var(--warn); border-color: var(--warn); }
+.spill.sbadge.s-red { color: var(--err); border-color: var(--err); }
+.thead .tglance { color: var(--muted); font-size: 0.9em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.thead .tfold { font-size: 0.85em; padding: 0 6px; }
+
+/* compact: tighter everywhere on the Board */
+[data-density=compact] .glance { gap: 4px; }
+[data-density=compact] .gw { padding: 2px 6px 3px; }
+[data-density=compact] .gwrow { line-height: 1.2rem; }
+[data-density=compact] .item { padding-top: 1px; padding-bottom: 1px; }
+
+/* a narrow window: the strip's cards wrap, the tools sit under it, each goal takes two lines */
+@media (max-width: 700px) {
+  .glance .grow1 { grid-template-columns: minmax(0, 1fr); }
+  .gtools { flex-direction: row; justify-content: flex-start; }
+  .gw-compute { flex-wrap: wrap; }
+  .gcard { white-space: normal; flex-wrap: wrap; row-gap: 0; }
+  .ggoal { grid-template-columns: 1.1rem minmax(0, 1fr) 70px 2.6rem; row-gap: 0; }
+  .ggnext { grid-column: 2 / -1; }
+  .ggoal > .muted:last-child, .ggoal > .gbadge2 { grid-column: 2 / -1; justify-self: start; }
+}
+
+.gwsub { font-size: 0.82em; margin: 0 0 1px; }
+.gw-wrap .gwheadline { white-space: normal; }
+.gwfold > summary { cursor: pointer; font-size: 0.85em; color: var(--muted); list-style: none; }
+.gwfold > summary::-webkit-details-marker { display: none; }
+.gwfold > summary:hover { text-decoration: underline; }
+.chip.gstale { color: var(--warn); border-color: var(--warn); font-size: 0.8em; text-decoration: none; }
+.gw-empty .spacer { flex: 1; }
+.gwhead .chip { font-size: 0.78em; }

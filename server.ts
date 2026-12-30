@@ -13,6 +13,7 @@ import { availability, ROW_ACTIONS } from "./actions";
 import { getSetting } from "./settings";
 import { noteWatch, startPoller } from "./procs";
 import { ensureToken } from "./runs";
+import { underService } from "./service";
 import { needsReview } from "./perm-journal";
 
 const PUBLIC = `${import.meta.dir}/public`;
@@ -87,8 +88,10 @@ export function serve(port: number) {
         const l = loadRules(db);
         return Response.json({ path: l.path, exists: l.exists, mode: l.mode, trusted: l.trusted, rules: { allow: l.file.allow, ask: l.file.ask, deny: l.file.deny }, journal: { needs_review: journal.needsReview(db), chain: journal.verify(db) } }, { headers: NO_CACHE });
       }
-      if (url.pathname === "/api/health") return Response.json({ ok: true, product: PRODUCT.name, pid: process.pid, port, db: DB_PATH, started_at: startedAt, build: BUILD, version, release: RELEASE, label, schema: SCHEMA, cmux: cmuxOk }, { headers: NO_CACHE });
-      if (url.pathname === "/api/compute" || url.pathname === "/api/runs") noteWatch(); // the Compute page is open: read processes at procs.poll_s
+      if (url.pathname === "/api/health") return Response.json({ ok: true, product: PRODUCT.name, pid: process.pid, port, db: DB_PATH, started_at: startedAt, build: BUILD, version, release: RELEASE, label, schema: SCHEMA, cmux: cmuxOk, service: underService() ? "service" : "by hand" }, { headers: NO_CACHE });
+      // The Compute page is open: read processes at procs.poll_s. The Board's glance (?glance=1) reads the same data at the
+      // poller's own pace, so it never speeds the poller up.
+      if ((url.pathname === "/api/compute" || url.pathname === "/api/runs") && !url.searchParams.has("glance")) noteWatch();
       if (url.pathname.startsWith("/api/")) {
         useProjects(() => projectIndex(db)); // read only if a project filter is set
         for (const p of PAGES) {

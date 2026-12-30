@@ -439,7 +439,7 @@ export function memoryByHost(): Record<string, MemView> {
 /** One configured service (compute.services) as found on one machine: how many processes match, their CPU and memory, the oldest's age. */
 export interface ServiceHit { name: string; expected: boolean; count: number; cpu: number; mem_bytes: number; elapsed_s: number | null; pids: number[] }
 /** What the poller knows of a machine beyond memory and GPU: is it reachable, how many processes, which services run. */
-export interface MachineProcs { host: string; local: boolean; reachable: boolean; error: string | null; at: number | null; processes: number; services: ServiceHit[] }
+export interface MachineProcs { host: string; local: boolean; reachable: boolean; error: string | null; at: number | null; processes: number; cpu?: number; services: ServiceHit[] } // cpu: every process's %CPU summed (100 = one core busy; absent in a read cached before it was kept)
 
 /** Split "name@m1,m2" into the service name and the machines it is expected on (lower case). */
 export function serviceSpec(label: string): { name: string; on: string[] } {
@@ -458,7 +458,7 @@ export function machineProcs(vs: Pick<HostView, "host" | "local" | "reachable" |
       if (!ns.length && !expected) return [];
       return [{ name: c.name, expected, count: ns.length, cpu: ns.reduce((a, n) => a + n.cpu, 0), mem_bytes: ns.reduce((a, n) => a + n.mem_bytes, 0), elapsed_s: ns.length ? Math.max(...ns.map((n) => n.elapsed_s)) : null, pids: ns.map((n) => n.pid).slice(0, 8) }];
     });
-    return { host: v.host, local: v.local, reachable: v.reachable, error: v.error, at: v.at, processes: all.length, services };
+    return { host: v.host, local: v.local, reachable: v.reachable, error: v.error, at: v.at, processes: all.length, cpu: Math.round(all.reduce((a, n) => a + n.cpu, 0) * 10) / 10, services };
   });
 }
 /** Each machine the poller reads, by lower-case name (the CLI reads it from the cache). */
