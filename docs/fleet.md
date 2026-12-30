@@ -18,3 +18,6 @@ On top: the plugin line (as on Jobs), the counts row, and the executor's queue s
 
 `chaos fleet --json` returns the page's data; `chaos fleet --short` prints the plugin line, the counts row and
 one line per agent.
+
+Under the agents, the Panes section audits every cmux window, workspace and tab and recommends close, merge or
+keep, with owner-only Close and Merge buttons (docs/panes-audit.md).
