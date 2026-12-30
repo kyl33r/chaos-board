@@ -2,7 +2,7 @@
 // (Ledger › #244 › D331). A node's page is a view name plus params, so every double-click lands here or on the
 // board page that embeds the same view. Not in the sidebar: you reach it from a map, a link or a URL.
 (() => {
-  let root = null, map = null, trailEl = null, shown = null;
+  let root = null, map = null, trailEl = null, shown = null, keyShown = false;
   const viewOf = () => /^\/map\/([a-z][a-z-]*)$/.exec(location.pathname)?.[1] ?? "ledger";
   const params = () => Object.fromEntries(new URLSearchParams(location.search));
   function crumbs(spec) {
@@ -13,6 +13,8 @@
     // ?node=<id> opens that node's details once the map is drawn (a link to one row on its page).
     const node = new URLSearchParams(location.search).get("node");
     if (node && node !== shown) { shown = node; map?.show(node); }
+    // ?key=1 opens the Key once (a link that explains the icons).
+    if (new URLSearchParams(location.search).get("key") === "1" && !keyShown) { keyShown = true; requestAnimationFrame(() => map?.toggleKey()); }
     document.title = `${t.map((c) => c.label).join(" › ")} · ${document.querySelector("meta[name=product]")?.content ?? "Chaos Board"}`;
   }
   const onPop = () => { if (root && location.pathname.startsWith("/map/")) map?.refit(); };
@@ -27,6 +29,6 @@
       addEventListener("popstate", onPop);
     },
     reload() { map?.refit(); },
-    unmount() { removeEventListener("popstate", onPop); root = map = trailEl = shown = null; },
+    unmount() { removeEventListener("popstate", onPop); root = map = trailEl = shown = null; keyShown = false; },
   };
 })();

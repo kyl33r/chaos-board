@@ -60,3 +60,16 @@
   .cv-panel { flex: 0 0 auto; }
   .cv-mini { display: none; }
 }
+/* Autosave status, the direction toggle and the Key. */
+.cv-save { min-width: 7em; color: var(--muted); transition: opacity .3s; }
+.cv-save.retrying, .cv-save.refused { color: var(--warn); font-weight: 600; }
+.cv-dirs { display: inline-flex; }
+.cv-dirs .chip { border-radius: 0; }
+.cv-dirs .chip:first-child { border-radius: 999px 0 0 999px; }
+.cv-dirs .chip:last-child { border-radius: 0 999px 999px 0; margin-left: -1px; }
+.cv-dirs .chip.on { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.cv-key { position: absolute; top: 12px; left: 12px; z-index: 4; max-width: min(420px, calc(100% - 24px)); max-height: calc(100% - 24px); overflow: auto;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; box-shadow: 0 4px 14px var(--shadow); font-size: 12.5px; cursor: default; }
+.cv-keyrow { display: grid; grid-template-columns: 24px 7.5em 1fr; gap: 8px; align-items: center; margin-top: 6px; }
+.cv-keytile { width: 24px; height: 24px; display: block; }
+.cv-key p { margin: 8px 0 0; }

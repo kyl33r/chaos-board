@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { closeDb, open, UI, type Ctx } from "../store";
 import { call, errorOut } from "../api";
-import { hrefOf, render, spec, TOP_PER_GOAL, DAY_SPLIT } from "../canvas";
+import { CARD, hrefOf, render, spec, TOP_PER_GOAL, DAY_SPLIT } from "../canvas";
 import { run, tempBoard } from "./helpers";
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-canvas-`);
@@ -118,6 +118,64 @@ describe("stateless: the database is the only state", () => {
   });
 });
 
+describe("direction, the key and autosaved state", () => {
+  test("the ledger grows top to bottom until the caller picks left to right; the choice is saved per user, view and page", async () => {
+    const tb = spec(db, "ledger", { goal: String(goal) }, { user: "builder" });
+    expect(tb.layout.dir).toBe("TB");
+    const kid = (s: ReturnType<typeof spec>) => s.nodes.find((n) => n.parent === "root")!;
+    expect(kid(tb).y).toBeGreaterThan(tb.nodes[0].y + tb.nodes[0].h);
+    expect(render(tb, "svg")).toContain(`cx="${CARD.w / 2}" cy="0"`); // the in-port on the card's top edge
+    await call(db, "canvas.state", { view: "ledger", goal: String(goal), dir: "LR" }, pane);
+    const lr = spec(db, "ledger", { goal: String(goal) }, { user: "builder" });
+    expect(lr.layout.dir).toBe("LR");
+    expect(kid(lr).x).toBeGreaterThan(lr.nodes[0].x + lr.nodes[0].w);
+    expect(lr.hash).toBe(tb.hash); // the same graph, laid out the other way
+    expect(spec(db, "ledger", { goal: String(goal) }, { user: "reviewer" }).layout.dir).toBe("TB");
+    expect(spec(db, "ledger", { goal: String(goal) }, { user: "builder", dir: "TB" }).layout.dir).toBe("TB"); // this call only
+    await call(db, "canvas.state", { view: "ledger", goal: String(goal), reset: true }, pane);
+  });
+
+  test("autosave's fields: several pins in one call, the viewport, and last write wins per field", async () => {
+    await call(db, "canvas.state", { view: "ledger", pin: `d${lone.id}:400,10;d${stray.id}:400,90`, viewport: "24,-120,0.8" }, pane);
+    let s = spec(db, "ledger", {}, { user: "builder" });
+    expect(s.nodes.filter((n) => n.pinned).map((n) => n.id).sort()).toEqual([`d${lone.id}`, `d${stray.id}`].sort());
+    expect(s.saved).toEqual({ viewport: { x: 24, y: -120, zoom: 0.8 }, dir: null });
+    await call(db, "canvas.state", { view: "ledger", focus: `d${lone.id}` }, pane); // names only the focus: the rest stays
+    s = spec(db, "ledger", {}, { user: "builder" });
+    expect(s.saved.viewport).toEqual({ x: 24, y: -120, zoom: 0.8 });
+    expect(s.nodes.filter((n) => n.pinned)).toHaveLength(2);
+    await call(db, "canvas.state", { view: "ledger", dir: "LR" }, pane);
+    expect(spec(db, "ledger", {}, { user: "builder" }).nodes.filter((n) => n.pinned)).toHaveLength(0); // pins belong to the other direction
+    await call(db, "canvas.state", { view: "ledger", unpin: "*", viewport: "" }, pane); // Reset layout
+    expect(spec(db, "ledger", {}, { user: "builder" }).saved.viewport).toBeNull();
+    await call(db, "canvas.state", { view: "ledger", reset: true }, pane);
+  });
+
+  test("top to bottom, three or more leaves under one parent are one block: framed, one edge in, every card still drawn", () => {
+    const s = spec(db, "ledger", { goal: String(goal), run: String(runRow.id) }, { dir: "TB" });
+    const many = spec(db, "ledger", {}, { dir: "TB" });
+    const block = many.groups.find((g) => g.members.length >= 3)!;
+    expect(block).toBeDefined();
+    for (const id of block.members) expect(many.edges.some((e) => e.to === id)).toBe(false);
+    const svg = render(many, "svg");
+    expect(svg).toContain('class="cv-group"');
+    for (const id of block.members) expect(svg).toContain(`data-id="${id}"`);
+    expect(render(many, "mermaid")).toContain(`--- ${block.members[0]}`); // mermaid still joins each card to its parent
+    expect(s.groups).toEqual([]); // two rows under the run: no block
+  });
+
+  test("every card's subtitle starts with its kind word, its icon names it, and the key lists every icon", () => {
+    const s = spec(db, "ledger", { goal: String(goal), run: String(runRow.id) });
+    expect(s.nodes[0].sub?.startsWith("agent run · ")).toBe(true);
+    expect(s.nodes.find((n) => n.label === "merge the form")?.sub?.startsWith("merge · ")).toBe(true);
+    expect(s.nodes.find((n) => n.label === "pick the layout")?.sub?.startsWith("decision · ")).toBe(true);
+    expect(render(s, "svg")).toContain('<g class="cv-icon"><title>merge</title>');
+    const words = Object.fromEntries(s.legend.icons.map((i) => [i.icon, i.word]));
+    expect(words).toMatchObject({ goal: "goal", run: "agent run", decision: "decision", action: "action", merge: "merge", publish: "publish", ask: "waits on you", grant: "grant" });
+    for (const i of s.legend.icons) expect(i.what.length).toBeGreaterThan(5);
+  });
+});
+
 describe("details and renderers", () => {
   test("a row's details carry every field, recommended and chosen, and the owner's review actions", async () => {
     const r = await decide({ title: "use the new grid", recommended: "grid", chosen: "flex", evidence: `see D${lone.id} and #${goal}` });
@@ -138,7 +196,7 @@ describe("details and renderers", () => {
       expect(mind).toContain(n.id);
     }
     expect(svg).not.toContain("<a "); // a click opens details; the page is a double-click away
-    expect(mm.split("\n")[0]).toBe("flowchart LR");
+    expect(mm.split("\n")[0]).toBe("flowchart TB"); // the ledger grows top to bottom
     expect(mm).toContain(`click d${runRow.id} "/map/ledger?goal=${goal}&run=${runRow.id}"`);
     expect(mind.split("\n")[0]).toBe("mindmap");
     expect(text.split("\n")[0]).toBe(`Ledger › #${goal} Ship the beta`);
@@ -152,7 +210,7 @@ describe("details and renderers", () => {
       db.exec(`VACUUM INTO '${b.dir}/board.db'`);
       const out = await run(b.env, ["canvas", "ledger", "--goal", String(goal), "--format", "mermaid"]);
       expect(out.code).toBe(0);
-      expect(out.stdout.startsWith("flowchart LR")).toBe(true);
+      expect(out.stdout.startsWith("flowchart TB")).toBe(true);
     } finally { b.cleanup(); }
     const { handle } = await import("../canvas");
     const res = await handle(db, new URL(`http://x/api/canvas/ledger?goal=${goal}&format=json&with=svg`));

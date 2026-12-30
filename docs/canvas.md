@@ -46,6 +46,23 @@ badges under the card. Edges are left-to-right curves with a small arrow, named 
 reverses, unblocks). The canvas is a dotted grid with zoom and fit buttons and a minimap; every colour is a theme
 token, so dark themes apply. Icons and styles are our own.
 
+## Direction, the Key and autosave
+
+- **Direction.** Every map grows Left→Right or Top→Bottom (the toggle above it; `chaos canvas <view> --dir LR|TB`
+  for one call). The ledger starts Top→Bottom. Top→Bottom, three or more leaves under one parent are set out as a
+  block of rows (at most 4 across) in a dashed frame, joined to the parent by one edge; mermaid still lists each edge.
+- **The Key.** The Key button lists every icon: its colour, its word and one line on what it means. Each card's icon
+  shows its word on hover, and every card's subtitle starts with that word (`agent run · D331 · in progress · …`).
+- **Autosave.** Nothing on the map has a Save button. Pins (half a second after a drop), the selected node, where
+  the map is panned and zoomed, and its direction save as you go to `canvas_state`, per user, view and page, through
+  `public/autosave.js`: the map never waits; a small status says "saved ✓" and fades, or "not saved, retrying" (backoff
+  1 s to 30 s). Last write wins per field. Reset layout drops the pins and the saved zoom; turning the map drops the
+  pins too, since they were placed for the other direction. The helper is the one the Board's layouts use
+  (`Autosave.create({ save, delay, onState }).queue(value)`, `Autosave.chip()` for the status); the map keeps one per
+  field of `canvas.state`.
+- **A preview** (CHAOS_PREVIEW=1) takes `canvas.state` writes into its own copy of the database, so its map
+  autosaves like the live one.
+
 ## Libraries
 
 | Package | Version | Licence | Where | Size |

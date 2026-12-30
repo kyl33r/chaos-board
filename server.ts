@@ -60,14 +60,17 @@ export const PREVIEW = () => process.env.CHAOS_PREVIEW === "1";
 
 /** The ops a preview answers over POST /api/op: what the pages read as they load. Everything else is refused. */
 const PREVIEW_OPS = new Set(["settings.list", "settings.get", "kinds", "panes.audit", "decisions"]);
+/** The writes a preview takes: display state of the viewer's own, kept in the copy it serves. */
+const PREVIEW_WRITES = new Set(["canvas.state"]);
 async function readOnlyOp(req: Request): Promise<boolean> {
   const path = new URL(req.url).pathname;
   if (path === "/api/layouts" && req.method === "PUT") return true;
   if (path !== "/api/op") return false;
   try {
     const { op } = (await req.clone().json()) as { op?: string };
-    // A layout write touches only the layout tables (layouts.ts), so a preview takes it: the copy's layouts are its own.
-    return (PREVIEW_OPS.has(String(op)) && !COMMANDS.find((x) => x.name === op)?.write) || LAYOUT_WRITES.has(String(op));
+    // A layout write touches only the layout tables (layouts.ts), and canvas.state only the viewer's map layout (pins,
+    // zoom, direction): a preview takes both into its own copy, so its pages autosave like the live ones.
+    return (PREVIEW_OPS.has(String(op)) && !COMMANDS.find((x) => x.name === op)?.write) || LAYOUT_WRITES.has(String(op)) || PREVIEW_WRITES.has(String(op));
   } catch { return false; }
 }
 

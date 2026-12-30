@@ -3,8 +3,10 @@
 // @xyflow/system's XYPanZoom on d3-zoom (served as /vendor/xy.js): drag the background or scroll to pan, pinch or
 // ctrl + scroll to zoom, the corner buttons zoom and fit. A minimap in the other corner shows where you are; a
 // click on it moves there. Every node is clickable: a click opens its details in a panel (fetched by id), a
-// double-click (or Open in the panel) goes to its page when it has more under it. Drag a card to pin it. Pins and
-// the selected node are saved in the board's database (canvas.state); the pan and zoom live only in this page.
+// double-click (or Open in the panel) goes to its page when it has more under it. Drag a card to pin it. The map
+// autosaves (public/autosave.js) to the board's database through canvas.state, per user, view and page: pins, the
+// selected node, where it is panned and zoomed, and which way it grows (Left→Right or Top→Bottom). The Key lists what
+// each card's icon means.
 (() => {
   const NS = "http://www.w3.org/2000/svg";
   const KIND = { root: "view", goal: "goal", run: "agent run", decision: "decision", action: "action", grant: "grant", ask: "waits on you", more: "more", day: "day" };
@@ -33,8 +35,8 @@
    */
   function mount(el, opts) {
     const view = () => (typeof opts.view === "function" ? opts.view() : opts.view);
-    let spec = null, panel = null, panelId = null, vp = { x: 0, y: 0, zoom: 1 }, fitted = false, lastKey = "";
-    const qs = (extra = {}) => new URLSearchParams(Object.entries({ ...opts.params(), ...extra }).filter(([, v]) => v != null && v !== "" && v !== false)).toString();
+    let spec = null, panel = null, panelId = null, vp = { x: 0, y: 0, zoom: 1 }, fitted = false, lastKey = "", dir = null, keyEl = null, restore = true;
+    const qs = (extra = {}) => new URLSearchParams(Object.entries({ ...opts.params(), ...(dir ? { dir } : {}), ...extra }).filter(([, v]) => v != null && v !== "" && v !== false)).toString();
     const scope = () => { const p = opts.params(), out = {}; for (const k of ["goal", "run"]) if (p[k]) out[k] = String(p[k]); return out; };
 
     const world = document.createElementNS(NS, "g");
@@ -51,8 +53,12 @@
       ctl("ui:view", "⤢", "fit view (0)", () => fit(true)));
     const stage = h("div", { class: "cv-stage", tabindex: "0", "aria-label": "map: drag to pan, pinch or ctrl and scroll to zoom" }, svgEl, controls, mini);
     const info = h("span", { class: "muted small cv-info" }, "Loading…");
-    const bar = h("div", { class: "cv-bar" }, info,
-      h("button", { "data-op": "canvas.state", type: "button", class: "chip", title: "drop every pin on this page (saved)", onclick: () => save({ unpin: "*" }) }, "Unpin all"),
+    const saved = Autosave.chip(); // the shared status: saving…, saved ✓ (fades), not saved, retrying in N s
+    const dirBtn = (v, label) => h("button", { "data-op": "canvas.state", type: "button", role: "tab", class: "chip", "data-dir": v, title: `the map grows ${label.toLowerCase()} (saved)`, onclick: () => setDir(v) }, label);
+    const dirs = h("span", { class: "cv-dirs", role: "tablist", "aria-label": "which way the map grows" }, dirBtn("LR", "Left→Right"), dirBtn("TB", "Top→Bottom"));
+    const bar = h("div", { class: "cv-bar" }, info, saved.el, dirs,
+      h("button", { "data-op": "ui:view", type: "button", class: "chip", title: "what each icon means", "aria-expanded": "false", onclick: (e) => toggleKey(e.currentTarget) }, "Key"),
+      h("button", { "data-op": "canvas.state", type: "button", class: "chip", title: "drop every pin and the saved zoom on this page", onclick: () => resetLayout() }, "Reset layout"),
       h("button", { "data-op": "canvas", type: "button", class: "chip", title: "this map as mermaid text, for a doc or a cmux pane", onclick: () => mermaid() }, "Mermaid"));
     const wrap = h("div", { class: "cv-wrap" }, stage);
     el.replaceChildren(h("div", { class: "cv-host" }, bar, wrap));
@@ -62,13 +68,61 @@
     let pz = null;
     function startPanZoom() {
     if (globalThis.XY?.XYPanZoom) {
-      pz = XY.XYPanZoom({ domNode: stage, minZoom: MIN, maxZoom: MAX, translateExtent: [[-Infinity, -Infinity], [Infinity, Infinity]], viewport: vp, onDraggingChange: () => {}, onPanZoomStart: () => {}, onPanZoom: () => {}, onPanZoomEnd: () => {} });
+      // A pan or zoom the person made (not one this page set) autosaves where the map is.
+      const moved = (ev, v) => { if (ev && v) autosave.set("viewport", `${Math.round(v.x)},${Math.round(v.y)},${Math.round(v.zoom * 1000) / 1000}`, 800); };
+      pz = XY.XYPanZoom({ domNode: stage, minZoom: MIN, maxZoom: MAX, translateExtent: [[-Infinity, -Infinity], [Infinity, Infinity]], viewport: vp, onDraggingChange: () => {}, onPanZoomStart: () => {}, onPanZoom: () => {}, onPanZoomEnd: moved });
       pz.update({ noWheelClassName: "nowheel", noPanClassName: "nopan", userSelectionActive: false, panOnScroll: true, panOnDrag: true, panOnScrollMode: "free", panOnScrollSpeed: 0.8,
         preventScrolling: true, zoomOnPinch: true, zoomOnScroll: false, zoomOnDoubleClick: false, zoomActivationKeyPressed: false, lib: "cv", connectionInProgress: false, paneDragThreshold: 1,
         onTransformChange: ([x, y, zoom]) => { vp = { x, y, zoom }; apply(); } });
     } else info.textContent = "pan and zoom didn't load (/vendor/xy.js)";
     }
     const setVp = (v, ms = 0) => { if (pz) pz.setViewport(v, { duration: ms }); else { vp = v; apply(); } };
+
+    // ---- autosave (public/autosave.js, shared with the Board's layouts): every change saves as you go ----
+    // One autosave per field of canvas.state, so a pin, the zoom, the direction and the selection each keep their own
+    // newest value; the map never waits on a save. Pins dropped this visit ride together (absolute positions).
+    const savers = {}, pins = new Map();
+    const autosave = {
+      set(field, value, delay = 500) {
+        const key = field.startsWith("pin:") ? "pin" : field;
+        if (key === "pin") pins.set(field.slice(4), value);
+        if (field === "unpin") { pins.clear(); savers.pin?.cancel(); }
+        const body = key === "pin" ? { pin: [...pins.values()].join(";") } : { [field]: value };
+        (savers[key] ??= Autosave.create({ delay, onState: saved.show, save: async (v) => {
+          const r = await op("canvas.state", { view: view(), ...scope(), ...v }, { quiet: true, refresh: false });
+          if (r.ok && (v.pin || v.unpin)) load();
+          return r.ok;
+        } })).queue(body);
+      },
+    };
+    function setDir(v) {
+      if (v === (spec?.layout.dir ?? dir)) return;
+      dir = v;
+      fitted = false; restore = false;
+      autosave.set("dir", v, 0);
+      load();
+    }
+    function resetLayout() {
+      autosave.set("unpin", "*", 0);
+      autosave.set("viewport", "", 0);
+      pins.clear();
+      fitted = false; restore = false;
+      load();
+    }
+    function toggleKey(btn) {
+      if (keyEl) { keyEl.remove(); keyEl = null; btn.setAttribute("aria-expanded", "false"); return; }
+      btn.setAttribute("aria-expanded", "true");
+      const tile = (i) => {
+        const s = document.createElementNS(NS, "svg");
+        s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "cv-keytile"); s.setAttribute("aria-hidden", "true");
+        s.innerHTML = `<rect width="24" height="24" rx="6" fill="var(${i.cssVar}, ${i.hex})"/><g transform="translate(4,4)"><path d="${i.path}" fill="${["decision", "run", "action"].includes(i.icon) ? "#fff" : "none"}" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></g>`;
+        return s;
+      };
+      keyEl = h("div", { class: "cv-key nopan nowheel", role: "dialog", "aria-label": "what each icon means" },
+        h("b", {}, "Key"), ...(spec?.legend.icons ?? []).map((i) => h("div", { class: "cv-keyrow" }, tile(i), h("b", {}, i.word), h("span", { class: "muted" }, i.what))),
+        h("p", { class: "muted small" }, "The status dot: green applied, blue in progress, amber pending, orange waits on you, red held or reversed."));
+      stage.append(keyEl);
+    }
 
     /** Fit the whole map; when that is too small to read, keep it readable and start at the view's root. */
     function fit(animate) {
@@ -79,7 +133,8 @@
       if (zoom < READABLE) {
         zoom = READABLE;
         const root = spec.nodes[0];
-        x = 24 - root.x * zoom; y = H / 2 - (root.y + root.h / 2) * zoom;
+        if (spec.layout.dir === "TB") { x = W / 2 - (root.x + root.w / 2) * zoom; y = 24 - root.y * zoom; } // the root at the top
+        else { x = 24 - root.x * zoom; y = H / 2 - (root.y + root.h / 2) * zoom; } // the root at the left
       }
       setVp({ x, y, zoom }, animate ? 200 : 0);
     }
@@ -116,7 +171,7 @@
 
     // ---- drawing ----
     async function load() {
-      const key = `${view()}?${qs()}`;
+      const key = `${view()}?${qs({ dir: "" })}`; // the page: a change of direction refits on its own (setDir)
       try {
         const r = await fetch(`/api/canvas/${view()}?${qs({ format: "json", with: "svg" })}`);
         const j = await r.json();
@@ -131,17 +186,16 @@
         const links = j.nodes.filter((n) => n.href).length;
         info.textContent = `${j.nodes.length} node${j.nodes.length === 1 ? "" : "s"}${links ? ` · ${links} open a page (double-click)` : ""} · click a node for its details`;
         drawMini();
+        dir = j.layout.dir;
+        for (const b of dirs.querySelectorAll("button")) { const on = b.dataset.dir === dir; b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on)); }
+        if (!fitted && j.saved?.viewport && restore && !pending) { fitted = true; requestAnimationFrame(() => setVp(j.saved.viewport)); } // where you left it
+        restore = false;
         if (pending) { const id = pending; pending = null; requestAnimationFrame(() => centre(id)); }
         else if (!fitted) { fitted = true; requestAnimationFrame(() => fit(false)); } else apply();
         if (panelId) mark(panelId);
         const f = j.nodes.find((n) => n.focused);
         if (f) mark(f.id);
       } catch (e) { info.textContent = `couldn't draw the map: ${e.message}`; }
-    }
-    async function save(change) {
-      const r = await op("canvas.state", { view: view(), ...scope(), ...change }, { quiet: true, refresh: false });
-      if (!r.ok) { toast(r.code === "forbidden" ? "a read-only board: not saved" : r.error ?? "not saved"); }
-      await load();
     }
     const mark = (id) => { for (const g of world.querySelectorAll(".cv-node")) g.classList.toggle("focused", g.dataset.id === id); };
 
@@ -196,7 +250,7 @@
     async function show(id, o = {}) {
       panelId = id;
       mark(id);
-      op("canvas.state", { view: view(), ...scope(), focus: id }, { quiet: true, refresh: false }); // the selected node, saved (a read-only board keeps none)
+      autosave.set("focus", id, 300); // the selected node, autosaved
       if (!panel) { panel = h("aside", { class: "cv-panel", "aria-label": "details" }); wrap.append(panel); }
       if (o.centre) { fitted = true; requestAnimationFrame(() => centre(id)); } // after the panel takes its width; no fit over it
       panel.replaceChildren(h("p", { class: "muted" }, "Loading…"));
@@ -258,7 +312,10 @@
       d.g.classList.remove("dragging");
       const n = spec?.nodes.find((x) => x.id === d.id);
       if (!n) return;
-      if (d.moved) { save({ pin: `${d.id}:${Math.round(n.x + (e.clientX - d.x) / vp.zoom)},${Math.round(n.y + (e.clientY - d.y) / vp.zoom)}` }); return; }
+      if (d.moved) { // the card stays where it was dropped; its pin autosaves half a second later and the map redraws
+        autosave.set(`pin:${d.id}`, `${d.id}:${Math.round(n.x + (e.clientX - d.x) / vp.zoom)},${Math.round(n.y + (e.clientY - d.y) / vp.zoom)}`);
+        return;
+      }
       const now = Date.now(), twice = lastClick.id === d.id && now - lastClick.at < 350;
       lastClick = { id: d.id, at: now };
       if (twice && n.href) go(n.href); else if (!twice) show(d.id);
@@ -274,7 +331,8 @@
     });
 
     xyReady().then(() => { startPanZoom(); load(); });
-    return { load, show: (id) => show(id, { centre: true }), close, fit, el, refit: () => { fitted = false; return load(); } };
+    const keyBtn = bar.querySelector('[aria-expanded]');
+    return { load, show: (id) => show(id, { centre: true }), close, fit, el, toggleKey: () => toggleKey(keyBtn), refit: () => { fitted = false; restore = true; dir = null; return load(); } };
   }
   globalThis.Canvas = { mount, go };
 })();
