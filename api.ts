@@ -38,6 +38,7 @@ import * as gamePage from "./game";
 import * as focusClosePage from "./focus-close";
 import * as storagePage from "./storage";
 import * as storageCleanPage from "./storage-clean";
+import * as storageRecoveryPage from "./storage-recovery";
 import * as resourceKindsPage from "./resource-kinds";
 import * as identitiesPage from "./identities";
 import * as releasePage from "./release-plan";
@@ -696,7 +697,7 @@ export const COMMANDS: Command[] = [
 ];
 
 /** Page modules add their own commands (and HTTP routes, see server.ts). */
-export const PAGES = [computePage, procsPage, runsPage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, resolvedPage, nextPage, projectsPage, focusGroupsPage, actionsPage, minePage, briefPage, approvalsPage, schedulesPage, viewsPage, centralPage, guardPage, gamePage, focusClosePage, storagePage, storageCleanPage, resourceKindsPage, identitiesPage, releasePage, jobsPage, pluginsPage, fleetPage, cleanupPage, decisionsPage, reviewPage, grantsPage, grantLedgerPage, mediaPage, deeplinkPage, ownerApprovalsPage, passkeyPage, trainPage, spawnPage, followPage, movesPage, snapshotsPage, canvasPage, panesAuditPage, moveDetailPage, layoutsPage, moveActionsPage, ownerSessionPage, agentTokensPage];
+export const PAGES = [computePage, procsPage, runsPage, statsPage, secretsPage, panesPage, livePage, adminPage, denialsPage, needsPage, resolvedPage, nextPage, projectsPage, focusGroupsPage, actionsPage, minePage, briefPage, approvalsPage, schedulesPage, viewsPage, centralPage, guardPage, gamePage, focusClosePage, storagePage, storageCleanPage, storageRecoveryPage, resourceKindsPage, identitiesPage, releasePage, jobsPage, pluginsPage, fleetPage, cleanupPage, decisionsPage, reviewPage, grantsPage, grantLedgerPage, mediaPage, deeplinkPage, ownerApprovalsPage, passkeyPage, trainPage, spawnPage, followPage, movesPage, snapshotsPage, canvasPage, panesAuditPage, moveDetailPage, layoutsPage, moveActionsPage, ownerSessionPage, agentTokensPage];
 COMMANDS.push(...PAGES.flatMap((p) => p.COMMANDS));
 function commandNamed(name: string): Command { const c = COMMANDS.find((x) => x.name === name); if (!c) throw new Error(`no command ${name}`); return c; }
 // Compact reads (brief.ts): --short and --ids on the lists the master reads most.

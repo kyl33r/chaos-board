@@ -12,7 +12,7 @@ import type { Command } from "./api";
 import { gpuByHost, machinesByHost, memoryByHost, TOP_K, type MachineProcs } from "./procs";
 import { storageByHost, type StorageView } from "./storage";
 import { lastRequests, pendingRequests as pendingResourceRequests } from "./resource-kinds";
-import { cleanupView } from "./storage-clean";
+import { cleanAllPlan, cleanupView } from "./storage-clean";
 import { capacity, factsFrom } from "./resource-alloc";
 import { identityView, listIdentities } from "./identities";
 import { KINDS } from "./resource-requests";
@@ -73,6 +73,7 @@ export interface ComputeOut {
   local_names?: readonly string[]; // names a source may use for this machine (defaults.ts)
   aliases?: Record<string, string>; // compute.machine_aliases: other name → machine
   board?: { pid: number; up_s: number }; // this board server, as a service of this machine
+  clean_all?: ReturnType<typeof cleanAllPlan>; // every open clean request, for "Clean all pending"
 }
 
 // ---- parsing (pure) ----
@@ -503,7 +504,8 @@ function withResources(db: Database, s: ComputeOut): ComputeOut {
     const fleetq = fqOn ? fleetqDisk.summary(fqRead, h.name, fqDays) : null;
     return { ...h, storage: storage ? { ...storage, fleetq } : null, gpu: gp[h.name.toLowerCase()] ?? null, cleans: clean, last: last[h.name.toLowerCase()] ?? {}, cleanup: cleanupView(db, h.name), alloc: Object.fromEntries(KINDS.map((k) => [k, capacity(db, facts, h.name, k)])), identities: listIdentities(db, { machine: h.name }).map((i) => identityView(db, i)), alerts: [...h.alerts, ...extra] };
   });
-  return { ...s, hosts, alerts: hosts.flatMap((h) => h.alerts.map((alert) => ({ host: h.name, alert }))) };
+  // Every open clean request across machines, for the bar's "Clean all pending" (storage clean --all).
+  return { ...s, hosts, alerts: hosts.flatMap((h) => h.alerts.map((alert) => ({ host: h.name, alert }))), clean_all: cleanAllPlan(db) };
 }
 
 /** Each host with its probe times (probes.ts): the flat fields from the health probe, and every kind of read in `reads`. */

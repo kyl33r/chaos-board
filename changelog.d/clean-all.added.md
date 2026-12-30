@@ -1,0 +1,1 @@
+**`chaos storage clean --all [--apply]` applies every open clean request, whatever their numbers.** Without `--apply` it lists each machine's request and the most they free together; with it, each is applied in order under the usual rules (the owner at a terminal, or a covering cleanup grant). Resources shows **Clean all pending** with the list, the total and the line to copy.

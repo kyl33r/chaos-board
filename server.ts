@@ -59,7 +59,7 @@ export const OLD_URLS: Record<string, string> = {
 export const PREVIEW = () => process.env.CHAOS_PREVIEW === "1";
 
 /** The ops a preview answers over POST /api/op: what the pages read as they load. Everything else is refused. */
-const PREVIEW_OPS = new Set(["settings.list", "settings.get", "kinds", "panes.audit", "decisions"]);
+const PREVIEW_OPS = new Set(["settings.list", "settings.get", "kinds", "panes.audit", "decisions", "storage.recovery"]);
 /** The writes a preview takes: display state of the viewer's own, kept in the copy it serves. */
 const PREVIEW_WRITES = new Set(["canvas.state"]);
 async function readOnlyOp(req: Request): Promise<boolean> {

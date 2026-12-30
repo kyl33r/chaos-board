@@ -16,6 +16,8 @@
 //     branch stays), with df before and after each batch in a run record. A batch that frees under
 //     storage.clean_min_batch_mb stops it. Each owning pane then gets one notice with its table and the line
 //     that recreates each worktree.
+//   Before any path goes, storage-recovery.ts writes its recovery card (a path with no card stays). Every apply
+//   writes a ledger row. storage clean --all [--apply]: every open, unexpired request on every machine.
 import type { Database } from "bun:sqlite";
 import { hostname } from "node:os";
 import type { Command } from "./api";
@@ -35,6 +37,7 @@ import * as ledger from "./decisions";
 import { INBOX, ops as store } from "./store";
 import { localStamp } from "./clock";
 import * as gl from "./grant-ledger";
+import * as recovery from "./storage-recovery";
 
 const here = () => hostname().split(".")[0];
 const GB = 1024 ** 3;
@@ -276,6 +279,15 @@ export function requestIds(...vs: unknown[]): number[] {
   return [...new Set(words.map((w) => Number(w.replace(/^#/, ""))))];
 }
 export const refileLine = (id: number) => `chaos storage clean refile ${id}`;
+/** The line that applies every open clean request, whatever their numbers. */
+export const CLEAN_ALL_LINE = "chaos storage clean --all --apply";
+/** What --all would apply: every pending, unexpired clean request on every machine, and the most it frees. */
+export function cleanAllPlan(db: Database, now = Math.floor(Date.now() / 1000)) {
+  const rs = pendingCleans(db, now).filter((r) => !r.expired);
+  const bytes = (r: CleanRequest) => r.upper + r.fq_bytes + r.scratch_bytes + r.archive_bytes;
+  return { requests: rs.map((r) => ({ id: r.id, host: r.host, title: cleanTitle(r), bytes: bytes(r), caches: r.caches.length })), ids: rs.map((r) => r.id),
+    bytes: rs.reduce((s, r) => s + bytes(r), 0), cache_bytes: rs.reduce((s, r) => s + r.cache_bytes, 0), line: rs.length ? CLEAN_ALL_LINE : null };
+}
 /** A request this close to its expiry warns on Needs You, with the refile line. */
 export const EXPIRY_WARN_S = 12 * 3600;
 /** What a pending request's row says about its expiry: expired → refile it; within 12 h → when, and refile. Else null. */
@@ -427,6 +439,15 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
     if (changed.length) rows.push({ c, action: `skipped: changed since the plan (${changed.join("; ")})`, batch: null, freed: null });
     else go.push(c);
   }
+  // A recovery card for every path before anything goes (storage-recovery.ts); a path with no card stays.
+  const carded = new Map<string, number>();
+  const card = async (ts: recovery.Target[]) => {
+    const w = await recovery.writeCards(db, r.host, id, ts, run, now);
+    for (const [p, cid] of w.cards) carded.set(p, cid);
+    return w.missing;
+  };
+  const noCard = await card(go.map((c) => ({ kind: "worktree", path: c.path, label: c.display, by: c.owner, why: c.why.join("; "), recipe: c.recreate, common_dir: c.common_dir, bytes: c.size })));
+  for (const c of go.filter((x) => noCard.has(x.path))) { rows.push({ c, action: `skipped: no recovery card (${noCard.get(c.path)})`, batch: null, freed: null }); go.splice(go.indexOf(c), 1); }
   const minFree = Number(getSetting(db, "storage.clean_min_batch_mb") ?? 256) * 1024 ** 2;
   const runRec = runStart(db, ctx, { label: `storage clean ${r.host}: ${[go.length ? `${go.length} worktrees` : "", r.fleetq?.clean.length ? `${r.fleetq.clean.length} fleetq workspaces` : "", r.scratch_count ? `${r.scratch_count} scratch folders` : "", r.archive_count ? `${r.archive_count} archives` : ""].filter(Boolean).join(", ") || "nothing"} (request ${id}${under ? `, grant ${under.id}` : ""})`, machine: r.host });
   const notes: string[] = [];
@@ -463,6 +484,8 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
       const why = !now2.ok ? `fleetq didn't answer: ${now2.error}` : !w ? "gone" : w.pinned ? "pinned since the plan" : w.in_use ? `in use: ${w.in_use_by ?? "a job"}` : w.last_used_ms > c.last_used_ms ? "used since the plan" : "";
       if (why) fqRows.push({ c, action: `skipped: ${why}`, freed: null }); else go2.push(c);
     }
+    const fqNoCard = await card(go2.map((c) => ({ kind: "fleetq-workspace", path: c.path, label: `fleetq ${c.kind} ${c.name}`, by: [c.owner, c.repo ? `repo ${c.repo}` : null].filter(Boolean).join(" · ") || null, why: c.why, recipe: c.recreate, bytes: c.size_bytes })));
+    for (const c of go2.filter((x) => fqNoCard.has(x.path))) { fqRows.push({ c, action: `skipped: no recovery card (${fqNoCard.get(c.path)})`, freed: null }); go2.splice(go2.indexOf(c), 1); }
     if (go2.length) {
       const before = await main();
       const res = await fq.clean(r.host, go2.map((c) => c.name), o.fleetqRun);
@@ -495,6 +518,8 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
       const why = !fresh ? "the re-check didn't answer" : !f ? "gone" : f.action !== "remove" ? f.why.join("; ") : (f.mtime ?? 0) > (x.mtime ?? 0) ? "changed since the plan" : "";
       if (why) scRows.push({ path: x.path, action: `skipped: ${why}`, bytes: null }); else ok.push(f!);
     }
+    const scNoCard = await card(ok.map((x) => ({ kind: "ci-scratch", path: x.path, label: x.path, by: null, why: x.why.join("; "), recipe: null, bytes: x.bytes })));
+    for (const x of ok.filter((y) => scNoCard.has(y.path))) { scRows.push({ path: x.path, action: `skipped: no recovery card (${scNoCard.get(x.path)})`, bytes: null }); ok.splice(ok.indexOf(x), 1); }
     for (let b = 0; b * BATCH < ok.length; b++) {
       const batch = ok.slice(b * BATCH, b * BATCH + BATCH);
       const before = await main();
@@ -514,6 +539,9 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
     const live = await scratch.readArchives(fqRun, r.host);
     const have = new Map(live.rows.map((x) => [x.name, x]));
     const go3 = arWant.filter((x) => { const l = have.get(x.name); const why = !live.ok ? `fleetq didn't answer: ${live.error}` : !l ? "gone" : l.pinned ? "pinned since the plan" : ""; if (why) arRows.push({ name: x.name, archive: x.archive, action: `skipped: ${why}`, bytes: x.bytes }); return !why; });
+    const arPath = (x: scratch.ArchiveRow) => x.archive || `fleetq archive ${x.name}`;
+    const arNoCard = await card(go3.map((x) => ({ kind: "fleetq-archive", path: arPath(x), label: `fleetq archive ${x.name}`, by: x.owner || null, why: x.why, recipe: null, bytes: x.bytes })));
+    for (const x of go3.filter((y) => arNoCard.has(arPath(y)))) { arRows.push({ name: x.name, archive: x.archive, action: `skipped: no recovery card (${arNoCard.get(arPath(x))})`, bytes: x.bytes }); go3.splice(go3.indexOf(x), 1); }
     if (go3.length) {
       const before = await main();
       const res = await scratch.purgeArchives(fqRun, r.host, go3.map((x) => x.name));
@@ -524,6 +552,10 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
     }
   }
   runEnd(db, ctx, runRec.id, { state: "done", note: notes.join("; ").slice(0, 900) || "nothing removed" });
+  const outcome = (path: string, action: string) => { const cid = carded.get(path); return cid == null ? [] : [{ id: cid, outcome: action }]; };
+  recovery.noteOutcomes(db, [...rows.flatMap((x) => outcome(x.c.path, x.action)), ...fqRows.flatMap((x) => outcome(x.c.path, x.action)), ...scRows.flatMap((x) => outcome(x.path, x.action)),
+    ...arRows.flatMap((x) => outcome(x.archive || `fleetq archive ${x.name}`, x.action))]);
+  const cardsLine = carded.size ? `${carded.size} recovery card${carded.size === 1 ? "" : "s"} written first: chaos storage restore ${id}` : null;
   const total = notes.length ? rows.filter((x) => x.batch != null).reduce((m, x) => m.set(x.batch!, x.freed ?? 0), new Map<number, number>()) : new Map();
   const freedTotal = [...total.values()].reduce((s, v) => s + v, 0) + (fqFreed ?? 0) + (scFreed ?? 0) + (arFreed ?? 0);
   const result = {
@@ -531,7 +563,7 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
     caches: r.caches.map((c) => ({ path: c.path, what: c.what, cmd: c.cmd, bytes: c.bytes })),
     scratch: scRows.length ? { removed: scRows.filter((x) => x.action === "removed").length, skipped: scRows.filter((x) => x.action !== "removed").length, du_bytes: scRows.filter((x) => x.action === "removed").reduce((s, x) => s + (x.bytes ?? 0), 0), df_freed: scFreed } : null,
     archives: arRows.length ? { purged: arRows.filter((x) => x.action.startsWith("purged")).length, bytes: arRows.filter((x) => x.action.startsWith("purged")).reduce((s, x) => s + x.bytes, 0), df_freed: arFreed } : null,
-    grant: under ? { id: under.id, name: under.name } : null,
+    grant: under ? { id: under.id, name: under.name } : null, cards: carded.size,
     fleetq: r.fleetq ? { cleaned: fqRows.filter((x) => x.action === "deleted" || x.action.startsWith("archived")).length, refused: fqRows.filter((x) => x.action.startsWith("refused")).map((x) => ({ name: x.c.name, reason: x.action.replace(/^refused by fleetq: /, "") })), skipped: fqRows.filter((x) => x.action.startsWith("skipped")).length, df_freed: fqFreed } : null,
   };
   db.run("UPDATE resource_requests SET state = 'applied', run_id = ?, result = ? WHERE id = ?", [runRec.id, JSON.stringify(result), id]);
@@ -540,17 +572,18 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
     result.scratch?.removed ? `${result.scratch.removed} scratch folder${result.scratch.removed === 1 ? "" : "s"} removed` : "", result.archives?.purged ? `${result.archives.purged} archive${result.archives.purged === 1 ? "" : "s"} purged` : ""].filter(Boolean);
   const kept = rows.filter((x) => !x.action.startsWith("removed")).length + fqRows.filter((x) => !(x.action === "deleted" || x.action.startsWith("archived"))).length + scRows.filter((x) => x.action !== "removed").length + arRows.filter((x) => !x.action.startsWith("purged")).length;
   const compactHead = `Cleaned ${r.host}${under ? ` under cleanup grant ${under.id}` : ""}: ${did.join(", ") || "nothing removed"}${kept ? `, ${kept} kept or skipped` : ""}, ${gb(freedTotal)} more free by df (other writers on the disk count too), run ${runRec.id}`;
+  const what = [...rows.filter((x) => x.action.startsWith("removed")).map((x) => x.c.display), ...fqRows.filter((x) => x.action === "deleted" || x.action.startsWith("archived")).map((x) => `fleetq ${x.c.name} (${x.action})`), ...scRows.filter((x) => x.action === "removed").map((x) => x.path), ...arRows.filter((x) => x.action.startsWith("purged")).map((x) => `archive ${x.name}`)];
+  const evidence = [compactHead, ...notes, ...(cardsLine ? [cardsLine] : [])].join("\n").slice(0, 2000);
+  // Every apply writes its ledger row: under a grant (its basis), or the owner's own at a terminal.
+  try { ledger.decide(db, ctx, { kind: "cleanup", project: "chaos-board", title: `Cleaned ${r.host} (request ${id})`.slice(0, 200), recommended: "apply the request as frozen, recovery cards first", chosen: `${what.length} removed: ${what.slice(0, 8).join(", ")}${what.length > 8 ? ", …" : ""}`.slice(0, 500), basis: under ? `grant:${under.name}` : "owner", evidence }); } catch (e) { notes.push(`ledger row not written: ${(e as Error).message}`); }
   if (under) {
-    const what = [...rows.filter((x) => x.action.startsWith("removed")).map((x) => x.c.display), ...fqRows.filter((x) => x.action === "deleted" || x.action.startsWith("archived")).map((x) => `fleetq ${x.c.name} (${x.action})`), ...scRows.filter((x) => x.action === "removed").map((x) => x.path), ...arRows.filter((x) => x.action.startsWith("purged")).map((x) => `archive ${x.name}`)];
-    const evidence = [compactHead, ...notes].join("\n").slice(0, 2000);
-    try { ledger.decide(db, ctx, { kind: "cleanup", project: "chaos-board", title: `Cleaned ${r.host} (request ${id})`.slice(0, 200), chosen: `${what.length} removed: ${what.slice(0, 8).join(", ")}${what.length > 8 ? ", …" : ""}`.slice(0, 500), basis: `grant:${under.name}`, evidence }); } catch (e) { notes.push(`ledger row not written: ${(e as Error).message}`); }
     const t = db.query("SELECT 1 FROM tables WHERE name = ?").get(CONFIG.importTable) ? CONFIG.importTable : INBOX;
     store.itemAdd(db, { actor: "storage", role: "owner" }, t, `FYI: ${ctx.actor} cleaned ${r.host} under cleanup grant ${under.id}: ${gb(freedTotal)} by df`, { needs_you: 1, source: "auto:storage-fyi", key: `auto:storage-fyi:${id}`, meta: `${evidence}\nRemoved: ${what.join(", ").slice(0, 1500)}\nStop it: chaos storage clean revoke ${under.id}` });
   }
   return { ...result, rows: rows.map((x) => ({ path: x.c.display, owner: x.c.owner, action: x.action, batch: x.batch, freed: x.freed, recreate: x.c.recreate })),
     fleetq_rows: fqRows.map((x) => ({ name: x.c.name, kind: x.c.kind, owner: x.c.pane, action: x.action, freed: x.freed, recreate: x.c.recreate })), notices,
     scratch_rows: scRows, archive_rows: arRows,
-    compact: [compactHead, ...notes.map((n) => `  ${n}`), ...(stopped ? [`  stopped: ${stopped}`] : []), ...(r.caches.length ? ["  caches: you run these; the board never does", ...r.caches.map((c) => `    ${gb(c.bytes)} ${c.what}: ${c.cmd}`)] : [])].join("\n") };
+    compact: [compactHead, ...notes.map((n) => `  ${n}`), ...(stopped ? [`  stopped: ${stopped}`] : []), ...(cardsLine ? [`  ${cardsLine}`] : []), ...(r.caches.length ? ["  caches: you run these; the board never does", ...r.caches.map((c) => `    ${gb(c.bytes)} ${c.what}: ${c.cmd}`)] : [])].join("\n") };
 }
 const shq = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
 
@@ -610,22 +643,54 @@ export const COMMANDS: Command[] = [
       scratch: { type: "boolean", description: "also list CI scratch folders (target-*, fleetq-*, wt-*) under storage.scratch_roots" },
       archives: { type: "boolean", description: "also list fleetq's archives (purgeable)" } },
     positional: ["machine"],
-    run: async (db, a) => {
-      const host = String(a.machine ?? here());
-      const minAgeD = (a.min_age as number | undefined) ?? Number(getSetting(db, "storage.candidate_min_age_d") ?? 7);
-      const r = await candidates(db, host, { roots: a.roots ? list(a.roots) : undefined, minAgeD: a.min_age as number | undefined, sizeCaches: a.caches === true });
-      const roots = (getSetting(db, "storage.scratch_roots") as string[] | null) ?? [];
-      const sc = a.scratch ? await scratch.auditScratch(exec, (x) => argvFor(host, x).argv, roots, minAgeD) : null;
-      const ar = a.archives ? await scratch.readArchives(fq.run, host) : null;
-      const archives = ar?.ok ? scratch.archiveCandidates(ar.rows, host, minAgeD) : [];
-      const extra = [
-        ...(a.scratch ? ["", roots.length ? `CI scratch under ${roots.join(", ")}:` : "CI scratch: storage.scratch_roots is empty", ...(sc ?? []).map((x) => `  ${x.action === "remove" ? "remove" : "keep  "}  ${x.path}  ${gb(x.bytes)}: ${x.why.join("; ")}`), ...(sc && sc.some((x) => x.action === "remove") ? [`  ask: chaos storage clean request ${host} --scratch-older-than ${minAgeD} --reason "…"`] : [])] : []),
-        ...(a.archives ? ["", ar?.ok ? `fleetq archives (${archives.length}, ${gb(archives.reduce((s, x) => s + x.bytes, 0))}):` : `fleetq archives: ${ar?.error}`, ...archives.slice(0, 20).map((x) => `  ${x.action === "purge" ? "purge " : "keep  "}  ${x.name}  ${gb(x.bytes)}  ${x.archive}: ${x.why}`), ...(archives.some((x) => x.action === "purge") ? [`  ask: chaos storage clean request ${host} --archives-older-than ${minAgeD} --reason "…"`] : [])] : []),
-      ];
-      cachePut(auditKey(host), { bytes: reclaimable(r, sc, archives), at: Math.floor(Date.now() / 1000) } satisfies AuditNote);
-      return { ...r, scratch: sc, archives, compact: [candidatesText(r), ...extra].join("\n") };
-    },
+    run: (db, a) => audit(db, String(a.machine ?? here()), a),
   },
+  {
+    name: "storage.find", tool: "storage_find",
+    summary: "Find cleanup in the background: starts storage candidates --caches on each machine at once and returns at once; GET /api/storage/find (or this again with no machines) reads each one's progress and result. Read-only, like the audit.",
+    props: { machines: { type: "array", items: { type: "string" }, description: "the machines, comma-separated (none: only read where the runs stand)" } },
+    run: (db, a) => (list(a.machines).length ? startFind(db, list(a.machines)) : findView()),
+  },
+];
+
+/** storage candidates for one machine, its scratch and archives when asked, with the audit's size kept for the page. */
+async function audit(db: Database, host: string, a: { roots?: unknown; min_age?: unknown; caches?: unknown; scratch?: unknown; archives?: unknown }, run: Exec = exec) {
+  const minAgeD = (a.min_age as number | undefined) ?? Number(getSetting(db, "storage.candidate_min_age_d") ?? 7);
+  const r = await candidates(db, host, { roots: a.roots ? list(a.roots) : undefined, minAgeD: a.min_age as number | undefined, sizeCaches: a.caches === true }, run);
+  const roots = (getSetting(db, "storage.scratch_roots") as string[] | null) ?? [];
+  const sc = a.scratch ? await scratch.auditScratch(exec, (x) => argvFor(host, x).argv, roots, minAgeD) : null;
+  const ar = a.archives ? await scratch.readArchives(fq.run, host) : null;
+  const archives = ar?.ok ? scratch.archiveCandidates(ar.rows, host, minAgeD) : [];
+  const extra = [
+    ...(a.scratch ? ["", roots.length ? `CI scratch under ${roots.join(", ")}:` : "CI scratch: storage.scratch_roots is empty", ...(sc ?? []).map((x) => `  ${x.action === "remove" ? "remove" : "keep  "}  ${x.path}  ${gb(x.bytes)}: ${x.why.join("; ")}`), ...(sc && sc.some((x) => x.action === "remove") ? [`  ask: chaos storage clean request ${host} --scratch-older-than ${minAgeD} --reason "…"`] : [])] : []),
+    ...(a.archives ? ["", ar?.ok ? `fleetq archives (${archives.length}, ${gb(archives.reduce((s, x) => s + x.bytes, 0))}):` : `fleetq archives: ${ar?.error}`, ...archives.slice(0, 20).map((x) => `  ${x.action === "purge" ? "purge " : "keep  "}  ${x.name}  ${gb(x.bytes)}  ${x.archive}: ${x.why}`), ...(archives.some((x) => x.action === "purge") ? [`  ask: chaos storage clean request ${host} --archives-older-than ${minAgeD} --reason "…"`] : [])] : []),
+  ];
+  cachePut(auditKey(host), { bytes: reclaimable(r, sc, archives), at: Math.floor(Date.now() / 1000) } satisfies AuditNote);
+  return { ...r, scratch: sc, archives, compact: [candidatesText(r), ...extra].join("\n") };
+}
+
+// ---- Find cleanup in the background ----
+// The audit reads each machine's disk (git and du over ssh): a big home folder takes minutes. The page never holds
+// a request open for that: storage.find starts one run per machine in this process and returns; the page polls
+// GET /api/storage/find for each run's state and result. `boot` names this server process, so a page that sees it
+// change knows the board restarted and its runs are gone (and says so), instead of guessing from a failed request.
+export interface FindRun { host: string; state: "running" | "done" | "failed"; started: number; finished: number | null; error: string | null; result: Awaited<ReturnType<typeof audit>> | null }
+const finds = new Map<string, FindRun>();
+export const BOOT = `${process.pid}-${Date.now().toString(36)}`;
+export function findView() { return { boot: BOOT, runs: [...finds.values()] }; }
+/** Start (or keep) a run per machine; a machine already running keeps its run. */
+export function startFind(db: Database, hosts: string[], run: Exec = exec, o: { caches?: boolean } = {}) {
+  for (const host of hosts) {
+    const k = host.toLowerCase();
+    if (finds.get(k)?.state === "running") continue;
+    const f: FindRun = { host, state: "running", started: Date.now(), finished: null, error: null, result: null };
+    finds.set(k, f);
+    audit(db, host, { caches: o.caches ?? true }, run).then((r) => { f.result = r; f.state = "done"; }, (e) => { f.error = e instanceof BoardError ? e.message : String((e as Error)?.message ?? e); f.state = "failed"; }).finally(() => { f.finished = Date.now(); });
+  }
+  return { ...findView(), compact: `finding cleanup on ${hosts.join(", ")}: read the progress with chaos storage find` };
+}
+
+const COMMANDS_REST: Command[] = [
   {
     name: "storage.clean.request", tool: "storage_clean_request", write: true, noTx: true,
     summary: "Ask the owner to remove worktrees, clean fleetq workspaces or clear known caches: audits the chosen ones now and freezes the plan (what goes, what stays and why, the pane working in each) as one row on Approvals and the Compute page. Only the owner applies it; it expires in 24 h.",
@@ -651,12 +716,21 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "storage.clean", tool: "storage_clean", write: true, noTx: true,
-    summary: "Apply a clean request (the owner, typed at a terminal; or an agent under the owner's cleanup grant for that machine when it covers every row; never the page): each worktree checked again, the unchanged ones removed with git worktree remove in batches of 5 (branches kept), df before and after each batch in a run record, stopping when a batch frees under storage.clean_min_batch_mb; each owning pane gets a table with the line that recreates its worktree. Without --apply: the plan.",
-    props: { request: { type: "array", items: { type: "string" }, description: "the clean request's number, or several: --request 4,5 or --request 4 5 (applied in order)" }, more: { type: "string", description: "more request numbers" }, apply: { type: "boolean", description: "do it (the owner, or an agent under a cleanup grant)" } },
+    summary: "Apply a clean request (the owner, typed at a terminal; or an agent under the owner's cleanup grant for that machine when it covers every row; never the page): each worktree checked again, the unchanged ones removed with git worktree remove in batches of 5 (branches kept), df before and after each batch in a run record, stopping when a batch frees under storage.clean_min_batch_mb; each owning pane gets a table with the line that recreates its worktree. A recovery card is written for every path before it goes (chaos storage restore). --all: every open clean request on every machine. Without --apply: the plan.",
+    props: { request: { type: "array", items: { type: "string" }, description: "the clean request's number, or several: --request 4,5 or --request 4 5 (applied in order)" }, more: { type: "string", description: "more request numbers" }, apply: { type: "boolean", description: "do it (the owner, or an agent under a cleanup grant)" },
+      all: { type: "boolean", description: "every open, unexpired clean request on every machine, whatever their numbers (without --apply: the list and the total)" } },
     positional: ["more"],
     run: async (db, a, ctx) => {
+      if (a.all === true) {
+        if (a.request != null || a.more) throw new BoardError("--all takes no request numbers", "invalid", `${CLEAN_ALL_LINE}, or --request 4,5 --apply`);
+        const plan = cleanAllPlan(db);
+        if (!plan.ids.length) return { ...plan, compact: "No open clean requests: nothing to apply." };
+        if (a.apply) return applyMany(db, ctx, plan.ids);
+        return { ...plan, compact: [`${plan.ids.length} open clean request${plan.ids.length === 1 ? "" : "s"}, up to ${gb(plan.bytes)} (du upper bounds; df measures each batch)${plan.cache_bytes ? `, plus ${gb(plan.cache_bytes)} of caches you clear yourself` : ""}:`,
+          ...plan.requests.map((r) => `  ${r.id}  ${r.title}`), "", `apply them all: ${CLEAN_ALL_LINE} (the owner, at a terminal; a recovery card is written for each path first)`].join("\n") };
+      }
       const ids = requestIds(a.request, a.more);
-      if (!ids.length) throw new BoardError("which request?", "invalid", "--request 4, or --request 4,5");
+      if (!ids.length) throw new BoardError("which request?", "invalid", `--request 4, --request 4,5, or --all (${CLEAN_ALL_LINE})`);
       if (a.apply) return ids.length === 1 ? apply(db, ctx, ids[0]) : applyMany(db, ctx, ids);
       const pending = pendingCleans(db);
       const rs = ids.map((id) => pending.find((x) => x.id === id) ?? (() => { throw new BoardError(`no pending clean request ${id}`, "not_found", "chaos needs lists the pending ones"); })());
@@ -668,6 +742,7 @@ export const COMMANDS: Command[] = [
 ];
 
 COMMANDS.push(
+  ...COMMANDS_REST,
   {
     name: "storage.clean.refile", tool: "storage_clean_refile", write: true, noTx: true, positional: ["request"],
     summary: "File an expired (or any unapplied) clean request again: its own worktrees, workspaces, caches, scratch folders and archives audited now, under a new id with the same reason. The old one is superseded.",
@@ -688,4 +763,8 @@ COMMANDS.push(
   },
 );
 
-export async function handle(): Promise<Response | null> { return null; }
+/** GET /api/storage/find: where each background Find cleanup run stands (a read, so a preview answers it too). */
+export async function handle(_db: Database, url: URL): Promise<Response | null> {
+  if (url.pathname !== "/api/storage/find") return null;
+  return Response.json(findView(), { headers: { "cache-control": "no-cache" } });
+}

@@ -176,6 +176,10 @@ action path from the CLI, MCP and the page.
 | `chaos storage candidates [<machine>] [--roots ~/a,~/b] [--min-age D]` | `storage_candidates` | anyone | A read-only audit of the git worktrees and clones under the roots. |
 | `chaos storage clean request [<machine>] --candidates <folders> --reason "…"` | `storage_clean_request` | anyone | Records a pending cleanup with its plan frozen. Removes nothing. |
 | `chaos storage clean --request N [--apply]` | `storage_clean` | the owner only, to apply | Shows the plan, or applies it. |
+| `chaos storage clean --all [--apply]` | `storage_clean` | the owner only, to apply | Every open clean request on every machine: the list and the total, or applies them all. |
+| `chaos storage find [--machines a,b]` | `storage_find` | anyone | Find cleanup in the background: starts the audit on each machine and returns at once. |
+| `chaos storage recovery [<request>] [--machine M]` | `storage_recovery` | anyone | The recovery cards of cleaned paths. Read-only. |
+| `chaos storage restore <request\|path> [--apply]` | `storage_restore` | anyone | Shows the cards; with `--apply`, restores into fresh folders. |
 
 **The audit.** For each repository under the roots (`storage.candidate_roots`, default `~`, searched
 `storage.candidate_depth` levels deep, skipping `node_modules`), the audit reads:
@@ -210,7 +214,11 @@ when the request is made. The board never clears a cache: the request, Approvals
 the owner's command for each ("npm cache clean --force", "docker image prune -a").
 
 **On the Resources page.** **Find cleanup**, in the top bar, runs `storage candidates --caches` on each
-selected machine: removable worktrees, kept ones with why, idle fleetq workspaces (`--older-than`,
+selected machine, all at once and in the background (`storage find`): the click returns at once, a progress line
+says which machines are still being read and for how long (a big home folder takes a couple of minutes), and the
+page polls `GET /api/storage/find` for each result. A run started in another tab or before a reload shows its
+progress too. The answer carries the server's boot id: when it changes, the board restarted and the run is gone, and
+the page says exactly that. A failed machine says why ("no way to reach …"). It finds removable worktrees, kept ones with why, idle fleetq workspaces (`--older-than`,
 default 7 days), and the known caches measured now. Every removable worktree, the fleetq workspaces and
 every known cache start ticked on the machine's card; untick what should stay. **Request cleanup**, in the
 top bar, files one `storage clean request` per machine with what is ticked. The card also shows the machine's last request: its state, and for an
@@ -236,6 +244,51 @@ request` as P2. Apply:
 storage apply 4 5`) applies each request in order. Each is checked again on its own, under the owner or a
 cleanup grant. One that is refused, expired or fails is reported and the rest still run. The output is one
 line per request and a total. Needs shows a **Copy all** line with every pending clean request in it.
+
+**All of them.** `chaos storage clean --all` lists every open, unexpired clean request on every machine, what each
+would remove and the most they free together (du upper bounds, plus the caches you clear yourself), and the one line
+that applies them: `chaos storage clean --all --apply`. It applies them in order exactly like `--request 4 5`, with
+the same rules: the owner at a terminal, or an agent only for the requests a cleanup grant covers; each request is
+checked again; a fleetq workspace a running job uses is never cleaned (fleetq refuses it, and the board skips one in
+use since the plan). On the Resources page, **Clean all pending** in the top bar shows the same list, the total and
+the line with Copy. No button applies it.
+
+### Recovery cards
+
+`storage-recovery.ts`. Before an apply deletes a path, the board writes the path's **recovery card**: enough to get it
+back, or to know what it was, without keeping a copy of anything that regenerates. A path whose card can't be written
+(the machine didn't answer the read, the backups folder can't be written) is kept, and its row says "skipped: no
+recovery card (why)".
+
+Every card has the path, machine, kind, size, file count, newest change (`node_modules` and `.git` aside), who or
+what made it (the pane, fleetq's owner and job, the branch and HEAD, pushed or not), why it was cleanable, what came
+of it, and how it comes back:
+
+| Kind | Kept | Comes back by |
+|---|---|---|
+| git worktree | branch, HEAD, upstream; a `git bundle` of only its unpushed commits and a patch of its uncommitted changes (a removable worktree normally has neither) | `git worktree add` from its repository, then the bundle and the patch |
+| fleetq workspace, CI scratch (build output, caches, job folders) | the recipe: fleetq's restore line, the commit, the first lockfile and its sha256 with its install command; a gzip copy of its small logs (`*.log`, `*.out`, `*.err`, `*.txt`, each under 1 MB) | the regenerate line; `restore --apply` unpacks the logs |
+| purged fleetq archive | the manifest | nothing: the card is what is left |
+
+The cards live in the board's database (`cleanup_cards`) and as one small gzip'd JSON file each in the backups folder:
+`storage.backup_dir`, by default `cleanup-backups` next to the board's database, on the machine that runs the board,
+so never on a remote disk being cleaned and never inside a path being cleaned (a clean of this machine with the
+folder inside a target writes no card and removes nothing). Caps, all settings: at most `storage.backup_request_mb`
+(20) of bundles, patches and logs per request (past it a card keeps the manifest and says so); the folder at most
+`storage.backup_cap_mb` (200), the oldest files dropped first (their cards keep the manifest and say when the file
+went); cards older than `storage.backup_keep_d` (30) days dropped with their files.
+
+**Restore.** `chaos storage restore <request>` (or a path) prints the cards. With `--apply` it brings back what can
+come back, each into a fresh folder: the path itself when it is free, else `<path>.restored-<card>`, never over
+anything. A worktree comes back from its repository at its HEAD (on its own branch when that still points there,
+else on `<branch>-restored-<card>`), with the bundle fetched first when the commits were never pushed and the patch
+applied after. Logs are unpacked. Everything else prints its regenerate line. A payload too large to send in one
+command is unpacked under the backups folder's `restore/` with the line that finishes it.
+
+**Every apply and every restore writes a ledger row** (kind cleanup): the owner's at a terminal (basis owner), under a
+grant (its basis), or an agent's restore (judgment). The apply output ends with "N recovery cards written first:
+chaos storage restore <request>". Resources → **Cleanup history** lists each cleanup with its cards (what, kind, size,
+how it comes back, outcome), the restore lines with Copy, and the backups folder against its caps.
 
 ### CI scratch and fleetq archives
 
@@ -413,7 +466,7 @@ the poller reads to `/api/compute`, with role `probe` when fleetq does not manag
 
 **One top bar** holds everything you choose: the machine pills (All, then each machine with its state's dot
 and its cause count), the resource pills (All, Storage, Memory, CPU, GPU, Identities) and the actions for the
-selected machines: Find cleanup, Request cleanup once Find has ticked something, Measure folders (where space goes; it decides nothing) and Refresh status.
+selected machines: Find cleanup, Request cleanup once Find has ticked something, Clean all pending while any clean request is open, Measure folders (where space goes; it decides nothing) and Refresh status.
 Nothing below repeats a selector or an action. The selection is one state for every section: the cards, the
 runs, the heavy rows and the Processes section all show only the selected machine. It is in the URL
 (`?m=build-1`; any of the machine's names works, and the old `?dev=` still does) and remembered per browser.
@@ -448,7 +501,7 @@ facts, the process poller, the storage poller, the run record). Then:
 
 With All, a fleet line over the selected machines sits above the cards: CPU, memory and storage gauges, jobs,
 services that need a look, and heavy work. The run record follows the cards. The process tree is folded
-under "Processes by item" at the bottom; `?item=` or `#procs` opens it.
+under "Processes by item" at the bottom; `?item=` or `#procs` opens it. Cleanup history (see "Recovery cards") is the last section.
 
 ## Probe times
 

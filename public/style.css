@@ -711,3 +711,6 @@ body.sb-wide #sidebar .sblabel kbd { margin-top: 1px; }
 #gomode .gmrow { display: flex; gap: 8px; align-items: baseline; white-space: nowrap; }
 #gomode .gmrow span { max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
 #gomode kbd { min-width: 1.4em; text-align: center; }
+
+/* Resources → Cleanup history: a long regenerate line wraps inside its cell. */
+.chistory .crecipe { white-space: normal; overflow-wrap: anywhere; }
