@@ -2,18 +2,18 @@
 
 The Board page is the master page, and an overview only: every other page as one widget, so the work in flight
 reads in one look, then one card per table. A card opens its table's own page; an item there opens the item's page.
-Focus, Resources, Jobs and the other pages stay the deep views; every widget and row clicks through to one of them.
+Focus, Resources, Jobs and the other pages stay the deep views; every widget and row clicks through to one of them. Every change to this page follows "The rule: a card is a
+door, not a destination" below.
 
 ## Levels
 
-Three levels, each with its own URL, so back, forward and a deep link work at every level. A level is a view name and
+Each level has its own URL, so back, forward and a deep link work at every level. A level is a view name and
 its params (`public/route.js`), so anything that shows a page can name the same nesting.
 
 | Level | View and params | URL | Shows |
 | --- | --- | --- | --- |
 | Overview | `board` | `/work/board` | The widgets, then one card per table (Inbox too): rank, name, glance line, the top two items as one-liners and `+N more`, a link to the table's page. No rows open in place. Parked tables are one line each, each a link. |
 | Table | `board.table` `{table}` | `/work/board/t/<table>` (the old `?table=` too) | The breadcrumb `Board › Launch`, then the table's numbered items with machine chips and status badges. |
-| Card | `compute`, `moves`, `running`, `goals`, `spend`, `schedules`, `review`, `health` | `/work/board/<card>` | That card's own view ("Card views" below). |
 | Item | `item` `{id}` | `/work/item/<id>` (the old `/item/<id>` too) | The breadcrumb `Board › Launch › 3. Title`, then the item: its actions, fields, reports, media, brief and linked docs, pane, open runs, the ledger rows that name it, and its history. |
 | Move | `move` `{id}` | `/work/move/<id>` | One of your moves in detail; the page is the Your-moves list's. Each Your moves row on the overview opens it. |
 
@@ -29,7 +29,7 @@ colour also has a word in the row or its tooltip.
 
 | Row | Widget | From | Headline and rows | Click goes to |
 | --- | --- | --- | --- | --- |
-| 1 | Compute | Resources (`/api/compute`, `/api/runs`) | One line of what needs a look across every machine, worst first, a few words each (`mini disk 98% full`, `emu swap 100%`), and how many are ok; when nothing does, `3 machines ok`. A chip opens a popover with that machine's facts and a link to Resources | the Compute view |
+| 1 | Compute | Resources (`/api/compute`, `/api/runs`) | One line of what needs a look across every machine, worst first, a few words each (`mini disk 98% full`, `emu swap 100%`), and how many are ok; when nothing does, `3 machines ok`. A chip opens a popover with that machine's facts and a link to Resources | Resources |
 | 2 | Your moves | the Your-moves list on Focus when it is installed; otherwise the needs-you items | `N moves · N older`; a numbered batch (keys `ask:<day>-<n>` or `k/N` titles) in its order, then the rest, pinned first, then newest; the top 5 show, each opening its move's page (`/work/move/<id>`; an item's page before the Your-moves list is installed), with Copy for its line; `+N more` and `+N older` (untouched for 3 days) link to Focus `#moves` | Focus `#moves` |
 | 2 | Running now | the run record (`/api/runs`) and agents' start rows (ledger rows of kind `run` in progress; a policy or a decision row is not work) | `N running · $spent of $cap`, and stale ones as an amber `N stale` link; each live one: what, machine, elapsed, cost of cap, step N of M, and `stop`; a row opens its item's page, else the run record or the Ledger | Jobs (running) |
 | 3 | Goals | Focus (`/api/goals`) | One line per open goal: its rank, a progress bar, done of total and its next step as "step N of M" | the goal, or the step, on Focus |
@@ -60,23 +60,41 @@ served from its last answer while it rebuilds. The live stream says when a sourc
 only then, and only that source; nothing runs while the Board is off screen. A glance read (`?glance=1`) never speeds
 up the process poller the way an open Resources page does. See docs/performance.md.
 
-## Card views
+## The rule: a card is a door, not a destination
 
-A click anywhere on an overview card (or `j`/`k` to it, then Enter) opens the card's own view at `/work/board/<card>`,
-made for its job, with the breadcrumb `Board › <card>`, its headline numbers, links to the deep pages, and the content.
-On the overview a card shows at most three one-line rows; each row opens its own page (an item, a move, a run's item, a
-ledger row), or a popover for a small thing (a machine alert, a schedule) with a link to its page.
+Owner's rule for every change to the Board page. The Board is a map of the other pages. It is never a
+place work lives.
 
-| View | Shows |
-| --- | --- |
-| Compute | What needs attention, worst first; one panel per machine with CPU, memory, swap and disk gauges, free disk over the last day, fleetq running, queued and reserved, top processes and a link to Resources; the fleetq queue. |
-| Your moves | One move at a time: its number, what to say or type, its facts, Previous and Next (`k`, `j`), Copy (`c`), Done (`o`) and its page (Enter); then the whole queue, numbered. |
-| Running now | Live runs, fleetq jobs and agents grouped by machine: elapsed, cost against cap, step N of M, the stop line; stale ones apart. |
-| Goals | Each open goal as a numbered step ladder: progress, the current step marked, blocked steps with what blocks them. |
-| Spend | Dollars for 24 h and 7 d against the monthly caps, tokens, the burn per hour over 24 h, top spenders and spend by project. |
-| Schedules | Failed and never ran first, then the next 24 hours on a timeline; ours unless toggled. |
-| Review | The Ledger's review queue (the component the Approvals page shows). |
-| Health | A checklist by kind (logins, secrets, grants, agents, runs failed today, the board service), each problem with the line that fixes it. |
+1. **Every card opens its subpage.** A click on a card, or Enter on it, goes to the existing page that owns
+   its data. There are no card-only views, and no path spun off from the Board (`/work/board/<card>` is not a
+   destination).
+2. **Every row in a card opens its item, nested in that subpage.** A machine opens that machine on Resources,
+   then its cleanup page. A goal step opens the step on Goals. A move opens its move page. A pane opens it on
+   Fleet. A ledger row opens it in the Ledger. The URL is the subpage's route and params, so back, forward
+   and a deep link work.
+3. **The Board shows the surface only.** A headline, the critical numbers across all machines or items, and
+   a few truncated rows. Detail lives on the subpage. If a card needs more room to make sense, the subpage
+   is missing something; fix the subpage, not the card.
+4. **One mapping, no special cases.** A single table maps a card to its route and a row kind to its item
+   route. Built-in cards and db-row cards (`chaos card add`) both resolve through it, and a card with no
+   route does not render. A test opens every card and every row kind and asserts that the target page
+   renders with data.
+5. **Old links never strand you.** A retired card URL redirects to its subpage. It never draws an empty
+   Board.
+
+| Card | Opens | A row opens |
+| --- | --- | --- |
+| Compute | Resources (`/fleet/resources`) | that machine on Resources, then its cleanup page |
+| Your moves | Focus `#moves` (`/work/goals#moves`) | the move's page (`/work/move/<id>`) |
+| Running now | Jobs (`/fleet/jobs`) | the run's item page, else its run record (`/fleet/resources#runs`) |
+| Goals | Focus (`/work/goals`) | the goal, or the step, on Focus |
+| Spend | Spend (`/fleet/spend`) | the item's spend on Spend |
+| Schedules | Schedules (`/schedules`) | the schedule on Schedules |
+| Review | Approvals `#review` | the row in the Ledger (`/approvals#ledger`) |
+| Health | the page that fixes the problem (Resources, Secrets, Approvals `#grants`) | the login, secret, grant or run on that page |
+| Panes | Fleet `#panes` | the pane on Fleet |
+| A table card | the table (`/work/board/t/<table>`) | the item's page (`/work/item/<id>`) |
+| A db-row card | the route its row names | the route its row kind maps to |
 
 ## The tables
 

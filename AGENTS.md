@@ -12,7 +12,7 @@ grouped by tags, with the Claude Code panes working on them. It has these pages:
 
 | Page | Shows |
 | --- | --- |
-| Board | The master page. On top, every other page as one widget (compute per machine, your moves, running now, goals, spend, schedules, review, health; docs/board-glance.md); then the tables (kinds of work: e.g. Work, Backlog, Personal, Parked) with numbered items in priority order, each with its machine chip and status badges, tags, panes. |
+| Board | The master page. On top, every other page as one widget (compute per machine, your moves, running now, goals, spend, schedules, review, health; docs/board-glance.md, whose rule binds every Board change: a card opens its subpage and a row opens its item there, never a card-only view); then the tables (kinds of work: e.g. Work, Backlog, Personal, Parked) with numbered items in priority order, each with its machine chip and status badges, tags, panes. |
 | Compute | Hosts, runners, jobs and the processes loading each host. |
 | Stats | Token usage per item, table and pane; reloads; item and PR throughput. |
 | Secrets | Which secrets exist and where they live. Metadata only, never values. |
