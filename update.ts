@@ -66,8 +66,19 @@ export async function smoke(base: string, expectCode: string, f: typeof fetch = 
   const red = await get(old.slice(1), { redirect: "manual" });
   out.push({ name: `redirect ${old}`, ok: red?.status === 301 && (red.headers.get("location") ?? "").includes(to.split("#")[0]), detail: `HTTP ${red?.status ?? "no answer"} → ${red?.headers.get("location") ?? "-"}` });
   for (const api of ["api/state", "api/needs", "api/goals", "api/runs"]) { const r = await get(api); out.push({ name: `/${api}`, ok: !!r?.ok, detail: `HTTP ${r?.status ?? "no answer"}` }); }
-  out.push(scriptsLoad());
+  out.push(scriptsLoad(), packagesInstalled());
+  // The canvas's browser bundle is built from the installed packages: a missing one is a 503 here.
+  const xy = await get("vendor/xy.js");
+  out.push({ name: "script /vendor/xy.js", ok: !!xy?.ok, detail: `HTTP ${xy?.status ?? "no answer"}` });
   return out;
+}
+
+/** Every package package.json declares is installed: a first install that never ran fails the update instead of
+ *  leaving the canvas on its fallbacks. */
+export function packagesInstalled(dir = root): Check {
+  const deps = Object.keys((JSON.parse(readFileSync(`${dir}/package.json`, "utf8")) as { dependencies?: Record<string, string> }).dependencies ?? {});
+  const missing = deps.filter((d) => !existsSync(`${dir}/node_modules/${d}/package.json`));
+  return { name: "packages installed", ok: !missing.length, detail: missing.length ? `missing ${missing.join(", ")}: bun install --frozen-lockfile` : `${deps.length} packages` };
 }
 
 // ---- the update ----
