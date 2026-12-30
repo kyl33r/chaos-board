@@ -82,21 +82,28 @@
   }
 
   // ---- row 2: Your moves | Running now ----
+  /** A move's own page when this board has one (route move {id}); until then its row on Focus. */
+  const moveHref = (m) => (globalThis.Moves?.hasPage ? Route.href("move", { id: m.ids?.[0] ?? m.id }) : `/work/goals#move-${m.n}`);
   function moves() {
-    if (globalThis.Moves?.strip) { // the Your-moves list (public/moves.js), the same one Focus shows
-      const ms = Moves.data?.moves ?? [];
-      return widget({ id: "moves", title: "Your moves", href: "/work/goals#moves", op: "goals", headline: `${ms.length} move${ms.length === 1 ? "" : "s"}`, state: ms.length ? "red" : "green",
-        body: ms.length ? Moves.strip({ limit: 5 }) : null, empty: "nothing waits on you" });
+    const focusMoves = "/work/goals#moves"; // every move, in order, on Focus
+    if (globalThis.Moves?.data) { // the Your-moves list (public/moves.js, /api/moves): each row opens that move's page
+      const ms = Moves.data.moves ?? [];
+      const { shown, more } = top(ms, 5);
+      return widget({ id: "moves", title: "Your moves", href: focusMoves, op: "goals", headline: `${ms.length} move${ms.length === 1 ? "" : "s"}`, state: ms.length ? "red" : "green",
+        more, empty: "nothing waits on you",
+        rows: shown.map((m) => row({ n: m.n, text: m.title, href: moveHref(m), op: "goals", title: m.text,
+          meta: [m.cost_word, m.where_word, m.unblocks_n ? `unblocks ${m.unblocks_n}` : null],
+          acts: m.text ? h("button", { class: "gwact", type: "button", "data-op": "ui:copy-text", title: `copy: ${m.text}`, onclick: () => copy(m.text) }, "Copy") : null })) });
     }
-    if (!S) return widget({ id: "moves", title: "Your moves", href: "/approvals#decide", op: "needs", empty: "reading the board…" });
+    if (!S) return widget({ id: "moves", title: "Your moves", href: focusMoves, op: "goals", empty: "reading the board…" });
     const all = [...S.focus, ...S.parked, S.inbox].flatMap((t) => t.items.map((i) => ({ ...i, table: t.name })));
     const { moves: list, older } = C.movesFallback(all.filter((i) => inScope({ item: i.id, pane: i.owner_pane })));
     const { shown, more } = top(list, 5);
-    const moveRow = (m) => row({ n: m.n, text: m.title, meta: [m.ask && m.ask !== m.title ? m.ask : null], onclick: () => openDetails({ kind: "item", id: m.id }), op: "show", title: m.ask || m.title,
+    const moveRow = (m) => row({ n: m.n, text: m.title, meta: [m.ask && m.ask !== m.title ? m.ask : null], href: Route.href("item", { id: m.id }), op: "show", title: m.ask || m.title,
         acts: m.ask ? h("button", { class: "gwact", type: "button", "data-op": "ui:copy-text", title: `copy: ${m.ask}`, onclick: () => copy(m.ask) }, "Copy") : null });
-    // The rest, and the older ones (untouched for 3 days), are a link to Approvals, where every one is listed.
-    const moreLink = (label, xs) => (xs.length ? h("a", { "data-op": "needs", class: "gwmore", href: "/approvals#decide" }, label) : null);
-    return widget({ id: "moves", title: "Your moves", href: "/approvals#decide", op: "needs", headline: `${list.length} move${list.length === 1 ? "" : "s"}${older.length ? ` · ${older.length} older` : ""}`, state: list.length ? "red" : older.length ? "amber" : "green",
+    // The rest, and the older ones (untouched for 3 days), are a link to Focus, where every move is listed in order.
+    const moreLink = (label, xs) => (xs.length ? h("a", { "data-op": "goals", class: "gwmore", href: focusMoves }, label) : null);
+    return widget({ id: "moves", title: "Your moves", href: focusMoves, op: "goals", headline: `${list.length} move${list.length === 1 ? "" : "s"}${older.length ? ` · ${older.length} older` : ""}`, state: list.length ? "red" : older.length ? "amber" : "green",
       empty: "nothing waits on you",
       body: list.length || older.length ? h("div", {}, h("ol", { class: "gwrows" }, ...shown.map(moveRow)), h("div", { class: "gwmores" }, moreLink(`+${more} more (#${shown.length + 1}–#${list.length})`, list.slice(5)), moreLink(`+${older.length} older`, older))) : null });
   }
@@ -111,7 +118,8 @@
     const anyRed = list.some((r) => r.cap && r.cost != null && r.cost >= r.cap);
     const staleChip = stale ? h("a", { "data-op": "run.list", class: "chip gstale", href: "/fleet/resources#runs", title: "runs and agents with no heartbeat or report for a while: open the run record" }, `${stale} stale`) : null;
     return widget({ id: "running", title: "Running now", op: "jobs", href: "/fleet/jobs?state=running", headline: C.runningHeadline(list), state: anyRed ? "red" : stale ? "amber" : list.length ? "green" : null, more, empty: stale ? `nothing running · ${stale} stale` : "nothing running", tools: staleChip,
-      rows: shown.map((r) => row({ n: r.n, state: r.stale ? "amber" : "green", text: r.what, href: r.href, op: r.kind === "agent" ? "decisions" : "run.list",
+      // A row opens its item's page when it names one; else the run record (a run or job) or the Ledger (an agent).
+      rows: shown.map((r) => row({ n: r.n, state: r.stale ? "amber" : "green", text: r.what, href: r.item ? Route.href("item", { id: r.item }) : r.kind === "agent" ? "/approvals#ledger" : "/fleet/resources#runs", op: r.item ? "show" : r.kind === "agent" ? "decisions" : "run.list",
         title: `${r.kind === "agent" ? `agent row D${r.id}` : r.kind === "job" ? "fleetq job" : `run #${r.id}`}: ${r.what}`,
         meta: [r.kind === "agent" ? "agent" : r.kind, r.machine, age(r.elapsed_s), r.cap ? `$${r.cost ?? 0} of $${r.cap}` : r.cost != null ? `$${r.cost}` : null, r.step ? `step ${r.step.n} of ${r.step.of}` : null, r.stale ? "stale" : null],
         acts: r.stop ? h("button", { class: "gwact", type: "button", "data-op": "ui:copy-text", title: `copy the line that stops it: ${r.stop.line} (${r.stop.how})`, onclick: () => copy(r.stop.line, r.stop.how) }, "stop") : null })) });

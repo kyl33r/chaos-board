@@ -12,8 +12,12 @@ let TOKENS = null, tokensAt = 0;
 // Board view (?view=list|columns|split|needs, default board.view; needs is the Next 3 Full list), one-table scope (?table=), item page (/item/N).
 const QS = new URLSearchParams(location.search);
 let VIEW = QS.get("view");
-const SCOPE = QS.get("table");
-const ITEM_PAGE = Number(/^\/item\/(\d+)$/.exec(location.pathname)?.[1]) || null;
+// The level this page shows (public/route.js): the overview, one table (/work/board/t/<table>, or the old ?table=) or one item.
+const ROUTE = Route.parse(location.pathname, location.search) ?? { view: "board", params: {} };
+const SCOPE = ROUTE.view === "board.table" ? ROUTE.params.table : null;
+const ITEM_PAGE = ROUTE.view === "item" ? ROUTE.params.id : null;
+/** Go to a level: a page load, so back, forward and a deep link work at every level. */
+const goRoute = (r) => { if (r) location.href = Route.href(r.view, r.params) + (r.view === "board" ? location.search.replace(/([?&])table=[^&]*&?/, "$1").replace(/[?&]$/, "") : ""); };
 const viewKey = () => VIEW ?? SETTINGS?.["board.view"] ?? "list";
 function setView(v) {
   VIEW = v;
@@ -319,7 +323,7 @@ function itemRow(i, tableName, hideTag) {
   const row = Row({
     ref, report: i.last_report, projects: { item: i.id, pane: i.claimed_by || i.owner_pane },
     // The Board opens through its selection (and board.click = jump goes to the pane instead).
-    open: () => { select({ type: "item", id: i.id }); if (SETTINGS["board.click"] === "jump" && i.jump) jump({ item: i.id }); else openDrawer(); },
+    open: () => { select({ type: "item", id: i.id }); if (SETTINGS["board.click"] === "jump" && i.jump) jump({ item: i.id }); else openItem(i.id); },
     cls: `${i.needs_you ? "needs" : ""}${i.jump ? " jumps" : ""}`,
     attrs: {
       "data-op": "show", "data-drag-op": "item.move", draggable: "true", "data-id": i.id,
@@ -402,19 +406,11 @@ function addForm(tableName) {
   }, h("input", { "data-op": "item.add", name: "title", placeholder: "+ item (start with ! if it needs you)", "aria-label": `Add item to ${tableName}` }));
 }
 
-// Tables folded to their glance line, per browser (a convenience; the server keeps nothing).
-const BOARD_FOLDED = (() => { try { return new Set(JSON.parse(localStorage.getItem("chaos.board.folded") ?? "[]")); } catch { return new Set(); } })();
-function toggleFold(name) {
-  if (BOARD_FOLDED.has(name)) BOARD_FOLDED.delete(name); else BOARD_FOLDED.add(name);
-  try { localStorage.setItem("chaos.board.folded", JSON.stringify([...BOARD_FOLDED])); } catch {}
-}
-
 function tableCard(t, rank, isInbox) {
   // The filter decides (VISIBLE); is:done brings this table's recently finished items back into view.
   const pool = FILTERING ? [...t.items, ...(S?.done ?? []).filter((d) => d.table_id === t.id && VISIBLE.has(d.id)).map(asDone)] : t.items;
   const shown = sorted(FILTERING ? pool.filter((i) => VISIBLE.has(i.id)) : pool);
-  const folded = !FILTERING && BOARD_FOLDED.has(t.name); // folded to its glance line by the owner (this browser)
-  const collapsed = (FILTERING && !shown.length) || folded;
+  const collapsed = FILTERING && !shown.length;
   const needs = t.items.filter((i) => i.needs_you).length;
   const running = t.items.filter((i) => i.run_state === "running").length;
   const name = h("span", {
@@ -440,7 +436,6 @@ function tableCard(t, rank, isInbox) {
     needs ? h("a", { "data-op": "focus", "data-filter-link": "", href: Filter.link({ status: "needs" }), class: "badge", title: "show only what needs you" }, "⚠") : null,
     running ? h("a", { "data-op": "focus", "data-filter-link": "", href: Filter.link({ status: "running" }), class: "badge run", title: "show only running items" }, "▶") : null,
     h("span", { class: "spacer" }),
-    h("button", { "data-op": "ui:display", class: "tfold", "aria-expanded": String(!folded), title: folded ? "show its items" : "fold it to its glance line", onclick: () => { toggleFold(t.name); render(S); } }, folded ? "▸" : "▾"),
     isInbox ? null : [
       h("button", { "data-op": "table.rank", title: "Rank up", onclick: () => op("table.rank", { name: t.name, to: "up" }) }, "▲"),
       h("button", { "data-op": "table.rank", title: "Rank down", onclick: () => op("table.rank", { name: t.name, to: "down" }) }, "▼"),
@@ -470,6 +465,47 @@ function tableCard(t, rank, isInbox) {
     isInbox ? null : dropZone(h("div", { class: "pane-col" }, t.panes.length ? t.panes.filter((p) => globalThis.Projects?.inScope({ pane: p.name }) ?? true).map(paneChip) : h("span", { class: "muted" }, "no panes")), null, (pane) => op("pane.tag", { pane, table: t.name })),
   );
   return dropZone(h("div", { class: `table${collapsed ? " collapsed" : ""}` }, head, collapsed ? null : body), (id) => op("item.move", { id, table: t.name }), null);
+}
+
+/** An item's level down: its page on a table's page (one level deeper), the drawer elsewhere (split and columns views). */
+function openItem(id) {
+  if (SCOPE && viewKey() === "list") return goRoute({ view: "item", params: { id } });
+  openDrawer();
+}
+
+/**
+ * The overview's card for one table: its rank, name and glance line, its top two items as one-liners (each a link to
+ * the item's page), and a link to the table's own page for the rest. No rows open in place on the overview.
+ */
+function tableOverviewCard(t, rank, isInbox) {
+  const pool = FILTERING ? t.items.filter((i) => VISIBLE.has(i.id)) : t.items;
+  const href = Route.href("board.table", { table: t.name });
+  const top = pool.slice(0, 2), rest = pool.length - top.length;
+  const line = (i) => h("li", { class: `tcline${i.needs_you ? " needs" : ""}`, value: String(i.n) },
+    h("span", { class: "inum" }, String(i.n)), Actions.statusMark(i.run_state),
+    h("a", { "data-op": "show", class: "tctitle", href: Route.href("item", { id: i.id }), title: i.title }, i.title),
+    ...glancePills(i));
+  return dropZone(h("section", { class: `tcard${isInbox ? " inbox" : ""}`, "data-table": t.name },
+    h("div", { class: "tchead" },
+      rank ? h("span", { class: "rank" }, String(rank)) : null,
+      h("a", { "data-op": "focus", class: "tcname", href, title: `open ${t.name}` }, t.name),
+      h("span", { class: "tglance" }, FILTERING ? `${pool.length} of ${t.items.length} match · ${GlanceCore.tableLine({ items: pool })}` : GlanceCore.tableLine(t))),
+    top.length ? h("ol", { class: "tclines" }, ...top.map(line)) : h("p", { class: "muted small" }, FILTERING ? "nothing matches the filter" : "no open items"),
+    rest > 0 ? h("a", { "data-op": "focus", class: "gwmore", href }, `+${rest} more`) : null), (id) => op("item.move", { id, table: t.name }), null);
+}
+
+/** The breadcrumb over a table's page and an item's page: Board › Launch › 3. Title. */
+function renderCrumbs(names = {}) {
+  const el = document.getElementById("crumbs");
+  if (!el) return;
+  const r = ITEM_PAGE ? { view: "item", params: { id: ITEM_PAGE, ...(names.table ? { table: names.table } : {}) } } : ROUTE;
+  el.hidden = !Route.nested(r);
+  if (el.hidden) return;
+  const trail = Route.crumbs(r, names);
+  el.replaceChildren(...trail.flatMap((c, k) => [
+    k ? h("span", { class: "crsep", "aria-hidden": "true" }, "›") : null,
+    k === trail.length - 1 ? h("span", { class: "crhere", "aria-current": "page" }, c.label) : h("a", { "data-op": "focus", href: Route.href(c.view, c.params) }, c.label),
+  ].filter(Boolean)), h("span", { class: "crhint muted small" }, "Esc or Backspace: up a level"));
 }
 
 // One compact compute chip: the host that most needs a look (an alert, else the busiest), details in
@@ -503,15 +539,18 @@ function render(s) {
   // ?view=needs: the Full list of Next 3 (public/next.js), its filters in the URL; the tables stay hidden.
   if (viewKey() === "needs") NextView.table(document.getElementById("focus"));
   else if (viewKey() === "columns" && GROUP === "tag") document.getElementById("focus").replaceChildren(...tagColumns(focusTables));
+  else if (!SCOPE && viewKey() === "list") document.getElementById("focus").replaceChildren(h("div", { class: "tcards" }, ...focusTables.map((t) => tableOverviewCard(t, s.focus.indexOf(t) + 1, false)), tableOverviewCard(s.inbox, 0, true)));
   else document.getElementById("focus").replaceChildren(...focusTables.map((t) => tableCard(t, s.focus.indexOf(t) + 1, t === s.inbox)));
+  if (!ITEM_PAGE) renderCrumbs();
   document.getElementById("parked").replaceChildren(...s.parked.map((t) =>
     dropZone(h("div", { class: "ptable", "data-parked": t.name, title: t.items.map((i) => i.title).join("\n") },
-      h("span", { class: "tname" }, t.name),
+      h("a", { "data-op": "focus", class: "tname", href: Route.href("board.table", { table: t.name }), title: `open ${t.name}` }, t.name),
       h("span", { class: "count" }, `${t.items.length} items${t.panes.length ? ` · ${t.panes.map((p) => p.name).join(", ")}` : ""}`),
       h("button", { "data-op": "table.unpark", onclick: () => op("table.unpark", { name: t.name }) }, "unpark")),
     (id) => op("item.move", { id, table: t.name }), (pane) => op("pane.tag", { pane, table: t.name }))));
   document.getElementById("parked-sect").classList.toggle("empty", !s.parked.length);
-  document.getElementById("inbox").replaceChildren(tableCard(s.inbox, 0, true));
+  document.getElementById("inbox").replaceChildren(!SCOPE && viewKey() === "list" ? "" : tableCard(s.inbox, 0, true)); // the overview's Inbox is a card with the others
+  document.getElementById("inbox").closest("section")?.toggleAttribute("hidden", !SCOPE && viewKey() === "list");
   document.getElementById("untagged").replaceChildren(...(s.untagged.length ? s.untagged.map(paneChip) : [h("span", { class: "muted" }, "all panes tagged")]));
   stampUpdated();
   S = s;
@@ -767,9 +806,45 @@ if (ITEM_PAGE) document.documentElement.dataset.solo = "item";
 function loadItemPage() {
   document.getElementById("drawer").classList.add("open");
   drawerFor = ITEM_PAGE;
-  fetch(`/api/detail?item=${ITEM_PAGE}`).then((r) => r.json()).then(renderDrawer).catch(() => setTimeout(loadItemPage, 1000));
+  fetch(`/api/detail?item=${ITEM_PAGE}`).then((r) => r.json()).then((d) => { renderDrawer(d); itemPageExtras(d); }).catch(() => setTimeout(loadItemPage, 1000));
 }
 
+
+/** The item page's breadcrumb, and what the drawer leaves out: its open runs and the ledger rows that name it. */
+async function itemPageExtras(d) {
+  const i = d.item;
+  if (!i) return;
+  const n = boardItem(i.id)?.n ?? i.position;
+  renderCrumbs({ table: d.table ?? i.table, item: `${n ? `${n}. ` : ""}${i.title}` });
+  const [runs, ledger] = await Promise.all([
+    fetch(`/api/runs?item=${i.id}`).then((r) => r.json()).catch(() => null),
+    op("decisions", { link: i.id }, { quiet: true, refresh: false }).then((r) => (r.ok ? r.result : null)),
+  ]);
+  const body = document.querySelector("#drawer .dbody");
+  if (!body || drawerFor !== i.id) return;
+  body.querySelector(".ipextra")?.remove();
+  const age = (t) => ago2(t);
+  const rs = runs?.runs ?? [], ds = ledger?.decisions ?? [];
+  body.insertBefore(h("div", { class: "ipextra" },
+    h("section", { class: "dsect" }, h("h3", {}, `Runs${rs.length ? ` (${rs.length} open)` : ""}`), rs.length
+      ? h("ul", { class: "hist" }, rs.map((r) => h("li", {}, h("span", { class: "muted" }, `#${r.id} · ${r.state} · ${r.machine} · ${age(r.started_at)}`), " ", r.label)))
+      : h("p", { class: "muted small" }, "No open runs.")),
+    h("section", { class: "dsect" }, h("h3", {}, `Ledger${ds.length ? ` (${ds.length})` : ""}`), ds.length
+      ? h("ul", { class: "hist" }, ds.slice(0, 20).map((x) => h("li", {}, h("a", { "data-op": "decisions", href: `/approvals?d=${x.id}#ledger` }, `D${x.id}`), " ", h("span", { class: "muted" }, `${x.kind} · ${x.shown_status} · ${x.by}`), " ", x.title)))
+      : h("p", { class: "muted small" }, "No ledger rows name it."))), body.lastElementChild); // above History
+}
+// Up a level with Backspace (Esc does it too, after closing what is open: keys.js).
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Backspace" || e.metaKey || e.ctrlKey || e.altKey || e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+  if (typeof currentPage === "function" && currentPage() !== "board") return;
+  const up = boardUp();
+  if (up) { e.preventDefault(); goRoute(up); }
+});
+/** The level above this page: an item's table (from the board's state), a table's overview, or nothing at the top. */
+function boardUp() {
+  if (ITEM_PAGE) { const t = S ? [...S.focus, ...S.parked, S.inbox].find((x) => x.items.some((i) => i.id === ITEM_PAGE)) : null; return t ? { view: "board.table", params: { table: t.name } } : { view: "board", params: {} }; }
+  return Route.up(ROUTE);
+}
 
 // The footer on every page: the release, the store schema and the code hash (docs/releasing.md), from /api/health.
 (async () => {

@@ -159,12 +159,12 @@
       const text = `${r.label} ${r.note ?? ""}`, { cost, cap } = money(text);
       const host = r.source === "fleetq" ? r.machine : hostNamed(r.label) ?? r.machine;
       rows.push({ kind: r.source === "fleetq" ? "job" : "run", id: r.id, what: r.note && r.label.length > 60 ? r.note : r.label, machine: key(host), elapsed_s: Math.max(0, now - r.started_at),
-        cost, cap, step: stepOf(text), stale: r.state === "stale", item: r.item ?? null, pane: r.pane ?? null, stop: stopLine(r, here), href: `/fleet/resources?item=${r.item ?? ""}#runs` });
+        cost, cap, step: stepOf(text), stale: r.state === "stale", item: r.item ?? null, pane: r.pane ?? null, stop: stopLine(r, here) });
     }
     for (const a of (active ?? []).filter((x) => x.kind === "run")) { // an agent's start row; a policy or a decision is not work
       const text = `${a.title} ${a.chosen ?? ""} ${a.status_why ?? ""}`, { cost, cap } = money(text);
       rows.push({ kind: "agent", id: a.id, what: a.title, machine: key(here), elapsed_s: a.age_s ?? Math.max(0, now - a.at), cost, cap, step: stepOf(text), stale: !!a.stale,
-        item: a.links?.[0] ?? null, pane: a.by ?? null, stop: null, href: "/approvals#ledger" });
+        item: a.links?.[0] ?? null, pane: a.by ?? null, stop: null });
     }
     rows.sort((a, b) => Number(a.stale) - Number(b.stale) || a.elapsed_s - b.elapsed_s);
     return rows.map((r, k) => ({ ...r, n: k + 1 }));

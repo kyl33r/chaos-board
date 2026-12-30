@@ -44,7 +44,7 @@ export const OLD_URLS: Record<string, string> = {
 export const PREVIEW = () => process.env.CHAOS_PREVIEW === "1";
 
 /** The ops a preview answers over POST /api/op: what the pages read as they load. Everything else is refused. */
-const PREVIEW_OPS = new Set(["settings.list", "settings.get", "kinds", "panes.audit"]);
+const PREVIEW_OPS = new Set(["settings.list", "settings.get", "kinds", "panes.audit", "decisions"]);
 async function readOnlyOp(req: Request): Promise<boolean> {
   if (new URL(req.url).pathname !== "/api/op") return false;
   try {
@@ -173,7 +173,7 @@ export function serve(port: number) {
       // A tag whose focus was closed (and not reopened) is dropped, and named, so a fresh page never starts
       // on a finished focus; Settings flags the stale default until the owner resets it.
       if (url.pathname === "/api/filter-defaults") return Response.json((await import("./settings")).filterDefaults(db));
-      const path = PAGE_URLS.includes(url.pathname) || /^\/item\/\d+$/.test(url.pathname) ? "/index.html" : url.pathname;
+      const path = PAGE_URLS.includes(url.pathname) || /^\/(?:work\/)?item\/\d+$/.test(url.pathname) || /^\/work\/board\/t\/[^/]+$/.test(url.pathname) || /^\/work\/move\/\d+$/.test(url.pathname) ? "/index.html" : url.pathname;
       if (path.includes("..")) return new Response("no", { status: 400 });
       const f = Bun.file(PUBLIC + path);
       if (!(await f.exists())) return new Response("not found", { status: 404 });

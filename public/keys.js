@@ -86,6 +86,7 @@ function loadDrawer(id, q = `item=${id}`) {
     const d = await r.json();
     if (drawerFor !== id) return;
     renderDrawer(d);
+    if (ITEM_PAGE === id) itemPageExtras(d); // the item page's crumbs, runs and ledger rows survive a refresh
   }, drawerFor === null ? 0 : 120);
 }
 
@@ -280,8 +281,9 @@ document.addEventListener("keydown", (e) => {
   const run = {
     "row.next": () => step(1), "row.next.alt": () => step(1), "row.prev": () => step(-1), "row.prev.alt": () => step(-1),
     "table.next": () => stepGroup(1), "table.prev": () => stepGroup(-1),
-    "item.details": () => openDrawer(),
-    close: () => { if (drawerOpen()) closeDrawer(); else if (Filter.query()) Filter.setFilter(""); },
+    "item.details": () => (selItem() ? openItem(selItem().id) : openDrawer()),
+    // Esc: close what is open, else clear the filter, else go up a level (an item's page → its table → the overview).
+    close: () => { if (drawerOpen() && !ITEM_PAGE) closeDrawer(); else if (Filter.query()) Filter.setFilter(""); else { const up = boardUp(); if (up) goRoute(up); else if (drawerOpen()) closeDrawer(); } },
     "item.open": () => need() && Actions.run("open", { kind: "item", id: it.id }),
     "item.copy": () => need() && Actions.run("copy", { kind: "item", id: it.id }),
     "item.ask": () => need() && Actions.run("ask-master", { kind: "item", id: it.id }),

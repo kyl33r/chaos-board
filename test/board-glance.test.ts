@@ -7,13 +7,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import "../public/machines.js";
 import "../public/glance-core.js";
+import "../public/route.js";
 import { closeDb, open, type Ctx } from "../store";
 import { boardState, call } from "../api";
 import { chipFor, keyer, pickRun, runHost, type RunLite } from "../machine-chip";
 import { ensure as ensureRuns } from "../runs";
 import { compute, runs as worldRuns } from "../scripts/media/resources-world";
 
-const G = (globalThis as any).GlanceCore, M = (globalThis as any).Machines;
+const G = (globalThis as any).GlanceCore, M = (globalThis as any).Machines, R = (globalThis as any).Route;
 const dir = mkdtempSync(`${tmpdir()}/chaos-glance-`);
 process.env.CHAOS_DATA_DIR = dir;
 const db = open(`${dir}/t.db`);
@@ -223,5 +224,24 @@ describe("the widgets' folding", () => {
       ["red", "login alt"], ["red", "secret DEPLOY_KEY expired"], ["red", "1 run failed today"], ["amber", "login claude/main ends in 1 h"], ["amber", "grant nightly ends tomorrow"], ["amber", "1 agent quiet over 6 h"],
     ]);
     expect(G.health({ service: "by hand" }, now).rows[0].text).toContain("chaos service install");
+  });
+});
+
+describe("levels: a page is a view and its params", () => {
+  test("each level's URL parses back to its route, the old forms included", () => {
+    for (const r of [{ view: "board", params: {} }, { view: "board.table", params: { table: "Launch / ops" } }, { view: "item", params: { id: 236 } }, { view: "move", params: { id: 7 } }])
+      expect(R.parse(R.href(r.view, r.params))).toEqual(r);
+    expect(R.parse("/item/12")).toEqual({ view: "item", params: { id: 12 } });
+    expect(R.parse("/board", "?table=Work")).toEqual({ view: "board.table", params: { table: "Work" } });
+    expect(R.parse("/fleet/resources")).toBeNull();
+  });
+  test("up goes one level at a time, and the breadcrumb names every level", () => {
+    const item = { view: "item", params: { id: 236, table: "Launch" } };
+    expect(R.up(item)).toEqual({ view: "board.table", params: { table: "Launch" } });
+    expect(R.up(R.up(item))).toEqual({ view: "board", params: {} });
+    expect(R.up({ view: "board", params: {} })).toBeNull();
+    expect(R.up({ view: "move", params: { id: 7 } })).toEqual({ view: "board", params: {} });
+    expect(R.crumbs(item, { item: "3. Wire the login form" }).map((c: any) => c.label)).toEqual(["Board", "Launch", "3. Wire the login form"]);
+    expect([R.nested({ view: "board", params: {} }), R.nested(item)]).toEqual([false, true]);
   });
 });

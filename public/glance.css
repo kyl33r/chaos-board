@@ -78,7 +78,6 @@ a.gwtext:hover { text-decoration: underline; }
 .spill.sbadge.s-amber { color: var(--warn); border-color: var(--warn); }
 .spill.sbadge.s-red { color: var(--err); border-color: var(--err); }
 .thead .tglance { color: var(--muted); font-size: 0.9em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.thead .tfold { font-size: 0.85em; padding: 0 6px; }
 
 /* compact: tighter everywhere on the Board */
 [data-density=compact] .glance { gap: 4px; }
@@ -99,9 +98,34 @@ a.gwtext:hover { text-decoration: underline; }
 
 .gwsub { font-size: 0.82em; margin: 0 0 1px; }
 .gw-wrap .gwheadline { white-space: normal; }
-.gwfold > summary { cursor: pointer; font-size: 0.85em; color: var(--muted); list-style: none; }
-.gwfold > summary::-webkit-details-marker { display: none; }
-.gwfold > summary:hover { text-decoration: underline; }
+.gwmores { display: flex; gap: 12px; }
 .chip.gstale { color: var(--warn); border-color: var(--warn); font-size: 0.8em; text-decoration: none; }
 .gw-empty .spacer { flex: 1; }
 .gwhead .chip { font-size: 0.78em; }
+
+/* the overview's table cards: rank, name, glance line, two one-liners, a link to the rest */
+:root[data-scope="table"] #glance { display: none; }
+.tcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 6px; }
+.tcard { border: 1px solid var(--border); border-radius: 8px; background: var(--surface); padding: 5px 8px; min-width: 0; }
+.tcard.inbox { border-style: dashed; }
+.tchead { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.tchead .rank { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
+.tcname { font-weight: 700; color: var(--text); text-decoration: none; white-space: nowrap; }
+.tcname:hover, .tctitle:hover { text-decoration: underline; }
+.tchead .tglance { color: var(--muted); font-size: 0.85em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tclines { list-style: none; margin: 3px 0 0; padding: 0; }
+.tcline { display: flex; align-items: center; gap: 5px; min-width: 0; line-height: 1.4rem; font-size: 0.9em; }
+.tcline .inum { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 700; min-width: 1.1rem; text-align: right; }
+.tcline .st { width: auto; }
+.tctitle { color: var(--text); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.tcline.needs .tctitle { font-weight: 600; }
+.tcline .spill { flex: none; }
+#parked .tname { text-decoration: none; color: var(--text); }
+
+/* the breadcrumb over a table's page and an item's page */
+.crumbs { max-width: 1680px; margin: 6px auto 4px; padding: 0 16px; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; font-size: 0.95em; }
+.crumbs a { color: var(--accent); text-decoration: none; }
+.crumbs a:hover { text-decoration: underline; }
+.crumbs .crhere { font-weight: 700; overflow-wrap: anywhere; }
+.crumbs .crsep { color: var(--muted); }
+.crumbs .crhint { margin-left: auto; }
