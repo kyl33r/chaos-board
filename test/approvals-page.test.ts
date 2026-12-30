@@ -40,7 +40,7 @@ test("the four lanes in order, each with an anchor; the sections keep theirs", (
   expect([...order].sort((a, b) => a - b)).toEqual(order);
   expect(js).toContain('sec("next", "Next 3 per focus", nextEl), sec("waiting", "Waiting on you", choice), sec("denied", "Denied calls", denied)');
   expect(js).toContain('sec("rules", "Allow rules", rulesEl)');
-  expect(js).toContain('fetch("/api/grants")'); // the Grants lane reads one endpoint (grants.ts)
+  expect(js).toContain('fetch("/api/grant/list")'); // the Grants lane reads one endpoint for every kind of grant (grant-model.ts)
   expect(js).toContain("LedgerLane.mount(ledgerEl)");
   expect(js).toContain('lane("decide", "Decide", "what waits on you now", cleanAllEl,'); // every clean request in one line, in Decide
   expect(js).toContain('copyBtn(cleanAll, undefined, "Copy all")');

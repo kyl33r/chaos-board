@@ -6,8 +6,9 @@
 //   Review  (#review)  what to read: the rows whose lane is review (needs-view.ts laneOf: an FYI, a report, an ask
 //                      to review or read);
 //   Ledger  (#ledger)  the decision trail (public/pages/ledger.js, mounted as it is), with its Review mode (?review=1);
-//   Grants  (#grants)  every grant in force with its end and the line that revokes it (/api/grants, grants.ts),
-//                      and the allow rules (#rules).
+//   Grants  (#grants)  every grant of every kind in one list grouped by domain (/api/grant/list, grant-model.ts),
+//                      with filters, Revoke, the lines that edit and extend it, the no-expiry and self-grant chips, a
+//                      "what can <pane> do" view (/api/grant/can), the deny and ask rules, and the allow rules (#rules).
 // Shared filters (pane, tag, time) apply to Decide, Review and the denied calls; Waiting on you has its own sort.
 // [ focuses Waiting on you and ] the denied calls (the keymap's table.rank_up/down keys, so rebinding follows),
 // Tab toggles; j/k move inside the focused table; Enter or i opens its details.
@@ -142,12 +143,16 @@
     renderTop();
   }
   async function loadGrants() {
-    try { grants = (await (await fetch("/api/grants")).json()).grants ?? []; } catch { grants = null; }
+    try { const r = await (await fetch("/api/grant/list")).json(); grants = r.grants ?? []; grantRules = r.rules ?? []; } catch { grants = null; grantRules = []; }
     try { selfGrants = await (await fetch("/api/grants/self")).json(); } catch { selfGrants = null; }
     renderGrants();
     renderTop();
   }
-  const SOURCE = { ops: "op", external: "external rule", identity: "identity", resource: "resources", ledger: "ledger grant", "storage-clean": "cleanup", approval: "owner approval" };
+  // The unified grants (grant-model.ts): one shape for every kind, grouped by domain. The filters are this page's own.
+  const DOMAINS = ["resources", "identity", "perms", "ops", "secrets", "approvals", "plugins", "ledger"];
+  let grantRules = [], gDomain = null, gNoExpiry = false, gHolder = "", canFor = null, canView = null, canTried = false;
+  const NO_EXPIRY = 253402300799 - 86400;
+  const noExpiry = (g) => g.until == null || g.until >= NO_EXPIRY;
   const left = (t) => { const s = t - Math.floor(Date.now() / 1000); return s <= 0 ? "ended" : s < 5400 ? `${Math.max(1, Math.round(s / 60))}m left` : s < 129600 ? `${Math.round(s / 3600)}h left` : `${Math.round(s / 86400)}d left`; };
   /** The passkey that approves from the phone (passkey.ts): enrol this device, or which key is active. */
   let pkState = null, pkCode = null;
@@ -171,8 +176,9 @@
           }, 3000);
         } }, "Enroll this phone"));
   }
-  // Agent self-grants (grant-ledger.ts): every grant an agent made for itself, newest first, with a Revoke button, and a
-  // count since the owner's last review. The filter is on by default; off shows every grant in force (page.approvals.self_grants).
+  // Agent self-grants (grant-ledger.ts): the count since the owner's last review and Mark reviewed. The checkbox narrows
+  // the one grants list to the grants agents made for themselves (page.approvals.self_grants, on by default); each row
+  // has its own Revoke. `chaos grant review` lists them with the ended ones too.
   let selfGrants = null;
   const selfOn = () => SETTINGS["page.approvals.self_grants"] !== false;
   const setSelf = (on) => { PageState.set("page.approvals.self_grants", on, { what: "the self-grants filter" }).then(renderGrants); renderGrants(); };
@@ -188,38 +194,93 @@
         const r = await op("grants.reviewed", {}, { refresh: false });
         if (r.ok) { toast(r.result.compact); loadGrants(); }
       } }, "Mark reviewed") : null);
-    if (!selfOn()) return [head];
-    if (!v) return [head];
-    if (!v.rows.length) return [head, h("p", { class: "muted" }, "No agent has granted itself anything.")];
-    return [head, h("div", { class: "glist gself" }, ...v.rows.map((g) => h("div", { class: `grow g-self state-${g.state}`, "data-id": `D${g.id}` },
-      h("span", { class: "nsrc" }, g.source),
-      h("span", { class: "gwhat" }, h("b", {}, g.command), h("span", { class: "muted small" }, ` · ${g.pane ?? "no pane"} · ${g.harness}${g.wrapper ? ` via ${g.wrapper}` : ""} · ${g.agent_token}${g.holder ? ` · for ${g.holder}` : ""}`)),
-      h("span", { class: "guntil", title: new Date(g.at * 1000).toLocaleString() }, g.state === "live" ? (g.until ? `until ${new Date(g.until * 1000).toLocaleDateString()}` : "until revoked") : g.state, h("span", { class: "muted small" }, ` D${g.id}`)),
-      h("span", { class: "grevoke" }, g.can_revoke ? h("button", { class: "chip hot", type: "button", "data-op": "grants.revoke", onclick: async () => {
-        const r = await op("grants.revoke", { id: String(g.id) }, { refresh: false });
-        if (r.ok) { toast(r.result.compact); loadGrants(); }
-      } }, "Revoke") : g.state === "live" ? [h("code", {}, g.revoke), copyBtn(g.revoke, "type this at a terminal")] : null))))];
+    return [head];
   }
   /** Every grant in force (grants.ts): what it allows, for whom, until when, and the exact line that revokes it. */
   function renderGrants() {
     if (!grantsEl) return;
     if (pkState === null && globalThis.Passkey) { pkState = false; loadPasskey(); }
-    if (selfOn()) { grantsEl.replaceChildren(...[passkeyBlock(), ...selfBlock()].filter(Boolean)); return; }
     if (!grants) { grantsEl.replaceChildren(...selfBlock(), h("p", { class: "muted" }, "couldn't read the grants")); return; }
-    if (!grants.length) { grantsEl.replaceChildren(...[passkeyBlock(), ...selfBlock(), h("p", { class: "muted" }, "No grant in force. The owner grants at a terminal: ", h("code", {}, "chaos ops grant …"), ", ", h("code", {}, "chaos perms allow --external … --until 7d"), ", ", h("code", {}, "chaos identity grant …"), ", ", h("code", {}, "chaos resources <kind> grant …"), ", ", h("code", {}, "chaos decide grant …"))].filter(Boolean)); return; }
-    // The project scope narrows the ledger's grants to their project's; a grant for all projects, or an op or rule
-    // grant (no project), always shows.
-    const inScope = (g) => !g.project || g.project === "all" || Projects.inScope({ name: g.project });
-    grantsEl.replaceChildren(...[passkeyBlock(), ...selfBlock()].filter(Boolean), h("div", { class: "glist" }, ...grants.filter(inScope).map((g) => {
-      const under = g.source === "ledger" ? globalThis.LedgerLane?.rowsUnder?.(g.title) : null;
-      return h("div", { class: `grow g-${g.source}${g.until != null && g.until - Date.now() / 1000 < 86400 ? " soon" : ""}`, "data-source": g.source, "data-id": g.id },
-        h("span", { class: "nsrc" }, SOURCE[g.source] ?? g.source),
-        h("span", { class: "gwhat" }, h("b", {}, g.title), " ", g.project && g.project !== "all" ? Projects.badgeFor({ name: g.project }) : null, g.holder ? h("span", { class: "muted small" }, ` · ${g.holder}`) : null, g.scope ? h("span", { class: "muted small" }, ` · ${g.scope}`) : null,
-          g.note ? h("span", { class: "chip hot" }, g.note) : null),
-        h("span", { class: "guntil", title: g.until != null ? new Date(g.until * 1000).toLocaleString() : "no end: until revoked" }, g.until_text, g.until != null ? h("span", { class: "muted small" }, ` (${left(g.until)})`) : null),
-        h("span", { class: "grevoke" }, h("code", {}, g.revoke), copyBtn(g.revoke, "revoke it: type this at a terminal"),
-          g.source === "ledger" ? h("button", { "data-op": "ui:view", class: "chip", type: "button", onclick: () => LedgerLane.filterGrant(g.title) }, under != null ? `${under} row${under === 1 ? "" : "s"} under it` : "rows under it") : null));
-    })));
+    if (!grants.length) { grantsEl.replaceChildren(...[passkeyBlock(), ...selfBlock(), h("p", { class: "muted" }, "No grant in force. The owner grants at a terminal: ", h("code", {}, "chaos grant <domain> <resource…> <target>"), ", e.g. ", h("code", {}, "chaos grant resources storage all"), " (", h("code", {}, "chaos grant kinds"), " lists them)")].filter(Boolean)); return; }
+    // The project scope narrows a ledger grant (its target is its project) to that project's; every other grant shows.
+    const inScope = (g) => g.domain !== "ledger" || g.target === "all" || Projects.inScope({ name: g.target });
+    const all = grants.filter(inScope);
+    const shown = all.filter((g) => (!gDomain || g.domain === gDomain) && (!gNoExpiry || noExpiry(g)) && (!selfOn() || g.created_by === "agent-self-grant")
+      && (!gHolder || !g.scope.holder || g.scope.holder === "any" || g.scope.holder === gHolder));
+    if (canFor === null && !canTried) { canTried = true; const p = new URLSearchParams(location.search).get("can"); if (p) { gHolder = p; loadCan(p); return; } }
+    // Patched in place (public/morph.js): the 30 s refresh keeps a half-typed pane, the focus and the scroll.
+    const nodes = [passkeyBlock(), ...selfBlock(), grantFilters(all), canBlock(),
+      ...DOMAINS.filter((d) => shown.some((g) => g.domain === d)).map((d) => h("section", { class: "gdomain", "data-domain": d, "data-key": `domain:${d}` },
+        h("h4", {}, d, h("span", { class: "muted small" }, ` ${shown.filter((g) => g.domain === d).length}`)),
+        h("div", { class: "glist" }, ...shown.filter((g) => g.domain === d).map(grantRow)))),
+      shown.length ? null : h("p", { class: "muted" }, selfOn() ? "No agent has granted itself anything that's in force. Untick agent self-grants for every grant." : "No grant matches these filters."),
+      grantRules.length && !gDomain && !selfOn() && !gNoExpiry ? rulesGroup() : null].filter(Boolean);
+    if (globalThis.Morph) Morph.children(grantsEl, nodes); else grantsEl.replaceChildren(...nodes);
+  }
+  /** Domain chips with counts, the no-expiry and self-grant chips, and the pane box (filter, and what it can do). */
+  function grantFilters(all) {
+    const count = (f) => all.filter(f).length, ne = count(noExpiry);
+    const chip = (label, on, click, title) => h("button", { "data-op": "ui:filter", type: "button", class: `chip${on ? " on" : ""}`, title, onclick: click }, label);
+    const holders = [...new Set(all.map((g) => g.scope.holder).filter((x) => x && x !== "any" && !x.startsWith("agents on ") && !x.startsWith("plugin ")))].sort();
+    return h("div", { class: "gfilters", "data-key": "gfilters" },
+      chip(`all ${all.length}`, !gDomain, () => { gDomain = null; renderGrants(); }, "every domain"),
+      ...DOMAINS.filter((d) => count((g) => g.domain === d)).map((d) => chip(`${d} ${count((g) => g.domain === d)}`, gDomain === d, () => { gDomain = gDomain === d ? null : d; renderGrants(); }, `only ${d} grants`)),
+      ne ? chip(`no expiry ${ne}`, gNoExpiry, () => { gNoExpiry = !gNoExpiry; renderGrants(); }, "grants that never end (grants.max_duration none, or --until none)") : null,
+      h("span", { class: "gpane" },
+        h("input", { type: "search", placeholder: "pane", "data-op": "grant.can", value: gHolder, list: "gholders", "aria-label": "pane", onchange: (e) => { gHolder = e.target.value.trim(); renderGrants(); } }),
+        h("datalist", { id: "gholders" }, ...holders.map((x) => h("option", { value: x }))),
+        h("button", { type: "button", class: "chip", "data-op": "grant.can", disabled: !gHolder, title: "every grant that covers this pane, and the rules that stop it", onclick: () => loadCan(gHolder) }, "What can it do?")));
+  }
+  async function loadCan(pane) {
+    canFor = pane; canView = null; renderGrants();
+    try { canView = await (await fetch(`/api/grant/can?pane=${encodeURIComponent(pane)}`)).json(); } catch { canView = { error: true }; }
+    renderGrants();
+  }
+  /** What one pane can do: the grants that cover it, by domain, and the deny and ask rules that hold it. */
+  function canBlock() {
+    if (!canFor) return null;
+    const close = h("button", { type: "button", class: "chip", "data-op": "ui:close", onclick: () => { canFor = canView = null; renderGrants(); } }, "Close");
+    if (!canView) return h("div", { class: "gcan" }, h("b", {}, `What ${canFor} can do`), " ", h("span", { class: "muted small" }, "reading…"), close);
+    if (canView.error) return h("div", { class: "gcan" }, h("b", {}, `What ${canFor} can do`), " ", h("span", { class: "muted small" }, "couldn't read it"), close);
+    const by = Object.entries(canView.by_domain ?? {});
+    return h("div", { class: "gcan" },
+      h("div", { class: "gcan-head" }, h("b", {}, `What ${canFor} can do`), " ", h("span", { class: "muted small" }, by.length ? by.map(([d, n]) => `${d} ${n}`).join(" · ") : "no grant covers it"), close),
+      canView.grants.length ? h("ul", {}, ...canView.grants.map((g) => h("li", {}, h("code", {}, g.id), " ", g.title, h("span", { class: "muted small" }, ` · ${g.resource} · ${noExpiry(g) ? "no expiry" : g.until_text}`)))) : null,
+      canView.rules.length ? h("p", { class: "muted small" }, `Held by ${canView.rules.length} rule${canView.rules.length === 1 ? "" : "s"}: `, ...canView.rules.flatMap((r, i) => [i ? " · " : "", h("code", {}, `${r.decision} ${r.pattern}`)])) : null,
+      h("p", { class: "muted small" }, "Why one command would run or not: ", h("code", {}, `chaos grant explain "<command>" --for "${canFor}"`)));
+  }
+  /** One grant: its resource, what it lets happen, for whom and until when, and Revoke, Edit and Extend. */
+  function grantRow(g) {
+    const soon = !noExpiry(g) && g.until - Date.now() / 1000 < 86400;
+    const editLine = g.params ? `chaos grant edit ${g.id} --until 30d` : null;
+    const byG = g.revoke && /^chaos grant revoke G\d+$/.test(g.revoke);
+    return h("div", { class: `grow g-${g.domain}${soon ? " soon" : ""}`, "data-domain": g.domain, "data-id": g.id, "data-key": g.id },
+      h("span", { class: "nsrc", title: g.resource }, g.resource.split("/").slice(0, 2).join("/")),
+      h("span", { class: "gwhat" }, h("b", {}, g.title), g.domain === "ledger" && g.target !== "all" ? [" ", Projects.badgeFor({ name: g.target })] : null,
+        g.scope.holder && g.scope.holder !== "any" ? h("span", { class: "muted small" }, ` · for ${g.scope.holder}`) : h("span", { class: "muted small" }, " · any agent"),
+        g.scope.text ? h("span", { class: "muted small" }, ` · ${g.scope.text}`) : null,
+        g.created_by === "agent-self-grant" ? h("span", { class: "chip hot", title: "an agent granted this to itself: review it" }, "self-grant") : null,
+        g.note ? h("span", { class: "chip hot" }, g.note) : null),
+      h("span", { class: "guntil", title: noExpiry(g) ? "never ends" : new Date(g.until * 1000).toLocaleString() },
+        noExpiry(g) ? h("span", { class: "chip", title: "no expiry" }, g.until == null ? "until revoked" : "no expiry") : [g.until_text, h("span", { class: "muted small" }, ` (${left(g.until)})`)],
+        h("span", { class: "muted small" }, ` ${g.id}`)),
+      h("span", { class: "grevoke" },
+        byG ? h("button", { class: "chip hot", type: "button", "data-op": "grants.revoke", title: "end it now (anyone may: it only takes access away)", onclick: async () => {
+          const r = await op("grants.revoke", { id: g.id }, { refresh: false });
+          if (r.ok) { toast(r.result.compact); loadGrants(); }
+        } }, "Revoke") : g.revoke ? [h("code", {}, g.revoke), copyBtn(g.revoke, "revoke it: type this at a terminal")] : null,
+        editLine ? copyBtn(editLine, `change it: ${editLine} (any of --kinds, --until, --holder; the owner, at a terminal)`, "Edit") : null,
+        g.extend ? copyBtn(g.extend, `grant it again: ${g.extend}`, "Extend") : null,
+        g.domain === "ledger" ? h("button", { "data-op": "ui:view", class: "chip", type: "button", onclick: () => LedgerLane.filterGrant(g.title) }, "rows under it") : null));
+  }
+  /** The deny and ask rules: they hold an agent before any grant is read. */
+  function rulesGroup() {
+    return h("section", { class: "gdomain", "data-domain": "rules", "data-key": "domain:rules" }, h("h4", {}, "rules", h("span", { class: "muted small" }, ` ${grantRules.length} · deny and ask come before any grant`)),
+      h("div", { class: "glist" }, ...grantRules.map((r) => h("div", { class: `grow g-rule rule-${r.decision}`, "data-key": `rule:${r.id}` },
+        h("span", { class: "nsrc" }, r.resource),
+        h("span", { class: "gwhat" }, h("b", {}, `${r.decision} `), h("code", {}, r.pattern), r.holder ? h("span", { class: "muted small" }, ` · for ${r.holder}`) : null),
+        h("span", { class: "guntil" }, r.until ?? "until removed"),
+        h("span", { class: "grevoke" }, copyBtn(r.rm, `remove it: ${r.rm}`, "Remove"))))));
   }
   /** The allowlist, the mode and the review journal. Only the owner at a terminal changes them (chaos perms …). */
   function renderRules() {

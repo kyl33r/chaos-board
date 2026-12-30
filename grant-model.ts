@@ -108,24 +108,33 @@ function ops(db: Database, now: number): Base[] {
     extend: `${B} grant ops ${g.op} --until ${week(now)}${g.cap_usd != null ? ` --cap ${g.cap_usd}` : ""}${g.holder ? ` --holder ${q(g.holder)}` : ""}` }));
 }
 
+/** Kinds in words: "every cache class" stands for all of them. */
+function kindsText(kinds: string[]): string {
+  const { CACHE_KINDS } = require("./grant-kinds") as typeof import("./grant-kinds");
+  const all = CACHE_KINDS.every((k) => kinds.includes(k));
+  return [...(all ? ["every cache class"] : []), ...kinds.filter((k) => !all || !k.startsWith("caches:"))].join(", ");
+}
+
 function storageClean(db: Database, now: number): Base[] {
   if (!hasTable(db, "storage_clean_grants")) return [];
   const holder = !!db.query("SELECT 1 FROM pragma_table_info('storage_clean_grants') WHERE name = 'holder'").get();
   return db.query<any, [number]>("SELECT * FROM storage_clean_grants WHERE until > ? AND revoked_at IS NULL ORDER BY until, id").all(now).map((g) => {
     const kinds = json(g.kinds), h = holder ? g.holder : null;
-    return { domain: "resources" as const, resource: "resources/storage", target: g.host, title: `clean ${kinds.join(", ")} on ${g.host === "all" ? "every machine" : g.host}`, source: "storage-clean", ref: String(g.id),
-      scope: { kinds, commands: [], cap: null, holder: h ?? "any", text: [kinds.join(", "), g.ages ? `idle at least ${Object.entries(JSON.parse(g.ages)).map(([k, d]) => `${d} d (${k})`).join(", ")}` : kinds.some((k) => !k.startsWith("caches:")) ? `idle at least ${g.older_than_d} d` : null].filter(Boolean).join(" · ") },
+    return { domain: "resources" as const, resource: "resources/storage", target: g.host, title: `clean ${kindsText(kinds)} on ${g.host === "all" ? "every machine" : g.host}`, source: "storage-clean", ref: String(g.id),
+      scope: { kinds, commands: [], cap: null, holder: h ?? "any", text: [kindsText(kinds), g.ages ? `idle at least ${Object.entries(JSON.parse(g.ages)).map(([k, d]) => `${d} d (${k})`).join(", ")}` : kinds.some((k) => !k.startsWith("caches:")) ? `idle at least ${g.older_than_d} d` : null].filter(Boolean).join(" · ") },
       until: Number(g.until), at: Number(g.at), by: String(g.by), revoke: `${B} storage clean revoke ${g.id}`, note: null,
       params: { words: ["resources", "storage", g.host], flags: { kinds: kinds.join(","), ...(!g.ages && kinds.some((k) => !k.startsWith("caches:")) ? { older_than: String(g.older_than_d) } : {}), ...(h ? { holder: h } : {}) } },
       extend: `${B} grant resources storage ${g.host} --kinds ${kinds.join(",")}${kinds.some((k) => !k.startsWith("caches:")) && !g.ages ? ` --older-than ${g.older_than_d}` : ""}${h ? ` --holder ${q(h)}` : ""}` };
   });
 }
 
+const amount = (kind: string, v: number) => (require("./resource-alloc") as typeof import("./resource-alloc")).fmt(kind as Parameters<typeof import("./resource-alloc").fmt>[0], v);
+
 function resource(db: Database, now: number): Base[] {
   if (!hasTable(db, "resource_grants")) return [];
   return db.query<any, [number]>("SELECT * FROM resource_grants WHERE revoked_at IS NULL AND until > ? ORDER BY until, id").all(now).map((g) => ({
     domain: "resources", resource: `resources/${g.kind}`, target: g.machine, title: `allocate ${g.kind} on ${g.machine}`, source: "resource", ref: String(g.id),
-    scope: { kinds: [], commands: [], cap: `up to ${g.max_amount}`, holder: g.holder, text: `up to ${g.max_amount}` },
+    scope: { kinds: [], commands: [], cap: `up to ${amount(g.kind, g.max_amount)}`, holder: g.holder, text: `up to ${amount(g.kind, g.max_amount)}` },
     until: g.until, at: g.at, by: g.granted_by, revoke: `${B} resources ${g.kind} revoke ${g.id}`, note: null,
     params: { words: ["resources", g.kind, g.machine], flags: { holder: g.holder, max: String(g.max_amount) } },
     extend: `${B} grant resources ${g.kind} ${g.machine} --holder ${q(g.holder)} --max ${g.max_amount} --until ${week(now)}` }));
@@ -204,7 +213,9 @@ function permsRules(db: Database, now: number): { grants: Base[]; rules: Rule[] 
 function ledgerGrants(db: Database): Base[] {
   if (!hasTable(db, "decisions")) return [];
   const { all, isOwnerGrant } = require("./decisions") as typeof import("./decisions");
-  return all(db).filter((r) => isOwnerGrant(r) && r.current && r.shown_status !== "reversed").map((r) => ({
+  // A cleanup grant also names a ledger grant (so the applies under it cite grant:<name>); it is listed once, as itself.
+  const store = new Set(hasTable(db, "storage_clean_grants") ? db.query<{ name: string }, []>("SELECT name FROM storage_clean_grants").all().map((r) => r.name) : []);
+  return all(db).filter((r) => isOwnerGrant(r) && r.current && r.shown_status !== "reversed" && !store.has(r.title)).map((r) => ({
     domain: "ledger", resource: `ledger/${r.project}`, target: r.project, title: r.title, source: "ledger", ref: `D${r.id}`,
     scope: { kinds: [], commands: [], cap: null, holder: r.project === "all" ? "any" : `agents on ${r.project}`, text: [r.scope, r.excludes.length ? `not: ${r.excludes.join("; ")}` : null].filter(Boolean).join(" · ") },
     until: null, at: r.at, by: r.by, revoke: `${B} decide supersede ${r.id} --status reversed`, note: null, extend: null }));

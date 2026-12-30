@@ -34,6 +34,8 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/decisions/review": ["decide.review"],
   "/api/canvas": ["canvas", "canvas.node", "canvas.views", "canvas.snapshots", "canvas.at"], // canvas.js: a view's spec and SVG, a node's details (canvas.ts handle)
   "/api/grants": ["grants"],
+  "/api/grant/list": ["grant.list"], // Approvals → Grants: every grant of every kind (grant-commands.ts)
+  "/api/grant/can": ["grant.can"], // Approvals → Grants: what one pane can do
   "/api/cleanup": ["cleanup"],
   "/api/runs/start": ["run.start"], // launchers, with this machine's run token (docs/runs.md)
   "/api/runs/beat": ["run.beat"],

@@ -258,7 +258,8 @@ describe("one grant shape", () => {
   test("every store's grant in one list, grouped by domain, each with its G id, ledger rows and who made it", () => {
     const rows = gm.grants(db);
     const by = (r: string) => rows.filter((g) => g.resource === r);
-    expect(new Set(rows.map((g) => g.domain))).toEqual(new Set(["resources", "identity", "perms", "ops", "approvals", "plugins", "secrets", "ledger"]));
+    expect(new Set(rows.map((g) => g.domain))).toEqual(new Set(["resources", "identity", "perms", "ops", "approvals", "plugins", "secrets"])); // a cleanup grant is listed once, as itself, not again as its ledger name
+    expect(rows.some((g) => g.domain === "ledger" && g.title.startsWith("storage-clean-"))).toBe(false);
     const op = by("ops/app-pin")[0];
     expect(op).toMatchObject({ domain: "ops", target: "alpha", created_by: "owner-terminal", state: "live", scope: expect.objectContaining({ holder: "alpha" }) });
     expect(op.id).toBe(can(db, who("alpha"), { action: "run", resource: "ops/app-pin" }).grant!);

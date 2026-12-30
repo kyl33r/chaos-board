@@ -95,6 +95,38 @@ its store's id, such as `ops:3`.
 
 `chaos grants` and `chaos grants review|revoke|reviewed` still work. They print the new forms once.
 
+## On the Approvals page
+
+Approvals → Grants lists every grant in one place, grouped by domain.
+
+- **Filters:** a chip per domain with its count, `no expiry`, and `self-grants` (grants agents made for themselves).
+- **A pane box:** type a pane to see only the grants that cover it. *What can it do?* lists every grant that covers
+  that pane, by domain, and the deny and ask rules that hold it.
+- **Each grant:** what it lets happen, for whom, its end (or a `no expiry` chip), and a `self-grant` chip when an
+  agent made it. **Revoke** ends it at once. **Edit** and **Extend** copy the `chaos grant edit …` or `chaos grant …`
+  line to type at a terminal, because only you, at a terminal, can grant.
+- **Rules:** the deny and ask rules come last. They hold an agent before any grant is read; **Remove** copies the
+  line that removes one.
+
+The agent self-grants review stays at the top of the lane, with its count and *Mark reviewed*.
+
+## One decision
+
+Every gate asks the same function: may this agent do this action, on this resource, for this target? The answer
+is allow, ask, deny, or pass (no rule or grant has an opinion; the command's own checks decide), with one reason.
+
+Gates that ask it: ops runs and their owner approvals, cleanups and cache clears, resource allocations, identity
+runs, env and leases, the board's rules for every agent command, the Claude Code hook (commands and file edits),
+owner approvals (checks, moves and merge trains), plugin reads, and secrets runs.
+
+Each answer comes from the check that store has always run, such as an ops grant's digest and journal row, or a
+rule's deny-ask-allow order. Routing a gate through the one function changes no answer. A test fails if any module
+outside the rules engine calls a store's check itself.
+
+Agents acting on the board itself, such as moving a card, go through the same function as `board/<object>`. They
+need an agent token (`chaos token mint <pane>`) and a rule or grant that covers the command, and every grant behind
+them is ledgered. Nothing uses this yet; it is where agent board actions will plug in.
+
 ## Explain
 
 `chaos grant explain` shows every gate a command meets, in order, and what each one decides:

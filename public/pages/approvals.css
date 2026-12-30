@@ -69,3 +69,17 @@
 .nresolved .chip { font-size: 0.6875rem; }
 .nline .nrank { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 1.6rem; text-align: right; }
 .nline .nmove { color: var(--accent); text-decoration: none; font-size: 0.75rem; white-space: nowrap; }
+
+/* The unified Grants lane: filters, one section per domain, the "what can <pane> do" box. */
+.approvals .gfilters { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 6px 0 10px; }
+.approvals .gfilters .chip.on { border-color: var(--accent); color: var(--accent); }
+.approvals .gpane { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.approvals .gpane input { width: 12em; max-width: 40vw; }
+.approvals .gdomain > h4 { margin: 10px 0 4px; text-transform: capitalize; }
+.approvals .gcan { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
+.approvals .gcan ul { margin: 6px 0; padding-left: 1.2em; }
+.approvals .gcan-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.approvals .grevoke { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; min-width: 0; }
+.approvals .grevoke code { overflow-wrap: anywhere; }
+.approvals .g-rule.rule-deny .gwhat b { color: var(--bad, var(--warn)); }
+@media (max-width: 640px) { .approvals .gpane { margin-left: 0; } .approvals .grow { grid-template-columns: 1fr; } }
