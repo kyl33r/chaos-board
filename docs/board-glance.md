@@ -96,6 +96,10 @@ place work lives.
 | A table card | the table (`/work/board/t/<table>`) | the item's page (`/work/item/<id>`) |
 | A db-row card | the route its row names | the route its row kind maps to |
 
+Checks: `test/card-views.test.ts` opens each view with data in the suite; `bun scripts/card-views-e2e.ts` opens every card on
+the Board in a real browser, cold (the URL loaded fresh) and warm (clicked from the Board), on a throwaway board or,
+with `--url`, read-only on a running one.
+
 ## The tables
 
 - **Numbers.** Every item shows its number: its place in its table's explicit order (pinned first, then position),
