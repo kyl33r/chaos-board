@@ -35,14 +35,20 @@
       : await op("settings.set", { key, value: value === null ? "null" : typeof value === "string" && kinds[key] !== "keymap" ? value : JSON.stringify(value) }, Q);
     return r.ok ? { ok: true, value: reset ? defaults[key] : r.result.value } : r;
   }
-  // One save at a time per key, in order; a change made while one is saving wins over its answer.
+  // One save at a time per key, in order; a change made while one is saving wins over its answer. `fn` (update): the
+  // value is worked out again from the server's value just before it is written, so two windows editing one list (a
+  // fold here, a fold there) each add their own change instead of writing back the copy their page loaded with.
   const gen = {}, chain = {};
-  function change(key, value, reset, o = {}) {
+  async function fresh(key, fallback) {
+    const r = await op("settings.get", { key }, Q);
+    return r.ok && r.result?.value !== undefined ? r.result.value : fallback;
+  }
+  function change(key, value, reset, o = {}, fn = null) {
     const before = values[key], shown = reset ? defaults[key] : value;
-    if (same(before, shown) && !chain[key]) return Promise.resolve({ ok: true, value: before });
+    if (same(before, shown) && !chain[key] && !fn) return Promise.resolve({ ok: true, value: before });
     const mine = (gen[key] = (gen[key] ?? 0) + 1);
     if (!same(before, shown)) { values[key] = shown; emit([key]); }
-    const run = (chain[key] ?? Promise.resolve()).then(() => write(key, value, reset));
+    const run = (chain[key] ?? Promise.resolve()).then(async () => write(key, fn ? fn(await fresh(key, before)) : value, reset));
     const tail = (chain[key] = run.catch(() => ({ ok: false, error: "failed" })).finally(() => { if (chain[key] === tail) delete chain[key]; }));
     return tail.then((r) => {
       if (mine !== gen[key]) return r;
@@ -91,8 +97,8 @@
      * default ("string?" settings: none). o.what names it in the toast a refused save shows; o.quiet: no toast.
      */
     set: (key, value, o) => (value === "" && kinds[key] !== "string?" ? change(key, undefined, true, o) : change(key, value === "" ? null : value, false, o)),
-    /** set() with a function of the current value. */
-    update: (key, fn, o) => change(key, fn(values[key]), false, o),
+    /** set() with a function of the current value: shown at once from this page's value, saved from the server's. */
+    update: (key, fn, o) => change(key, fn(values[key]), false, o, fn),
     /** Put a setting back to its default. */
     reset: (key, o) => change(key, undefined, true, o),
     /** Take a fresh settings.list answer; tells listeners only about what changed. */

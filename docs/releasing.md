@@ -55,8 +55,9 @@ CHAOS_PREVIEW=1 CHAOS_DB=/tmp/board-preview/board.db CHAOS_DATA_DIR=/tmp/board-p
 ```
 
 A preview runs no loop (no import, pane sync, process poller, identity checks or grant sweeps) and refuses every
-request but a GET and the few read ops the pages load with (403 "preview: read only"), so no button reaches a pane, a
-host or a store. `/api/health` says `preview: true` and the Board shows a "preview" chip. What the poller would add
+request but a GET, the few read ops the pages load with, and what the viewer arranges on a page (the Board's layout,
+the map's layout and the display settings: page order, folds, theme, a page's filters), which it keeps in its own copy
+(403 "preview: read only" for the rest), so no button reaches a pane, a host or a store. `/api/health` says `preview: true` and the Board shows a "preview" chip. What the poller would add
 (CPU per machine, fresh process reads) shows as of the copy.
 
 ## Seeing a change on your own board

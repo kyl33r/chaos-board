@@ -90,12 +90,13 @@ describe("PageState", () => {
   });
 
   test("a change shows before the save answers, and is saved through settings.set", async () => {
-    const { S, events, calls } = page(ROWS, ok);
+    // The board holds what the page was seeded with; update reads it again just before it saves (test/page-state-writes.test.ts).
+    const { S, events, calls } = page(ROWS, (name, a) => (name === "settings.get" ? { ok: true, result: { key: a.key, value: ["fleet"] } } : ok(name, a)));
     const saving = S.update("page.sidebar.folded", (l: string[]) => [...l, "work"]);
     expect(S.get("page.sidebar.folded")).toEqual(["fleet", "work"]);
     expect(events).toEqual([["page.sidebar.folded"]]);
     expect((await saving).ok).toBe(true);
-    expect(calls).toEqual([["settings.set", { key: "page.sidebar.folded", value: '["fleet","work"]' }]]);
+    expect(calls).toEqual([["settings.get", { key: "page.sidebar.folded" }], ["settings.set", { key: "page.sidebar.folded", value: '["fleet","work"]' }]]);
     expect(events.length).toBe(1); // the answer matched what was shown: no second redraw
   });
 

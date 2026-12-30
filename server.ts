@@ -11,7 +11,7 @@ import { resources, type Resources } from "./resources";
 import { resolveDoc, resolveHandoff, perform } from "./jump";
 import { denialDetail, itemDetail, paneDetail } from "./detail";
 import { availability, ROW_ACTIONS } from "./actions";
-import { getSetting, listSettings } from "./settings";
+import { getSetting, listSettings, SCHEMA } from "./settings";
 import { pageState as layoutsPageState } from "./layouts";
 import { load as gameState, status as gameStatus } from "./game";
 import { loadTheme } from "./game-theme";
@@ -71,15 +71,17 @@ export const PREVIEW = () => process.env.CHAOS_PREVIEW === "1";
 const PREVIEW_OPS = new Set(["settings.list", "settings.get", "kinds", "panes.audit", "decisions", "storage.recovery", "storage.autoclean"]);
 /** The writes a preview takes: display state of the viewer's own, kept in the copy it serves. */
 const PREVIEW_WRITES = new Set(["canvas.state"]);
-async function readOnlyOp(req: Request): Promise<boolean> {
+export async function readOnlyOp(req: Request): Promise<boolean> {
   const path = new URL(req.url).pathname;
   if (path === "/api/layouts" && req.method === "PUT") return true;
   if (path !== "/api/op") return false;
   try {
-    const { op } = (await req.clone().json()) as { op?: string };
+    const { op, args } = (await req.clone().json()) as { op?: string; args?: { key?: string } };
     // A layout write touches only the layout tables (layouts.ts), and canvas.state only the viewer's map layout (pins,
-    // zoom, direction): a preview takes both into its own copy, so its pages autosave like the live ones.
-    return (PREVIEW_OPS.has(String(op)) && !COMMANDS.find((x) => x.name === op)?.write) || LAYOUT_WRITES.has(String(op)) || PREVIEW_WRITES.has(String(op));
+    // zoom, direction); a display setting (settings.ts `display`: the page order, folds, theme, filters a page keeps)
+    // is page state too. A preview takes all three into its own copy, so its pages keep what the viewer arranges.
+    const display = (op === "settings.set" || op === "settings.reset") && !!args?.key && !!SCHEMA[args.key]?.display;
+    return (PREVIEW_OPS.has(String(op)) && !COMMANDS.find((x) => x.name === op)?.write) || LAYOUT_WRITES.has(String(op)) || PREVIEW_WRITES.has(String(op)) || display;
   } catch { return false; }
 }
 
