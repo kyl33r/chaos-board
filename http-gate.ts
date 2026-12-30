@@ -2,7 +2,7 @@
 // and each handler takes its caller from here, never from a constant.
 //
 // 1. The address. A request whose Host is not the board's own address (its bind address, a loopback name, or
-//    approvals.origin) is refused, so a page on another site that renames itself to this machine (DNS rebinding)
+//    approvals.origin, or its tailnet name under chaos network serve) is refused, so a page on another site that renames itself to this machine (DNS rebinding)
 //    never reads the page or its token. A write whose Origin is not this board, or whose Sec-Fetch-Site is
 //    cross-site or same-site, is refused too, so a page on another site can't post to it.
 // 2. The caller. A request from the board page in a browser (gate.ts: Sec-Fetch-Site same-origin plus the page's token)
@@ -53,6 +53,9 @@ export function boardHosts(db: Database, bind = CONFIG.bind): Set<string> {
   }
   const o = originSetting(db);
   if (o) { try { out.add(new URL(o).hostname.toLowerCase()); } catch { /* a bad setting adds nothing */ } }
+  // The board's own tailnet name, once its tailnet listener proved a device on it (network.ts): the address chaos network serve gives it.
+  const t = (require("./network") as typeof import("./network")).tailnetHost();
+  if (t) out.add(t);
   return out;
 }
 

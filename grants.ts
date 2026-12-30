@@ -9,7 +9,7 @@ import type { Command } from "./api";
 import { localDay, nowS } from "./clock";
 import { PRODUCT } from "./config";
 
-export const GRANT_SOURCES = ["ops", "external", "identity", "resource", "ledger", "storage-clean", "approval"] as const;
+export const GRANT_SOURCES = ["ops", "external", "identity", "resource", "ledger", "storage-clean", "approval", "network"] as const;
 export type GrantSource = (typeof GRANT_SOURCES)[number];
 
 export interface GrantRow {
@@ -103,9 +103,25 @@ function ownerApprovals(db: Database, now: number): GrantRow[] {
     note: a.quote != null ? `relayed by ${a.relayed_by}: "${a.quote}"` : null }));
 }
 
+/** Tailnet devices allowed to open the board (network.ts), each with the scope its ledger row recorded. Until revoked. */
+function networkGrants(db: Database): GrantRow[] {
+  if (!hasTable(db, "settings")) return [];
+  const { allowed } = require("./network") as typeof import("./network");
+  const devices = Object.entries(allowed(db));
+  if (!devices.length) return [];
+  const { auditRows } = require("./decisions") as typeof import("./decisions");
+  const last = new Map<string, { scope: string; by: string; at: number; holder: string | null }>();
+  for (const r of auditRows(db)) if (r.audit.source === "network" && r.audit.event === "grant") last.set(r.audit.key, { scope: r.audit.scope, by: r.by, at: r.at, holder: r.audit.holder });
+  return devices.map(([id, role]) => {
+    const l = last.get(`network:${id}`);
+    return { source: "network" as const, id, title: `open the board as ${role} from the tailnet`, holder: l?.holder ?? `device ${id}`, scope: l?.scope ?? `${id} as ${role}`,
+      until: null, until_text: "until revoked", by: l?.by ?? "owner", at: l?.at ?? null, revoke: `${B} network remove ${id}`, note: null };
+  });
+}
+
 /** Every grant in force now, soonest to end first (a ledger grant, which has no end, last). */
 export function grantsList(db: Database, now = nowS()): GrantRow[] {
-  const rows = [...opsGrants(db, now), ...externalGrants(db, now), ...identityGrants(db, now), ...resourceGrants(db, now), ...cleanGrants(db, now), ...ownerApprovals(db, now), ...ledgerGrants(db)];
+  const rows = [...opsGrants(db, now), ...externalGrants(db, now), ...identityGrants(db, now), ...resourceGrants(db, now), ...cleanGrants(db, now), ...ownerApprovals(db, now), ...networkGrants(db), ...ledgerGrants(db)];
   return rows.sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity) || GRANT_SOURCES.indexOf(a.source) - GRANT_SOURCES.indexOf(b.source));
 }
 
@@ -117,7 +133,7 @@ export function grantsText(rows: GrantRow[]): string {
 export const COMMANDS: Command[] = [
   {
     name: "grants", tool: "grants",
-    summary: "Every grant in force: ops grants, external allow rules with an expiry, identity grants, resource allocation grants, cleanup grants and the ledger's grant rows, each with when it ends and the exact line that revokes it. Read-only; --source keeps one kind.",
+    summary: "Every grant in force: ops grants, external allow rules with an expiry, identity grants, resource allocation grants, cleanup grants, tailnet devices allowed onto the board and the ledger's grant rows, each with when it ends and the exact line that revokes it. Read-only; --source keeps one kind.",
     props: { source: { type: "string", description: `only this kind: ${GRANT_SOURCES.join(", ")}`, enum: [...GRANT_SOURCES] } },
     run: (db, a) => {
       const rows = grantsList(db).filter((g) => !a.source || g.source === a.source);

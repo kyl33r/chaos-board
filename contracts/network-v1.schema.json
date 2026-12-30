@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "chaos-board/network/v1",
+  "title": "network/v1, read subset (docs/plugins.md, docs/network.md)",
+  "description": "What a network plugin answers the board: the devices (tailscale status --json), a peer's device (tailscale whois --json <ip>) and what this machine serves (tailscale serve status --json). Fields not listed are kept and ignored.",
+  "$defs": {
+    "node": {
+      "type": "object",
+      "required": ["ID", "DNSName"],
+      "properties": {
+        "ID": { "type": "string", "description": "the stable node ID the allowlist names" },
+        "HostName": { "type": "string" },
+        "DNSName": { "type": "string", "description": "<name>.<tailnet>.ts.net. (MagicDNS)" },
+        "OS": { "type": "string" },
+        "Online": { "type": "boolean" },
+        "LastSeen": { "type": "string", "description": "RFC 3339; 0001-01-01T00:00:00Z when never or now" },
+        "Tags": { "type": ["array", "null"], "items": { "type": "string" } },
+        "TailscaleIPs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "status": {
+      "type": "object",
+      "required": ["BackendState", "Self"],
+      "properties": {
+        "BackendState": { "type": "string", "description": "Running when the board can serve" },
+        "Self": { "$ref": "#/$defs/node" },
+        "Peer": { "type": "object", "additionalProperties": { "$ref": "#/$defs/node" } }
+      }
+    },
+    "whois": {
+      "type": "object",
+      "required": ["Node"],
+      "properties": {
+        "Node": {
+          "type": "object",
+          "required": ["StableID", "Name"],
+          "properties": { "StableID": { "type": "string" }, "Name": { "type": "string" }, "Hostinfo": { "type": "object", "properties": { "OS": { "type": "string" } } } }
+        },
+        "UserProfile": { "type": "object", "description": "the login: never used to authorise (one login, many devices)" }
+      }
+    },
+    "serve": {
+      "type": "object",
+      "properties": {
+        "TCP": { "type": "object", "additionalProperties": { "type": "object" } },
+        "Web": { "type": "object", "additionalProperties": { "type": "object", "properties": { "Handlers": { "type": "object", "additionalProperties": { "type": "object", "properties": { "Proxy": { "type": "string" } } } } } } },
+        "AllowFunnel": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "the board refuses to serve while any entry for this machine is true" }
+      }
+    }
+  }
+}

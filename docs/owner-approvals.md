@@ -110,10 +110,11 @@ The passkey on the phone (parked above) is the only channel an agent can't reach
 ## Setting up the phone (parked: only with `chaos settings set approvals.passkey true`)
 
 1. In a terminal of your own on the board's machine (not a Claude pane), run `chaos approval enroll`. The
-   first time, it prints two lines for you to type (the board doesn't run them):
+   first time, it prints the lines that put the board on your tailnet for your phone (docs/network.md):
 
    ```sh
-   tailscale serve --bg http://127.0.0.1:<port>
+   chaos grant network device <your phone> --as owner
+   chaos network serve on
    chaos settings set approvals.origin https://<machine>.<tailnet>.ts.net
    ```
 
@@ -247,8 +248,8 @@ works only for `cli:owner` with a tty, like every owner command now.
   saw the link can't enrol a key of its own, because it can't type at the owner's terminal. A new passkey also
   posts an FYI and a ledger row. `chaos owner passkey list` and `revoke` manage keys, at the terminal only.
 - **Reaching the board from the phone.** WebAuthn needs HTTPS. The owner serves the board on the tailnet with
-  `tailscale serve` (`https://<machine>.<tailnet>.ts.net`). That's the owner's own configuration step; the board
-  doesn't change Tailscale settings. The board keeps binding to loopback; Tailscale forwards to it.
+  `chaos network serve on` (`https://<machine>.<tailnet>.ts.net`, docs/network.md), for the devices the owner
+  allowed by node ID. The board keeps binding to loopback; Tailscale forwards to a loopback port of its own.
 - **Approving.** A pane files a request: `chaos approval request --what "merge !123 at aa618261"`. The
   request shows in the Approvals page's Decide lane with the exact text, the pane, the bindings and the
   expiry. On the phone the owner taps **Approve with Face ID**. The browser signs a challenge that is the
@@ -305,7 +306,7 @@ Revoking works from the terminal (`chaos approval revoke A12`) and from the phon
 | A pane claims another's name | The calls that matter take the caller from its token. Without one, it is an unknown agent. |
 | The phone is lost | The passkey needs the owner's biometric; `chaos owner passkey revoke` at the terminal. |
 | An agent edits the board's code to skip the check | The check runs from the installed release (`~/.local/bin/board`), not a worktree. Residual risk: an agent with write access to the release tree. A release-tree integrity check is a separate item. |
-| The board is reachable on the tailnet | Approve needs a passkey signature, not the page token; the rest of the page stays as it is today. Tailnet ACLs limit who reaches it. |
+| The board is reachable on the tailnet | Only devices on `network.allowed_devices` reach it, each proven by whois on its node ID (docs/network.md); approve needs a passkey signature, not the page token. |
 
 ## Decisions
 

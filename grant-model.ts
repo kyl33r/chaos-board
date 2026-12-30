@@ -1,5 +1,5 @@
 // The grant model (docs/grants.md): every grant the board holds, in one shape, whichever store keeps it. A grant has a
-// domain (resources, identity, perms, ops, secrets, approvals, plugins, ledger), a resource path inside it
+// domain (resources, identity, perms, ops, secrets, approvals, plugins, network, ledger), a resource path inside it
 // (resources/storage, identity/github/alt, perms/external, ops/deploy-docs), a target (a machine, an account, a
 // repository, a pane, or all), a scope (kinds, commands, a cap, a holder), an end, who made it (the owner at a
 // terminal, the owner on the page, or an agent granting itself), a state, and its grant-ledger rows.
@@ -16,7 +16,7 @@ import { effectiveUntil, noExpiry, untilText } from "./grant-duration";
 
 const B = PRODUCT.cli;
 
-export const DOMAINS = ["resources", "identity", "perms", "ops", "secrets", "approvals", "plugins", "ledger"] as const;
+export const DOMAINS = ["resources", "identity", "perms", "ops", "secrets", "approvals", "plugins", "network", "ledger"] as const;
 export type Domain = (typeof DOMAINS)[number];
 
 export type CreatedBy = "owner-terminal" | "owner-page" | "agent-self-grant" | "owner (before the ledger)";
@@ -93,7 +93,7 @@ function finish(db: Database, idx: Map<string, LedgerInfo>, g0: Base, now: numbe
   }
   const state = g.state ?? (g.until != null && g.until <= now ? "expired" : "live");
   return { ...g, params: g.params ?? null, id, ledger: l?.rows ?? [], created_by: l?.class ?? "owner (before the ledger)", state, until_text: g.until == null ? "until revoked" : untilText(g.until),
-    revoke: state !== "live" ? null : g.revoke && l?.grant && ["ops", "identity", "approval", "storage-clean", "resource", "plugin", "perms", "external"].includes(g.source) ? `${B} grant revoke G${l.grant}` : g.revoke };
+    revoke: state !== "live" ? null : g.revoke && l?.grant && ["ops", "identity", "approval", "storage-clean", "resource", "plugin", "perms", "external", "network"].includes(g.source) ? `${B} grant revoke G${l.grant}` : g.revoke };
 }
 
 // ---- the stores ----
@@ -173,6 +173,22 @@ function plugins(db: Database, now: number): Base[] {
   });
 }
 
+/** Tailnet devices allowed to open the board (network.ts): node ID → owner or viewer, until disallowed. */
+function network(db: Database): Base[] {
+  if (!hasTable(db, "settings")) return [];
+  const { allowed } = require("./network") as typeof import("./network");
+  const { auditRows } = require("./decisions") as typeof import("./decisions");
+  const named = new Map<string, { holder: string | null; scope: string; at: number; by: string }>();
+  for (const r of auditRows(db)) if (r.audit.source === "network" && r.audit.event === "grant") named.set(r.audit.key, { holder: r.audit.holder, scope: r.audit.scope, at: r.at, by: r.by });
+  return Object.entries(allowed(db)).map(([id, role]) => {
+    const l = named.get(`network:${id}`), holder = l?.holder ?? `device ${id}`;
+    return { domain: "network" as const, resource: "network/device", target: id, title: `${holder} opens the board as ${role}`, source: "network", ref: id,
+      scope: { kinds: [role], commands: [], cap: null, holder, text: l?.scope ?? `${id} as ${role}` },
+      until: null, at: l?.at ?? null, by: l?.by ?? "owner", revoke: `${B} network remove ${id}`, note: null,
+      params: { words: ["network", "device", id], flags: { as: role } }, extend: null };
+  });
+}
+
 function secrets(db: Database): Base[] {
   if (!hasTable(db, "secret_allow")) return [];
   return db.query<{ name: string; argv: string; added_at: number }, []>("SELECT name, argv, added_at FROM secret_allow ORDER BY name, added_at").all().map((r) => {
@@ -229,7 +245,7 @@ export interface ListOpts { domain?: string; resource?: string; holder?: string;
 export function grants(db: Database, o: ListOpts = {}, now = nowS()): Grant[] {
   const idx = ledgerIndex(db);
   const p = permsRules(db, now);
-  const live = [...ops(db, now), ...storageClean(db, now), ...resource(db, now), ...identity(db, now), ...approvals(db, now), ...plugins(db, now), ...secrets(db), ...p.grants, ...ledgerGrants(db)].map((g) => finish(db, idx, g, now));
+  const live = [...ops(db, now), ...storageClean(db, now), ...resource(db, now), ...identity(db, now), ...approvals(db, now), ...plugins(db, now), ...network(db), ...secrets(db), ...p.grants, ...ledgerGrants(db)].map((g) => finish(db, idx, g, now));
   let rows = o.all ? live : live.filter((g) => g.state === "live");
   if (o.all) {
     const seen = new Set(live.map((g) => g.id));
@@ -251,7 +267,7 @@ export function grants(db: Database, o: ListOpts = {}, now = nowS()): Grant[] {
 /** A store's source → its domain and resource, for ledger rows of grants that have ended. */
 const DOMAIN_OF: Record<string, [Domain, string]> = {
   ops: ["ops", "ops"], "storage-clean": ["resources", "resources/storage"], resource: ["resources", "resources"], identity: ["identity", "identity"], approval: ["approvals", "approvals"],
-  plugin: ["plugins", "plugins"], secrets: ["secrets", "secrets"], perms: ["perms", "perms/board"], external: ["perms", "perms/external"],
+  plugin: ["plugins", "plugins"], network: ["network", "network/device"], secrets: ["secrets", "secrets"], perms: ["perms", "perms/board"], external: ["perms", "perms/external"],
 };
 
 /** Does this grant cover that pane? A grant for any agent covers every pane. */

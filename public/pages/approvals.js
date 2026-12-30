@@ -149,7 +149,7 @@
     renderTop();
   }
   // The unified grants (grant-model.ts): one shape for every kind, grouped by domain. The filters are this page's own.
-  const DOMAINS = ["resources", "identity", "perms", "ops", "secrets", "approvals", "plugins", "ledger"];
+  const DOMAINS = ["resources", "identity", "perms", "ops", "secrets", "approvals", "plugins", "network", "ledger"];
   let grantRules = [], gDomain = null, gNoExpiry = false, gHolder = "", canFor = null, canView = null, canTried = false;
   const NO_EXPIRY = 253402300799 - 86400;
   const noExpiry = (g) => g.until == null || g.until >= NO_EXPIRY;

@@ -1,0 +1,9 @@
+{
+  "BackendState": "Running",
+  "Self": { "ID": "nBoardHost1CNTRL", "HostName": "board-host", "DNSName": "board-host.tail0000.ts.net.", "OS": "macOS", "Online": true, "LastSeen": "0001-01-01T00:00:00Z", "Tags": null, "TailscaleIPs": ["100.100.0.1", "fd7a:115c:a1e0::1"] },
+  "Peer": {
+    "nodekey:aa": { "ID": "nOwnerPhone1CNTRL", "HostName": "Owner Phone", "DNSName": "owner-phone.tail0000.ts.net.", "OS": "iOS", "Online": true, "LastSeen": "0001-01-01T00:00:00Z", "TailscaleIPs": ["100.100.0.2"] },
+    "nodekey:bb": { "ID": "nLabBox11CNTRL", "HostName": "lab-box", "DNSName": "lab-box.tail0000.ts.net.", "OS": "linux", "Online": true, "LastSeen": "0001-01-01T00:00:00Z", "Tags": ["tag:ci"], "TailscaleIPs": ["100.100.0.3"] },
+    "nodekey:cc": { "ID": "nOtherLaptop1CNTRL", "HostName": "Other Laptop", "DNSName": "other-laptop.tail0000.ts.net.", "OS": "macOS", "Online": false, "LastSeen": "2026-12-01T10:00:00Z", "TailscaleIPs": ["100.100.0.4"] }
+  }
+}

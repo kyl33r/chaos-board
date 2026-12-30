@@ -26,9 +26,22 @@ interface Spec {
   legacy?: string;
   /** Changeable only from the board page in a browser (never the CLI, MCP or an agent). */
   uiOnly?: boolean;
+  /** Changeable only by the owner at a terminal of their own (never the page, MCP or an agent): it widens who reaches the board. */
+  ownerTerminal?: boolean;
+  /** A check beyond the kind's: why the value is wrong, or null. */
+  validate?: (v: any) => string | null;
 }
 
 const home = homedir();
+/** A tailnet device's stable node ID (what `tailscale status --json` calls ID): letters and digits, never a name. */
+export const NODE_ID = /^[A-Za-z0-9]{4,64}$/;
+function allowedDevices(v: Record<string, string>): string | null {
+  for (const [k, r] of Object.entries(v)) {
+    if (!NODE_ID.test(k)) return `"${k}" isn't a stable node ID (chaos grant network device <device> looks it up from a name)`;
+    if (r !== "owner" && r !== "viewer") return `"${k}": the role is owner or viewer, not "${r}"`;
+  }
+  return null;
+}
 export const expand = (p: string) => p.replace(/^~(?=\/|$)/, home);
 
 export const SCHEMA: Record<string, Spec> = {
@@ -178,6 +191,10 @@ export const SCHEMA: Record<string, Spec> = {
   "needs.sort": { kind: "enum", values: ["created", "updated"], default: "created", group: "agents", help: "Approvals page: the default sort of Your choice (newest first; the page's dropdown can flip it)" },
   "server.port": { kind: "int", default: DEFAULTS.port, min: DEFAULTS.portMin, max: DEFAULTS.portMax, group: "server", help: "web UI port", legacy: "port" },
   "server.bind": { kind: "string", default: DEFAULTS.bind, group: "server", help: "address the web UI binds to" },
+  "network.allowed_devices": { kind: "record", default: {}, group: "server", ownerTerminal: true, validate: allowedDevices,
+    help: "tailnet devices that may open the board through chaos network serve: stable node ID → owner or viewer; every other device gets 403. Only the owner, at a terminal widens it: chaos grant network device <device> --as owner|viewer (docs/network.md)" },
+  "network.port": { kind: "int", default: 0, min: 0, max: DEFAULTS.portMax, group: "server", validate: (v: number) => (v !== 0 && v < DEFAULTS.portMin ? `must be 0 or ${DEFAULTS.portMin}-${DEFAULTS.portMax}` : null),
+    help: "the loopback port tailscale serve forwards tailnet requests to (0 = the board's port + 1); it answers proven tailnet devices only (docs/network.md)" },
   "onboarding.done": { kind: "bool", default: false, group: "appearance", help: "the first-run guide has been finished or skipped (reset to show it again)" },
   "ui.theme": { kind: "string", default: "system", group: "appearance", help: "theme id", display: true },
   "ui.glow": { kind: "bool", default: false, group: "appearance", help: "neon glow on accent text (themes that support it)", display: true },
@@ -200,6 +217,13 @@ export const SCHEMA: Record<string, Spec> = {
 };
 
 function check(key: string, v: unknown): unknown {
+  const out = checkKind(key, v);
+  const why = SCHEMA[key].validate?.(out);
+  if (why) throw new BoardError(`${key}: ${why}`, "invalid", SCHEMA[key].help);
+  return out;
+}
+
+function checkKind(key: string, v: unknown): unknown {
   const s = SCHEMA[key];
   if (!s) throw new BoardError(`unknown setting "${key}"`, "not_found", "chaos settings list");
   const bad = (why: string) => { throw new BoardError(`${key}: ${why}`, "invalid", s.help); };
@@ -275,20 +299,28 @@ export function getSetting<T = unknown>(db: Database, key: string): T {
 
 /** A UI-only setting can be changed only by the board page in a browser (gate.ts sets ctx.browser). */
 const fromUi = (ctx: Ctx) => ctx.actor === "ui" && ctx.browser === true;
-function guardUiOnly(ctx: Ctx, key: string) {
+/** The owner at a terminal of their own (owner-approvals.ts: a tty and no agent among the ancestors). */
+const ownerTerminal = (ctx: Ctx) => (require("./owner-approvals") as typeof import("./owner-approvals")).ownerAtTerminalNow(ctx);
+/** Does `after` only take entries away from `before` (both records)? Anyone may narrow an owner-terminal setting. */
+const narrows = (before: unknown, after: unknown) => !!before && !!after && typeof before === "object" && typeof after === "object" && !Array.isArray(before) && !Array.isArray(after)
+  && Object.entries(after as Record<string, unknown>).every(([k, x]) => (before as Record<string, unknown>)[k] === x);
+function guardUiOnly(ctx: Ctx, key: string, change?: { before: unknown; after: unknown }) {
   if (SCHEMA[key]?.uiOnly && !fromUi(ctx))
     throw new BoardError(`${key} can only be changed on the Settings page in the browser`, "forbidden", "open Settings → Agents in the board");
+  if (SCHEMA[key]?.ownerTerminal && !(change && narrows(change.before, change.after)) && !ownerTerminal(ctx))
+    throw new BoardError(`${key} can only be widened by the owner, at a terminal of their own`, "forbidden", `the owner types it: chaos settings set ${key} …`);
 }
 
 /** Settings that widen or narrow what an agent may do: a change to one is a grant-ledger row (grant-ledger.ts). */
-export const PERMISSION_SETTING = /^(grants\.|perms\.|ops\.|spawn\.|agents\.|identit|secrets\.|plugins?\.|approvals\.(passkey|origin)$)/;
+export const PERMISSION_SETTING = /^(grants\.|perms\.|ops\.|spawn\.|agents\.|identit|secrets\.|plugins?\.|network\.|approvals\.(passkey|origin)$)/;
 const ledgerSetting = (db: Database, ctx: Ctx, key: string, command: string, scope: string) => {
   const gl = require("./grant-ledger") as typeof import("./grant-ledger");
   gl.record(db, ctx, { event: "grant", source: "settings", ref: key, command, scope });
 };
 
-export function setSetting(db: Database, ctx: Ctx, key: string, raw: unknown) {
-  guardUiOnly(ctx, key);
+/** `ledger: false`: the caller writes its own grant-ledger row for this change, in the same transaction (network.ts). */
+export function setSetting(db: Database, ctx: Ctx, key: string, raw: unknown, o: { ledger?: boolean } = {}) {
+  if (!SCHEMA[key]) throw new BoardError(`unknown setting "${key}"`, "not_found", "chaos settings list");
   const v = check(key, parseValue(key, raw));
   if (key.startsWith("grants.max_duration") && v != null) {
     const gd = require("./grant-duration") as typeof import("./grant-duration");
@@ -296,6 +328,8 @@ export function setSetting(db: Database, ctx: Ctx, key: string, raw: unknown) {
     for (const l of gd.checkSetting(db, key, v)) gd.note(l); // what lowering the cap does to the overrides and the live grants
   }
   const before = getSetting(db, key);
+  guardUiOnly(ctx, key, { before, after: v });
+  if (o.ledger === false) return writeSetting(db, ctx, key, v, before);
   if (PERMISSION_SETTING.test(key) && JSON.stringify(before) !== JSON.stringify(v)) {
     const gl = require("./grant-ledger") as typeof import("./grant-ledger");
     return gl.inTx(db, () => { const out = writeSetting(db, ctx, key, v, before); ledgerSetting(db, ctx, key, `settings set ${key} ${JSON.stringify(v).slice(0, 200)}`, `${key}: ${JSON.stringify(before).slice(0, 100)} → ${JSON.stringify(v).slice(0, 100)}`); return out; });
@@ -312,9 +346,10 @@ function writeSetting(db: Database, ctx: Ctx, key: string, v: unknown, before: u
 }
 
 export function resetSetting(db: Database, ctx: Ctx, key?: string) {
-  if (key) guardUiOnly(ctx, key);
-  // Reset-all from anywhere but the page leaves UI-only settings alone.
-  const keys = key ? [key] : db.query<{ key: string }, []>("SELECT key FROM settings").all().map((r) => r.key).filter((k) => fromUi(ctx) || !SCHEMA[k]?.uiOnly);
+  if (key && SCHEMA[key]) guardUiOnly(ctx, key, { before: getSetting(db, key), after: SCHEMA[key].default });
+  // Reset-all from anywhere but the page leaves UI-only settings alone, and from anywhere but the owner's terminal the owner-terminal ones.
+  const keys = key ? [key] : db.query<{ key: string }, []>("SELECT key FROM settings").all().map((r) => r.key)
+    .filter((k) => (fromUi(ctx) || !SCHEMA[k]?.uiOnly) && (!SCHEMA[k]?.ownerTerminal || narrows(getSetting(db, k), SCHEMA[k].default) || ownerTerminal(ctx)));
   const gl = require("./grant-ledger") as typeof import("./grant-ledger");
   gl.inTx(db, () => {
     for (const k of keys) {
@@ -356,7 +391,7 @@ export function listSettings(db: Database) {
     return {
       key, group: s.group, value: r ? JSON.parse(r.value) : s.default, default: s.default, is_default: !r,
       kind: s.kind, help: s.help, ...(s.values ? { values: s.values } : {}), ...(s.min !== undefined ? { min: s.min, max: s.max } : {}),
-      display: !!s.display, ui_only: !!s.uiOnly, updated_at: r?.updated_at ?? null, updated_by: r?.updated_by ?? null,
+      display: !!s.display, ui_only: !!s.uiOnly, ...(s.ownerTerminal ? { owner_terminal: true } : {}), updated_at: r?.updated_at ?? null, updated_by: r?.updated_by ?? null,
       ...(key === "filter.tags" || key === "board.default_filter" ? (() => { const v = getSetting(db, key); const c = closedFocusTags(db, Array.isArray(v) ? v.map(String) : filterTags(String(v ?? ""))); return c.length ? { warn: `names a closed focus (${c.map((x) => `${x.tag}, closed ${new Date(x.closed_at * 1000).toISOString().slice(0, 10)}`).join("; ")}): pages don't apply it; reset it` } : {}; })() : {}),
     };
   });

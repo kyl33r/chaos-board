@@ -213,10 +213,10 @@ export interface GrantView {
 }
 
 /** The sources whose grants a Revoke button can end (each store's own revoke; it only takes access away). */
-export const REVOCABLE = new Set(["ops", "identity", "approval", "storage-clean", "resource", "plugin", "perms", "external"]);
+export const REVOCABLE = new Set(["ops", "identity", "approval", "storage-clean", "resource", "plugin", "perms", "external", "network"]);
 
 function revokeLine(a: ledger.Audit, id: number): string {
-  return REVOCABLE.has(a.source) ? `${B} grants revoke ${id}` : a.source === "secrets" ? `${B} secrets disallow …` : a.source === "settings" ? `${B} settings reset ${a.key.slice(9)}` : a.source === "ledger" ? `${B} decide supersede <id> --status reversed` : `${B} grants review`;
+  return REVOCABLE.has(a.source) ? `${B} grants revoke ${id}` : a.source === "network-serve" ? `${B} network serve off` : a.source === "secrets" ? `${B} secrets disallow …` : a.source === "settings" ? `${B} settings reset ${a.key.slice(9)}` : a.source === "ledger" ? `${B} decide supersede <id> --status reversed` : `${B} grants review`;
 }
 
 /** Every grant row, newest first, with whether it still stands (no later revoke or expiry for the same grant). */
@@ -276,6 +276,7 @@ export function revokeRow(db: Database, ctx: Ctx, id: number) {
     case "resource": (require("./resource-alloc") as typeof import("./resource-alloc")).revokeGrant(db, ctx, Number(ref)); break;
     case "plugin": (require("./plugins") as typeof import("./plugins")).revoke(db, ctx, Number(ref)); break;
     case "perms": case "external": (require("./perms") as typeof import("./perms")).revokeAllow(db, ctx, r.audit.source, ref); break;
+    case "network": (require("./network") as typeof import("./network")).disallowId(db, ctx, ref); break;
   }
   return { revoked: id, compact: `D${id} revoked: ${r.audit.command}` };
 }
@@ -300,7 +301,7 @@ export const LEDGERED_COMMANDS: readonly string[] = [
   "resources.storage.grant", "resources.storage.revoke", "resources.memory.grant", "resources.memory.revoke", "resources.cpu.grant", "resources.cpu.revoke", "resources.gpu.grant", "resources.gpu.revoke",
   "storage.clean.revoke", "settings.set", "settings.reset", "grants.revoke", "grants.reviewed",
   "ops grant", "ops revoke", "ops halt", "ops resume", "ops clear", "perms allow", "perms ask", "perms deny", "perms rm", "perms accept", "perms mode", "perms review accept", "perms review revoke",
-  "approve", "approval enroll", "approval passkey revoke", "approval.relay", "token.revoke",
+  "approve", "approval enroll", "approval passkey revoke", "approval.relay", "token.revoke", "network.add", "network.remove", "network.serve",
 ];
 
 // ---- commands ----

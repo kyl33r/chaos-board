@@ -24,3 +24,6 @@
 #page-fleet .paudit .r-keep { color: var(--muted); font-weight: 400; }
 #page-fleet .paudit .pwarn { color: var(--warn); }
 #page-fleet .paudit .pbad { color: var(--err); }
+#page-fleet .fdevices { margin-top: 14px; }
+#page-fleet .fdevices tr.d-on .fmark { color: var(--ok, var(--accent)); }
+#page-fleet .fdevices .drole { font-weight: 600; }

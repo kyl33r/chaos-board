@@ -28,6 +28,7 @@ export const GRAMMAR: { domain: string; resource: string; usage: string; does: s
   { domain: "secrets", resource: "<NAME>", usage: "grant secrets <NAME> -- <command words>", does: "that command uses the secret through chaos secrets run" },
   { domain: "approvals", resource: "<pane>", usage: "grant approvals <pane> --what \"<exact action>\" [--until 12h] [--uses N]", does: "one exact action for one pane: an owner approval" },
   { domain: "plugins", resource: "<id>", usage: "grant plugins <id> <permission…> [--expires 30d]", does: "the plugin holds those permissions, bound to its manifest and binary" },
+  { domain: "network", resource: "device", usage: "grant network device <node> --as owner|viewer", does: "that tailnet device opens the board under chaos network serve (owner: the owner's page rights; viewer: read-only); by node ID, never this machine, until disallowed" },
   { domain: "ledger", resource: "<name>", usage: "grant ledger <name> --scope \"…\" [--exclude \"…\"] [--project P]", does: "a standing grant the ledger's rows cite (--basis grant:<name>)" },
 ];
 
@@ -105,6 +106,12 @@ export function translate(words: string[], flags: Flags, rest: string[] = [], no
       const perms = [...w.slice(1), ...many(flags, "kinds").flatMap((k) => k.split(","))];
       if (!perms.length) throw new BoardError("which permissions?", "invalid", `${B} grant kinds plugins ${id}`);
       return { argv: ["plugin", "grant", id, perms.join(" "), ...opt("expires", one(flags, "expires") ?? until)], notes };
+    }
+    case "network": {
+      if (w[0] !== "device") unknown("network resource", w[0], ["device"], `${B} grant kinds network`);
+      const node = need(w[1], "the device (node ID or name)", "grant network device <node> --as owner|viewer");
+      const role = need(one(flags, "as") ?? one(flags, "role"), "--as", `grant network device ${node} --as owner|viewer`);
+      return { argv: ["network", "add", node, "--role", role], notes };
     }
     case "ledger": {
       const name = need(w[0], "the grant's name", "grant ledger <name> --scope \"…\"");
@@ -260,6 +267,7 @@ function kinds(db: Database, domain?: string, resource?: string): { lines: strin
     if (resource && !ms.length) unknown("plugin", resource, Object.keys(BUILTIN), `${B} plugin list`);
     return { lines: [...head, "", ...ms.map((m) => `  ${m.id}: ${m.permissions.join(", ")}`)], data: ms.map((m) => ({ id: m.id, permissions: m.permissions })) };
   }
+  if (domain === "network") return { lines: [...head, "", "network device --as: owner or viewer (chaos network devices lists the devices)"], data: { as: ["owner", "viewer"] } };
   if (domain === "perms") return { lines: [...head, "", "perms external --class: read (no repo needed) or write (names --repo; a push names --remote and --branch too). A force push is never allowed."], data: { class: ["read", "write"] } };
   return { lines: head, data: null };
 }

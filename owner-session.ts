@@ -8,7 +8,12 @@
 //   chaos owner login        the owner, in a terminal of their own: a one-time link (10 minutes) that starts a session
 //   chaos owner sessions     the sessions, live and ended
 //   chaos owner logout [id]  end one session, or every one
+//
+// A tailnet device the owner allowed as owner (network.ts) needs no login link: its page gets a session of its own
+// when it asks (via "tailnet:<node ID>"), and that session counts only on requests proven to come from that device
+// while it is still allowed as owner.
 import type { Database } from "bun:sqlite";
+import { peerOf } from "./network-peer";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { BoardError, logEvent, type Ctx } from "./store";
 import { ownerAtTerminalNow, terminal } from "./owner-approvals";
@@ -16,6 +21,8 @@ import { CONFIG } from "./config";
 import { DEFAULTS } from "./defaults";
 
 const COOKIE = "chaos_owner";
+/** The `via` of a session an owner tailnet device started itself: "tailnet:<node ID>". */
+const TAILNET = "tailnet:";
 const CODE_S = 600;
 export const SESSION_S = 30 * 86_400;
 const nowS = () => Math.floor(Date.now() / 1000);
@@ -62,13 +69,24 @@ const cookieOf = (req: Request) => {
   return null;
 };
 
-/** The live session a request's cookie names, or null. */
+/** The live session a request's cookie names, or null. A tailnet device's session counts only from that device, while it is an owner device. */
 export function sessionOf(db: Database, req: Request, now = nowS()): { id: number; csrf: string } | null {
   const t = cookieOf(req);
   if (!t) return null;
   ensure(db);
-  const s = db.query<{ id: number; csrf: string; expires_at: number; revoked_at: number | null }, [string]>("SELECT id, csrf, expires_at, revoked_at FROM owner_sessions WHERE token_hash = ?").get(hash(t));
-  return s && s.revoked_at == null && s.expires_at > now ? { id: s.id, csrf: s.csrf } : null;
+  const s = db.query<{ id: number; csrf: string; expires_at: number; revoked_at: number | null; via: string }, [string]>("SELECT id, csrf, expires_at, revoked_at, via FROM owner_sessions WHERE token_hash = ?").get(hash(t));
+  if (!s || s.revoked_at != null || s.expires_at <= now) return null;
+  if (s.via.startsWith(TAILNET)) { const p = peerOf(req); if (!p || p.role !== "owner" || `${TAILNET}${p.id}` !== s.via) return null; }
+  return { id: s.id, csrf: s.csrf };
+}
+
+/** A session for an owner device on the tailnet, started by its own request (no login link). */
+function deviceSession(db: Database, p: { id: string; name: string }, now = nowS()): { id: number; cookie: string; csrf: string } {
+  ensure(db);
+  const value = fresh(), csrf = fresh(24);
+  const id = Number(db.run("INSERT INTO owner_sessions (token_hash, csrf, created_at, expires_at, via) VALUES (?, ?, ?, ?, ?)", [hash(value), csrf, now, now + SESSION_S, `${TAILNET}${p.id}`]).lastInsertRowid);
+  logEvent(db, { actor: "ui", role: "owner" }, {}, `owner page session S${id} started on the tailnet device ${p.name}`);
+  return { id, cookie: value, csrf };
 }
 
 /** Is this write the owner's, from the page? Same-origin, a live session cookie, and that session's CSRF token in the header. */
@@ -119,7 +137,11 @@ export async function handle(db: Database, url: URL, req: Request): Promise<Resp
   }
   if (url.pathname === "/api/owner/session") {
     if (req.headers.get("sec-fetch-site") !== "same-origin") return Response.json({ owner: false });
-    const s = sessionOf(db, req);
+    const s = sessionOf(db, req), p = peerOf(req);
+    if (!s && p?.role === "owner") {
+      const d = deviceSession(db, p);
+      return Response.json({ owner: true, session: d.id, csrf: d.csrf, device: p.name }, { headers: { "cache-control": "no-store", "set-cookie": `${COOKIE}=${d.cookie}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${SESSION_S}` } });
+    }
     return Response.json(s ? { owner: true, session: s.id, csrf: s.csrf } : { owner: false, login: "chaos owner login" }, { headers: { "cache-control": "no-store" } });
   }
   if (url.pathname === "/api/owner/logout" && req.method === "POST") {

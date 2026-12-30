@@ -32,6 +32,7 @@ chaos grant resources storage all
 | secrets | `chaos grant secrets <NAME> -- <command words>` | That command uses the secret through `chaos secrets run`. |
 | approvals | `chaos grant approvals <pane> --what "<exact action>"` | One exact action for one pane. |
 | plugins | `chaos grant plugins <id> <permission…>` | The plugin holds those permissions. |
+| network | `chaos grant network device <node> --as owner\|viewer` | That tailnet device opens the board under `chaos network serve` (docs/network.md). |
 | ledger | `chaos grant ledger <name> --scope "…"` | A standing grant that ledger rows cite. |
 
 `chaos grant` runs the store's own command for that domain, so the same checks apply: only you, at a terminal of

@@ -1,9 +1,11 @@
 // Plugins (docs/plugins.md): an out-of-process tool the board reads through a versioned contract, holding only
 // the permissions the owner granted at a terminal. fleetq is the first: an executor (contract executor/v1)
-// whose jobs and queues light up the Jobs and Fleet pages. The board carries fleetq's manifest until fleetq
-// ships its own. A grant names exact permissions, expires, and binds to the manifest's digest and the binary's
-// digest: a new fleetq binary or a changed manifest drops it. Ungranted or absent means no executor data,
-// never an error. No general framework: a plugin is a manifest in BUILTIN until a third tenant exists.
+// whose jobs and queues light up the Jobs and Fleet pages. tailscale is the second: a network (contract
+// network/v1, network.ts) whose devices show on Fleet and whose whois answers say which device a tailnet request
+// came from. The board carries both manifests. A grant names exact permissions, expires, and binds to the
+// manifest's digest and the binary's digest: a new binary or a changed manifest drops it. Ungranted or absent
+// means no data from the plugin, never an error. No general framework: a plugin is a manifest in BUILTIN until a
+// third tenant exists.
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
@@ -18,9 +20,19 @@ export interface Manifest { id: string; version: string; builtin: boolean; binar
 /** The manifests the board carries itself (fleetq has none of its own yet). */
 export const BUILTIN: Record<string, Manifest> = {
   fleetq: { id: "fleetq", version: "1", builtin: true, binary: "fleetq", contracts: ["executor/v1"], capabilities: ["executor.read"], permissions: ["jobs.read", "queues.read"] },
+  tailscale: { id: "tailscale", version: "1", builtin: true, binary: "tailscale", contracts: ["network/v1"], capabilities: ["network.read"], permissions: ["devices.read", "peers.whois"] },
 };
 /** The contracts this board speaks. */
-export const SPEAKS = ["executor/v1"];
+export const SPEAKS = ["executor/v1", "network/v1"];
+/**
+ * The Needs You row per plugin (kept out of the manifest, whose digest a grant binds to): what the grant is for, and
+ * whether the row shows now. fleetq's shows whenever fleetq is installed; tailscale's only once a device is allowed
+ * (network.ts), since serving the tailnet is opt-in.
+ */
+const NEEDS: Record<string, { why: string; wanted: (db: Database) => boolean }> = {
+  fleetq: { why: "so Jobs and Fleet show its queue", wanted: () => true },
+  tailscale: { why: "so the allowed tailnet devices can open the board", wanted: (db) => (require("./network") as typeof import("./network")).allowCount(db) > 0 },
+};
 
 const sha = (b: string | Uint8Array) => createHash("sha256").update(b).digest("hex");
 export const manifestDigest = (m: Manifest) => sha(JSON.stringify(m, Object.keys(m).sort()));
@@ -167,19 +179,19 @@ export function list(db: Database, now = nowS()) {
 /** The Needs You row while a plugin is installed but not fully granted (sources.ts writes it). */
 export function needsRows(db: Database) {
   return Object.values(BUILTIN).flatMap((m) => {
-    const s = strip(db, m.id);
-    if (!s.found) return [];
-    return [{ key: `plugin:${m.id}:grant`, title: `Grant ${m.id} its reads so Jobs and Fleet show its queue`, kind: "needs-you" as const, link: "/fleet",
+    const s = strip(db, m.id), n = NEEDS[m.id];
+    if (!s.found || !n?.wanted(db)) return [];
+    return [{ key: `plugin:${m.id}:grant`, title: `Grant ${m.id} its reads ${n.why}`, kind: "needs-you" as const, link: "/fleet",
       needs_you: 1, meta: s.line ?? "granted", done: !s.line, source: `auto:plugin:${m.id}` }];
   });
 }
 
-const P = { plugin: { type: "string", description: "the plugin id (fleetq)" } } as const;
+const P = { plugin: { type: "string", description: "the plugin id (fleetq, tailscale)" } } as const;
 export const COMMANDS: Command[] = [
   { name: "plugin.list", summary: "The plugins the board knows: whether each is installed, its version, its contract and whether the board speaks it, what it asks for and what the owner granted. Read-only.",
     props: {}, run: (db) => { const ps = list(db); return { plugins: ps, compact: ps.map((p) => `${p.id} ${p.path ? (p.version ?? "?") : "not installed"} · ${p.contracts.join(",")} ${p.contract_ok ? "✓" : "✗"} · granted: ${p.granted.join(", ") || "none"}${p.grant_line ? ` · ${p.grant_line}` : ""}`).join("\n") }; } },
   { name: "plugin.grant", write: true, summary: "Grant a plugin exact permissions (the owner only, typed at a terminal), for --expires (default 30d; a duration or none, clamped to grants.max_duration). Bound to the plugin's manifest and binary: a new binary drops it.",
-    props: { ...P, permissions: { type: "string", description: "the permissions, space or comma separated (jobs.read queues.read)" }, expires: { type: "string", description: "how long: 30d, 3mo or none (default 30d; clamped to grants.max_duration)" } },
+    props: { ...P, permissions: { type: "string", description: "the permissions, space or comma separated (jobs.read queues.read; devices.read peers.whois)" }, expires: { type: "string", description: "how long: 30d, 3mo or none (default 30d; clamped to grants.max_duration)" } },
     required: ["plugin", "permissions"], positional: ["plugin", "permissions"], run: (db, a, ctx) => grant(db, ctx, a.plugin, String(a.permissions).split(/\s+/), a.expires ?? `${DEFAULT_DAYS}d`) },
   { name: "plugin.grants", summary: "Every plugin grant, newest first, and why each one no longer counts (expired, revoked, binary changed). Read-only.",
     props: { plugin: { ...P.plugin, description: "only this plugin" } },

@@ -16,6 +16,10 @@ run of its missed its heartbeat), running, then idle or paused. Exited panes are
 On top: the plugin line (as on Jobs), the counts row, and the executor's queue strip. Until the owner grants
 `jobs.read queues.read` (docs/plugins.md), the jobs column is empty and the queue strip is absent.
 
+Under the agents, Devices lists the tailnet's devices from the tailscale plugin (docs/network.md): online or
+not, OS, last seen, tags, node ID, and whether each may open the board (owner, viewer, this machine), with the
+address the board is served at. Absent when tailscale isn't installed; the plugin line until it is granted.
+
 `chaos fleet --json` returns the page's data; `chaos fleet --short` prints the plugin line, the counts row and
 one line per agent.
 

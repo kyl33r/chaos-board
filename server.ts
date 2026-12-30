@@ -22,6 +22,7 @@ import { underService } from "./service";
 import { needsReview } from "./perm-journal";
 import { PREVIEW_WRITES as LAYOUT_WRITES } from "./layouts";
 import { hashOf, overview, serveOverview, snapshot } from "./snapshot";
+import { forwarded, forwardedRefusal, startListener } from "./network";
 
 const PUBLIC = `${import.meta.dir}/public`;
 
@@ -72,6 +73,12 @@ export const PREVIEW = () => process.env.CHAOS_PREVIEW === "1";
 const PREVIEW_OPS = new Set(["settings.list", "settings.get", "kinds", "panes.audit", "decisions", "storage.recovery", "storage.autoclean"]);
 /** The writes a preview takes: display state of the viewer's own, kept in the copy it serves. */
 const PREVIEW_WRITES = new Set(["canvas.state"]);
+/** What a viewer device on the tailnet may do (docs/network.md): read pages and run read ops, nothing else. */
+async function viewerMay(req: Request): Promise<boolean> {
+  if (req.method === "GET" || req.method === "HEAD") return true;
+  if (new URL(req.url).pathname !== "/api/op" || req.method !== "POST") return false;
+  try { const { op } = (await req.clone().json()) as { op?: string }; const c = COMMANDS.find((x) => x.name === op); return !!c && !c.write; } catch { return false; }
+}
 export async function readOnlyOp(req: Request): Promise<boolean> {
   const path = new URL(req.url).pathname;
   if (path === "/api/layouts" && req.method === "PUT") return true;
@@ -153,124 +160,130 @@ export function serve(port: number) {
     import("./conn-health").then((m) => m.startProbe(db)).catch((e) => console.error("connection probe", e));
   }
 
+  // One request path for both listeners: the board's own port, and the tailnet's (network.ts), which proves the device first.
+  const handle = async (req: Request): Promise<Response> => {
+    const url = new URL(req.url);
+    // The door (http-gate.ts): another address (DNS rebinding), another site's write: refused before any handler.
+    const shut = doorRefusal(db, req);
+    if (shut) return refuse(db, req, `${req.method} ${url.pathname}`, shut);
+    if (preview && req.method !== "GET" && req.method !== "HEAD" && !(await readOnlyOp(req))) return Response.json({ error: "preview: read only (this board is a copy shown before a change lands)", code: "forbidden" }, { status: 403 });
+    // The page's token, again (after a restart or a daily rotation): same-origin pages only.
+    if (url.pathname === "/api/ui-nonce") return req.headers.get("sec-fetch-site") === "same-origin" ? Response.json({ nonce: uiToken() }, { headers: NO_CACHE }) : Response.json({ error: "not found" }, { status: 404 });
+    // chaos up / status: is this the board, and is it well?
+    // Approvals → Allow rules: the allowlist, the mode and the review journal, read-only (edits stay `chaos perms`, owner, CLI).
+    if (url.pathname === "/api/perms") {
+      const { loadRules } = await import("./perms");
+      const journal = await import("./perm-journal");
+      const l = loadRules(db);
+      return Response.json({ path: l.path, exists: l.exists, mode: l.mode, trusted: l.trusted, rules: { allow: l.file.allow, ask: l.file.ask, deny: l.file.deny }, journal: { needs_review: journal.needsReview(db), chain: journal.verify(db) } }, { headers: NO_CACHE });
+    }
+    if (url.pathname === "/api/health") return Response.json({ ok: true, product: PRODUCT.name, pid: process.pid, port, db: DB_PATH, started_at: startedAt, build: BUILD, version, release: RELEASE, label, schema: SCHEMA, cmux: cmuxOk, service: underService() ? "service" : "by hand", ...(preview ? { preview: true } : {}) }, { headers: NO_CACHE });
+    // The Compute page is open: read processes at procs.poll_s. The Board's glance (?glance=1) reads the same data at the
+    // poller's own pace, so it never speeds the poller up.
+    if ((url.pathname === "/api/compute" || url.pathname === "/api/runs") && !url.searchParams.has("glance")) noteWatch();
+    // The Board's glance: every widget's data in one answer, from server-side snapshots (snapshot.ts).
+    if (url.pathname === "/api/overview") return overview(db, url, req, (path) => self(new Request(`${url.origin}${path}`)));
+    if (url.pathname.startsWith("/api/")) {
+      useProjects(() => projectIndex(db)); // read only if a project filter is set
+      for (const p of PAGES) {
+        const r = await p.handle(db, url, req);
+        if (r) return r;
+      }
+    }
+    if (url.pathname === "/api/state") {
+      // A snapshot (snapshot.ts): rebuilt when a table it read changes, at most 15 s old; the machines (resources, kept
+      // in memory by their own loop) are added fresh. An unchanged answer is a 304.
+      const { snap } = await snapshot(db, "state", { ttlMs: 15_000, build: () => JSON.stringify({ ...boardState(db), perms_review: needsReview(db) }) });
+      const body = `${snap!.body.slice(0, -1)},"resources":${JSON.stringify(res)},"build":${JSON.stringify(BUILD)}}`;
+      const etag = `"${hashOf(body)}"`, headers = { "content-type": "application/json", ...NO_CACHE, etag };
+      return req.headers.get("if-none-match") === etag ? new Response(null, { status: 304, headers }) : new Response(body, { headers });
+    }
+    if (url.pathname === "/api/focus" && req.method === "POST") {
+      // Docs and handoff notes; items and panes open through the action registry (POST /api/act).
+      const a = (await req.json()) as { doc?: string; handoff?: string };
+      let j;
+      try {
+        j = a.doc ? resolveDoc(a.doc) : a.handoff ? resolveHandoff(db, a.handoff) : null;
+      } catch (e) {
+        return Response.json({ error: e instanceof BoardError ? e.message : String(e) }, { status: 400 });
+      }
+      if (!j) return Response.json({ error: a.handoff ? `no handoff note for ${a.handoff}` : "no such doc" }, { status: 404 });
+      const did = await perform(j);
+      const cmuxPart = j.pane || j.doc || j.master;
+      if (cmuxPart && !did.length && !j.link) return Response.json({ error: `could not reach ${j.label}` }, { status: 502 });
+      return Response.json({ ok: true, link: j.link ?? null, label: j.label, did });
+    }
+    if (url.pathname === "/api/detail") {
+      try {
+        const q = url.searchParams;
+        if (q.get("denial")) return Response.json(denialDetail(db, Number(q.get("denial"))));
+        if (q.get("pane")) return Response.json({ pane: await paneDetail(db, String(q.get("pane"))), history: [] });
+        // The item's row actions come with it, so the drawer works for items no Board row holds (goals, steps, deleted).
+        const id = Number(q.get("item"));
+        return Response.json({ ...(await itemDetail(db, id)), actions: availability(db, { kind: "item", id }, ROW_ACTIONS.item) });
+      } catch (e) {
+        return Response.json({ error: e instanceof BoardError ? e.message : String(e) }, { status: 400 });
+      }
+    }
+    if (url.pathname === "/api/ops") return Response.json({ ops: COMMANDS.map((c) => c.name) });
+    if (url.pathname === "/api/op" && req.method === "POST") {
+      const { op, args } = (await req.json().catch(() => ({}))) as { op?: string; args?: any };
+      // Who calls (http-gate.ts): the owner's page (marked, so UI-only settings accept it), the owner with a session,
+      // or an unknown HTTP agent held to the rules. An owner-only call needs the owner's session.
+      const who = callerOf(db, req);
+      const owners = ownerOnly(String(op), args ?? {});
+      if (owners && who.owner == null) return refuse(db, req, `op ${op}`, `${owners}: it needs the owner's session on the board page`, OWNER_FIX);
+      try {
+        return Response.json({ ok: true, result: await call(db, String(op), args ?? {}, who.ctx) });
+      } catch (e) {
+        const out = errorOut(e);
+        return Response.json({ ...out, error: out.error.message, code: out.error.code, fix: out.error.fix }, { status: 400 });
+      }
+    }
+    if (url.pathname === "/api/import" && req.method === "POST") return Response.json(await runImport(db));
+    if (url.pathname === "/AGENTS.md") return new Response(Bun.file(`${import.meta.dir}/AGENTS.md`), { headers: { "content-type": "text/plain; charset=utf-8", ...NO_CACHE } });
+    // The sidebar's URLs (public/nav.js): an old page URL redirects to its new one, with its query.
+    const moved = OLD_URLS[url.pathname];
+    if (moved) { const [path, hash] = moved.split("#"); return Response.redirect(`${url.origin}${path}${url.search}${hash ? `#${hash}` : ""}`, 301); }
+    // The filter module's shared core (filter/core.js) runs in the browser too.
+    // The canvas's browser libraries (canvas-vendor.ts), bundled from the pinned packages on first request.
+    if (url.pathname === "/vendor/xy.js") return (await import("./canvas")).vendorScript();
+    if (url.pathname === "/filter/core.js") return new Response(Bun.file(`${import.meta.dir}/filter/core.js`), { headers: { "content-type": "text/javascript; charset=utf-8", ...NO_CACHE } });
+    // The filter's starting state from settings: board.default_filter plus filter.tags / filter.tag_mode.
+    // A tag whose focus was closed (and not reopened) is dropped, and named, so a fresh page never starts
+    // on a finished focus; Settings flags the stale default until the owner resets it.
+    if (url.pathname === "/api/filter-defaults") return Response.json((await import("./settings")).filterDefaults(db));
+    // A retired card URL (/work/board/<card>) opens that card's subpage (public/card-routes.js): never an empty Board.
+    const subpage = CardRoutes.retired(url.pathname);
+    if (subpage) { const [path, hash] = subpage.split("#"); return Response.redirect(`${url.origin}${path}${url.search}${hash ? `#${hash}` : ""}`, 301); }
+    const path = isPage(url.pathname) ? "/index.html" : url.pathname;
+    if (path.includes("..")) return new Response("no", { status: 400 });
+    const f = Bun.file(PUBLIC + path);
+    if (!(await f.exists())) return new Response("not found", { status: 404 });
+    if (path === "/index.html") {
+      // Tag every local asset with the build so a tab never runs stale JS or CSS; the page itself is never cached.
+      const html = (await f.text())
+        .replace(/(<(?:script|link)[^>]+(?:src|href)="\/[^"?]+\.(?:js|css))"/g, `$1?v=${BUILD}"`)
+        .replace("</head>", `<meta name="build" content="${BUILD}">\n<meta name="ui-token" content="${uiToken()}">\n</head>`)
+        .replace('<script id="page-seed" type="application/json">{}</script>', () => `<script id="page-seed" type="application/json">${seedJson(db)}</script>`)
+        .replace('<body class="no-game">', () => (gameOn(db) ? "<body>" : '<body class="no-game">'));
+      return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", ...NO_CACHE } });
+    }
+    return staticFile(f, url, req);
+  };
   const server = Bun.serve({
     hostname: CONFIG.bind,
     port,
     idleTimeout: 30, // SSE streams ping every 8 s
-    async fetch(req) {
-      const url = new URL(req.url);
-      // The door (http-gate.ts): another address (DNS rebinding), another site's write: refused before any handler.
-      const shut = doorRefusal(db, req);
-      if (shut) return refuse(db, req, `${req.method} ${url.pathname}`, shut);
-      if (preview && req.method !== "GET" && req.method !== "HEAD" && !(await readOnlyOp(req))) return Response.json({ error: "preview: read only (this board is a copy shown before a change lands)", code: "forbidden" }, { status: 403 });
-      // The page's token, again (after a restart or a daily rotation): same-origin pages only.
-      if (url.pathname === "/api/ui-nonce") return req.headers.get("sec-fetch-site") === "same-origin" ? Response.json({ nonce: uiToken() }, { headers: NO_CACHE }) : Response.json({ error: "not found" }, { status: 404 });
-      // chaos up / status: is this the board, and is it well?
-      // Approvals → Allow rules: the allowlist, the mode and the review journal, read-only (edits stay `chaos perms`, owner, CLI).
-      if (url.pathname === "/api/perms") {
-        const { loadRules } = await import("./perms");
-        const journal = await import("./perm-journal");
-        const l = loadRules(db);
-        return Response.json({ path: l.path, exists: l.exists, mode: l.mode, trusted: l.trusted, rules: { allow: l.file.allow, ask: l.file.ask, deny: l.file.deny }, journal: { needs_review: journal.needsReview(db), chain: journal.verify(db) } }, { headers: NO_CACHE });
-      }
-      if (url.pathname === "/api/health") return Response.json({ ok: true, product: PRODUCT.name, pid: process.pid, port, db: DB_PATH, started_at: startedAt, build: BUILD, version, release: RELEASE, label, schema: SCHEMA, cmux: cmuxOk, service: underService() ? "service" : "by hand", ...(preview ? { preview: true } : {}) }, { headers: NO_CACHE });
-      // The Compute page is open: read processes at procs.poll_s. The Board's glance (?glance=1) reads the same data at the
-      // poller's own pace, so it never speeds the poller up.
-      if ((url.pathname === "/api/compute" || url.pathname === "/api/runs") && !url.searchParams.has("glance")) noteWatch();
-      // The Board's glance: every widget's data in one answer, from server-side snapshots (snapshot.ts).
-      if (url.pathname === "/api/overview") return overview(db, url, req, (path) => server.fetch(new Request(`${url.origin}${path}`)));
-      if (url.pathname.startsWith("/api/")) {
-        useProjects(() => projectIndex(db)); // read only if a project filter is set
-        for (const p of PAGES) {
-          const r = await p.handle(db, url, req);
-          if (r) return r;
-        }
-      }
-      if (url.pathname === "/api/state") {
-        // A snapshot (snapshot.ts): rebuilt when a table it read changes, at most 15 s old; the machines (resources, kept
-        // in memory by their own loop) are added fresh. An unchanged answer is a 304.
-        const { snap } = await snapshot(db, "state", { ttlMs: 15_000, build: () => JSON.stringify({ ...boardState(db), perms_review: needsReview(db) }) });
-        const body = `${snap!.body.slice(0, -1)},"resources":${JSON.stringify(res)},"build":${JSON.stringify(BUILD)}}`;
-        const etag = `"${hashOf(body)}"`, headers = { "content-type": "application/json", ...NO_CACHE, etag };
-        return req.headers.get("if-none-match") === etag ? new Response(null, { status: 304, headers }) : new Response(body, { headers });
-      }
-      if (url.pathname === "/api/focus" && req.method === "POST") {
-        // Docs and handoff notes; items and panes open through the action registry (POST /api/act).
-        const a = (await req.json()) as { doc?: string; handoff?: string };
-        let j;
-        try {
-          j = a.doc ? resolveDoc(a.doc) : a.handoff ? resolveHandoff(db, a.handoff) : null;
-        } catch (e) {
-          return Response.json({ error: e instanceof BoardError ? e.message : String(e) }, { status: 400 });
-        }
-        if (!j) return Response.json({ error: a.handoff ? `no handoff note for ${a.handoff}` : "no such doc" }, { status: 404 });
-        const did = await perform(j);
-        const cmuxPart = j.pane || j.doc || j.master;
-        if (cmuxPart && !did.length && !j.link) return Response.json({ error: `could not reach ${j.label}` }, { status: 502 });
-        return Response.json({ ok: true, link: j.link ?? null, label: j.label, did });
-      }
-      if (url.pathname === "/api/detail") {
-        try {
-          const q = url.searchParams;
-          if (q.get("denial")) return Response.json(denialDetail(db, Number(q.get("denial"))));
-          if (q.get("pane")) return Response.json({ pane: await paneDetail(db, String(q.get("pane"))), history: [] });
-          // The item's row actions come with it, so the drawer works for items no Board row holds (goals, steps, deleted).
-          const id = Number(q.get("item"));
-          return Response.json({ ...(await itemDetail(db, id)), actions: availability(db, { kind: "item", id }, ROW_ACTIONS.item) });
-        } catch (e) {
-          return Response.json({ error: e instanceof BoardError ? e.message : String(e) }, { status: 400 });
-        }
-      }
-      if (url.pathname === "/api/ops") return Response.json({ ops: COMMANDS.map((c) => c.name) });
-      if (url.pathname === "/api/op" && req.method === "POST") {
-        const { op, args } = (await req.json().catch(() => ({}))) as { op?: string; args?: any };
-        // Who calls (http-gate.ts): the owner's page (marked, so UI-only settings accept it), the owner with a session,
-        // or an unknown HTTP agent held to the rules. An owner-only call needs the owner's session.
-        const who = callerOf(db, req);
-        const owners = ownerOnly(String(op), args ?? {});
-        if (owners && who.owner == null) return refuse(db, req, `op ${op}`, `${owners}: it needs the owner's session on the board page`, OWNER_FIX);
-        try {
-          return Response.json({ ok: true, result: await call(db, String(op), args ?? {}, who.ctx) });
-        } catch (e) {
-          const out = errorOut(e);
-          return Response.json({ ...out, error: out.error.message, code: out.error.code, fix: out.error.fix }, { status: 400 });
-        }
-      }
-      if (url.pathname === "/api/import" && req.method === "POST") return Response.json(await runImport(db));
-      if (url.pathname === "/AGENTS.md") return new Response(Bun.file(`${import.meta.dir}/AGENTS.md`), { headers: { "content-type": "text/plain; charset=utf-8", ...NO_CACHE } });
-      // The sidebar's URLs (public/nav.js): an old page URL redirects to its new one, with its query.
-      const moved = OLD_URLS[url.pathname];
-      if (moved) { const [path, hash] = moved.split("#"); return Response.redirect(`${url.origin}${path}${url.search}${hash ? `#${hash}` : ""}`, 301); }
-      // The filter module's shared core (filter/core.js) runs in the browser too.
-      // The canvas's browser libraries (canvas-vendor.ts), bundled from the pinned packages on first request.
-      if (url.pathname === "/vendor/xy.js") return (await import("./canvas")).vendorScript();
-      if (url.pathname === "/filter/core.js") return new Response(Bun.file(`${import.meta.dir}/filter/core.js`), { headers: { "content-type": "text/javascript; charset=utf-8", ...NO_CACHE } });
-      // The filter's starting state from settings: board.default_filter plus filter.tags / filter.tag_mode.
-      // A tag whose focus was closed (and not reopened) is dropped, and named, so a fresh page never starts
-      // on a finished focus; Settings flags the stale default until the owner resets it.
-      if (url.pathname === "/api/filter-defaults") return Response.json((await import("./settings")).filterDefaults(db));
-      // A retired card URL (/work/board/<card>) opens that card's subpage (public/card-routes.js): never an empty Board.
-      const subpage = CardRoutes.retired(url.pathname);
-      if (subpage) { const [path, hash] = subpage.split("#"); return Response.redirect(`${url.origin}${path}${url.search}${hash ? `#${hash}` : ""}`, 301); }
-      const path = isPage(url.pathname) ? "/index.html" : url.pathname;
-      if (path.includes("..")) return new Response("no", { status: 400 });
-      const f = Bun.file(PUBLIC + path);
-      if (!(await f.exists())) return new Response("not found", { status: 404 });
-      if (path === "/index.html") {
-        // Tag every local asset with the build so a tab never runs stale JS or CSS; the page itself is never cached.
-        const html = (await f.text())
-          .replace(/(<(?:script|link)[^>]+(?:src|href)="\/[^"?]+\.(?:js|css))"/g, `$1?v=${BUILD}"`)
-          .replace("</head>", `<meta name="build" content="${BUILD}">\n<meta name="ui-token" content="${uiToken()}">\n</head>`)
-          .replace('<script id="page-seed" type="application/json">{}</script>', () => `<script id="page-seed" type="application/json">${seedJson(db)}</script>`)
-          .replace('<body class="no-game">', () => (gameOn(db) ? "<body>" : '<body class="no-game">'));
-        return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", ...NO_CACHE } });
-      }
-      return staticFile(f, url, req);
-    },
+    // A forwarded request (tailscale serve pointed here) is refused: the tailnet comes in through its own listener only.
+    fetch: async (req) => (forwarded(req) ? forwardedRefusal() : handle(req)),
   });
-  serveOverview((path) => server.fetch(new Request(`http://${CONFIG.bind}:${server.port}${path}`)));
+  if (!preview) startListener(db, server.port ?? port, handle, viewerMay);
+  /** A request to this server from inside it (the glance's own reads). */
+  function self(r: Request): Promise<Response> { return Promise.resolve(server.fetch(r)); }
+  serveOverview((path) => self(new Request(`http://${CONFIG.bind}:${server.port}${path}`)));
   // Build the glance's snapshots once at start (its slow reads in the background), so the first Board page paints from
   // them instead of waiting on ssh and fleetq. A read like any page's, so a preview does it too.
-  setTimeout(() => server.fetch(new Request(`http://${CONFIG.bind}:${server.port}/api/overview`)).catch(() => {}), 1000);
+  setTimeout(() => self(new Request(`http://${CONFIG.bind}:${server.port}/api/overview`)).catch(() => {}), 1000);
   console.log(`${PRODUCT.name} on http://${CONFIG.bind}:${server.port}`);
 }

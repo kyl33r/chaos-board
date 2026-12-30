@@ -427,8 +427,9 @@ async function passkeyCommand(argv: string[]) {
         const name = tailnetName() ?? "<machine>.<tailnet>.ts.net";
         done(0);
         return say([
-          "Passkeys need the board on HTTPS. Once, on this machine (you type these; the board doesn't run them):",
-          `  tailscale serve --bg http://${DEFAULTS.bind}:${CONFIG.port}`,
+          "Passkeys need the board on HTTPS. Once, on this machine (docs/network.md):",
+          `  ${B} grant network device <your phone> --as owner`,
+          `  ${B} network serve on`,
           `  ${B} settings set approvals.origin https://${name}`,
           `Then run ${B} approval enroll again.`,
         ].join("\n"));
@@ -854,7 +855,8 @@ async function main(argv: string[]) {
   // chaos secrets run NAME… -- <command> · chaos secrets allow|disallow NAME -- <command>: the command
   // after -- is taken as is (its flags are its own).
   const own = argv.indexOf("--") < 0 ? argv : argv.slice(0, argv.indexOf("--"));
-  if (own.some((w) => w === "--as" || w.startsWith("--as=")))
+  // --as survives in one place: chaos grant network device <node> --as owner|viewer names the device's role, not a caller.
+  if (!(own[0] === "grant" && own[1] === "network") && own.some((w) => w === "--as" || w.startsWith("--as=")))
     return failPlain(new BoardError("--as is gone: at a terminal you're the owner already; an agent runs what the owner's rules allow", "invalid", `drop --as; the owner grants an agent a command with ${B} perms allow "<command>" (${B} perms --help)`));
   if (own.some((w) => w === "--help" || w === "-h")) {
     const h = helpFor(parse(own).words);

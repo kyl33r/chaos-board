@@ -2,7 +2,8 @@
 // executor jobs (by the job's pane= label), the oldest wait among them, and how long since it last reported
 // (its newest event on the board). Plus the counts row, the queue strip and the plugin strip from Jobs. The
 // executor is read through its plugin (executor-fleetq.ts): ungranted, the jobs column is empty and the
-// queue strip is absent, never an error. `chaos fleet --json|--short` is the same op.
+// queue strip is absent, never an error. The tailnet's devices come from the network plugin (network.ts) the same
+// way. `chaos fleet --json|--short` is the same op.
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
 import type { Exec } from "./compute";
@@ -12,6 +13,7 @@ import { panesView } from "./panes";
 import { list as runList, paneItems, type Run } from "./runs";
 import { strip as pluginStrip } from "./plugins";
 import { derivePaneStates } from "./store";
+import { deviceLine, networkView } from "./network";
 
 export type AgentState = "waiting" | "limited" | "stale" | "running" | "idle" | "paused";
 export interface PaneIn { name: string; table: string | null; states: string[] }
@@ -96,6 +98,8 @@ export async function fleetView(db: Database, call: Exec = run, now = Date.now()
   return {
     at: now, fleetq: { ok: r.ok, error: r.error, age_s: r.age_s, granted: r.granted }, plugin: pluginStrip(db, "fleetq"),
     strip: g.queues && r.raw ? queueStrip(r.raw.queues, r.raw.jobs, now) : null,
+    // The tailnet's devices (network.ts, the tailscale plugin): absent when tailscale isn't installed.
+    network: await networkView(db).catch((e) => ({ error: String((e as Error).message ?? e) })),
     ...grouped(list),
   };
 }
@@ -106,6 +110,9 @@ export function shortLines(v: Awaited<ReturnType<typeof fleetView>>): string[] {
   const c = v.counts;
   const parts = [`${c.agents} agents`, ...(["running", "waiting", "limited", "stale", "idle", "paused"] as const).filter((k) => c[k]).map((k) => `${c[k]} ${k === "waiting" ? "waiting on you" : k}`)];
   const lines = [v.plugin.text, parts.join(" · ")].filter((x): x is string => !!x);
+  const n = v.network as Partial<Awaited<ReturnType<typeof networkView>>>;
+  if (n.plugin?.text) lines.push(n.plugin.text);
+  if (n.devices?.length) lines.push(`devices: ${n.devices.filter((d) => d.online).length} of ${n.devices.length} online · ${n.allowed} allowed · ${n.serve?.ours ? `served at ${n.serve.url}` : "not served on the tailnet"}`, ...n.devices.filter((d) => d.self || d.role).map(deviceLine));
   for (const t of v.tables) for (const a of t.agents) {
     const what = a.state === "waiting" ? "waiting on you" : a.state === "stale" ? `stale: no beat ${age(a.stale_s)}` : a.jobs ? `${a.jobs} job${a.jobs > 1 ? "s" : ""}${a.oldest_wait_s != null ? ` · wait ${age(a.oldest_wait_s)}` : ""}` : a.state === "running" ? "no jobs" : a.state;
     lines.push(`${a.pane}  ${a.item ? `#${a.item.id} ${a.item.title}` : "-"}  ${what}  reported ${age(a.reported_s)}`);

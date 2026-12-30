@@ -16,6 +16,8 @@ export const DEFAULTS = {
   portMin: 1024,
   portMax: 65535,
   bind: "127.0.0.1",
+  /** The HTTPS port chaos network serve asks tailscale serve to answer on, on the tailnet (docs/network.md). */
+  tailnetHttpsPort: 443,
   /** Valid range for the web UI port setting. */
   portMin: 1024,
   portMax: 65535,

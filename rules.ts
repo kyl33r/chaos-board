@@ -187,6 +187,18 @@ const agentActorDecider: Decider = (db, who, r, now) => {
   return out({ ...d, outcome, reason: outcome === "allow" ? `agent token ${who.agent_token}, ${d.reason}` : d.outcome === "pass" ? `no rule or grant lets ${who.pane ?? "this agent"} ${r.action} ${r.resource.slice(6)}` : d.reason, path: [`agent token ${who.agent_token}`, ...d.path] });
 };
 
+/**
+ * network/device open <node ID>: may this tailnet device open the board under chaos network serve, and as whom
+ * (network.ts allowedRole: network.allowed_devices, never this machine)? hold is the role.
+ */
+const networkDecider: Decider = (db, _who, r) => {
+  const n = require("./network") as typeof import("./network");
+  const id = String(r.target ?? ""), name = String(r.detail?.name ?? id);
+  const v = n.allowedRole(db, id, !!r.detail?.self);
+  if (v.role) return out({ outcome: "allow", reason: `${name} is allowed as ${v.role}${v.grant ? ` (grant ${v.grant})` : ""}`, grant: v.grant, rule: null, line: null, hold: v.role });
+  return out({ outcome: "deny", reason: v.why, grant: null, rule: null, line: v.self ? null : `${B} grant network device ${id} --as viewer`, hold: null });
+};
+
 const DECIDERS: [RegExp, Decider][] = [
   [/^ops\/./, opsDecider],
   [/^resources\/storage$/, (db, who, r, now) => (r.action === "allocate" ? allocDecider : storageDecider)(db, who, r, now)],
@@ -198,6 +210,7 @@ const DECIDERS: [RegExp, Decider][] = [
   [/^plugins\/./, pluginDecider],
   [/^secrets\/./, secretsDecider],
   [/^board\/./, agentActorDecider],
+  [/^network\/device$/, networkDecider],
 ];
 
 /** The one decision every gate takes. A resource no decider knows is denied, never passed. */
@@ -209,4 +222,4 @@ export function can<H = unknown>(db: Database, who: Who, r: Req): Decision<H> {
 }
 
 /** The resource paths the engine decides, for docs and `chaos grant explain`. */
-export const RESOURCES = ["ops/<op>", "resources/storage", "resources/memory|cpu|gpu", "identity/<provider>/<name>", "perms/board", "perms/external", "approvals/<pane>", "plugins/<id>", "secrets/<NAME>", "board/<object>"];
+export const RESOURCES = ["ops/<op>", "resources/storage", "resources/memory|cpu|gpu", "identity/<provider>/<name>", "perms/board", "perms/external", "approvals/<pane>", "plugins/<id>", "secrets/<NAME>", "board/<object>", "network/device"];
