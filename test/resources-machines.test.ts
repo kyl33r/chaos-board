@@ -84,13 +84,13 @@ const text = (n: El): string => n.text ?? n.kids.map(text).join("");
 
 async function renderPage(search: string, stored: string | null = null, c = compute(), opFn: (...a: unknown[]) => Promise<unknown> = async () => ({ ok: false })) {
   const only: (string[] | null)[] = [];
-  const store = new Map(stored ? [["chaos.resources.machine", stored]] : []);
+  const settings: Record<string, unknown> = { "page.resources.machine": stored ?? "" }; // PageState's values (public/uistate.js)
   const location = { search, href: `http://board.test/fleet/resources${search}`, hash: "" };
   const body = { "/api/compute": c, "/api/runs": runs(), "/api/procs": procs() } as Record<string, unknown>;
   const ctx: any = vm.createContext({
     h: (t: string, a: Record<string, any> = {}, ...k: any[]) => el(t, a ?? {}, k), location, URL, URLSearchParams, JSON, Math, Date, Number, String, Object, Array, Set, Map, Promise, console,
     history: { state: null, replaceState: (_s: unknown, _t: string, u: URL) => { location.search = u.search; location.href = String(u); } },
-    localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) },
+    SETTINGS: settings, PageState: { set: async (k: string, v: unknown) => { settings[k] = v; return { ok: true, value: v }; } },
     fetch: async (u: string) => ({ ok: true, json: async () => body[u.split("?")[0]] }),
     setInterval: () => 0, clearInterval: () => {}, toast: () => {}, op: opFn, openDetails: () => {},
     Filter: { view: (_: string, rows: { id: string }[]) => ({ visible: rows.map((r) => r.id) }), subscribe: () => () => {} },
@@ -102,7 +102,7 @@ async function renderPage(search: string, stored: string | null = null, c = comp
   const page = el("main");
   ctx.Pages.compute.mount(page);
   for (let i = 0; i < 10 && !all(page, cls("machine")).length; i++) await new Promise((r) => setTimeout(r, 5));
-  return { page, only, store, location };
+  return { page, only, settings, location };
 }
 const cards = (page: El) => all(page, cls("machine")).map((c) => c.attrs["data-machine"]);
 
@@ -142,7 +142,7 @@ test("the selection is in the URL, a spelling selects its machine, the old ?dev=
   const pill = all(r.page, (n) => n.attrs["data-machine"] === "nas" && n.tag === "button")[0];
   pill.attrs.onclick();
   expect(r.location.search).toBe("?m=nas");
-  expect(r.store.get("chaos.resources.machine")).toBe("nas");
+  expect(r.settings["page.resources.machine"]).toBe("nas");
   expect(cards(r.page)).toEqual(["nas"]);
 });
 

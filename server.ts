@@ -10,7 +10,9 @@ import { resources, type Resources } from "./resources";
 import { resolveDoc, resolveHandoff, perform } from "./jump";
 import { denialDetail, itemDetail, paneDetail } from "./detail";
 import { availability, ROW_ACTIONS } from "./actions";
-import { getSetting } from "./settings";
+import { getSetting, listSettings } from "./settings";
+import { pageState as layoutsPageState } from "./layouts";
+import { load as gameState } from "./game";
 import { noteWatch, startPoller } from "./procs";
 import { ensureToken } from "./runs";
 import { underService } from "./service";
@@ -73,6 +75,21 @@ async function readOnlyOp(req: Request): Promise<boolean> {
     return (PREVIEW_OPS.has(String(op)) && !COMMANDS.find((x) => x.name === op)?.write) || LAYOUT_WRITES.has(String(op)) || PREVIEW_WRITES.has(String(op));
   } catch { return false; }
 }
+
+/**
+ * What the page's first paint needs, put into the served page (public/uistate.js reads it before any page script):
+ * every setting (the page order, layout, theme, folds; docs/layout.md "Page state") and the Board's cards and layouts.
+ * A part that fails to build is left out, and the page reads it as it loads. `<` is escaped so no value closes the tag.
+ */
+export function seedJson(db: ReturnType<typeof open>): string {
+  const part = <T>(f: () => T): T | undefined => { try { return f(); } catch (e) { console.error("page seed", e); return undefined; } };
+  const seed = {
+    settings: part(() => listSettings(db).map((s) => ({ key: s.key, value: s.value, kind: s.kind, default: s.default }))),
+    layouts: part(() => layoutsPageState(db, "owner")),
+  };
+  return JSON.stringify(seed).replace(/</g, "\\u003c");
+}
+const gameOn = (db: ReturnType<typeof open>) => { try { return !!gameState(db).on; } catch { return false; } };
 
 export function serve(port: number) {
   const db = open();
@@ -218,7 +235,9 @@ export function serve(port: number) {
         // Tag every local asset with the build so a tab never runs stale JS or CSS; the page itself is never cached.
         const html = (await f.text())
           .replace(/(<(?:script|link)[^>]+(?:src|href)="\/[^"?]+\.(?:js|css))"/g, `$1?v=${BUILD}"`)
-          .replace("</head>", `<meta name="build" content="${BUILD}">\n<meta name="ui-token" content="${uiToken()}">\n</head>`);
+          .replace("</head>", `<meta name="build" content="${BUILD}">\n<meta name="ui-token" content="${uiToken()}">\n</head>`)
+          .replace('<script id="page-seed" type="application/json">{}</script>', () => `<script id="page-seed" type="application/json">${seedJson(db)}</script>`)
+          .replace('<body class="no-game">', () => (gameOn(db) ? "<body>" : '<body class="no-game">'));
         return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", ...NO_CACHE } });
       }
       return staticFile(f, url, req);

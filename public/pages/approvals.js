@@ -172,11 +172,10 @@
         } }, "Enroll this phone"));
   }
   // Agent self-grants (grant-ledger.ts): every grant an agent made for itself, newest first, with a Revoke button, and a
-  // count since the owner's last review. The filter is on by default; off shows every grant in force. Remembered per viewer.
+  // count since the owner's last review. The filter is on by default; off shows every grant in force (page.approvals.self_grants).
   let selfGrants = null;
-  const SELF_KEY = "chaos.approvals.selfGrants";
-  const selfOn = () => { try { return localStorage.getItem(SELF_KEY) !== "off"; } catch { return true; } };
-  const setSelf = (on) => { try { localStorage.setItem(SELF_KEY, on ? "on" : "off"); } catch {} renderGrants(); };
+  const selfOn = () => SETTINGS["page.approvals.self_grants"] !== false;
+  const setSelf = (on) => { PageState.set("page.approvals.self_grants", on, { what: "the self-grants filter" }).then(renderGrants); renderGrants(); };
   function selfBlock() {
     const v = selfGrants;
     const n = v?.since_review ?? 0;
@@ -282,8 +281,8 @@
     return Projects.list().length > 1 && Projects.scope().length !== 1 ? "project" : "kind";
   };
   const byKind = () => viewNow() !== "list"; // both grouped views draw one line per row
-  const FOLDED = "chaos.approvals.folded"; // the project groups this viewer folded
-  const folded = () => { try { return new Set(JSON.parse(localStorage.getItem(FOLDED) ?? "[]")); } catch { return new Set(); } };
+  const FOLDED = "page.approvals.folded"; // the project groups folded
+  const folded = () => new Set(SETTINGS[FOLDED] ?? []);
   const factsOf = (r) => ({ item: typeof r.id === "number" ? r.id : null, pane: r.pane, name: r.decision?.project });
   /** Waiting on you by project: one fold per project in its colour, ranked as by kind, then rows in no project. */
   function byProject() {
@@ -296,7 +295,7 @@
           rs.some((r) => r.view?.pinned) ? h("span", { class: "chip x3hotchip" }, "blocking") : null),
         ...rs.sort(rank).flatMap(lineRow));
       d.open = !f.has(id || "-");
-      d.addEventListener("toggle", () => { const n = folded(); d.open ? n.delete(id || "-") : n.add(id || "-"); try { localStorage.setItem(FOLDED, JSON.stringify([...n])); } catch {} });
+      d.addEventListener("toggle", () => PageState.update(FOLDED, (l = []) => [...l.filter((x) => x !== (id || "-")), ...(d.open ? [] : [id || "-"])], { what: "the project folds" }));
       return d;
     });
   }

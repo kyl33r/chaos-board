@@ -1,7 +1,7 @@
 // Settings page (gear, or ","): every setting in the settings table, grouped in sections with a
 // left sub-nav. Every write goes through /api/op → settings.set (actor + event); the server's
 // validation message shows inline under the field. Uses h(), op(), toast(), SETTINGS and
-// saveSetting() from app.js, Keymap (keymap.js) and Themes (themes.js).
+// PageState (public/uistate.js), Keymap (keymap.js) and Themes (themes.js).
 (() => {
 const Q = { quiet: true, refresh: false };
 const SECTIONS = [
@@ -44,7 +44,7 @@ function field(key, o = {}) {
   };
   const save = async (value) => {
     err.textContent = "";
-    const r = await saveSetting(key, value);
+    const r = await PageState.set(key, value, Q);
     if (!r.ok) return fail(r.error);
     input.removeAttribute("aria-invalid");
     s.value = SETTINGS[key];
@@ -76,10 +76,9 @@ function field(key, o = {}) {
   input.setAttribute("aria-describedby", `${id}-help ${id}-err`);
   resetBtn.addEventListener("click", async () => {
     err.textContent = "";
-    const r = await op("settings.reset", { key }, Q);
+    const r = await PageState.reset(key, Q);
     if (!r.ok) return fail(r.error);
-    s.value = s.default; s.is_default = true; SETTINGS[key] = s.default;
-    settingsChanged();
+    s.value = s.default; s.is_default = true;
     sync(); mark(); input.removeAttribute("aria-invalid");
     o.after?.();
   });
@@ -102,7 +101,7 @@ function confirmField() {
     h("input", { "data-op": "settings.set", type: "checkbox", value: a, checked: (s.value ?? []).includes(a), onchange: async () => {
       const v = boxes.map((b) => b.querySelector("input")).filter((x) => x.checked).map((x) => x.value);
       err.textContent = "";
-      const r = await saveSetting(key, v);
+      const r = await PageState.set(key, v, Q);
       if (!r.ok) err.textContent = r.error; else s.value = v;
     } }), ` ${a}`));
   return h("div", { class: "sfield", "data-key": key },
@@ -118,7 +117,7 @@ let keysErr = null;
 
 async function saveKeymap(next) {
   keysErr.textContent = "";
-  const r = await saveSetting("ui.keymap", next);
+  const r = await PageState.set("ui.keymap", next, Q);
   if (!r.ok) keysErr.textContent = r.error;
   renderKeys();
 }
@@ -146,8 +145,8 @@ function keysSection() {
       h("span", { class: "spref" }, "owner's preference")),
     h("div", { class: "srow" }, h("span", { class: "muted" }, "Presets"),
       ...Object.entries(Keymap.PRESETS).map(([id, p]) => h("button", { "data-op": "settings.set", class: "big", type: "button", "data-preset": id, onclick: () => saveKeymap(Keymap.normalize(p.overrides)) }, p.name)),
-      h("button", { "data-op": "settings.reset", class: "big", type: "button", onclick: async () => { keysErr.textContent = ""; const r = await op("settings.reset", { key: "ui.keymap" }, Q); if (!r.ok) keysErr.textContent = r.error; SETTINGS["ui.keymap"] = {}; settingsChanged(); renderKeys(); } }, "Reset all"),
-      h("button", { "data-op": "settings.reset", class: "big", type: "button", title: "both layouts back to the built-in order; the number keys follow", onclick: async () => { const r = await op("settings.reset", { key: "ui.nav_order" }, Q); if (!r.ok) { keysErr.textContent = r.error; return; } SETTINGS["ui.nav_order"] = {}; settingsChanged(); renderKeys(); } }, "Reset page order")),
+      h("button", { "data-op": "settings.reset", class: "big", type: "button", onclick: async () => { keysErr.textContent = ""; const r = await PageState.reset("ui.keymap", Q); if (!r.ok) keysErr.textContent = r.error; renderKeys(); } }, "Reset all"),
+      h("button", { "data-op": "settings.reset", class: "big", type: "button", title: "both layouts back to the built-in order; the number keys follow", onclick: async () => { const r = await PageState.reset("ui.nav_order", Q); if (!r.ok) { keysErr.textContent = r.error; return; } renderKeys(); } }, "Reset page order")),
     h("p", { class: "muted small", id: "nav-order-rule" }, "Drag the tabs to reorder them. The top bar and the sidebar each keep their own order: in the top bar any tab goes anywhere in the one row; in the sidebar a page moves within its section, and a section moves by its heading. Until you drag a tab in the top bar, it follows the sidebar's order. Reset page order puts both back."),
     keysErr, box);
   return sec;
@@ -186,8 +185,7 @@ function themeChoices() {
   const paint = () => box.replaceChildren(...Themes.CHOICES.map((t) => {
     const on = Themes.current() === t.id;
     return h("button", { "data-op": "settings.set", type: "button", class: `topt${on ? " on" : ""}`, role: "radio", "aria-checked": String(on), onclick: async () => {
-      Themes.apply(t.id);
-      const r = await saveSetting("ui.theme", t.id);
+      const r = await PageState.set("ui.theme", t.id, Q);
       if (!r.ok) toast(r.error);
     } }, typeof ThemeSwatch === "function" ? ThemeSwatch(t) : null, t.name);
   }));

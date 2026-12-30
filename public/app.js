@@ -212,34 +212,16 @@ async function op(name, args, o = {}) {
   return ok ? { ok, result: j.result } : { ok, error: j.error ?? "failed", code: j.code };
 }
 
-// ---- settings: loaded once from the settings table; the Settings page and the theme picker write them ----
-let SETTINGS = {}; // key → value
-const SETTING_KIND = {}; // key → kind
-/** Apply what the browser shows from settings (appearance, keymap) and tell listeners. */
-function settingsChanged() {
-  Appearance.apply(SETTINGS);
-  Keymap.use(SETTINGS["ui.keymap"]);
-  document.dispatchEvent(new CustomEvent("settingschange", { detail: SETTINGS }));
-}
+// ---- settings: PageState (public/uistate.js) holds them, seeded into the page by the server; SETTINGS is its live
+// values, read anywhere, changed only through PageState.set ----
+const SETTINGS = PageState.values; // key → value
+Keymap.use(SETTINGS["ui.keymap"]);
+/** Read every setting again (after a restore, an import or a reset-all; listeners hear only what changed) and the item kinds. */
 async function loadSettings() {
   const r = await op("settings.list", {}, { quiet: true, refresh: false });
-  if (!r.ok) return;
-  for (const s of r.result.settings) { SETTINGS[s.key] = s.value; SETTING_KIND[s.key] = s.kind; }
+  if (r.ok) PageState.refresh(r.result.settings);
   const k = await op("kinds", {}, { quiet: true, refresh: false });
   if (k.ok) Actions.useKinds(k.result.kinds);
-  settingsChanged();
-}
-/** Write one setting through settings.set (actor + event). Returns the op result; the error stays with the caller when quiet. */
-async function saveSetting(key, value, o = { quiet: true }) {
-  const kind = SETTING_KIND[key];
-  const r = value === "" && kind !== "string?"
-    ? await op("settings.reset", { key }, { ...o, refresh: false })
-    : await op("settings.set", { key, value: value === "" ? "null" : typeof value === "string" && kind !== "keymap" ? value : JSON.stringify(value) }, { ...o, refresh: false });
-  if (r.ok) {
-    SETTINGS[key] = r.result.value !== undefined ? r.result.value : (await op("settings.get", { key }, { quiet: true, refresh: false })).result?.value;
-    settingsChanged();
-  }
-  return r;
 }
 /** board.confirm: ask first for these actions (done, park, delete). */
 function confirmed(action, question) {

@@ -15,7 +15,7 @@ type Kind = "string" | "string?" | "int" | "bool" | "string[]" | "record" | "lin
 interface Spec {
   kind: Kind;
   default: unknown;
-  group: "data" | "integrations" | "board" | "appearance" | "agents" | "server";
+  group: "data" | "integrations" | "board" | "appearance" | "agents" | "server" | "page";
   help: string;
   min?: number;
   max?: number;
@@ -168,6 +168,15 @@ export const SCHEMA: Record<string, Spec> = {
   "ui.nav_layout": { kind: "enum", values: ["top", "sidebar"], default: "top", group: "appearance", help: "where the pages are: tabs across the top, or a sidebar on the left (same pages, order, keys and URLs)", display: true },
   "ui.nav_labels": { kind: "enum", values: ["icons", "full"], default: "icons", group: "appearance", help: "the sidebar: icons only (each name, key and badge on hover or focus), or icons and full names, which wrap rather than cut off (b switches)", display: true },
   "ui.nav_order": { kind: "navlayout", default: {}, group: "appearance", help: "the pages' order, kept per layout: the sidebar's { sections: [ids], pages: { section: [pages] } } and the top bar's flat top: [pages] (drag them; the number keys 1–9 follow the layout in use); a top bar never dragged follows the sidebar; empty = the built-in order", display: true },
+  // Page state (docs/layout.md, "Page state"): what the owner arranges on a page by hand. Edited on the page through
+  // PageState (public/uistate.js), seeded into the served page so the first paint is final; one line here per key.
+  "page.sidebar.folded": { kind: "string[]", default: [], group: "page", help: "the sidebar sections folded away (click a heading)", display: true },
+  "page.approvals.folded": { kind: "string[]", default: [], group: "page", help: "the project groups folded on Approvals (- is No project)", display: true },
+  "page.approvals.self_grants": { kind: "bool", default: true, group: "page", help: "Approvals → Grants shows only the grants agents made for themselves", display: true },
+  "page.next.open": { kind: "string[]", default: [], group: "page", help: "the focuses whose Next 3 fold is open on Approvals (none is no focus)", display: true },
+  "page.board.schedules": { kind: "enum", values: ["ours", "all"], default: "ours", group: "page", help: "the Board's Schedules card: ours, or every schedule", display: true },
+  "page.spend.by": { kind: "enum", values: ["item", "table", "pane", "project"], default: "pane", group: "page", help: "what Spend groups token usage by", display: true },
+  "page.resources.machine": { kind: "string", default: "", group: "page", help: "the machine Resources shows (empty = every machine; the URL's ?m= wins)", display: true },
   "ui.keymap": { kind: "keymap", default: {}, group: "appearance", help: "action → key overrides (empty = defaults)", display: true },
 };
 

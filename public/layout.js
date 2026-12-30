@@ -35,17 +35,23 @@
       return [b.id, { breakpoint: b.id, columns: b.columns, diff, custom: L.changes(diff) > 0, placements: L.order(placements) }];
     }));
   }
+  /** Take a GET /api/layouts answer (or the copy the server put into the page). */
+  function use(j) {
+    Object.assign(S, { user: j.user ?? null, cards: j.cards, layouts: j.layouts, presets: j.presets ?? [], local: !j.user });
+    if (S.local) resolveLocal();
+    S.loaded = true;
+  }
   async function load() {
     try {
       const r = await fetch("/api/layouts", { cache: "no-store" });
       const j = r.ok ? await r.json() : null;
       if (!j?.cards) throw new Error("no cards");
-      Object.assign(S, { user: j.user ?? null, cards: j.cards, layouts: j.layouts, presets: j.presets ?? [], local: !j.user });
-      if (S.local) resolveLocal();
-    } catch { Object.assign(S, { local: true, presets: [] }); if (S.cards.length) resolveLocal(); }
-    S.loaded = true;
+      use(j);
+    } catch { Object.assign(S, { local: true, presets: [], loaded: true }); if (S.cards.length) resolveLocal(); }
     loadData(true);
   }
+  // The served page carries the cards and layouts (server.ts), so the Board's first drawing is its grid.
+  if (globalThis.PageState?.seed.layouts?.cards) use(PageState.seed.layouts);
   /** What the query and metric cards show, read in one go at its own slow pace. */
   async function loadData(force = false) {
     if (!S.cards.some((c) => c.kind === "query" || c.kind === "metric")) return;

@@ -1,13 +1,13 @@
 // Next 3 per focus (next.ts, docs/work-items.md): the server ranks (/api/next, the same nextList as `board next`);
 // this file only draws it, in two places:
 //   NextView.cards(el): one card per focus on the Approvals page (Decide lane), its top 3 and a fold ("N more (k blocking)") that
-//     opens in place; whether a focus is open is this viewer's own (localStorage, one key per focus);
+//     opens in place; which focuses are open is the page.next.open setting (PageState, public/uistate.js);
 //   NextView.table(el): the Full list, the Board page's needs view (/work/board?view=needs&focus=…&state=…&kind=…
 //     &owner=…&sort=…): every row of one focus (or all), its filters and sort in the URL.
 (() => {
-  const FOLD = (f) => `chaos.next.open.${f ?? "none"}`;
-  const isOpen = (f) => { try { return localStorage.getItem(FOLD(f)) === "1"; } catch { return false; } };
-  const setOpen = (f, on) => { try { on ? localStorage.setItem(FOLD(f), "1") : localStorage.removeItem(FOLD(f)); } catch {} };
+  const OPEN = "page.next.open";
+  const isOpen = (f) => (SETTINGS[OPEN] ?? []).includes(f ?? "none");
+  const setOpen = (f, on) => PageState.update(OPEN, (l = []) => [...l.filter((x) => x !== (f ?? "none")), ...(on ? [f ?? "none"] : [])], { what: "the Next 3 folds" });
   const ago = (s) => (s < 5400 ? `${Math.max(1, Math.round(s / 60))} m` : s < 129600 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} d`);
   const FILTERS = { state: ["open", "blocking", "live", "older"], kind: ["any", "type", "decide", "fyi"], owner: ["any", "me", "agents"], sort: ["rank", "needs", "waits", "age"] };
   const LABEL = { owner: { me: "me (owner only)", agents: "agents" }, sort: { rank: "rank", needs: "kind first", waits: "most waiting", age: "oldest" } };

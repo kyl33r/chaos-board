@@ -376,20 +376,19 @@
     h("a", { "data-op": "show", class: `runitem ichip${i === 0 ? " primary" : ""}`, href: `/item/${id}`, title: i === 0 ? "its primary item" : "also works for this item", onclick: (e) => { e.preventDefault(); openDetails({ kind: "item", id }); } }, `#${id}`)));
   const itemFilter = () => { const v = new URLSearchParams(location.search).get("item"); return v ? Number(v) : null; };
 
-  // ---- the selection: one state for every section, in the URL (?m=) and remembered per viewer ----
-  const SEL_KEY = "chaos.resources.machine";
+  // ---- the selection: one state for every section, in the URL (?m=) and kept in page.resources.machine ----
   function selNow() {
     const q = new URLSearchParams(location.search);
     const v = q.get("m") ?? q.get("dev"); // ?dev= was the old device pill
     if (v != null) return v || null;
-    try { return localStorage.getItem(SEL_KEY) || null; } catch { return null; }
+    return SETTINGS["page.resources.machine"] || null;
   }
   function setSel(key) {
     const u = new URL(location.href);
     u.searchParams.delete("dev");
     key ? u.searchParams.set("m", key) : u.searchParams.delete("m");
     history.replaceState(history.state, "", u);
-    try { key ? localStorage.setItem(SEL_KEY, key) : localStorage.removeItem(SEL_KEY); } catch {}
+    PageState.set("page.resources.machine", key ?? "", { what: "the machine choice" });
     openSvc = null;
     rerender();
   }

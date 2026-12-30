@@ -147,6 +147,54 @@ its built-in place.
 `public/nav.js` the sidebar. `test/nav-order.test.ts` tests the order. `test/page-globals.test.ts` runs every
 page script in one shared scope, so a script that would fail to load is caught.
 
+## Page state (the owner, 2026-12-30)
+
+Everything the owner arranges on a page by hand lives in the settings table, goes into the page the server serves,
+and is edited through one client store. So the first paint already shows the saved arrangement, on a reload, a link
+that opens a new page and a new window alike: nothing paints the built-in order first and jumps.
+
+| What | Setting |
+|---|---|
+| The page order, per layout | `ui.nav_order` |
+| Top bar or sidebar, icons or names | `ui.nav_layout`, `ui.nav_labels` |
+| The sidebar's folded sections | `page.sidebar.folded` |
+| Theme, density, font size, motion, glow | `ui.theme`, `ui.density`, `ui.font_scale`, `ui.reduced_motion`, `ui.glow` |
+| Approvals: folded project groups, the self-grants filter | `page.approvals.folded`, `page.approvals.self_grants` |
+| Approvals: which focuses' Next 3 are open | `page.next.open` |
+| The Board's Schedules card: ours or all | `page.board.schedules` |
+| Spend's grouping | `page.spend.by` |
+| The machine Resources shows | `page.resources.machine` (the URL's `?m=` wins) |
+
+**The seam.** The server writes every setting, and the Board's cards and layouts (docs/board-layouts.md), into
+`<script id="page-seed" type="application/json">` at the top of the page (`seedJson` in `server.ts`, `<` escaped),
+and drops the body's `no-game` class when game mode is on. `public/uistate.js` reads it before any other script and
+is the one store, `PageState`:
+
+- `PageState.get(key)`, or `SETTINGS[key]` in the page scripts: the value, there from the first line of script.
+- `PageState.set(key, value, { what })` and `PageState.update(key, fn, { what })`: the page shows the change at once
+  and saves it through `settings.set`, one save at a time per key. A refused save puts the old value back and
+  toasts "couldn't save <what>: <why>". `PageState.reset(key)` puts the default back.
+- One event, `settingschange` (`detail.keys`), for every change, made on the page or read by `loadSettings()` (a
+  restore, an import, a reset-all); it fires only when a value really changed.
+
+**A new piece of page state** is one line in `settings.ts` (`page.<page>.<what>`, group `page`, `display: true`):
+read it with `SETTINGS[key]`, write it with `PageState.set`, and redraw on `settingschange`. It needs no storage,
+seeding or save code of its own. The page's HTML is never cached, so the next page served after a save carries it.
+
+The page state that browsers kept in `localStorage` before (the sidebar's folds, the Approvals folds and filter, the
+Next 3 folds, the Schedules card, Spend's grouping, the Resources machine) is adopted once, where the setting is still
+its default, and the browser's copy is dropped; the old appearance and theme mirrors are dropped too.
+
+**Not here, on purpose.** The Board's card layout keeps its own tables, with history, undo and presets per breakpoint
+(docs/board-layouts.md), and the maps keep `canvas_state` (docs/canvas.md); the page carries the card layout too, so
+the Board's grid is also final at first paint, and a map draws its pins from its first answer. Items' order is board
+data (`item.move`), not page state. The filter and the project scope stay in the URL and this browser
+(docs/projects.md), and a browser without a server identity keeps its card layout locally.
+
+`scripts/first-paint-e2e.ts` checks it in a real browser: each load's shell (the tabs in order, the layout, the folds,
+the theme, game mode, the Board's grid) is drawn once; `--url <board>` checks a running board read-only.
+`test/page-state.test.ts` tests the served seed and the store.
+
 ## The header (the owner, 2026-12-23)
 
 The header holds only three things: the page tabs (in the top layout), the Settings button, and the

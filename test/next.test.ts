@@ -133,7 +133,7 @@ test("Approvals gets the same pins and its own order: the ask kind before what w
   expect(v(ids.old).rank).toBeLessThan(v(ids.fyi).rank);
 });
 
-test("the page: cards on Approvals (Decide lane) with a per-viewer fold, a Full list link that carries its filters, the Board's needs view", () => {
+test("the page: cards on Approvals (Decide lane) with a fold kept in page.next.open, a Full list link that carries its filters, the Board's needs view", () => {
   const root = `${import.meta.dir}/..`, read = (f: string) => readFileSync(`${root}/${f}`, "utf8");
   const ctx: any = vm.createContext({ URL, location: { origin: "http://x", search: "" }, globalThis: {} });
   ctx.globalThis = ctx;
@@ -141,7 +141,8 @@ test("the page: cards on Approvals (Decide lane) with a per-viewer fold, a Full 
   expect(ctx.NextView.fullUrl("checkout")).toBe("/work/board?view=needs&focus=checkout");
   expect(ctx.NextView.fullUrl(null, { state: "blocking", kind: "any", owner: "me", sort: "waits" })).toBe("/work/board?view=needs&focus=none&state=blocking&owner=me&sort=waits");
   const js = read("public/next.js");
-  expect(js).toContain("const FOLD = (f) => `chaos.next.open.${f ?? \"none\"}`;"); // one localStorage key per focus, nothing on the server
+  expect(js).toContain('const OPEN = "page.next.open";'); // page state (docs/layout.md, "Page state"): one setting, through PageState
+  expect(js).not.toContain("localStorage");
   expect(js).toContain('fetch("/api/next")');
   const html = read("public/index.html");
   expect(html.indexOf('src="/next.js"')).toBeGreaterThan(-1);

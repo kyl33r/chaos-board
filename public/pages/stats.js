@@ -1,8 +1,8 @@
 // Stats page: token usage from Claude Code transcripts (one /api/stats payload), plus board activity.
 // Uses h() and toast() from app.js. Everything sits in this block so no globals leak.
 (() => {
-  let el = null, timer = null, by = "pane", data = null, jobs = null;
-  try { by = localStorage.getItem("stats.by") || by; } catch {}
+  let el = null, timer = null, data = null, jobs = null;
+  const by = () => SETTINGS["page.spend.by"] ?? "pane";
 
   const fmt = (n) => (n == null ? "–" : n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "K" : String(Math.round(n)));
   const dur = (s) => (s == null ? "–" : s < 3600 ? `${Math.round(s / 60)}m` : s < 86400 ? `${(s / 3600).toFixed(1)}h` : `${(s / 86400).toFixed(1)}d`);
@@ -111,11 +111,11 @@
 
   function render() {
     if (!el) return;
-    const set = (k, v) => { by = v; try { localStorage.setItem(`stats.${k}`, v); } catch {} load(); };
+    const setBy = (v) => { PageState.set("page.spend.by", v, { what: "Spend's grouping" }); load(); };
     const label = data?.usage?.since === "7d" ? "last 7 days" : "last 24 h"; // the window follows the filter's time
     const head = h("div", { class: "sect-head stats-head" },
       h("h2", {}, "Token usage ", h("span", { class: "muted" }, `top 25, ${label}`)),
-      h("div", { class: "ctl" }, seg("Group by", [["item", "item"], ["table", "table"], ["pane", "pane"], ["project", "project"]], by, (v) => set("by", v))));
+      h("div", { class: "ctl" }, seg("Group by", [["item", "item"], ["table", "table"], ["pane", "pane"], ["project", "project"]], by(), setBy)));
     if (!data) return el.replaceChildren(h("section", { class: "stats" }, head, h("p", { class: "muted" }, "Loading…")));
     // The filter module decides which rows show (by tags, pane, pane state, status); top 25 of those.
     const keepRows = (rows) => { const ids = new Set(Filter.view("stats", rows).visible); return rows.filter((x) => ids.has(x.kind === "table" ? `t:${x.name}` : x.kind === "project" ? `j:${x.name}` : x.kind === "item" ? `i:${x.id}` : `p:${x.pane ?? x.name}:${x.at ?? ""}`)); };
@@ -177,7 +177,7 @@
     const mine = ++seq;
     render();
     try {
-      const r = await fetch(`/api/stats?by=${by}&f=${encodeURIComponent(Filter.query())}`); // the server picks the window from the filter's time
+      const r = await fetch(`/api/stats?by=${by()}&f=${encodeURIComponent(Filter.query())}`); // the server picks the window from the filter's time
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || "stats failed");
       if (mine === seq) data = j;

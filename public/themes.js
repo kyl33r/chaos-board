@@ -1,7 +1,7 @@
 // Themes: one token map per theme, all in this file. `bun themes.ts` turns them into
 // public/themes.css (one `[data-theme="<id>"]` block each); test/themes.test.ts checks contrast.
-// Loaded in <head> so the saved theme applies before first paint.
-// Choice order: ?theme=<id> > the browser's saved choice > "system" (follow the OS light/dark).
+// Loaded in <head>; public/appearance.js applies the ui.theme setting from the served page before first paint.
+// Choice order: ?theme=<id> > the ui.theme setting > "system" (follow the OS light/dark).
 // Sources and licences of ported palettes: THEMES.md.
 (() => {
   const TAG_LIGHT = ["#3355cc", "#2f8a4c", "#b3541e", "#a33ea1", "#0f7f8a", "#8a6d00", "#c0392b", "#6a4cc4"];
@@ -74,21 +74,16 @@
   const SYSTEM = { id: "system", name: "System", dark: false };
   const CHOICES = [SYSTEM, ...THEMES];
   const byId = (id) => CHOICES.find((t) => t.id === id) ?? null;
-  const store = {
-    get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
-    set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
-  };
 
   const Themes = (globalThis.Themes = {
     THEMES, CHOICES, byId,
     /** The chosen id ("system" when none). */
     current() { return document.documentElement.dataset.theme || "system"; },
-    /** Apply a theme now; `save` remembers it for this browser. */
-    apply(id, save = true) {
+    /** Apply a theme now (the ui.theme setting keeps the choice). */
+    apply(id) {
       const t = byId(id) ?? SYSTEM;
       const root = document.documentElement;
       if (t.id === "system") delete root.dataset.theme; else root.dataset.theme = t.id;
-      if (save) store.set("theme", t.id);
       document.dispatchEvent(new CustomEvent("themechange", { detail: t }));
       return t;
     },
@@ -100,13 +95,10 @@
     glow() { return document.documentElement.dataset.glow === "on"; },
     setGlow(on) {
       if (on) document.documentElement.dataset.glow = "on"; else delete document.documentElement.dataset.glow;
-      store.set("theme-glow", on ? "on" : "off");
     },
   });
 
   if (typeof document === "undefined") return;
   const qs = new URLSearchParams(location.search).get("theme");
-  if (qs && byId(qs)) Themes.apply(qs, false);
-  else if (byId(store.get("theme"))) Themes.apply(store.get("theme"), false);
-  if (store.get("theme-glow") === "on") document.documentElement.dataset.glow = "on";
+  if (qs && byId(qs)) Themes.apply(qs);
 })();

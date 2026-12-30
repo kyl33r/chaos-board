@@ -40,8 +40,6 @@
   const inScope = (facts) => globalThis.Projects?.inScope(facts) ?? true;
   const midnight = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return Math.floor(d / 1000); };
   const copy = (line, what) => navigator.clipboard?.writeText(line).then(() => toast(`copied: ${line}${what ? ` (${what})` : ""}`), () => toast("couldn't copy", "err"));
-  const pref = (k) => { try { return localStorage.getItem(k); } catch { return null; } }; // per-viewer display choices
-  const setPref = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
   const onBoard = () => (typeof currentPage !== "function" || currentPage() === "board") && document.visibilityState !== "hidden";
   const viewHref = (v) => Route.href(v, {});
   const top = (xs, k) => ({ shown: xs.slice(0, k), more: Math.max(0, xs.length - k) });
@@ -215,10 +213,10 @@
       tools: sparkline(burnOf(), { label: "use per hour over 24 h" }), empty: "no usage in 24 h",
       rows: rows.map((r, k) => row({ n: k + 1, text: r.name, href: r.id ? Route.href("item", { id: r.id }) : viewHref("spend"), op: "show", title: r.name, meta: [r.spend_usd != null ? `$${r.spend_usd}` : null, tok(r.weighted)] })) });
   }
-  const schedulesAll = () => pref("chaos.glance.schedules") === "all";
+  const schedulesAll = () => SETTINGS["page.board.schedules"] === "all";
   function schedulesToggle(s, all) {
     return h("button", { type: "button", class: "chip", "data-op": "ui:display", "aria-pressed": String(all), title: all ? "show only ours" : "also show the system's and others' schedules",
-      onclick: (e) => { e.stopPropagation(); setPref("chaos.glance.schedules", all ? "ours" : "all"); render(); } }, all ? "all" : `ours · +${s.others}`);
+      onclick: (e) => { e.stopPropagation(); PageState.set("page.board.schedules", all ? "ours" : "all", { what: "the Schedules card's scope" }); } }, all ? "all" : `ours · +${s.others}`);
   }
   function schedulesTile() {
     if (!D.schedules) return widget({ id: "schedules", view: "schedules", op: "schedules", title: "Schedules", empty: "reading schedules…" });
@@ -277,7 +275,7 @@
     const compact = document.documentElement.dataset.density === "compact";
     return h("div", { class: "gtools" },
       D.health?.preview ? h("span", { class: "chip gpreview", title: "a copy of the board, read only: nothing you press here reaches a pane, a host or the live board" }, "preview") : null,
-      h("button", { type: "button", class: "chip", "data-op": "settings.set", "aria-pressed": String(compact), title: "row density (ui.density)", onclick: () => saveSetting("ui.density", compact ? "comfortable" : "compact").then(render) }, compact ? "compact" : "comfortable"),
+      h("button", { type: "button", class: "chip", "data-op": "settings.set", "aria-pressed": String(compact), title: "row density (ui.density)", onclick: () => PageState.set("ui.density", compact ? "comfortable" : "compact", { what: "row density" }) }, compact ? "compact" : "comfortable"),
       h("a", { "data-op": "game.map", class: "chip", href: "/game/map", title: "the Map page" }, "Map ↗"));
   }
   function render() {

@@ -56,11 +56,10 @@ const NavBar = (() => {
   const SETTING = "ui.nav_order";
   const lay = () => Keymap.layout(SETTINGS[SETTING]);
   const shown = (p) => p !== "map" || !document.body.classList.contains("no-game");
-  const pref = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
-  const setPref = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
   // Icons only, or icons and full names (ui.nav_labels): a setting, so it follows the owner to every browser.
   const isWide = () => SETTINGS["ui.nav_labels"] === "full";
-  let folded = new Set(JSON.parse(pref("chaos.sidebar.folded", "[]")));
+  const FOLDED = "page.sidebar.folded"; // the sections folded away, a setting like the order
+  const folded = () => new Set(SETTINGS[FOLDED] ?? []);
   const badges = {}; // page → { n, risky, dot, title }
   const icon = (p) => (SETTINGS["ui.icons"]?.[`page.${p}`]) || PAGE_META[p].icon;
 
@@ -143,30 +142,20 @@ const NavBar = (() => {
     };
     bar.replaceChildren(h("nav", { id: "nav", "aria-label": "Pages" },
       ...l.filter((sec) => sec.pages.some(shown)).map((sec) => {
-        const isFolded = folded.has(sec.id) && sec.pages.length > 1;
+        const isFolded = folded().has(sec.id) && sec.pages.length > 1;
         const roll = sec.pages.reduce((s, p) => s + (badges[p]?.n ?? 0), 0), dot = sec.pages.some((p) => badges[p]?.dot);
         return h("div", { class: `sbsec${isFolded ? " folded" : ""}`, "data-section": sec.id, draggable: sec.pages.length > 1 ? "true" : null },
           sec.pages.length > 1 ? h("button", { class: "sbhead", "data-op": "ui:nav", type: "button", title: `${sec.label}${isFolded ? " (folded: click to open)" : ""}`, "aria-expanded": String(!isFolded),
-            onclick: () => { isFolded ? folded.delete(sec.id) : folded.add(sec.id); setPref("chaos.sidebar.folded", JSON.stringify([...folded])); render(); } },
+            onclick: () => PageState.update(FOLDED, (l = []) => (isFolded ? l.filter((x) => x !== sec.id) : [...l, sec.id]), { what: "the sidebar's folds" }) },
             h("span", { class: "sbheadtext" }, sec.label), isFolded && roll ? h("span", { class: "sbbadge" }, String(roll)) : isFolded && dot ? h("span", { class: "sbdot" }) : null) : null,
           ...(isFolded ? [] : sec.pages.map((p) => item(sec, p))));
       }),
       h("button", { class: "sbtoggle", "data-op": "ui:nav", type: "button", title: `${wide ? "Icons only" : "Icons and names"} (${Keymap.display(Keymap.keyFor("nav.toggle") ?? "b")})`, "aria-pressed": String(wide), onclick: toggle }, h("span", { class: "sbicon" }, wide ? "«" : "»"), h("span", { class: "sblabel" }, h("span", { class: "sbname" }, wide ? "Icons only" : "Icons and names")))));
   }
-  async function toggle() {
-    SETTINGS["ui.nav_labels"] = isWide() ? "icons" : "full";
-    render();
-    const r = await saveSetting("ui.nav_labels", SETTINGS["ui.nav_labels"]);
-    if (!r.ok) toast(`couldn't save the sidebar labels: ${r.error}`, "err");
-  }
+  const toggle = () => PageState.set("ui.nav_labels", isWide() ? "icons" : "full", { what: "the sidebar labels" });
   // Each layout keeps its own order in ui.nav_order: the sidebar's sections and pages, and the top bar's flat
   // list (top). Saving one leaves the other as it was.
-  async function store(value, what) {
-    SETTINGS[SETTING] = value;
-    render();
-    const r = await saveSetting(SETTING, value);
-    if (!r.ok) toast(`couldn't save the ${what} order: ${r.error}`, "err");
-  }
+  const store = (value, what) => PageState.set(SETTING, value, { what: `the ${what} order` });
   const save = (next) => store(Keymap.toSaved(next, SETTINGS[SETTING]), "sidebar");
   function saveTop(order) {
     if (JSON.stringify(order) === JSON.stringify(Keymap.topOrder(SETTINGS[SETTING]))) return false;
@@ -308,8 +297,8 @@ refreshNeedsBadge();
 setInterval(refreshNeedsBadge, 60_000);
 
 // Themes live in Settings → Appearance (the same swatches); the theme.cycle key (Shift+T) cycles them
-// anywhere except while typing. The choice is saved to the ui.theme setting (and mirrored per browser for
-// the first paint); ?theme=<id> wins on load.
+// anywhere except while typing. The choice is saved to the ui.theme setting, which the served page carries
+// for the first paint; ?theme=<id> wins on load.
 (() => {
   const el = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); e.append(...kids); return e; };
   globalThis.ThemeSwatch = (t) => {
@@ -324,7 +313,7 @@ setInterval(refreshNeedsBadge, 60_000);
     if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
     e.preventDefault();
     const t = Themes.cycle(1);
-    saveSetting("ui.theme", t.id);
+    PageState.set("ui.theme", t.id, { what: "the theme" });
     if (typeof toast === "function") toast(`Theme: ${t.name}`);
   });
 })();

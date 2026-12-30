@@ -323,8 +323,7 @@ in anything: an item with no priority ranks by what waits on it and its age.
 filters in the URL: `state` (open, blocking, live, older), `kind` (any, type, decide, fyi), `owner` (any; me: a
 line only the owner types; agents: the rest) and `sort` (rank; needs: the ask kind first; waits; age).
 
-**Fold state** is this browser's: one localStorage key per focus (`chaos.next.open.<tag>`). The server keeps
-none.
+**Fold state** is the `page.next.open` setting: the focuses whose fold is open (docs/layout.md, "Page state").
 
 **Agents.** `chaos next [--focus F] [--n 3]` prints the same rows; `--n 0` prints every row, `--focus none` the
 rows in no focus, and `--json` returns `{focuses: [{focus, title, goal, total, blocking, next: [{id, ask, line,
