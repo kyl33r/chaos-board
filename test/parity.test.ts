@@ -46,6 +46,7 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/projects": ["projects"],
   "/api/schedules": ["schedules"],
   "/api/goals": ["goals"],
+  "/api/overview": ["compute", "run.list", "decisions", "goals", "schedules", "decide.review", "grants.review", "grants", "secret.list", "stats"], // the glance's reads in one answer (snapshot.ts)
   "/api/central-secrets": ["secrets.status"],
   "/api/game": ["game.status"],
   "/api/game/map": ["game.map"],

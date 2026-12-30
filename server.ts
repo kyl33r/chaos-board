@@ -15,6 +15,7 @@ import { noteWatch, startPoller } from "./procs";
 import { ensureToken } from "./runs";
 import { underService } from "./service";
 import { needsReview } from "./perm-journal";
+import { overview, serveOverview } from "./snapshot";
 
 const PUBLIC = `${import.meta.dir}/public`;
 
@@ -126,6 +127,8 @@ export function serve(port: number) {
       // The Compute page is open: read processes at procs.poll_s. The Board's glance (?glance=1) reads the same data at the
       // poller's own pace, so it never speeds the poller up.
       if ((url.pathname === "/api/compute" || url.pathname === "/api/runs") && !url.searchParams.has("glance")) noteWatch();
+      // The Board's glance: every widget's data in one answer, from server-side snapshots (snapshot.ts).
+      if (url.pathname === "/api/overview") return overview(db, url, req, (path) => server.fetch(new Request(`${url.origin}${path}`)));
       if (url.pathname.startsWith("/api/")) {
         useProjects(() => projectIndex(db)); // read only if a project filter is set
         for (const p of PAGES) {
@@ -202,5 +205,9 @@ export function serve(port: number) {
       return staticFile(f, url, req);
     },
   });
+  serveOverview((path) => server.fetch(new Request(`http://${CONFIG.bind}:${server.port}${path}`)));
+  // Build the glance's snapshots once at start (its slow reads in the background), so the first Board page paints from
+  // them instead of waiting on ssh and fleetq. A read like any page's, so a preview does it too.
+  setTimeout(() => server.fetch(new Request(`http://${CONFIG.bind}:${server.port}/api/overview`)).catch(() => {}), 1000);
   console.log(`${PRODUCT.name} on http://${CONFIG.bind}:${server.port}`);
 }

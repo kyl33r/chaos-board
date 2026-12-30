@@ -12,7 +12,8 @@
   const ROUTE_NOW = Route.parse(location.pathname, location.search) ?? { view: "board", params: {} };
   const D = {}; // source → its last answer
   const at = {}; // source → when it was read (ms)
-  // Each source and how often the glance reads it. The subpages' own cadence is the same or faster.
+  // Each source and how often the glance read it on its own. The server's overview (snapshot.ts OVERVIEW_SOURCES)
+  // serves the same keys from one answer; a key it does not list is still read here, at this pace.
   const SOURCES = {
     compute: { url: "/api/compute?glance=1", every: 30_000 },
     runs: { url: "/api/runs?glance=1", every: 30_000 },
@@ -313,23 +314,45 @@
     next.focus(); next.scrollIntoView({ block: "nearest" });
   }, true);
 
-  // ---- reading: each source at its own pace, only while the Board is on screen ----
-  let busy = false;
-  async function tick(force = false) {
-    if (busy || !onBoard()) return;
-    busy = true;
-    const now = Date.now(), due = Object.entries(SOURCES).filter(([k, s]) => (!s.only || s.only === ROUTE_NOW.view) && (force || !at[k] || now - at[k] >= s.every));
-    try {
-      await Promise.all(due.map(async ([k, s]) => { at[k] = now; try { const r = await fetch(s.url); if (r.ok) D[k] = await r.json(); } catch { /* keep the last answer */ } }));
-      if (globalThis.Moves?.load && (force || !at.moves || now - at.moves >= 30_000)) { at.moves = now; await Moves.load(); }
-      if (hasPanesAudit == null) { try { hasPanesAudit = ((await (await fetch("/api/ops")).json()).ops ?? []).includes(PANES_AUDIT); } catch { hasPanesAudit = false; } }
-      if (hasPanesAudit && (force || !at.panes || now - at.panes >= 60_000)) { at.panes = now; const r = await op(PANES_AUDIT, {}, { quiet: true, refresh: false }); if (r.ok) D.panes = r.result; }
-      render();
-    } finally { busy = false; }
+  // ---- reading: one answer for every widget, from the server's snapshots (snapshot.ts, docs/performance.md) ----
+  // GET /api/overview hands out what each SOURCES url answers, rebuilt on the server only when its tables change or
+  // its time runs out; ?have= sends back the mark of what this page holds, so only changed sources come back and
+  // nothing changed is a 304. The live stream says `overview` when a source changes (app.js relays it), so the timer
+  // below is only a fallback. A source the server does not know (a widget newer than it) is read on its own.
+  let busy = false, again = false, mark = "", known = null;
+  async function overview() {
+    const r = await fetch(`/api/overview${mark ? `?have=${encodeURIComponent(mark)}` : ""}`, { cache: "no-store" });
+    if (r.status === 304) return false;
+    if (!r.ok) { known = null; return false; }
+    const o = await r.json();
+    mark = o.mark;
+    known = new Set(o.known);
+    for (const [k, v] of Object.entries(o.sources)) D[k] = v;
+    return Object.keys(o.sources).length > 0;
   }
+  async function tick(force = false) {
+    if (busy) { again = true; return; }
+    if (!onBoard()) return;
+    busy = true;
+    const now = Date.now();
+    try {
+      let changed = false;
+      try { changed = await overview(); } catch { known = null; /* keep the last answers */ }
+      const due = Object.entries(SOURCES).filter(([k, s]) => (!s.only || s.only === ROUTE_NOW.view) && !known?.has(k) && (force || !at[k] || now - at[k] >= s.every));
+      await Promise.all(due.map(async ([k, s]) => { at[k] = now; try { const r = await fetch(s.url); if (r.ok) { D[k] = await r.json(); changed = true; } } catch { /* keep the last answer */ } }));
+      if (globalThis.Moves?.load && (force || !at.moves || now - at.moves >= 30_000)) { at.moves = now; await Moves.load(); changed = true; }
+      if (hasPanesAudit == null) { try { hasPanesAudit = ((await (await fetch("/api/ops")).json()).ops ?? []).includes(PANES_AUDIT); } catch { hasPanesAudit = false; } }
+      if (hasPanesAudit && (force || !at.panes || now - at.panes >= 60_000)) { at.panes = now; const r = await op(PANES_AUDIT, {}, { quiet: true, refresh: false }); if (r.ok) { D.panes = r.result; changed = true; } }
+      if (changed || force) render();
+    } finally { busy = false; if (again) { again = false; tick(); } }
+  }
+  let pushed = null;
+  /** The live stream's `overview` (app.js): a source changed on the server; read once the burst settles. */
+  const onPush = () => { clearTimeout(pushed); pushed = setTimeout(() => tick(), 150); };
   globalThis.Glance = { widget, row, render, tick, popover, data: D };
   render();
-  addEventListener("DOMContentLoaded", () => { tick(true); setInterval(tick, 10_000); });
+  addEventListener("DOMContentLoaded", () => { tick(true); setInterval(tick, 30_000); });
+  document.addEventListener("live:overview", onPush);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") tick(); });
   document.addEventListener("settingschange", render);
   addEventListener("DOMContentLoaded", () => globalThis.Filter?.subscribe?.("board", render));

@@ -23,6 +23,12 @@ function send(c: ReadableStreamDefaultController<Uint8Array>, text: string) {
 
 function stop() { if (timer) clearInterval(timer); timer = null; }
 
+/** Send one event to every open window (snapshot.ts: a glance source got a new answer). */
+export function broadcast(event: string, data: unknown) { for (const c of clients) send(c, `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); }
+const ticks: ((db: Database) => void)[] = [];
+/** Run fn on every watcher tick, only while a window listens (snapshot.ts keeps watched snapshots warm). */
+export function onLiveTick(fn: (db: Database) => void) { ticks.push(fn); }
+
 function start(db: Database) {
   if (timer) return;
   last = version(db);
@@ -39,6 +45,7 @@ function start(db: Database) {
       return;
     }
     warned = false;
+    for (const f of ticks) { try { f(db); } catch (e) { if (/closed/i.test(String(e))) { stop(); return; } } }
     for (const p of pushes) { lastView = p.id; for (const c of clients) send(c, `event: view\ndata: ${JSON.stringify(p)}\n\n`); }
     if (v.seq !== last.seq || v.panes !== last.panes) {
       const kind = v.seq !== last.seq ? "write" : "panes";

@@ -235,6 +235,7 @@ function openStream() {
   live.addEventListener("view", (e) => { const p = JSON.parse(e.data); globalThis.View?.receive(p); liveBus?.postMessage({ view: p }); });
   live.addEventListener("hello", () => { document.documentElement.dataset.live = "on"; stampUpdated(); });
   live.addEventListener("beat", () => { liveHeard = Date.now(); liveBus?.postMessage("beat"); });
+  live.addEventListener("overview", () => { document.dispatchEvent(new Event("live:overview")); liveBus?.postMessage({ overview: 1 }); });
   live.onerror = () => { document.documentElement.dataset.live = "off"; stampUpdated(); };
 }
 function startLive() {
@@ -242,6 +243,7 @@ function startLive() {
     liveBus?.addEventListener("message", (e) => {
       document.documentElement.dataset.live = "on"; liveHeard = Date.now();
       if (e.data?.view) globalThis.View?.receive(e.data.view); // a view pushed from the CLI (view.js)
+      else if (e.data?.overview) document.dispatchEvent(new Event("live:overview")); // a glance source changed (glance.js)
       else if (e.data !== "beat") onLiveChange();
     });
     if (navigator.locks && liveBus) {
