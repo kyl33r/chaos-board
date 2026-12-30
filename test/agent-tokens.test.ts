@@ -42,7 +42,7 @@ describe("tokens", () => {
     expect(guessed).toMatchObject({ actor: "cli:pane-delta", guessed: true });
     const warned = (await call(db, "approval.request", { what: "hold #" + ITEM }, guessed)) as any;
     expect(warned.request).toMatchObject({ pane: "pane-delta", by: "cli:pane-delta (unknown: no token)" });
-    await call(db, "decide", { title: "Use the short name", project: "all", kind: "decision", basis: "default" }, guessed);
+    await call(db, "decide", { title: "Use the short name", project: "all", kind: "decision", basis: "default", recommended: "the short name", chosen: "the short name" }, guessed);
     expect(db.query<{ actor: string }, []>("SELECT actor FROM decisions ORDER BY id DESC LIMIT 1").get()!.actor).toBe("cli:pane-delta (unknown: no token)");
     await call(db, "settings.set", { key: "agents.tokens", value: "enforce" }, OWNER);
     await expect(call(db, "approval.request", { what: "merge !123 at abcdef12" }, guessed)).rejects.toThrow(/unknown agent/);
@@ -142,7 +142,7 @@ test("a plain script with the master's token can relay; one without can't", () =
 
 test("a running pane picks up its token file with no restart: the master writes it with --file, 0600", () => {
   const tok = mint(db, OWNER, { pane: "pane-master", master: true, ownerAtTerminal: true }).token;
-  const decideAs = (pane: string) => script(["decide", "Keep the short name", "--project", "all", "--kind", "decision", "--basis", "default"], undefined, pane);
+  const decideAs = (pane: string) => script(["decide", "Keep the short name", "--project", "all", "--kind", "decision", "--basis", "default", "--recommended", "the short name", "--chosen", "the short name"], undefined, pane);
   expect(decideAs("pane-eps").text).toContain("pane-eps (unknown: no token)");
   const m = script(["token", "mint", "pane eps", "--file"], tok);
   expect(m.code).toBe(0);

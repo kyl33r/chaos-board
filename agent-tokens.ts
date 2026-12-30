@@ -24,6 +24,7 @@ import { PRODUCT, inData } from "./config";
 import { getSetting } from "./settings";
 import { BoardError, logEvent, type Ctx } from "./store";
 import { nowS } from "./clock";
+import * as gl from "./grant-ledger";
 
 export const ENV = `${PRODUCT.envPrefix}_AGENT_TOKEN`, ENV_FILE = `${PRODUCT.envPrefix}_AGENT_TOKEN_FILE`;
 export type TokenRole = "agent" | "master";
@@ -137,10 +138,13 @@ export function revoke(db: Database, ctx: Ctx, which: unknown, now = nowS()) {
   ensure(db);
   const s = String(which ?? "").trim();
   const byId = /^t?(\d+)$/i.exec(s);
-  const n = byId
-    ? db.run("UPDATE agent_tokens SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL", [now, ctx.actor, Number(byId[1])]).changes
-    : db.run("UPDATE agent_tokens SET revoked_at = ?, revoked_by = ? WHERE pane = ? AND revoked_at IS NULL", [now, ctx.actor, s]).changes;
-  if (!n) throw new BoardError(`no live token for ${s}`, "not_found", `${PRODUCT.cli} token list`);
+  const live = db.query<{ id: number; pane: string }, [number | string]>(`SELECT id, pane FROM agent_tokens WHERE ${byId ? "id" : "pane"} = ? AND revoked_at IS NULL`).all(byId ? Number(byId[1]) : s);
+  if (!live.length) throw new BoardError(`no live token for ${s}`, "not_found", `${PRODUCT.cli} token list`);
+  const n = live.length;
+  for (const t of live) {
+    db.run("UPDATE agent_tokens SET revoked_at = ?, revoked_by = ? WHERE id = ?", [now, ctx.actor, t.id]);
+    gl.record(db, ctx, { event: "revoke", source: "token", ref: t.id, command: `token revoke ${s}`, holder: t.pane }, now);
+  }
   logEvent(db, ctx, {}, `agent token for ${s} revoked`);
   return { revoked: n, compact: `revoked: ${s} is an unknown agent until it gets a new token` };
 }

@@ -292,7 +292,7 @@ export const LEDGERED_COMMANDS: readonly string[] = [
   "resources.storage.grant", "resources.storage.revoke", "resources.memory.grant", "resources.memory.revoke", "resources.cpu.grant", "resources.cpu.revoke", "resources.gpu.grant", "resources.gpu.revoke",
   "storage.clean.revoke", "settings.set", "settings.reset", "grants.revoke", "grants.reviewed",
   "ops grant", "ops revoke", "ops halt", "ops resume", "ops clear", "perms allow", "perms ask", "perms deny", "perms rm", "perms accept", "perms mode", "perms review accept", "perms review revoke",
-  "approve", "approval enroll", "approval passkey revoke",
+  "approve", "approval enroll", "approval passkey revoke", "approval.relay", "token.revoke",
 ];
 
 // ---- commands ----
