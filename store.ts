@@ -83,6 +83,8 @@ export interface Ctx {
   token?: number;
   /** Set by actorFor when the pane was read from the environment (OM_PANE, cmux) with no token: the calls that matter see an unknown agent. */
   guessed?: boolean;
+  /** Set by actorFor when the pane was read from its cmux surface (CMUX_SURFACE_ID names a pane the board knows, and OM_PANE, if set, agrees): the only claim a pane's token file is handed to (agent-tokens.ts withPaneFile). */
+  surface?: string | null;
 }
 export const UI: Ctx = { actor: "ui", role: "owner" };
 export const IMPORT: Ctx = { actor: "import", role: "import" };

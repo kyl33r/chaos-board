@@ -183,7 +183,7 @@ the owner's quoted words as a single-use approval ("Relayed by the master").
 | Channel | Can an agent on this machine produce it? | Usable as owner proof? |
 | --- | --- | --- |
 | A terminal with a tty and no pane id (`cli:owner`) | No (agents run without a tty, with a pane id) | Yes, as today |
-| The board page in a browser (`fromBrowserUi`: same-origin header, page token) | **Yes.** The token is in the page HTML and in the database; curl can send any header | No |
+| The board page in a browser (`fromBrowserUi`: same-origin header, page token) | **Yes.** The token is in the page HTML and in the database; curl can send any header | No: the owner's session is (docs/permissions.md, "Who an HTTP request is") |
 | A `!` line the owner types in the master pane | **Yes** (see below) | No |
 | Words the owner types to the master, relayed by the master | **Yes.** The board sees only the master's command | No |
 | A passkey signature made on the owner's phone with Face ID or Touch ID | No: the private key never leaves the phone's secure hardware, and each signature needs the owner's biometric | **Yes** |
@@ -340,9 +340,13 @@ see "Agent tokens".
 
 The board issues each agent (pane) a token and keeps only its sha256 in `agent_tokens`. A process carries it in
 `CHAOS_AGENT_TOKEN`, or in a file named by `CHAOS_AGENT_TOKEN_FILE`. With neither set, the CLI and the MCP server
-read the pane's own token file, `<data dir>/agent-tokens/<pane>` (0600, in a 0700 folder), on every call, so a
-running pane gets its token without a restart. That file counts only if its token names that same pane. The value
-is never journaled, listed or logged.
+read the pane's own token file, `<data dir>/agent-tokens/<pane>/token` (0600, in a 0700 folder of its own), on
+every call, so a running pane gets its token without a restart. The file is bound to the cmux surface the pane ran on
+when it was written, and counts only for a caller on that surface whose token names that same pane. A caller that
+names its pane only with `OM_PANE`, or whose `OM_PANE` names a pane other than its surface's, gets no token from a
+file; nor does a file that another user, or anyone but its owner, can read. A pane the board knows no surface for
+gets no file: `--file` is refused before a token is minted (use `--out` or `-- <command…>`). The value is never
+journaled, listed or logged.
 
 ```
 chaos token mint <pane> [--master]          the owner, at a terminal of their own: shows it once, as an export line

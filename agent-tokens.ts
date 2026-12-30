@@ -6,8 +6,11 @@
 //   chaos token mint <pane> [--master]            the owner, at a terminal: prints the export line once
 //   chaos token mint <pane> -- <command…>         the owner or the master: runs the command with the token in its env
 //   chaos token mint <pane> --out <file>          the owner or the master: writes it to a new 0600 file (CHAOS_AGENT_TOKEN_FILE)
-//   chaos token mint <pane> --file                the owner or the master: writes the pane's own 0600 file in the board's
-//                                                 data dir, which a running pane picks up on its next call, no restart
+//   chaos token mint <pane> --file                the owner or the master: writes the pane's own 0600 file (in a 0700
+//                                                 folder of its own in the board's data dir), bound to the cmux surface
+//                                                 the pane runs on; that pane picks it up on its next call, no restart.
+//                                                 The board hands the file's token only to a caller whose cmux surface is
+//                                                 that one: OM_PANE alone, or an OM_PANE that names another pane, gets none
 //   chaos token list | chaos token revoke <pane|id>
 //
 // The board keeps only the token's sha256. The value is never journaled, logged or listed. Every agent runs as the
@@ -18,7 +21,7 @@
 // enforce makes it an unknown agent; off does neither. Relaying always needs the master's token.
 import type { Database } from "bun:sqlite";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import type { Command } from "./api";
 import { PRODUCT, inData } from "./config";
 import { getSetting } from "./settings";
@@ -33,6 +36,8 @@ export interface AgentToken { id: number; pane: string; role: TokenRole; at: num
 export function ensure(db: Database) {
   db.exec(`CREATE TABLE IF NOT EXISTS agent_tokens (id INTEGER PRIMARY KEY, pane TEXT NOT NULL, role TEXT NOT NULL, hash TEXT NOT NULL UNIQUE,
     at INTEGER NOT NULL, by TEXT NOT NULL, last_used INTEGER, revoked_at INTEGER, revoked_by TEXT)`);
+  // The surface a pane's token file was written for (writePaneFile): withPaneFile hands it only to a caller on it.
+  if (!db.query<{ name: string }, []>("PRAGMA table_info(agent_tokens)").all().some((c) => c.name === "file_surface")) db.exec("ALTER TABLE agent_tokens ADD COLUMN file_surface TEXT");
 }
 
 const hashOf = (t: string) => createHash("sha256").update(t).digest("hex");
@@ -71,23 +76,45 @@ export function carried(env: Record<string, string | undefined>): string | null 
   return null;
 }
 
-/** The pane's own token file in the board's data dir (0600, in a 0700 dir). */
-export const fileFor = (pane: string) => inData(`agent-tokens/${encodeURIComponent(pane)}`);
+/** The pane's own folder in the board's data dir (0700), and its token file in it (0600). */
+export const dirFor = (pane: string) => inData(`agent-tokens/${encodeURIComponent(pane)}`);
+export const fileFor = (pane: string) => `${dirFor(pane)}/token`;
 
-/** Write the pane's token file, replacing any old one in one step. */
-export function writePaneFile(pane: string, value: string): string {
-  const path = fileFor(pane), dir = path.slice(0, path.lastIndexOf("/"));
+/** The cmux surface a pane's token file is bound to: the one the board sees the pane on now. Checked before minting. */
+export function fileSurface(db: Database, pane: unknown): string {
+  const p = paneName(pane);
+  const surface = db.query<{ surface: string | null }, [string]>("SELECT surface FROM panes WHERE name = ? AND state != 'gone' AND surface IS NOT NULL AND surface != '' ORDER BY rowid DESC").get(p)?.surface;
+  if (!surface) throw new BoardError(`the board knows no cmux surface for ${p}, so its token file could be claimed by any process`, "invalid", `${PRODUCT.cli} token mint ${p} --out <new file>, or ${PRODUCT.cli} token mint ${p} -- <command…>`);
+  return surface;
+}
+
+/**
+ * Write the pane's token file, replacing any old one in one step, and bind the token to the cmux surface the pane runs on
+ * now. A pane the board knows no surface for gets no file: it is started with the token instead (--out, or -- <command>).
+ */
+export function writePaneFile(db: Database, row: AgentToken, value: string): string {
+  ensure(db);
+  const surface = fileSurface(db, row.pane);
+  const dir = dirFor(row.pane), path = fileFor(row.pane);
+  try { if (lstatSync(dir).isFile() || lstatSync(dir).isSymbolicLink()) rmSync(dir); } catch { /* none yet */ } // the old layout: a file where the folder goes
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, value + "\n", { mode: 0o600, flag: "w" });
+  chmodSync(tmp, 0o600);
   renameSync(tmp, path);
+  db.run("UPDATE agent_tokens SET file_surface = ? WHERE id = ?", [surface, row.id]);
   return path;
 }
 
-/** The token in a pane's own file, or null. */
+/** The token in a pane's own file, or null: only a regular file of this user's, readable by nobody else, in a folder only this user opens. */
 export function paneFileToken(pane: string): string | null {
-  try { return readFileSync(fileFor(pane), "utf8").trim() || null; } catch { return null; }
+  try {
+    const uid = process.getuid?.() ?? -1;
+    const d = lstatSync(dirFor(pane)), f = lstatSync(fileFor(pane));
+    if (!d.isDirectory() || !f.isFile() || (d.mode & 0o077) || (f.mode & 0o077) || (uid >= 0 && (d.uid !== uid || f.uid !== uid))) return null;
+    return readFileSync(fileFor(pane), "utf8").trim() || null;
+  } catch { return null; }
 }
 
 /** A carried token → its live row, or null (unknown, revoked). Marks it used. */
@@ -121,13 +148,19 @@ export function verified(db: Database, ctx: Ctx): Ctx {
   return { actor: `${via}:unknown`, role: "agent", session: null, reason: ctx.reason };
 }
 
-/** A guessed caller whose pane now has a token file (minted with --file): the pane that token names. */
+/**
+ * A guessed caller whose pane has a token file (minted with --file): the pane that token names, but only for the pane it
+ * was written for. The caller's pane must come from its cmux surface (OM_PANE alone is a claim anyone can make), and that
+ * surface must be the one the file was bound to; otherwise the caller stays as it was, without the token.
+ */
 export function withPaneFile(db: Database, ctx: Ctx): Ctx {
-  if (!ctx.guessed) return ctx;
+  if (!ctx.guessed || !ctx.surface) return ctx;
   const pane = ctx.actor.replace(/^(?:cli|mcp):/, "");
   const tok = pane && pane !== "unknown" ? paneFileToken(pane) : null;
   const t = tok ? resolve(db, tok) : null;
   if (!t || t.pane !== pane) return ctx;
+  const bound = db.query<{ file_surface: string | null }, [number]>("SELECT file_surface FROM agent_tokens WHERE id = ?").get(t.id)?.file_surface;
+  if (!bound || bound !== ctx.surface) return ctx;
   return { actor: ctx.actor, role: t.role, session: ctx.session ?? null, token: t.id };
 }
 

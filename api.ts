@@ -864,9 +864,11 @@ async function callerOf(db: Database, via: "cli" | "mcp", env: Record<string, st
   const masterName = MASTER_SURFACE ? db.query<{ name: string }, [string]>("SELECT name FROM panes WHERE surface = ?").get(MASTER_SURFACE)?.name : undefined;
   let pane = env.OM_PANE || "";
   let surface: string | null = null;
+  let known = false; // the pane came from a surface the board knows, and OM_PANE (if set) names the same pane
+  const byId = env.CMUX_SURFACE_ID ? db.query<{ name: string; surface: string }, [string]>("SELECT name, surface FROM panes WHERE surface = ? ORDER BY (state = 'gone')").get(env.CMUX_SURFACE_ID) : null;
+  if (byId && (!pane || pane === byId.name)) known = true;
   if (!pane && env.CMUX_SURFACE_ID) {
     // CMUX_SURFACE_ID is the surface UUID, which is what panes store; older cmux gave a ref to look up.
-    const byId = db.query<{ name: string; surface: string }, [string]>("SELECT name, surface FROM panes WHERE surface = ? ORDER BY (state = 'gone')").get(env.CMUX_SURFACE_ID);
     if (byId) { surface = byId.surface; pane = byId.name; }
     else {
       surface = await cmuxSurface();
@@ -879,7 +881,7 @@ async function callerOf(db: Database, via: "cli" | "mcp", env: Record<string, st
   const masterSession = CONFIG.masterSession;
   const session = db.query<{ session_id: string | null }, [string]>("SELECT session_id FROM panes WHERE name = ?").get(pane)?.session_id ?? null;
   const master = (!!MASTER_SURFACE && surface === MASTER_SURFACE) || (!!masterName && pane === masterName) || (!!masterSession && session === masterSession);
-  return { actor: `${via}:${pane}`, role: master ? "master" : "agent", session, guessed: true };
+  return { actor: `${via}:${pane}`, role: master ? "master" : "agent", session, guessed: true, ...(known ? { surface: byId!.surface } : {}) };
 }
 
 /** The ops list for AGENTS.md and `chaos help agents`, generated from the registry so it can't drift. */

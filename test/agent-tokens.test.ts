@@ -1,7 +1,7 @@
 // Agent tokens and approvals relayed by the master (docs/owner-approvals.md): the calls that matter name the caller
 // by its board token; only the master's token relays the owner's quoted words as a single-use approval.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { closeDb, open, type Ctx } from "../store";
 import { actorFor, call } from "../api";
@@ -120,10 +120,10 @@ describe("relayed by the master", () => {
 });
 
 /** A plain shell script, as its own process: no tty, no pane, no harness; only what its env carries. */
-function script(cmd: string[], token?: string, pane?: string) {
+function script(cmd: string[], token?: string, pane?: string, surface?: string) {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v != null && !/^(CMUX_|OM_PANE$|CLAUDE|CHAOS_|FOCUS_|BOARD_DB$)/.test(k)) env[k] = v;
-  Object.assign(env, { CHAOS_DB: dbPath, CHAOS_DATA_DIR: root, CHAOS_CONFIG: "/nonexistent", CHAOS_NO_NOTIFY: "1" }, token ? { CHAOS_AGENT_TOKEN: token } : {}, pane ? { OM_PANE: pane } : {});
+  Object.assign(env, { CHAOS_DB: dbPath, CHAOS_DATA_DIR: root, CHAOS_CONFIG: "/nonexistent", CHAOS_NO_NOTIFY: "1" }, token ? { CHAOS_AGENT_TOKEN: token } : {}, pane ? { OM_PANE: pane } : {}, surface ? { CMUX_SURFACE_ID: surface } : {});
   const p = Bun.spawnSync([process.execPath, `${import.meta.dir}/../cli.ts`, ...cmd], { env, stdin: "ignore" });
   return { code: p.exitCode, text: `${p.stdout}${p.stderr}` };
 }
@@ -140,20 +140,34 @@ test("a plain script with the master's token can relay; one without can't", () =
   expect(withTok.text.includes(tok)).toBe(false);
 });
 
-test("a running pane picks up its token file with no restart: the master writes it with --file, 0600", () => {
+test("a running pane picks up its token file with no restart, 0600 in a 0700 folder of its own, and only on the surface it was written for", () => {
   const tok = mint(db, OWNER, { pane: "pane-master", master: true, ownerAtTerminal: true }).token;
-  const decideAs = (pane: string) => script(["decide", "Keep the short name", "--project", "all", "--kind", "decision", "--basis", "default", "--recommended", "the short name", "--chosen", "the short name"], undefined, pane);
-  expect(decideAs("pane-eps").text).toContain("pane-eps (unknown: no token)");
+  db.run("INSERT INTO panes (name, state, surface, seen_at) VALUES ('pane eps', 'working', 'surf-eps', unixepoch()), ('pane-zeta', 'working', 'surf-zeta', unixepoch())");
+  const decideAs = (pane?: string, surface?: string) => script(["decide", "Keep the short name", "--project", "all", "--kind", "decision", "--basis", "default", "--recommended", "the short name", "--chosen", "the short name"], undefined, pane, surface);
+  expect(decideAs("pane eps", "surf-eps").text).toContain("pane eps (unknown: no token)");
   const m = script(["token", "mint", "pane eps", "--file"], tok);
   expect(m.code).toBe(0);
   expect(m.text.includes("chaos_at_")).toBe(false);
-  const path = `${root}/agent-tokens/pane%20eps`;
+  const path = `${root}/agent-tokens/pane%20eps/token`;
   expect(statSync(path).mode & 0o777).toBe(0o600);
-  expect(statSync(`${root}/agent-tokens`).mode & 0o777).toBe(0o700);
-  const after = decideAs("pane eps");
+  expect(statSync(`${root}/agent-tokens/pane%20eps`).mode & 0o777).toBe(0o700);
+  const after = decideAs("pane eps", "surf-eps");
   expect(after.code).toBe(0);
   expect(after.text).toMatch(/\| pane eps$/m);
-  mkdirSync(`${root}/agent-tokens`, { recursive: true });
-  writeFileSync(`${root}/agent-tokens/pane-zeta`, alphaTok + "\n", { mode: 0o600 }); // another pane's token in this pane's file
-  expect(decideAs("pane-zeta").text).toContain("pane-zeta (unknown: no token)");
+  expect(decideAs(undefined, "surf-eps").text).toMatch(/\| pane eps$/m); // the surface alone names the pane
+  // OM_PANE is a claim anyone can make: alone, or naming a pane other than the surface's, it gets no token.
+  expect(decideAs("pane eps").text).toContain("pane eps (unknown: no token)");
+  expect(decideAs("pane eps", "surf-zeta").text).toContain("pane eps (unknown: no token)");
+  // Another pane's token in this pane's file names nobody; a file others can read isn't read.
+  mkdirSync(`${root}/agent-tokens/pane-zeta`, { recursive: true, mode: 0o700 });
+  writeFileSync(`${root}/agent-tokens/pane-zeta/token`, alphaTok + "\n", { mode: 0o600 });
+  expect(decideAs(undefined, "surf-zeta").text).toContain("pane-zeta (unknown: no token)");
+  chmodSync(path, 0o644);
+  expect(decideAs("pane eps", "surf-eps").text).toContain("pane eps (unknown: no token)");
+  // A pane the board knows no surface for gets no file, and no token is minted (its old one stays).
+  const before = db.query("SELECT COUNT(*) n FROM agent_tokens").get();
+  const none = script(["token", "mint", "pane-nowhere", "--file"], tok);
+  expect(none.code).not.toBe(0);
+  expect(none.text).toMatch(/no cmux surface for pane-nowhere/);
+  expect(db.query("SELECT COUNT(*) n FROM agent_tokens").get()).toEqual(before);
 });

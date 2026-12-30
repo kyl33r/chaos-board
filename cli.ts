@@ -357,10 +357,11 @@ async function tokenMintCommand(argv: string[]) {
       const ownerAtTerminal = ctx.role === "owner" && !ctx.granted && !ctx.browser && ctx.actor === "cli:owner" && !oa.terminal.check();
       if (!ownerAtTerminal && !out && !paneFile && !child.length) throw new BoardError("the token is printed only to the owner at a terminal", "forbidden", `${B} token mint <pane> --out <new file> or ${B} token mint <pane> -- <command…>`);
       if (out && !out.startsWith("/")) throw new BoardError("--out is an absolute path", "invalid", "--out /path/to/new-file");
+      if (paneFile) at.fileSurface(db, words[0]); // a pane with no known surface gets no file: refused before a token is minted
       const { token, row } = at.mint(db, ctx, { pane: words[0], master, ownerAtTerminal });
       done(0);
       const what = `T${row.id}: ${row.role} token for ${row.pane}`;
-      if (paneFile) return say(`${what}, written to ${at.writePaneFile(row.pane, token)} (0600). The pane picks it up on its next call; no restart. Revoke: ${B} token revoke "${row.pane}"`);
+      if (paneFile) return say(`${what}, written to ${at.writePaneFile(db, row, token)} (0600). The pane picks it up on its next call; no restart. Revoke: ${B} token revoke "${row.pane}"`);
       if (out) {
         (require("node:fs") as typeof import("node:fs")).writeFileSync(out, token + "\n", { flag: "wx", mode: 0o600 });
         return say(`${what}, written to ${out} (0600). Start the pane with ${at.ENV_FILE}=${out}. Revoke: ${B} token revoke ${row.pane}`);
