@@ -41,6 +41,7 @@ export interface Ask {
   /** Docs and launch packs it cites (paths), as JSON; more are found in its text and why. */
   docs: string;
   state: string; state_why: string; approval_id: number | null;
+  filer_pane: string; filer_session: string; filer_surface: string; filer_kind: string; delivery: string;
 }
 
 export function ensure(db: Database) {
@@ -61,8 +62,38 @@ export function ensure(db: Database) {
   if (!cols.has("state")) db.exec("ALTER TABLE asks ADD COLUMN state TEXT NOT NULL DEFAULT ''");
   if (!cols.has("state_why")) db.exec("ALTER TABLE asks ADD COLUMN state_why TEXT NOT NULL DEFAULT ''");
   if (!cols.has("approval_id")) db.exec("ALTER TABLE asks ADD COLUMN approval_id INTEGER");
+  // Who filed it, so the owner's decision reaches them (move-brief.ts): the pane, its Claude session, its cmux surface, and
+  // whether it is the master; and the last delivery (to, at, status), as JSON.
+  for (const c of ["filer_pane", "filer_session", "filer_surface", "filer_kind"]) if (!cols.has(c)) db.exec(`ALTER TABLE asks ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`);
+  if (!cols.has("delivery")) db.exec("ALTER TABLE asks ADD COLUMN delivery TEXT NOT NULL DEFAULT ''");
 }
-const ready = (db: Database) => { if (!db.query("SELECT 1 FROM pragma_table_info('asks') WHERE name = 'approval_id'").get()) ensure(db); };
+const ready = (db: Database) => { if (!db.query("SELECT 1 FROM pragma_table_info('asks') WHERE name = 'delivery'").get()) ensure(db); };
+
+/**
+ * Who files a move: the calling pane (its session and surface from the panes table), the master when the caller is the
+ * master, the owner at a terminal or the page; for a row the board files itself, the pane that owns it (`pane`).
+ */
+/** Is this pane the master's (cmux.master_session, else cmux.master_surface: the rule api.ts's callerOf reads)? */
+export function isMasterPane(db: Database, name: string): boolean {
+  const p = db.query<{ session_id: string | null; surface: string | null }, [string]>("SELECT session_id, surface FROM panes WHERE name = ?").get(name);
+  if (!p) return false;
+  const { CONFIG } = require("./config") as typeof import("./config");
+  const ms = (require("./jump") as typeof import("./jump")).masterSurface();
+  return (!!CONFIG.masterSession && p.session_id === CONFIG.masterSession) || (!!ms && p.surface === ms);
+}
+/** The pane that created an item (its first event's actor), or null. */
+export function creatorOf(db: Database, item: number): string | null {
+  const e = db.query<{ actor: string }, [number]>("SELECT actor FROM events WHERE item_id = ? ORDER BY id LIMIT 1").get(item);
+  return e && /^(?:cli|mcp):/.test(e.actor) && e.actor !== "cli:owner" ? e.actor.replace(/^(?:cli|mcp):/, "") : null;
+}
+
+export function filerOf(db: Database, ctx: Ctx, pane?: string | null): { pane: string; session: string; surface: string; kind: string } {
+  const name = pane ?? (ctx.actor.startsWith("cli:") || ctx.actor.startsWith("mcp:") ? ctx.actor.replace(/^(?:cli|mcp):/, "") : "");
+  if (!name || name === "owner" || ctx.actor === "ui" && !pane) return { pane: "", session: "", surface: "", kind: pane === undefined && ctx.role === "owner" ? "owner" : "board" };
+  const p = db.query<{ session_id: string | null; surface: string | null }, [string]>("SELECT session_id, surface FROM panes WHERE name = ?").get(name);
+  const kind = (!pane && ctx.role === "master") || isMasterPane(db, name) ? "master" : "agent";
+  return { pane: name, session: (pane ? p?.session_id : ctx.session ?? p?.session_id) ?? "", surface: p?.surface ?? "", kind };
+}
 
 /**
  * What the owner can do with a move on the page (move-actions.ts): approve (an agent acts on his word: a merge, a ship, a
@@ -165,7 +196,7 @@ export interface AddIn {
 /** A title's "3/12 " order prefix: the order is the ask's rank now, so the label drops it. */
 export const unprefixed = (t: string) => t.replace(/^\s*\d+\s*\/\s*\d+\s*[:.)-]?\s+/, "");
 
-export function add(db: Database, ctx: Ctx, a: AddIn, filed?: { source: string; key: string; created_at: number }): { id: number; place: number; updated?: boolean } {
+export function add(db: Database, ctx: Ctx, a: AddIn, filed?: { source: string; key: string; created_at: number; pane?: string | null }): { id: number; place: number; updated?: boolean } {
   ensure(db);
   const own = a.item == null || a.item === "" ? null : item(db, Number(String(a.item).replace(/^#/, "")));
   const t = text(a.text, "the text", 500, true);
@@ -220,6 +251,8 @@ export function add(db: Database, ctx: Ctx, a: AddIn, filed?: { source: string; 
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [title, t, where, op, args, unblocks, count, JSON.stringify(links), goalId, step, a.closes_step ? 1 : 0, cost, cap, detector, fold, after, rank,
       filed?.source ?? "agent", key, by(ctx.actor), created_at, why, docs]).lastInsertRowid);
+  const fl = filerOf(db, ctx, filed ? filed.pane ?? null : undefined);
+  db.run("UPDATE asks SET filer_pane = ?, filer_session = ?, filer_surface = ?, filer_kind = ? WHERE id = ?", [fl.pane, fl.session, fl.surface, fl.kind, id]);
   const place = placeOf(db, id);
   ledger(db, id, ctx.actor, filed ? "filed" : "added", { text: t, where, cost, cap, detector, place, unblocks_n: count, ...(goalId ? { goal: goalId } : {}), ...(step ? { step } : {}) });
   if (!filed) logEvent(db, ctx, {}, `ask ${id} filed at #${place}: ${title}`);
@@ -368,8 +401,14 @@ export function sync(db: Database, now = nowS()) {
       const r = add(db, sys, {
         text: line, title: unprefixed(quoteLine(row.title)), where, unblocks: row.unblocks ?? "", count: Math.max(1, row.unblocks_n), link: row.id != null ? [row.id] : [],
         goal: step != null ? stepGoal.get(step)!.goal_id : goal, step, ...costOf(`${row.title} ${line}`), at: prev != null ? placeOf(db, prev) + 1 : null,
-      }, { source: "needs", key: `needs:${row.key}`, created_at: row.created_at });
+      }, { source: "needs", key: `needs:${row.key}`, created_at: row.created_at, pane: row.pane ?? (row.id != null ? creatorOf(db, row.id) : null) });
       if (sq) batch.set(sq[0], r.id);
+    }
+    // Moves the board filed before it kept their filer: the pane that created the item they came from.
+    for (const a of db.query<{ id: number; links: string }, []>("SELECT id, links FROM asks WHERE status = 'open' AND source = 'needs' AND filer_pane = '' AND filer_kind = ''").all()) {
+      const item = (JSON.parse(a.links || "[]") as number[])[0];
+      const fl = filerOf(db, sys, item != null ? creatorOf(db, item) : null);
+      db.run("UPDATE asks SET filer_pane = ?, filer_session = ?, filer_surface = ?, filer_kind = ? WHERE id = ?", [fl.pane, fl.session, fl.surface, fl.kind || "board", a.id]);
     }
     // Detectors.
     let ledgerCache: ReturnType<typeof ledgerRows> | null = null;
@@ -428,6 +467,8 @@ export interface MoveRow {
   fold: string; members: { id: number; title: string; text: string; detector: string; age_s: number }[];
   /** What the owner can do with it (moveType), and what he did: approved (waiting for the agent), held, rejected, asked. */
   type: MoveType; state: string; state_why: string; approval_id: number | null;
+  /** Who filed it (pane, master) and the last delivery of the owner's decision to them: { to, at, status, note }. */
+  filer: { pane: string; kind: string }; delivery: { to: string | null; at: number; status: string; note: string } | null;
 }
 
 /** The open moves, numbered 1..N in their stored order, folds counted once; with a goal, only that goal's (numbers kept). */
@@ -471,6 +512,7 @@ export function numbered(db: Database, o: { goal?: number | null; now?: number }
       cost: a.cost, cost_word: COST_WORD[a.cost] ?? a.cost, cap: a.cap, detector: a.detector, after: null, by: by(a.by), source: a.source,
       age_s: member.age_s, fold: a.fold, members: [member],
       type: moveType(a), state: a.state ?? "", state_why: a.state_why ?? "", approval_id: a.approval_id ?? null,
+      filer: { pane: a.filer_pane ?? "", kind: a.filer_kind ?? "" }, delivery: a.delivery ? JSON.parse(a.delivery) : null,
     };
     if (a.fold) (folds.get(a.fold) ?? folds.set(a.fold, []).get(a.fold)!).push({ row, goal: a.goal_id, at: a.created_at });
     rows.push(row); rowOf.set(a.id, row);

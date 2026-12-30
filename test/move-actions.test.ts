@@ -11,11 +11,14 @@ import * as os from "../owner-session";
 import * as ma from "../move-actions";
 import { terminal, ensure as ensureApprovals } from "../owner-approvals";
 import { uiToken } from "../gate";
+import { deliveryDeps } from "../move-brief";
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-move-actions-`);
 const db = open(`${dir}/t.db`);
 const realCheck = terminal.check;
-afterAll(() => { terminal.check = realCheck; closeDb(db); rmSync(dir, { recursive: true, force: true }); });
+const realReach = deliveryDeps.reachable;
+deliveryDeps.reachable = async () => false; // no pane gets anything from these tests (delivery: move-brief.test.ts)
+afterAll(() => { terminal.check = realCheck; deliveryDeps.reachable = realReach; closeDb(db); rmSync(dir, { recursive: true, force: true }); });
 const worker: Ctx = { actor: "cli:worker", role: "agent" };
 const owner: Ctx = { actor: "cli:owner", role: "owner" };
 const run = async (name: string, a: Record<string, unknown>, ctx: Ctx = worker) => (await call(db, name, a, ctx)) as any;

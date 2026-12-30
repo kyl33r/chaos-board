@@ -391,20 +391,3 @@ export const COMMANDS: Command[] = [
   },
 ];
 
-/**
- * Tell a pane about something the owner decided (move-actions.ts): the pane that owns the item, else the named pane, else
- * the master. Busy panes queue it, as every reply does; a pane that isn't live is noted, never an error.
- */
-export async function tellPane(db: Database, ctx: Ctx, o: { item?: number | null; pane?: string | null }, text: string, what: string): Promise<{ to: string | null; delivery: string }> {
-  let t: Target | null = null;
-  if (o.item != null) { try { const x = resolveTarget(db, { kind: "item", id: o.item }); if (x.pane && x.live) t = x; } catch { /* the item is gone */ } }
-  if (!t && o.pane) { const x = resolveTarget(db, { kind: "pane", pane: o.pane }); if (x.live) t = x; }
-  if (!t) { const m = masterTarget(db); if (m) t = { pane: m.pane, session_id: m.session_id, surface: null, live: true }; }
-  if (!t) return { to: null, delivery: "not sent: no pane and no master" };
-  const c = replyCheck(db, t);
-  if (!c.ok) return { to: t.pane, delivery: `not sent: ${c.why}` };
-  try {
-    const r = await submitReply(db, ctx, t, text, what, o.item != null ? `item:${o.item}` : "");
-    return { to: t.pane, delivery: r.queued === "board" ? "queued by the board" : r.queued === "pane" ? "queued in the pane" : "sent" };
-  } catch (e) { return { to: t.pane, delivery: `not sent: ${(e as Error).message}` }; }
-}

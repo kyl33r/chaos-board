@@ -44,3 +44,6 @@
 .moves .mvacts .primary, .moves .mvacts .btn { border: 1px solid var(--border); border-radius: 6px; padding: 0.15rem 0.6rem; text-decoration: none; color: var(--text); background: var(--surface); }
 .moves .mvacts .primary { background: var(--accent, #2f6fed); border-color: var(--accent, #2f6fed); color: #fff; font-weight: 600; }
 .moves .mvacts button[disabled] { opacity: 0.55; cursor: not-allowed; }
+.moves .mvdeliv { font-size: 0.72rem; color: var(--muted); white-space: nowrap; }
+.moves .mvdeliv.d-delivered, .moves .mvdeliv.d-queued { color: var(--ok, #2e9b57); }
+.moves .mvdeliv.d-gone, .moves .mvdeliv.d-unreachable, .moves .mvdeliv.d-not { color: var(--warn, #8a5a00); }

@@ -11,6 +11,14 @@
 (() => {
   const ago = (s) => (s < 5400 ? `${Math.max(1, Math.round(s / 60))}m` : s < 129600 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`);
   const copy = (line) => navigator.clipboard?.writeText(line).then(() => toast("copied"), () => toast("couldn't copy", "err"));
+  /** Copy a move's agent brief (move-brief.ts): enough for any agent pane to continue. The fetch rides the click (ClipboardItem). */
+  function copyBrief(id, markdown = false) {
+    const text = fetch(`/api/moves/${id}/brief`).then((r) => r.json()).then((j) => (markdown ? j.markdown : j.text) ?? "");
+    try {
+      if (globalThis.ClipboardItem && navigator.clipboard?.write) return navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })) })]).then(() => toast("brief copied"), () => text.then(copy));
+    } catch { /* fall back */ }
+    return text.then(copy);
+  }
   const COST_TITLE = { free: "costs nothing", paid: "spends money, up to its cap", irreversible: "can't be taken back", credential: "uses a login or a credential" };
   const WHERE_TITLE = { chat: "say it to the master, here in chat", terminal: "type it in a terminal of your own", board: "press its button on the board" };
 
@@ -34,6 +42,9 @@
     toast(action === "approve" ? `approved${j.to ? `: ${j.to} told (${j.delivery})` : ""}` : action === "ask" ? "asked" : action === "hold" ? "on hold" : "rejected");
     return { ok: true, ...j };
   }
+  const hhmm = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  /** How the owner's decision reached the filer: "delivered to <pane> 16:42", "filer gone: copy the brief". */
+  const deliveryWord = (d) => (d.status === "delivered" ? `delivered to ${d.to} ${hhmm(d.at)}` : d.status === "queued" ? `queued for ${d.to} ${hhmm(d.at)}` : d.status === "gone" ? "filer gone: copy the brief" : d.status === "unreachable" ? "not delivered (no cmux here): copy the brief" : `not delivered: copy the brief`);
   const STATE_WORD = { approved: "approved · waiting for agent", held: "on hold", rejected: "rejected", asked: "question asked", answered: "answered" };
   const capNum = (s) => { const m = /\$?\s*(\d+(?:\.\d+)?)/.exec(s ?? ""); return m ? Number(m[1]) : null; };
 
@@ -54,7 +65,8 @@
     const words = async (action, label) => { const t = prompt(`${label} (optional):`); if (t === null) return; if ((await act(m.ids[0], action, action === "ask" ? { question: t } : { reason: t })).ok) after?.(); };
     return h("details", { class: "mvmenu" }, h("summary", { title: "more" }, "⋯"),
       h("div", { class: "mvmenubox" },
-        m.members.length ? null : h("button", { type: "button", "data-op": "ui:copy-text", title: `copy: ${m.text}`, onclick: () => copy(m.text) }, "Copy"),
+        m.members.length ? null : h("button", { type: "button", "data-op": "ask.brief", title: "copy the agent brief: the decision, what to do, why, how to verify, the rules and the check line", onclick: () => copyBrief(m.ids[0]) }, "Copy brief"),
+        m.type === "terminal" && !m.members.length ? h("button", { type: "button", "data-op": "ui:copy-text", title: `copy: ${m.text}`, onclick: () => copy(m.text) }, "Copy command") : null,
         boardButton(m, after),
         m.type === "terminal" ? null : h("button", { type: "button", "data-op": "ui:move-act", onclick: () => words("reject", "Reject: why") }, "Reject"),
         m.type === "terminal" ? null : h("button", { type: "button", "data-op": "ui:move-act", onclick: () => words("hold", "Hold: why") }, "Hold"),
@@ -102,7 +114,8 @@
       h("span", { class: "mvn", "aria-hidden": "true" }, String(m.n)),
       h("div", { class: "mvbody" },
         h("div", { class: "mvhead" }, badge(m), h("a", { class: "mvtitle", "data-op": "ask.show", href: `/work/move/${m.ids[0]}`, title: "open this move: why, evidence, what it unblocks" }, m.title),
-          m.state && m.state !== "approved" ? h("span", { class: `mvstate s-${m.state}`, title: m.state_why }, STATE_WORD[m.state] ?? m.state) : null),
+          m.state && m.state !== "approved" ? h("span", { class: `mvstate s-${m.state}`, title: m.state_why }, STATE_WORD[m.state] ?? m.state) : null,
+          m.delivery ? h("span", { class: `mvdeliv d-${m.delivery.status}`, title: m.delivery.note }, deliveryWord(m.delivery)) : null),
         !m.members.length && m.text !== m.title ? h("code", { class: "mvtext", title: m.text }, m.text) : null,
         members,
         h("div", { class: "mvfacts" }, ...facts.flatMap((f, i) => (i ? [h("span", { class: "muted" }, " · "), f] : [f])))),
@@ -143,5 +156,5 @@
   /** The open move an item is (its needs-you row filed as a move), or null: the Approvals rows link to it. */
   const forItem = (id) => (data?.moves ?? []).find((m) => m.links[0] === id && m.source === "needs") ?? (data?.moves ?? []).find((m) => m.links.includes(id)) ?? null;
 
-  globalThis.Moves = { load, strip, mount, forStep, forItem, act, isOwner, STATE_WORD, hasPage: true, get data() { return data; } }; // hasPage: each move has its page (public/pages/move.js), which the Board links to
+  globalThis.Moves = { load, strip, mount, forStep, forItem, act, isOwner, csrf: () => owner?.csrf, copyBrief, deliveryWord, STATE_WORD, hasPage: true, get data() { return data; } }; // hasPage: each move has its page (public/pages/move.js), which the Board links to
 })();

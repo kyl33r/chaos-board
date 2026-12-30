@@ -52,3 +52,7 @@
 .mvp-acts button, .mvp-acts .btn { border: 1px solid var(--border); border-radius: 6px; padding: 0.3rem 0.75rem; background: var(--surface); color: var(--text); text-decoration: none; cursor: pointer; }
 .mvp-acts .primary { background: var(--accent, #2f6fed); border-color: var(--accent, #2f6fed); color: #fff; font-weight: 600; }
 .mvp-acts button[disabled] { opacity: 0.55; cursor: not-allowed; }
+.mvp-deliv { margin: 0.45rem 0 0; }
+.mvp-deliv .d-delivered, .mvp-deliv .d-queued { color: var(--ok, #2e9b57); font-weight: 600; }
+.mvp-deliv .d-gone, .mvp-deliv .d-unreachable, .mvp-deliv .d-not\ sent, .mvp-deliv .d-off { color: var(--warn, #8a5a00); }
+.mvp-brief > summary { cursor: pointer; }

@@ -229,6 +229,7 @@ export async function moveDetail(db: Database, id: number, o: { live?: boolean; 
   return {
     id, n: row?.n ?? null, of: rows.length, status: a.status,
     type: moveType(a), state: a.state ?? "", state_why: a.state_why ?? "", approval_id: a.approval_id ?? null, qa, script: scriptOf(a),
+    filer: { pane: a.filer_pane ?? "", kind: a.filer_kind ?? "", session: a.filer_session ?? "" }, delivery: a.delivery ? JSON.parse(a.delivery) : null,
     title: a.title, text: a.text, where: a.where_, where_word: WHERE_WORD[a.where_] ?? a.where_, op: a.op, op_args: JSON.parse(a.op_args || "{}"),
     fold: row && row.members.length ? { title: row.title, members: row.members } : null,
     why: a.why || null,

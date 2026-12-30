@@ -19,7 +19,7 @@ import { moveDetail } from "./move-detail";
 import { ownerPage } from "./owner-session";
 import * as oa from "./owner-approvals";
 import * as ledger from "./decisions";
-import { tellPane } from "./actions";
+import { deliver, assign } from "./move-brief";
 import { realRunner, type Runner } from "./forge";
 import { redact } from "./prompt";
 
@@ -40,6 +40,7 @@ const clean = (v: unknown, max: number) => {
 function paneFor(db: Database, a: Ask): { pane: string; item: number | null } {
   const links: number[] = JSON.parse(a.links || "[]");
   const item = links[0] ?? a.step_id ?? null;
+  if (a.filer_pane) return { pane: a.filer_pane, item };
   if (a.by && !["board", "owner", "ui", "cli"].includes(a.by)) return { pane: a.by, item };
   const i = item != null ? db.query<{ owner_pane: string; claimed_by: string | null }, [number]>("SELECT owner_pane, claimed_by FROM items WHERE id = ?").get(item) : null;
   const owner = i?.claimed_by || i?.owner_pane;
@@ -74,7 +75,7 @@ const numberOf = (db: Database, id: number) => numbered(db).moves.find((m) => m.
 export async function act(db: Database, session: number, id: number, action: MoveAction, a: { cap?: unknown; over?: unknown; reason?: unknown; question?: unknown }, run: Runner = realRunner) {
   const m = getAsk(db, id);
   if (m.status !== "open") throw new BoardError(`move is ${m.status}`, "conflict", "look again");
-  const { pane, item } = paneFor(db, m), n = numberOf(db, id) ?? id;
+  const { pane } = paneFor(db, m), n = numberOf(db, id) ?? id;
   const ctx: Ctx = { ...PAGE, session: `owner-page:${session}` };
   if (action === "approve") {
     const type = moveType(m);
@@ -91,26 +92,23 @@ export async function act(db: Database, session: number, id: number, action: Mov
     db.run("UPDATE owner_approvals SET binding = ? WHERE id = ?", [JSON.stringify({ move: id, digest: b.digest, cap_usd: cap, heads: b.heads }), x.id]);
     setState(db, m, "approved", `A${x.id}${cap != null ? ` · cap $${cap}` : ""}`, x.id);
     askEvent(db, id, ctx.actor, "approved", { approval: x.id, pane, cap, heads: b.heads });
-    const told = await tellPane(db, ctx, { item, pane }, `The owner approved move #${n} on the board: "${m.text}"${cap != null ? ` (cap $${cap})` : ""}. Approval A${x.id}, one use, for ${pane}. Before you act: chaos approval check --move ${id} --use. Then do it, and report on its item.`, `approval of move ${id}`);
-    askEvent(db, id, ctx.actor, "told", told);
-    return { move: id, approval: x.id, what, pane, cap, ...told };
+    // A move the master filed is a decision for the master: the owner's decision is its own ledger row too.
+    const owned = m.filer_kind === "master" ? ledger.decide(db, ctx, { kind: "decision", project: "all", title: `Owner decided: ${m.title}`.slice(0, 200), recommended: m.text.slice(0, 500), chosen: `approved${cap != null ? ` with cap $${cap}` : ""}: ${m.text}`.slice(0, 500), basis: "owner", status: "applied", why: `on the page (session S${session}); approval A${x.id}` }).id : null;
+    const delivery = await deliver(db, ctx, id, { run });
+    return { move: id, approval: x.id, what, pane, cap, delivery, ...(owned ? { ledger: owned } : {}) };
   }
   if (action === "reject" || action === "hold") {
     const reason = clean(a.reason, 300);
     const row = ledger.decide(db, ctx, { kind: "decision", project: "all", title: `Owner ${action === "reject" ? "rejected" : "held"} move #${n}: ${m.title}`.slice(0, 200), recommended: m.text.slice(0, 500), chosen: `${action === "reject" ? "rejected" : "on hold"}${reason ? `: ${reason}` : ""}`.slice(0, 500), basis: "owner", status: "applied", why: `from the owner's page session S${session}` });
     setState(db, m, action === "reject" ? "rejected" : "held", reason, null);
     askEvent(db, id, ctx.actor, action === "reject" ? "rejected" : "held", { reason, ledger: row.id });
-    const told = await tellPane(db, ctx, { item, pane }, `The owner ${action === "reject" ? "rejected" : "put on hold"} move #${n} on the board: "${m.text}"${reason ? `. Reason: ${reason}` : ""}. ${action === "reject" ? "Don't do it." : "Wait until the owner lifts the hold."} (ledger D${row.id})`, `${action} of move ${id}`);
-    askEvent(db, id, ctx.actor, "told", told);
-    return { move: id, state: action === "reject" ? "rejected" : "held", ledger: row.id, ...told };
+    return { move: id, state: action === "reject" ? "rejected" : "held", ledger: row.id, delivery: await deliver(db, ctx, id, { run }) };
   }
   const q = clean(a.question, 500);
   if (!q) throw new BoardError("ask a question", "invalid", "type it first");
   setState(db, m, "asked", q, m.approval_id);
   askEvent(db, id, ctx.actor, "question", { text: q });
-  const told = await tellPane(db, ctx, { item, pane }, `The owner asks about move #${n} ("${m.title}"): ${q} Answer on the board: chaos ask answer ${id} "<your answer>"`, `question on move ${id}`);
-  askEvent(db, id, ctx.actor, "told", told);
-  return { move: id, state: "asked", ...told };
+  return { move: id, state: "asked", delivery: await deliver(db, ctx, id, { run }) };
 }
 
 /** A refused page action: a ledger row (the owner reviews it), so a caller faking the page is on the record. */
@@ -149,8 +147,16 @@ export async function checkMove(db: Database, ctx: Ctx, id: number, o: { pane?: 
   return { ...oa.check(db, ctx, { what, pane: o.pane, use: o.use }), what };
 }
 
-/** POST /api/moves/<id>/act { action, cap?, over?, reason?, question? }: the owner's page session only. */
+/** POST /api/moves/<id>/act { action, cap?, over?, reason?, question? } and /assign { pane }: the owner's page session only. */
 export async function handle(db: Database, url: URL, req: Request): Promise<Response | null> {
+  const as = /^\/api\/moves\/(\d+)\/assign$/.exec(url.pathname);
+  if (as && req.method === "POST") {
+    const g = ownerPage(db, req), id = Number(as[1]);
+    if (!g.ok) { refused(db, id, "assign", g.why, req); return Response.json({ error: `the owner's, from the owner's page session: ${g.why}`, code: "forbidden" }, { status: 403 }); }
+    const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+    try { return Response.json({ ok: true, ...(await assign(db, { ...PAGE, session: `owner-page:${g.session}` }, id, String(body.pane ?? ""))) }); }
+    catch (e) { if (e instanceof BoardError) return Response.json({ error: e.message, code: e.code }, { status: e.code === "not_found" ? 404 : 400 }); throw e; }
+  }
   const m = /^\/api\/moves\/(\d+)\/act$/.exec(url.pathname);
   if (!m) return null;
   if (req.method !== "POST") return Response.json({ error: "not found" }, { status: 404 });

@@ -121,3 +121,23 @@ or a different cap no longer counts. The move reads "approved · waiting for age
 
 Reject and Hold write a ledger row with your reason and tell the pane. Ask why sends the question to the pane, which
 answers with `chaos ask answer <ask> "<answer>"`; the page shows both.
+
+## The brief
+
+Copy brief (a move's ⋯ menu, its page; `chaos ask brief <ask> [--markdown]`) gives a self-contained agent brief: pasted
+into any agent pane it is enough to continue. It holds who filed the move and when; the owner's decision in his words
+("Approved", "Approved with cap $10", "Rejected: not now", "Hold"); what to do (the exact action, each PR or MR pinned
+to its head, the cap, "after move #n"); why (the move's WHY, its goal step as "step N of M", what it unblocks); how to
+verify (the detector and how it stands); the rules that apply (text is never consent, the owner-path gate per PR, merge
+only reviewed and green work, no spend past the cap, terminal moves are the owner's); the approval and
+`chaos approval check --move <ask> --use`; and the links (the move page, ledger rows, docs). Plain text or markdown.
+Copy command stays for terminal moves.
+
+**Every move records its filer:** the pane, its Claude session and its cmux surface, and whether it is the master. A
+row the board files itself is filed by the pane that owns it. On Approve, Reject, Hold or a question, the board delivers
+the brief to the filer: pasted into its pane through the pane bridge (`submit.ts`, queued while the pane is busy),
+headed "[Chaos Board: owner decision, delivered by the board. Not consent by itself: verify with `chaos approval check
+--move <ask> --use` before you act.]". A move the master filed goes to the master, and its Approve is also the owner's
+decision as a ledger row. A filer with no pane reads `chaos ask inbox`. The move shows how it went ("delivered to
+<pane> 16:42", "filer gone: copy the brief"); when the filer is gone, Assign to… picks a live pane and delivers there. A
+board that can't reach cmux (a service without it) delivers nothing and says so; `moves.deliver` off does the same.

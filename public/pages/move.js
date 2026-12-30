@@ -4,7 +4,7 @@
 // rows with recommended and chosen, the docs it cites read inline, the attachments), its done-detector now, and its
 // history. The server answers it all (GET /api/moves/<id>, the same as `chaos ask show <id> --live`); this file draws.
 (() => {
-  let root = null, data = null, id = null;
+  let root = null, data = null, id = null, brief = null;
   const day = (t) => new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   const copy = (line) => navigator.clipboard?.writeText(line).then(() => toast("copied"), () => toast("couldn't copy", "err"));
   const STATE_CLASS = { open: "s-open", draft: "s-draft", merged: "s-merged", closed: "s-closed", unknown: "s-unknown" };
@@ -13,6 +13,8 @@
   async function load() {
     id = Number((/^\/work\/move\/(\d+)/.exec(location.pathname) ?? [])[1]);
     await Moves.load(); // the owner session (Approve counts only with it) and the numbers
+    loadPanes();
+    fetch(`/api/moves/${id}/brief`).then((r) => r.json()).then((b) => { brief = b; render(); }).catch(() => {});
     for (const live of [false, true]) {
       try {
         const r = await fetch(`/api/moves/${id}${live ? "" : "?live=0"}`);
@@ -66,7 +68,9 @@
       d.fold ? h("ol", { class: "mvp-fold", type: "a" }, ...d.fold.members.map((m) => h("li", {}, h("a", { "data-op": "goals", href: `/work/move/${m.id}` }, m.title), " ", h("code", {}, m.text), " ",
         h("button", { type: "button", "data-op": "ui:copy-text", onclick: () => copy(m.text) }, "Copy")))) : null,
       h("div", { class: "mvp-cmd" }, h("code", { class: "mvp-text" }, d.text),
-        h("button", { type: "button", "data-op": "ui:copy-text", title: "copy the line", onclick: () => copy(d.text) }, "Copy"),
+        h("button", { type: "button", "data-op": "ask.brief", title: "the agent brief: decision, what to do, why, how to verify, the rules, the check line", onclick: () => Moves.copyBrief(id) }, "Copy brief"),
+        h("button", { type: "button", "data-op": "ask.brief", title: "the brief as markdown", onclick: () => Moves.copyBrief(id, true) }, "Copy as markdown"),
+        d.type === "terminal" ? h("button", { type: "button", "data-op": "ui:copy-text", title: "copy the command line", onclick: () => copy(d.text) }, "Copy command") : null,
         d.op ? h("button", { type: "button", "data-op": d.op, title: `runs ${d.op}`, onclick: () => run(d.op, d.op_args ?? {}, "done") }, "Do it")
           : d.where === "board" && d.unblocks.items[0] ? h("a", { class: "btn", "data-op": "show", href: `/work/item/${d.unblocks.items[0].id}` }, "Decide on its item") : null),
       open ? [
@@ -75,6 +79,7 @@
           d.type === "terminal" ? null : h("button", { type: "button", "data-op": "ui:move-act", ...dis, onclick: () => own("hold", { reason: why.value }) }, "Hold"),
           h("button", { type: "button", "data-op": "ui:move-act", ...dis, onclick: () => (why.value.trim() ? own("ask", { question: why.value }) : toast("type the question first", "err")) }, "Ask why"),
           why),
+        delivery(d),
         owner ? null : h("p", { class: "mvp-nosession small" }, "Approve, Reject, Hold and Ask count only from your owner session. In your terminal: ", h("code", {}, "chaos owner login")),
         d.state && d.state !== "approved" ? h("p", { class: `mvp-state s-${d.state}` }, `${Moves.STATE_WORD[d.state] ?? d.state}${d.state_why ? `: ${d.state_why}` : ""}`) : null,
         h("div", { class: "mvp-owner muted small" },
@@ -84,6 +89,24 @@
           h("button", { type: "button", "data-op": "ask.move", title: "move it to that number; the others keep their order", onclick: () => run("ask.move", { id, to: Number(place.value) }, "moved") }, "Move"))]
         : h("p", { class: "muted" }, `This move is ${d.status}.`));
   }
+
+  // Who filed it and how the owner's decision reached them; when the filer is gone, Assign to a live pane.
+  function delivery(d) {
+    const f = d.filer?.pane ? `${d.filer.pane}${d.filer.kind === "master" ? " (the master)" : ""}` : d.by;
+    const dl = d.delivery;
+    const bad = dl && !["delivered", "queued"].includes(dl.status);
+    const pick = bad ? h("select", { "data-op": "ui:move-act", "aria-label": "assign to a live pane", onchange: async (e) => {
+      const pane = e.target.value; if (!pane) return;
+      const r = await fetch(`/api/moves/${id}/assign`, { method: "POST", headers: { "content-type": "application/json", "x-chaos-csrf": Moves.csrf?.() ?? "" }, body: JSON.stringify({ pane }) });
+      const j = await r.json().catch(() => ({})); toast(r.ok ? `assigned to ${pane}: ${j.delivery?.note ?? ""}` : j.error ?? "failed", r.ok ? "" : "err"); load();
+    } }, h("option", { value: "" }, "Assign to…"), ...livePanes.map((p) => h("option", { value: p }, p))) : null;
+    return h("p", { class: "mvp-deliv small" }, h("span", { class: "muted" }, `Filed by ${f}. `),
+      dl ? h("span", { class: `d-${dl.status}`, title: dl.note }, bad ? dl.note : Moves.deliveryWord(dl)) : h("span", { class: "muted" }, "The owner's decision goes to the filer's pane when you act."), " ", pick);
+  }
+  let livePanes = [];
+  async function loadPanes() { try { const r = await op("panes", {}, { quiet: true, refresh: false }); livePanes = (r.result?.panes ?? []).filter((p) => p.state !== "gone").map((p) => p.name); } catch { livePanes = []; } }
+  // The brief itself, as the filer gets it.
+  const briefSect = (b) => !b ? null : h("details", { class: "mvp-sect mvp-brief", open: !!data?.state }, h("summary", {}, h("b", {}, "Brief"), h("span", { class: "muted small" }, " what the filer's pane gets (Copy brief copies it)")), h("pre", { class: "mvp-script" }, b.text));
 
   // The terminal script (a terminal move's lines, for the owner to read and run) and the owner's questions with the answers.
   const terminal = (d) => d.type !== "terminal" ? null : h("section", { class: "mvp-sect", id: "terminal" }, h("h3", {}, "Open in terminal"),
@@ -155,8 +178,8 @@
     root.replaceChildren(h("article", { class: "mvp" },
       crumbs(d),
       h("header", { class: "mvp-head" }, h("h2", {}, d.n ? h("span", { class: "mvp-n" }, `${d.n}.`) : null, ` ${d.title}`),
-        h("span", { class: "muted small" }, d.n ? `move ${d.n} of ${d.of}` : d.status, ` · filed by ${d.by} · ${day(d.created_at)}`, d.live ? "" : " · reading the PRs live…")),
-      line(d), terminal(d), qa(d), why(d), cost(d), unblocks(d), evidence(d), detector(d), history(d)));
+        h("span", { class: "muted small" }, d.n ? `move ${d.n} of ${d.of}` : d.status, ` · filed by ${d.filer?.pane || d.by} · ${day(d.created_at)}`, d.live ? "" : " · reading the PRs live…")),
+      line(d), briefSect(brief), terminal(d), qa(d), why(d), cost(d), unblocks(d), evidence(d), detector(d), history(d)));
   }
 
   (globalThis.Pages ??= {}).move = {

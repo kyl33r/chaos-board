@@ -48,6 +48,7 @@ export const SCHEMA: Record<string, Spec> = {
   "spawn.repos": { kind: "record", default: {}, group: "agents", help: "short name → checkout path, for chaos spawn --repo" },
   "forge.repos": { kind: "record", default: {}, group: "integrations", help: "repo word → where its PRs or MRs live, for a move's live evidence: github:<owner/repo>, gitlab:<group/project> or gitlab:<host>:<group/project>" },
   "forge.gate_commands": { kind: "record", default: {}, group: "integrations", help: "repo word → a command that says whether a PR needs the owner's own merge word ({n} is its number): exit 3 gated, 0 not" },
+  "moves.deliver": { kind: "bool", default: true, group: "board", help: "deliver the owner's decision on a move (its brief) to the pane that filed it; off: the move page offers Copy brief only" },
   "moves.doc_dirs": { kind: "string[]", default: [], group: "board", help: "folders a move's cited docs are read from (a bare file name is looked up there); empty = spawn.brief_roots" },
   "follow.providers": { kind: "string[]", default: [], group: "agents", help: "step pollers that run: github, gitlab, fleetq (none by default); an item whose link is a PR, an MR or fleetq:<job> moves when it merges or finishes (docs/follow.md)" },
   "follow.interval_s": { kind: "int", default: 300, min: 30, max: 86400, group: "agents", help: "seconds between two passes of one step poller" },
