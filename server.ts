@@ -168,12 +168,14 @@ export function serve(port: number) {
       const moved = OLD_URLS[url.pathname];
       if (moved) { const [path, hash] = moved.split("#"); return Response.redirect(`${url.origin}${path}${url.search}${hash ? `#${hash}` : ""}`, 301); }
       // The filter module's shared core (filter/core.js) runs in the browser too.
+      // The canvas's browser libraries (canvas-vendor.ts), bundled from the pinned packages on first request.
+      if (url.pathname === "/vendor/xy.js") return (await import("./canvas")).vendorScript();
       if (url.pathname === "/filter/core.js") return new Response(Bun.file(`${import.meta.dir}/filter/core.js`), { headers: { "content-type": "text/javascript; charset=utf-8", ...NO_CACHE } });
       // The filter's starting state from settings: board.default_filter plus filter.tags / filter.tag_mode.
       // A tag whose focus was closed (and not reopened) is dropped, and named, so a fresh page never starts
       // on a finished focus; Settings flags the stale default until the owner resets it.
       if (url.pathname === "/api/filter-defaults") return Response.json((await import("./settings")).filterDefaults(db));
-      const path = PAGE_URLS.includes(url.pathname) || /^\/(?:work\/)?item\/\d+$/.test(url.pathname) || /^\/work\/board\/t\/[^/]+$/.test(url.pathname) || /^\/work\/move\/\d+$/.test(url.pathname) ? "/index.html" : url.pathname;
+      const path = PAGE_URLS.includes(url.pathname) || /^\/(?:work\/)?item\/\d+$/.test(url.pathname) || /^\/work\/board\/t\/[^/]+$/.test(url.pathname) || /^\/work\/move\/\d+$/.test(url.pathname) || /^\/map\/[a-z][a-z-]*$/.test(url.pathname) ? "/index.html" : url.pathname;
       if (path.includes("..")) return new Response("no", { status: 400 });
       const f = Bun.file(PUBLIC + path);
       if (!(await f.exists())) return new Response("not found", { status: 404 });

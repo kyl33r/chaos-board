@@ -6,7 +6,7 @@
 // script loading in one shared scope. A failed smoke undoes the
 // fast-forward and restarts again. It prints the commit before and after.
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import vm from "node:vm";
 import { Database } from "bun:sqlite";
 import { DB_PATH } from "./config";
@@ -15,6 +15,15 @@ const root = import.meta.dir;
 const git = (...a: string[]) => { const p = spawnSync("git", a, { cwd: root, encoding: "utf8" }); return { ok: p.status === 0, out: (p.stdout ?? "").trim(), err: (p.stderr ?? "").trim() }; };
 
 export { buildLabel, describeHere } from "./version";
+
+/** True when this checkout's packages need installing: the lockfile moved since `before`, or a declared package is missing. */
+export function needsInstall(before: string, dir = root): boolean {
+  const pkg = JSON.parse(readFileSync(`${dir}/package.json`, "utf8")) as { dependencies?: Record<string, string> };
+  const deps = Object.keys(pkg.dependencies ?? {});
+  if (!deps.length) return false;
+  if (deps.some((d) => !existsSync(`${dir}/node_modules/${d}/package.json`))) return true;
+  return spawnSync("git", ["diff", "--quiet", before, "HEAD", "--", "bun.lock", "package.json"], { cwd: dir }).status === 1;
+}
 
 // ---- the plan ----
 
@@ -107,6 +116,13 @@ async function run(port: number, say: (s: string) => void, step: { now: string }
     if (moved) { git("reset", "-q", "--keep", before); say(`update: ${why}; rolled back to ${before}`); await restartBoard(port); }
     else say(`update: ${why}; nothing was fast-forwarded, so nothing to roll back`);
   };
+  // The pinned packages (package.json, bun.lock): installed when the lockfile moved or they were never installed.
+  if (needsInstall(before)) {
+    step.now = "installing the pinned packages";
+    const i = spawnSync("bun", ["install", "--frozen-lockfile"], { cwd: root, encoding: "utf8" });
+    if (i.status !== 0) { await undo(`bun install --frozen-lockfile failed: ${(i.stderr || i.stdout || "").trim().split("\n").pop()}`); return { ok: false, before, after: moved ? before : after, checks: [] }; }
+    say("update: installed the pinned packages (bun install --frozen-lockfile)");
+  }
   step.now = "reading the schema";
   const s = schemas();
   if (s.file > s.code) { await undo(`the database is at schema ${s.file}, newer than this code's ${s.code}`); return { ok: false, before, after: moved ? before : after, checks: [] }; }

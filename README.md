@@ -19,10 +19,12 @@ Pages: **Board**, **Compute**, **Stats**, **Secrets**, plus **Settings**.
 
 ## Install and run
 
-You need [Bun](https://bun.sh) 1.1 or later. There are no other dependencies.
+You need [Bun](https://bun.sh) 1.1 or later, and `bun install` once for the two pinned packages the canvas uses
+(@dagrejs/dagre and @xyflow/system, both MIT; docs/canvas.md). Nothing else.
 
 ```sh
 git clone https://github.com/kyl33r/chaos-board && cd chaos-board
+bun install --frozen-lockfile                           # the canvas's two pinned packages
 ln -s "$PWD/bin/chaos" "$PWD/bin/board" ~/.local/bin/   # any folder on your PATH
 chaos serve            # web UI on 127.0.0.1, port 4790 by default
 chaos service install  # or keep it running under launchd / systemd --user (docs/service.md)

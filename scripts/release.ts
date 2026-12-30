@@ -160,7 +160,7 @@ function tests(v: string) {
   const host = opt("--host"), label = opt("--fleetq"), local = opt("--test-command"), dir = opt("--dir") ?? "/tmp/chaos-release";
   if (local) { say(`tests: ${local}`); const p = spawnSync("sh", ["-c", local], { cwd: root, stdio: "inherit" }); if (p.status !== 0) die(`the tests failed (${local})`); return; }
   if (!host) die("--host <ssh host> runs the tests there (not on this machine), or --test-command <cmd>");
-  const cmd = `cd '${dir}' && PATH=$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH && git init -q && git add -A && bun test`;
+  const cmd = `cd '${dir}' && PATH=$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH && git init -q && git add -A && bun install --frozen-lockfile && bun test`;
   const archive = spawnSync("git", ["archive", "HEAD"], { cwd: root, maxBuffer: 512 * 1024 * 1024 });
   if (label) {
     sh("ssh", ["-o", "BatchMode=yes", host, `rm -rf '${dir}' && mkdir -p '${dir}' && tar -x -C '${dir}'`], { input: archive.stdout as any });
