@@ -222,6 +222,13 @@ export function open(path = DB_PATH): Database {
   db.exec("CREATE INDEX IF NOT EXISTS goal_links_item ON goal_links (item_id)");
   // A step's role in its goal (focus-groups.ts): '' a step, 'gate' one the landing bar counts, 'later' a later-phase step it leaves out.
   if (!db.query<{ name: string }, []>("PRAGMA table_info(goal_links)").all().some((c) => c.name === "role")) db.exec("ALTER TABLE goal_links ADD COLUMN role TEXT NOT NULL DEFAULT ''");
+  // A step's place in its goal's declared order (views.ts): 1..N per goal, set when linked, moved by step move. One-time:
+  // the steps linked before it keep the order they were linked in.
+  if (!db.query<{ name: string }, []>("PRAGMA table_info(goal_links)").all().some((c) => c.name === "seq")) db.transaction(() => {
+    db.exec("ALTER TABLE goal_links ADD COLUMN seq INTEGER");
+    db.exec(`UPDATE goal_links SET seq = (SELECT n FROM (SELECT goal_id AS g, item_id AS i, ROW_NUMBER() OVER (PARTITION BY goal_id ORDER BY created_at, item_id) AS n FROM goal_links) o
+      WHERE o.g = goal_links.goal_id AND o.i = goal_links.item_id)`);
+  })();
   db.exec(`CREATE TABLE IF NOT EXISTS item_events (id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL, at INTEGER NOT NULL DEFAULT (unixepoch()),
     actor TEXT NOT NULL, session TEXT, kind TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}')`);
   db.exec("CREATE INDEX IF NOT EXISTS item_events_item ON item_events (item_id, at)");

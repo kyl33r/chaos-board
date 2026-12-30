@@ -11,7 +11,7 @@ import { compareNeeds, grantEnds, pinOf, waitsOnMap, type AskKind, type Pin } fr
 import { getSetting, setSetting } from "./settings";
 import { transition } from "./lifecycle";
 import { PRODUCT } from "./config";
-import { goalLink, goalsView } from "./views";
+import { goalLink, goalsView, stepMove } from "./views";
 
 export const ROLES = ["step", "gate", "later"] as const;
 export type Role = (typeof ROLES)[number];
@@ -109,8 +109,8 @@ function groupOf(db: Database, goal: number) {
 function hint(db: Database, goal: number): string {
   const g = groupOf(db, goal);
   if (!g) return "";
-  const s = g.steps.find((x: any) => x.id === g.next[0]);
-  return `${g.landing.text}${s ? ` · next: #${s.id} ${s.title} → ${B} step done ${s.id} "<evidence>"` : ` · nothing open → ${B} item done ${goal} "<evidence>"`}`;
+  const s = g.order.current;
+  return `${g.order.text}${g.landing.gates ? ` · ${g.landing.text}` : ""}${s ? ` · step ${s.n} is #${s.id} ${s.title} → ${B} step done ${s.id} "<evidence>"` : ` · nothing open → ${B} item done ${goal} "<evidence>"`}`;
 }
 const goalsOfStep = (db: Database, id: number) => db.query<{ goal_id: number }, [number]>("SELECT goal_id FROM goal_links l JOIN items g ON g.id = l.goal_id WHERE l.item_id = ? AND g.status = 'open' ORDER BY l.created_at").all(id).map((r) => r.goal_id);
 const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : v == null ? [] : [String(v)]).map((s) => s.trim()).filter(Boolean);
@@ -173,6 +173,18 @@ export const COMMANDS: Command[] = [
       goalLink(db, ctx, goal, id);
       setRole(db, ctx, goal, [id], a.gate ? "gate" : a.later ? "later" : "step");
       return { goal, step: id, compact: `#${id} added to goal #${goal}${a.gate ? " as a gate step" : a.later ? " as later" : ""}\n${hint(db, goal)}` };
+    },
+  },
+  {
+    name: "step.move", tool: "step_move",
+    summary: "Move a step to another place in its goal's numbered order: step move 228 233 1 puts #233 first. The others keep their order; the move is logged. Reordering is the owner's call: an agent passes --reason quoting the ask.",
+    props: { goal: { type: "string", description: "the goal: id or title words" }, step: { type: "string", description: "the step: id or title words" }, to: { type: "integer", description: "its new place, from 1" }, reason },
+    required: ["goal", "step", "to"], positional: ["goal", "step", "to"], write: true, ownerCall: () => true,
+    run: (db, a, ctx) => {
+      const goal = refId(db, a.goal, "goal"), id = refId(db, a.step, "step");
+      const r = stepMove(db, ctx, goal, id, a.to);
+      const g = groupOf(db, goal);
+      return { goal, step: id, ...r, order: g?.order ?? null, compact: `#${id} ${r.changed ? `moved from step ${r.from} to step ${r.to}` : `already step ${r.to}`} of goal #${goal}${g ? `\n${g.order.text}` : ""}` };
     },
   },
   {

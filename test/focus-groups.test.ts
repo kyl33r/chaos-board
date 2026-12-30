@@ -23,14 +23,14 @@ test("goal add makes a goal and its gate, plain and later steps in one line, and
   const r = await run("goal.add", { title: "Launch", gate: ["run done", "audit read"], step: "write notes", later: "policy compare" });
   demo = r.goal;
   expect(r.steps.gate).toHaveLength(2);
-  expect(r.compact).toBe(`goal #${demo} "Launch": 2 gate steps #${r.steps.gate[0]} #${r.steps.gate[1]}, 1 step #${r.steps.step[0]}, 1 later step #${r.steps.later[0]}\nlanding: 0 of 2 gate steps · 1 later · next: #${r.steps.gate[0]} run done → chaos step done ${r.steps.gate[0]} "<evidence>"`);
+  expect(r.compact).toBe(`goal #${demo} "Launch": 2 gate steps #${r.steps.gate[0]} #${r.steps.gate[1]}, 1 step #${r.steps.step[0]}, 1 later step #${r.steps.later[0]}\n0 of 3 steps done · now: step 1 · then: step 2 · landing: 0 of 2 gate steps · 1 later · step 1 is #${r.steps.gate[0]} run done → chaos step done ${r.steps.gate[0]} "<evidence>"`);
   const g = groups().find((x) => x.id === demo);
   expect(g.steps.map((s: any) => s.role).sort()).toEqual(["gate", "gate", "later", "step"]);
 });
 
 test("step done takes a short title, keeps evidence, and moves the landing bar; later steps never count", async () => {
   const r = await run("step.done", { step: "run done", evidence: "run 41 green" });
-  expect(r.compact).toMatch(/^#\d+ done: run 41 green\n#\d+ landing: 1 of 2 gate steps · 1 later · next: #\d+ audit read/);
+  expect(r.compact).toMatch(/^#\d+ done: run 41 green\n#\d+ 1 of 3 steps done · now: step 2 · then: step 3 · landing: 1 of 2 gate steps · 1 later · step 2 is #\d+ audit read/);
   await run("step.done", { step: "policy", evidence: "early" }); // a later step done: still off the bar
   const g = groups().find((x) => x.id === demo);
   expect(g.landing).toMatchObject({ gates: true, done: 1, total: 2, later: 1 });

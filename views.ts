@@ -2,8 +2,9 @@
 // sorts them, and the Row parts and bulk actions it offers; view() answers the page and the CLI alike.
 // The Focus page is the first one built this way; Board, Needs You, Approvals and Trash follow in step 4.
 //
-//   Focus   goals (kind goal), each with its steps: the items linked to it (goal_links), in order:
-//           done (by when) → running → queued → blocked → needs you → unowned: its run state, as everywhere.
+//   Focus   goals (kind goal), each with its steps: the items linked to it (goal_links), numbered 1..N in the goal's
+//           declared order (goal_links.seq: the order they were linked in, moved by step move), and the goal's
+//           progress along that order: how many are done, the step it is on now and the one after.
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
 import { FILTER_PROPS, fromFlags, keep, serialize } from "./filter";
@@ -27,9 +28,20 @@ export const VIEWS: Record<string, ViewPolicy> = {
   focus: { name: "focus", base: { kinds: ["goal"], states: ["open", "done"] }, groupBy: null, sort: "pos", parts: ["progress", "steps"], bulk: [] },
 };
 
-// A step's status is its run state, the same as on every page (the status pills count and filter it):
-// done first (by when), then what's moving (running, queued), what's stuck (blocked, needs you), the rest.
-const ORDER: Record<string, number> = { done: 0, running: 1, queued: 2, blocked: 3, needs: 4, unowned: 5, parked: 6 };
+/** A goal's progress along its declared order: done of the counted steps (every step but a later one), the step it
+ *  is on now (the first counted one not done), the one after it, and how many open ones are stuck (blocked, needs you). */
+export interface Order { done: number; total: number; blocked: number; current: StepRef | null; next: StepRef | null; text: string }
+interface StepRef { n: number; id: number; title: string; state: string }
+export function orderOf(steps: { n: number; id: number; title: string; state: string; role: string }[]): Order {
+  const counted = steps.filter((s) => s.role !== "later");
+  const open = counted.filter((s) => s.state !== "done");
+  const ref = (s: (typeof steps)[number] | undefined): StepRef | null => (s ? { n: s.n, id: s.id, title: s.title, state: s.state } : null);
+  const current = ref(open[0]), next = ref(open[1]);
+  const done = counted.length - open.length, blocked = open.filter((s) => s.state === "blocked" || s.state === "needs").length;
+  const text = !counted.length ? "no steps yet" : !current ? `all ${counted.length} steps done`
+    : `${done} of ${counted.length} steps done · now: step ${current.n}${next ? ` · then: step ${next.n}` : ""}${blocked ? ` · ${blocked} stuck` : ""}`;
+  return { done, total: counted.length, blocked, current, next, text };
+}
 
 interface Row { role?: string; key: string | null; priority: number | null; source: string; ask: string; owner_runs: number; pinned: number; id: number; title: string; kind: string; status: string; needs_you: number; owner_pane: string; claimed_by: string | null; run_state: string; link: string; meta: string; contributes: string; goal_id: number; pos: number; created_at: number; updated_at: number }
 
@@ -39,7 +51,7 @@ export function goalsView(db: Database, a: Record<string, unknown> = {}) {
   const inList = (xs: string[]) => xs.map((x) => `'${x.replace(/'/g, "")}'`).join(", ");
   const goals = db.query<Row, []>(`SELECT * FROM live_items WHERE kind IN (${inList(p.base.kinds)}) AND status IN (${inList(p.base.states)}) ORDER BY status = 'done', pinned DESC, pos, id`).all();
   // One item can be a step of several goals: one state everywhere, its own contributes line per goal.
-  const steps = db.query<Row, []>("SELECT i.*, l.goal_id, l.contributes, l.role FROM goal_links l JOIN live_items i ON i.id = l.item_id ORDER BY i.pos, i.id").all();
+  const steps = db.query<Row, []>("SELECT i.*, l.goal_id, l.contributes, l.role FROM goal_links l JOIN live_items i ON i.id = l.item_id ORDER BY l.goal_id, l.seq, l.created_at, i.id").all();
   const doneAt = db.query<{ at: number; data: string }, [number]>("SELECT at, data FROM item_events WHERE item_id = ? AND (kind = 'done' OR (kind = 'auto' AND data LIKE '%\"to\":\"done\"%')) ORDER BY id DESC LIMIT 1");
   const legacy = db.query<{ at: number; what: string }, [number]>("SELECT at, what FROM events WHERE item_id = ? AND (what LIKE 'marked done%' OR what LIKE 'done in %') ORDER BY id DESC LIMIT 1");
   const legacyDone = (id: number) => {
@@ -63,13 +75,13 @@ export function goalsView(db: Database, a: Record<string, unknown> = {}) {
         ask_kind: s.needs_you && s.status === "open" ? askKind({ source: s.source, title: s.title, ask: s.ask, owner_runs: !!s.owner_runs, tags: tagsOf(db, s.id) }) : null, revision: (s as Row & { rev?: number }).rev ?? 1, last_report: reports.get(s.id) ?? null,
         actions: state === "done" ? {} : availability(db, { kind: "item", id: s.id }, ROW_ACTIONS.item),
         ...(state === "done" ? { evidence: data?.evidence ?? data?.rule ?? null, done_at: d?.at ?? s.updated_at } : {}),
-        _k: [ORDER[state] ?? 9, state === "done" ? (d?.at ?? s.updated_at) : s.pos, s.id],
       };
-    }).sort((x, y) => { for (let i = 0; i < 3; i++) if (x._k[i] !== y._k[i]) return x._k[i] - y._k[i]; return 0; })
-      .map(({ _k, ...s }) => s);
+    }).map((s, i) => ({ n: i + 1, ...s })); // the declared order, numbered 1..N
+
     return {
       id: g.id, title: g.title, key: g.key, status: g.status, pinned: g.pinned, updated_at: g.updated_at, note: g.meta, link: g.link || null, tags: tagsOf(db, g.id),
       progress: { done: kept.filter((s) => s.state === "done").length, total: kept.length },
+      order: orderOf(kept),
       summary: g.status === "open" ? goalSummary(db, g.id) : null,
       dropped: mine.length - kept.length, steps: kept,
     };
@@ -103,9 +115,27 @@ export function goalLink(db: Database, ctx: Ctx, goal: number, id: number, contr
   const cur = db.query<{ contributes: string }, [number, number]>("SELECT contributes FROM goal_links WHERE goal_id = ? AND item_id = ?").get(goal, id);
   const line = String(contributes ?? cur?.contributes ?? "").trim();
   if (cur && cur.contributes === line) return false;
-  db.run("INSERT INTO goal_links (goal_id, item_id, contributes) VALUES (?, ?, ?) ON CONFLICT (goal_id, item_id) DO UPDATE SET contributes = excluded.contributes", [goal, id, line]);
+  // A new step goes last in the goal's declared order.
+  db.run(`INSERT INTO goal_links (goal_id, item_id, contributes, seq) VALUES (?, ?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM goal_links WHERE goal_id = ?))
+    ON CONFLICT (goal_id, item_id) DO UPDATE SET contributes = excluded.contributes`, [goal, id, line, goal]);
   logEvent(db, ctx, { item: id, table: i.table_id }, `${cur ? "goal link updated" : "linked"} to goal #${goal}${line ? `: ${line}` : ""}`);
   return true;
+}
+
+/** Move a step to place `to` (1-based) in its goal's declared order; the others keep their order around it. */
+export function stepMove(db: Database, ctx: Ctx, goal: number, id: number, to: number) {
+  const ids = db.query<{ item_id: number }, [number]>("SELECT item_id FROM goal_links WHERE goal_id = ? ORDER BY seq, created_at, item_id").all(goal).map((r) => r.item_id);
+  const from = ids.indexOf(id) + 1;
+  if (!from) throw new BoardError(`#${id} is not a step of goal #${goal}`, "not_found", `chaos goal link ${goal} ${id} makes it one`);
+  if (!Number.isInteger(to) || to < 1) throw new BoardError(`the place is a number from 1; got ${to}`, "invalid", `chaos step move ${goal} ${id} 1`);
+  const at = Math.min(to, ids.length);
+  if (at === from) return { from, to: at, changed: false };
+  ids.splice(from - 1, 1);
+  ids.splice(at - 1, 0, id);
+  const set = db.query("UPDATE goal_links SET seq = ? WHERE goal_id = ? AND item_id = ?");
+  ids.forEach((x, i) => set.run(i + 1, goal, x));
+  logEvent(db, ctx, { item: id, table: item(db, id).table_id }, `step moved in goal #${goal}: ${from} → ${at}`);
+  return { from, to: at, changed: true };
 }
 
 export function goalUnlink(db: Database, ctx: Ctx, goal: number, id: number) {
@@ -133,7 +163,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "goals", tool: "goals",
-    summary: "The Focus page: each goal (a major ask) with its progress (done of total) and its steps in order: done (evidence, date), doing (its pane), waiting on the owner, next; each step says what it contributes. Link your item to a goal with chaos goal link <goal> <item> --contributes \"…\". Read-only; the shared filter flags apply.",
+    summary: "The Focus page: each goal (a major ask) with its steps numbered 1..N in its declared order (state, evidence and date when done, pane, what each contributes) and its progress along them (order: done of total, the step it is on now, the next one, how many are stuck). Link your item to a goal with chaos goal link <goal> <item> --contributes \"…\". Read-only; the shared filter flags apply.",
     props: { ...FILTER_PROPS },
     run: (db, a) => goalsView(db, a),
   },
