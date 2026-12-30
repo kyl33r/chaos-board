@@ -19,6 +19,7 @@ import { storageByHost } from "./storage";
 import { gpuByHost, memoryByHost } from "./procs";
 import { localStamp, nowS } from "./clock";
 import * as gl from "./grant-ledger";
+import { can } from "./rules";
 
 const GB = 1024 ** 3;
 export type Unit = "bytes" | "cores" | "devices";
@@ -186,9 +187,9 @@ export function allocate(db: Database, ctx: Ctx, facts: Record<string, Facts>, k
   if (c.headroom == null) throw new BoardError(c.note, "conflict", "wait for the probe, or set resources.ceiling for it");
   if (amount > c.headroom) throw new BoardError(`only ${fmt(kind, c.headroom)} of ${kind} is free on ${key} (ceiling ${fmt(kind, c.ceiling)}, ${fmt(kind, c.allocated)} allocated): no over-commit`, "conflict", `ask for less, or release one: chaos resources ${kind} allocations ${key}`);
   const plan = JSON.stringify({ holder, amount, hours });
-  const g = liveGrant(db, holder, key, kind, now);
-  const held = g ? heldUnder(db, holder, key, kind) : 0;
-  if (g && held + amount <= g.max_amount) {
+  const d = can<{ grant: Grant | null; held: number }>(db, { pane: holder, agent_token: "" }, { action: "allocate", resource: `resources/${kind}`, target: key, detail: { holder, amount }, now });
+  const g = d.hold.grant;
+  if (g && d.outcome === "allow") {
     const id = Number(db.run("INSERT INTO resource_requests (kind, verb, host, by, reason, plan, at, expires_at, state) VALUES (?, 'allocate', ?, ?, ?, ?, ?, ?, 'applied')", [kind, key, ctx.actor, reason, plan, now, now]).lastInsertRowid);
     const until = Math.min(now + hours * 3600, g.until);
     const alloc = lease(db, { request: id, holder, machine: key, kind, amount, by: `grant ${g.id}`, until, now });

@@ -136,7 +136,7 @@ function chainIntact(db: Database, now = Date.now()) {
 export function held(db: Database, id: string, now = Date.now()): Set<string> {
   return new Set(grants(db, id, Math.floor(now / 1000)).filter((g) => !g.why_not).flatMap((g) => g.permissions.split(",")));
 }
-export const may = (db: Database, id: string, perm: string, now = Date.now()) => held(db, id, now).has(perm);
+export const may = (db: Database, id: string, perm: string, now = Date.now()) => (require("./rules") as typeof import("./rules")).can(db, { pane: null, agent_token: "" }, { action: perm, resource: `plugins/${id}`, detail: { nowMs: now } }).outcome === "allow";
 
 const day = (s: number) => new Date(s * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 

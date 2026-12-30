@@ -1,11 +1,12 @@
-// The rules engine (docs/grants.md, "Explain"): one question, can(who, action, resource, target), and one answer with
-// its reason: "covered by grant G42 until 2027-01-13", "needs an owner approval", "denied by rule table delete *".
-// Grants, the owner's rules and owner approvals are read by the same code.
+// The rules engine (docs/grants.md, "One decision"): every gate asks one question, can(who, action, resource,
+// target), and gets one answer with its reason: "covered by grant G42 until 2027-01-13", "needs an owner approval",
+// "denied by rule table delete *". Grants, the owner's rules and owner approvals are read by the same code.
 //
-// Each resource's decider calls the check its store runs at its own gate (an ops grant's digest and journal row, a
-// cleanup grant's scope digest, an identity grant's scope, a rule's deny-ask-allow order, an approval's uses and
-// channel), so what can() says is what the gate does: test/rules.test.ts runs both side by side. `chaos grant
-// explain` asks it. The stores keep their tables and integrity checks; this file is where their answers take one shape.
+// Each resource's decider calls the check its store has always run (an ops grant's digest and journal row, a cleanup
+// grant's scope digest, an identity grant's scope, a rule's deny-ask-allow order, an approval's uses and channel), so
+// routing a gate through here changes no answer: test/rules.test.ts runs each store's check and can() side by side, and
+// fails when a module outside this file calls a store's check itself. What a gate does with the answer (journal it,
+// consume an approval's use, spend a cap) stays the gate's. `chaos grant explain` asks the same function.
 import type { Database } from "bun:sqlite";
 import { basename } from "node:path";
 import { nowS, localDay } from "./clock";
@@ -73,14 +74,14 @@ const opsDecider: Decider = (db, who, r, now) => {
 
 /**
  * resources/storage clean <host>: the machine's cleanup grant (storage-grants.ts liveCleanGrant) and, with
- * detail.removals, whether it covers every row. clear-cache <host>: the cache classes live grants name; with
- * detail.kind, whether that one is among them.
+ * detail.removals, whether it covers every row. clear-cache <host>: the cache classes live grants for this caller name
+ * (detail.anyHolder: every holder's); with detail.kind, whether that one is among them.
  */
 const storageDecider: Decider = (db, who, r, now) => {
   const s = require("./storage-grants") as typeof import("./storage-grants");
   const host = String(r.target ?? "");
   if (r.action === "clear-cache") {
-    const kinds = s.liveCacheKinds(db, host, now);
+    const kinds = s.liveCacheKinds(db, host, now, r.detail?.anyHolder ? undefined : who);
     const k = r.detail?.kind as string | undefined;
     if (k == null) return out({ outcome: kinds.size ? "allow" : "ask", reason: kinds.size ? `live grants name ${[...kinds].sort().join(", ")} on ${host}` : `no live grant names a cache class on ${host}`, grant: null, rule: null, line: kinds.size ? null : s.ownerGrantLine(host, ["caches"], 0, now), hold: kinds });
     return out({ outcome: kinds.has(k) ? "allow" : "ask", reason: kinds.has(k) ? `a live grant names ${k} on ${host}` : `no live grant names ${k} on ${host}`, grant: null, rule: null, line: kinds.has(k) ? null : s.ownerGrantLine(host, [k], 0, now), hold: kinds });
@@ -174,6 +175,18 @@ const secretsDecider: Decider = (db, _who, r) => {
   return out({ outcome: ok ? "allow" : "deny", reason: ok ? `${name} is allowed for ${basename(argv[0] ?? "")}` : `${name} isn't allowed for this command`, grant: null, rule: null, line: ok ? null : `${B} secrets allow ${name} -- ${argv.slice(0, 2).join(" ")}`, hold: ok });
 };
 
+/**
+ * board/<object> <verb>: an agent acting on the board itself (moving a card or an item, a page action). It needs both
+ * an agent token (agent-tokens.ts: who it is, not who it says) and a rule or grant that covers the command it would
+ * run (perms/board), and each one it makes is ledgered by that command. The owner's own actions never come here.
+ */
+const agentActorDecider: Decider = (db, who, r, now) => {
+  if (!/^T\d+$/.test(who.agent_token)) return out({ outcome: "deny", reason: `${r.resource} ${r.action} needs an agent token (${B} token mint <pane>)`, grant: null, rule: null, line: `${B} token mint "${who.pane ?? "<pane>"}" --file`, hold: null });
+  const d = boardDecider(db, who, { ...r, resource: "perms/board", action: "command" }, now);
+  const outcome: Outcome = d.outcome === "allow" ? "allow" : d.outcome === "pass" ? "ask" : d.outcome;
+  return out({ ...d, outcome, reason: outcome === "allow" ? `agent token ${who.agent_token}, ${d.reason}` : d.outcome === "pass" ? `no rule or grant lets ${who.pane ?? "this agent"} ${r.action} ${r.resource.slice(6)}` : d.reason, path: [`agent token ${who.agent_token}`, ...d.path] });
+};
+
 const DECIDERS: [RegExp, Decider][] = [
   [/^ops\/./, opsDecider],
   [/^resources\/storage$/, (db, who, r, now) => (r.action === "allocate" ? allocDecider : storageDecider)(db, who, r, now)],
@@ -184,6 +197,7 @@ const DECIDERS: [RegExp, Decider][] = [
   [/^approvals(\/|$)/, approvalDecider],
   [/^plugins\/./, pluginDecider],
   [/^secrets\/./, secretsDecider],
+  [/^board\/./, agentActorDecider],
 ];
 
 /** The one decision every gate takes. A resource no decider knows is denied, never passed. */
@@ -195,4 +209,4 @@ export function can<H = unknown>(db: Database, who: Who, r: Req): Decision<H> {
 }
 
 /** The resource paths the engine decides, for docs and `chaos grant explain`. */
-export const RESOURCES = ["ops/<op>", "resources/storage", "resources/memory|cpu|gpu", "identity/<provider>/<name>", "perms/board", "perms/external", "approvals/<pane>", "plugins/<id>", "secrets/<NAME>"];
+export const RESOURCES = ["ops/<op>", "resources/storage", "resources/memory|cpu|gpu", "identity/<provider>/<name>", "perms/board", "perms/external", "approvals/<pane>", "plugins/<id>", "secrets/<NAME>", "board/<object>"];

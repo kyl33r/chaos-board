@@ -4,13 +4,13 @@
 // Resources, storage and compute reads still call fleetq themselves; they move here in phase 5.
 import type { Database } from "bun:sqlite";
 import type { Exec } from "./compute";
-import { held } from "./plugins";
+import { can } from "./rules";
 import { cacheGet, cachePut } from "./store";
 
 export interface Gate { jobs: boolean; queues: boolean }
 /** What the owner granted fleetq now (cached 15 s in plugins.ts). */
 export function gate(db: Database, now = Date.now()): Gate {
-  const h = held(db, "fleetq", now);
+  const h = can<Set<string>>(db, { pane: null, agent_token: "" }, { action: "*", resource: "plugins/fleetq", detail: { nowMs: now } }).hold;
   return { jobs: h.has("jobs.read"), queues: h.has("jobs.read") && h.has("queues.read") };
 }
 

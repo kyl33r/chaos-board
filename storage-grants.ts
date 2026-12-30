@@ -136,8 +136,8 @@ export function revokeClean(db: Database, ctx: Ctx, id: number, now = nowS()) {
 export function grantsView(db: Database, now = nowS()) {
   ensureGrants(db);
   return db.query<any, []>("SELECT * FROM storage_clean_grants ORDER BY id DESC LIMIT 50").all().map(rowOf).map((g) => {
-    const live = liveCleanGrant(db, g.host, now);
-    return { ...g, live: "grant" in live && live.grant.id === g.id, why: "why" in live ? live.why : g.revoked_at ? "revoked" : "grant" in live && live.grant.id !== g.id ? "replaced" : "" };
+    const live = (require("./rules") as typeof import("./rules")).can<{ grant: CleanGrant | null; why: string | null }>(db, { pane: null, agent_token: "no token" }, { action: "clean", resource: "resources/storage", target: g.host, detail: { anyHolder: true }, now }).hold;
+    return { ...g, live: live.grant?.id === g.id, why: live.why ? live.why : g.revoked_at ? "revoked" : live.grant && live.grant.id !== g.id ? "replaced" : "" };
   });
 }
 

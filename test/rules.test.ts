@@ -4,7 +4,7 @@
 // grant shape for every store, and explain.
 import "./owner-probe";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 const root = realpathSync(mkdtempSync(`${tmpdir()}/chaos-rules-`));
@@ -89,9 +89,12 @@ describe("can() answers what each store's own check answered", () => {
       expect(d.hold.missing).toEqual("grant" in old ? sg.uncovered(old.grant, rows) : []);
       expect(d.outcome).toBe("ask"); // one row is too young: never covered whole
     }
-    for (const h of ["build-1", "other"]) for (const t of TIMES) expect(can(db, who(null), { action: "clear-cache", resource: "resources/storage", target: h, now: t }).hold).toEqual(sg.liveCacheKinds(db, h, t));
-    expect(can(db, who(null), { action: "clear-cache", resource: "resources/storage", target: "other", detail: { kind: "caches:homebrew" } }).outcome).toBe("allow");
-    expect(can(db, who(null), { action: "clear-cache", resource: "resources/storage", target: "other", detail: { kind: "caches:npm" } }).outcome).toBe("ask");
+    for (const h of ["build-1", "other"]) for (const t of TIMES) {
+      expect(can(db, who(null), { action: "clear-cache", resource: "resources/storage", target: h, detail: { anyHolder: true }, now: t }).hold).toEqual(sg.liveCacheKinds(db, h, t));
+      for (const p of PANES) expect(can(db, who(p), { action: "clear-cache", resource: "resources/storage", target: h, now: t }).hold).toEqual(sg.liveCacheKinds(db, h, t, who(p)));
+    }
+    expect(can(db, who("beta"), { action: "clear-cache", resource: "resources/storage", target: "other", detail: { kind: "caches:homebrew" } }).outcome).toBe("allow"); // a grant for any agent
+    expect(can(db, who("beta"), { action: "clear-cache", resource: "resources/storage", target: "build-1", detail: { kind: "caches:npm" } }).outcome).toBe("ask"); // build-1's npm grant is alpha's
   });
 
   test("resources/<kind>: a standing grant covers its holder up to its max, nobody else", () => {
@@ -154,6 +157,36 @@ describe("can() answers what each store's own check answered", () => {
 
   test("a resource no decider knows is denied, never passed", () => {
     expect(can(db, who("alpha"), { action: "x", resource: "cards/none" })).toMatchObject({ outcome: "deny", reason: "no rules for cards/none" });
+  });
+});
+
+describe("every gate goes through can()", () => {
+  // The store checks a gate used to call itself. Outside rules.ts each may appear only where it is defined.
+  const RAW: [string, RegExp][] = [
+    ["grantFor", /\bgrantFor\(/], ["liveCleanGrant", /\bliveCleanGrant\(/], ["liveCacheKinds", /\bliveCacheKinds\(/], ["liveGrants", /\bliveGrants\(/],
+    ["liveGrant", /\bliveGrant\(/], ["verdict", /(?<![\w.])verdict\(/], ["decideExternal", /\bdecideExternal\(/], ["decideEdit", /\bdecideEdit\(/],
+    ["held", /(?<![\w.])(?<!get )held\(/], ["allowedFor", /\ballowedFor\(/], ["check", /\b(oa\.)?check\(db, ctx/],
+  ];
+  test("no module calls a store's check but the rules engine", () => {
+    const bad: string[] = [];
+    for (const f of new Bun.Glob("*.ts").scanSync(`${import.meta.dir}/..`)) {
+      if (f === "rules.ts") continue;
+      readFileSync(`${import.meta.dir}/../${f}`, "utf8").split("\n").forEach((l, i) => {
+        if (/^\s*(\/\/|\*)/.test(l)) return;
+        for (const [name, re] of RAW) if (re.test(l) && !new RegExp(`function ${name}\\(`).test(l)) bad.push(`${f}:${i + 1} ${name}`);
+      });
+    }
+    expect(bad).toEqual([]);
+  });
+});
+
+describe("gated agent actors (board/<object>)", () => {
+  test("an agent acts on the board only with an agent token and a rule that covers the command", () => {
+    expect(can(db, who("alpha"), { action: "move", resource: "board/cards", detail: { cmd: "item add Work x" } })).toMatchObject({ outcome: "deny", reason: expect.stringContaining("needs an agent token") });
+    const tok = { pane: "alpha", agent_token: "T7" };
+    expect(can(db, tok, { action: "move", resource: "board/cards", detail: { cmd: "item add Work x" } })).toMatchObject({ outcome: "allow", reason: 'agent token T7, allowed by rule "item add *"' });
+    expect(can(db, tok, { action: "move", resource: "board/cards", detail: { cmd: "table delete Work" } }).outcome).toBe("deny");
+    expect(can(db, tok, { action: "move", resource: "board/cards", detail: { cmd: "goal add x" } })).toMatchObject({ outcome: "ask", reason: "no rule or grant lets alpha move cards" });
   });
 });
 

@@ -21,7 +21,7 @@ import { getSetting } from "./settings";
 import { opsDir } from "./ops";
 import * as ledger from "./decisions";
 import { PROVIDERS, RateLimited, checkState, isProvider, refOf, type Method, type PrState, type Provider, type ProviderId, type Where } from "./forge";
-import { check, get, ownerAtTerminalNow, paneOf, whyNot } from "./owner-approvals";
+import { get, ownerAtTerminalNow, paneOf, whyNot } from "./owner-approvals";
 
 export { refOf };
 
@@ -141,7 +141,7 @@ export async function runTrain(db: Database, ctx: Ctx, name: string, o: RunOpts 
     const prior = resumable(db, t, pane, now());
     if (prior) { approval = prior.approval; consumed = true; heads = prior.heads; }
     else {
-      const c = check(db, ctx, { what: t.what, pane });
+      const c = (require("./rules") as typeof import("./rules")).can<import("./owner-approvals").CheckOut>(db, { pane, agent_token: "" }, { action: t.what, resource: "approvals", detail: { ctx, pane } }).hold;
       if (!c.ok) {
         out.reason = `needs an owner approval for "${t.what}": ${c.why}`;
         out.owner_line = `chaos train show ${t.name}, then: chaos approve --what "${t.what}"${forLine}`;
@@ -157,7 +157,7 @@ export async function runTrain(db: Database, ctx: Ctx, name: string, o: RunOpts 
   out.run = runId;
   const spend = () => {
     if (o.dryRun || owner || consumed) return null;
-    const u = check(db, ctx, { what: t.what, pane, use: true });
+    const u = (require("./rules") as typeof import("./rules")).can<import("./owner-approvals").CheckOut>(db, { pane, agent_token: "" }, { action: t.what, resource: "approvals", detail: { ctx, pane, use: true } }).hold;
     if (!u.ok) return `the owner approval for "${t.what}" no longer counts: ${u.why}`;
     consumed = true; approval = out.approval = u.approval!.id;
     db.run("UPDATE train_runs SET approval_id = ? WHERE id = ?", [approval, runId]);

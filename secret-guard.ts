@@ -19,6 +19,7 @@ import { deps, dirt, ensure, fileOf, NAME_RE, onPrimary, PATH_RE, shq } from "./
 import { CONFIG } from "./config";
 import { getSetting } from "./settings";
 import { BoardError, logEvent, type Ctx } from "./store";
+import { can } from "./rules";
 import { redact } from "./prompt";
 import * as gl from "./grant-ledger";
 
@@ -147,7 +148,7 @@ export async function runWithSecrets(db: Database, ctx: Ctx, names: string[], ar
   if (!names.length || !argv.length) return refuse("give secret names and a command: chaos secrets run NAME -- <command>");
   const never = neverAllowed(argv);
   if (never) return refuse(never);
-  const not = names.find((n) => !allowedFor(db, n, argv));
+  const not = names.find((n) => can(db, { pane: paneOf(ctx), agent_token: "" }, { action: "run", resource: `secrets/${n}`, detail: { argv } }).outcome !== "allow");
   if (not) return refuse(`${basename(argv[0])} is not allowed to use ${not} (the owner adds it: chaos secrets allow ${not} -- <command>)`);
   const values: [string, string][] = [];
   for (const n of names) {

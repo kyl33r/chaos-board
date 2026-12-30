@@ -20,6 +20,7 @@ import type { Exec } from "./compute";
 import { exec, reach } from "./compute";
 import { getSetting } from "./settings";
 import { BoardError, cacheGet, cachePut, type Ctx } from "./store";
+import { can } from "./rules";
 import type { Command } from "./api";
 import { forHost, storageByHost } from "./storage";
 import * as clean from "./storage-clean";
@@ -153,7 +154,7 @@ export async function scanMachine(db: Database, host: string, trigger: string, r
     const fqGo = fqAll.filter((c) => !clean.fqUnsafe(db, c));
     const scGo = (r.scratch ?? []).filter((x) => x.action === "remove" && (x.age_d ?? 0) >= a.other);
     const arGo = (r.archives ?? []).filter((x) => x.action === "purge" && x.age_d >= a.other); // never a current archive or one holding work
-    const granted = grants.liveCacheKinds(db, host);
+    const granted = can<Set<string>>(db, { pane: null, agent_token: "no token" }, { action: "clear-cache", resource: "resources/storage", target: host, detail: { anyHolder: true } }).hold;
     const cacheGo = r.caches.filter((c) => { const k = boardCaches.classOf(c.path)?.kind; return !!k && granted.has(k) && c.bytes >= boardCaches.MIN_BYTES; });
     const note: ScanNote = { ...base, ok: true };
     const done = new Set<string>();
@@ -382,7 +383,7 @@ export function autocleanView(db: Database, now = nowS()) {
         host, scanning: running.has(host.toLowerCase()), age_s: n ? now - n.at : null, next_at: h > 0 ? (n ? n.at + h * 3600 : now) : null,
         last: n ? { at: n.at, ok: n.ok, error: n.error, trigger: n.trigger, bytes: n.bytes, cleaned: n.cleaned, partial: n.partial ?? null, tiers: tierCounts(n.rows) } : null,
         auto: off ? { on: false, why: off, line: off.startsWith("storage.autoclean_off") ? "chaos settings set storage.autoclean_off '[]'" : "chaos settings set storage.autoclean true" }
-          : { on: true, job_d: a.job, age_d: a.other, caches: [...grants.liveCacheKinds(db, host, now)].sort(), grant_caches: grants.ownerGrantLine(host, ["caches"], 0, now) },
+          : { on: true, job_d: a.job, age_d: a.other, caches: [...can<Set<string>>(db, { pane: null, agent_token: "no token" }, { action: "clear-cache", resource: "resources/storage", target: host, detail: { anyHolder: true }, now }).hold].sort(), grant_caches: grants.ownerGrantLine(host, ["caches"], 0, now) },
       };
     }),
   };

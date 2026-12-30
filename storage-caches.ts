@@ -14,6 +14,7 @@ import { exec, reach } from "./compute";
 import { CONFIG } from "./config";
 import { cacheSizeScript, parseScan } from "./storage";
 import { BoardError, INBOX, ops as store, type Ctx } from "./store";
+import { can } from "./rules";
 import { getSetting } from "./settings";
 import * as fq from "./storage-fleetq";
 import * as grants from "./storage-grants";
@@ -124,7 +125,7 @@ export async function cachesCommand(db: Database, ctx: Ctx, host: string, a: { k
   const owner = o.ownerSession != null || (ctx.role === "owner" && !ctx.granted && !ctx.browser && ctx.actor === "cli:owner");
   const word = (a.word ?? "").trim();
   if (word && (word.split(/\s+/).length < 3 || word.length > 300)) throw new BoardError("--word takes the owner's own words for this run (a sentence of 3 words or more, at most 300 characters)", "invalid", '--word "clear the docker cache on mini"');
-  const granted = grants.liveCacheKinds(db, host, undefined, owner ? undefined : gl.callerOf(db, ctx));
+  const granted = can<Set<string>>(db, owner ? { pane: null, agent_token: "no token" } : gl.callerOf(db, ctx), { action: "clear-cache", resource: "resources/storage", target: host, detail: { anyHolder: owner } }).hold;
   const sized = await reach(recovery.argvOn(host, cacheSizeScript(CACHE_CLASSES.flatMap((c) => c.paths))), Number(getSetting(db, "storage.scan_timeout_s") ?? 180) * 1000, run);
   if (!sized.out || !/^#end$/m.test(sized.out)) throw new BoardError(`couldn't measure the caches on ${host}`, "conflict", "try again");
   const found = parseScan(sized.out).caches.filter((c) => classOf(c.path) && (!a.kinds?.length || a.kinds.includes(classOf(c.path)!.kind)));

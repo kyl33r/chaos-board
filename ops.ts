@@ -18,6 +18,7 @@ import { parseSpend } from "./stats";
 import { BoardError, type Ctx } from "./store";
 import { nowS } from "./clock";
 import * as gl from "./grant-ledger";
+import { can } from "./rules";
 
 export type Outcome = "ok" | "dry-run" | "prepared" | "refused" | "failed" | "rolled-back" | "rollback-failed" | "halted";
 
@@ -149,6 +150,9 @@ export function grantFor(db: Database, op: Op, now = nowS(), who?: { pane: strin
   if (!chain.ok) return { why: `the review journal's chain is broken (${chain.why}): no grant counts until it's checked (chaos perms review)` };
   return { grant: g };
 }
+
+/** An op's live grant for any holder (ops list, describe): the same decision, every holder's grant counting. */
+const anyGrant = (db: Database, op: Op, now: number) => can<ReturnType<typeof grantFor>>(db, { pane: null, agent_token: "no token" }, { action: "run", resource: `ops/${op.name}`, detail: { op, anyHolder: true }, now }).hold;
 
 /** The journal line of a grant: what a grant row must match to count (the value guard applied the same way). */
 const grantLine = (g: Pick<Grant, "op" | "until" | "digest" | "version" | "cap_usd"> & Partial<Pick<Grant, "holder" | "holder_token">>) =>
@@ -368,18 +372,18 @@ export async function runOp(db: Database, ctx: Ctx, name: string, given: Record<
   // pane holding an owner approval for exactly this action. The approval is checked here and consumed just before apply.
   let approvedAct: string | null = null;
   if (!o.dryRun && op.approves) {
-    const { parseAction, check } = await import("./owner-approvals");
+    const { parseAction } = await import("./owner-approvals");
     let what: string;
     try { what = parseAction(fill([op.approves], vals)[0]).what; } catch (e) { return refuse(`${op.name}: its approves text isn't one approvable action (${(e as Error).message})`); }
     if (!owner) {
       let c: { ok: boolean; why: string | null };
-      try { c = check(db, ctx, { what }); } catch (e) { c = { ok: false, why: (e as Error).message }; }
+      try { c = can<import("./owner-approvals").CheckOut>(db, gl.callerOf(db, ctx), { action: what, resource: "approvals", detail: { ctx }, now: now() }).hold; } catch (e) { c = { ok: false, why: (e as Error).message }; }
       if (c.ok) approvedAct = what;
       else if (!op.prepare) { const out = await refuse(`${op.class}: needs an owner approval for "${what}": ${c.why}`); out.ask = `chaos approval request "${what}"`; return out; }
     } else approvedAct = what;
   }
   if (!o.dryRun && op.approval === "grant" && !owner) {
-    const g = grantFor(db, op, now(), gl.callerOf(db, ctx));
+    const g = can<ReturnType<typeof grantFor>>(db, gl.callerOf(db, ctx), { action: "run", resource: `ops/${op.name}`, detail: { op }, now: now() }).hold;
     if ("why" in g) return refuse(g.why, true);
     r.grant = g.grant;
     if (op.spend && g.grant.cap_usd != null && g.grant.used_usd + op.spend.estimate_usd > g.grant.cap_usd) return refuse(`${op.name} would spend about $${op.spend.estimate_usd}, over what's left of its $${g.grant.cap_usd} cap ($${(g.grant.cap_usd - g.grant.used_usd).toFixed(2)})`);
@@ -428,7 +432,7 @@ export async function runOp(db: Database, ctx: Ctx, name: string, given: Record<
     if (op.dry_run) await step("dry run", op.dry_run.argv);
     if (o.dryRun) {
       r.outcome = "dry-run"; r.why = "nothing changed";
-      if (o.requestGrant && op.approval === "grant" && "why" in grantFor(db, op, now(), gl.callerOf(db, ctx))) { r.ask = ownerGrantLine(op, now(), askerPane(ctx)); r.needs = await askGrant(db, ctx, op, cmd, now()); r.why += "; asked the owner for a grant"; }
+      if (o.requestGrant && op.approval === "grant" && can(db, gl.callerOf(db, ctx), { action: "run", resource: `ops/${op.name}`, detail: { op }, now: now() }).outcome !== "allow") { r.ask = ownerGrantLine(op, now(), askerPane(ctx)); r.needs = await askGrant(db, ctx, op, cmd, now()); r.why += "; asked the owner for a grant"; }
       return await finish();
     }
 
@@ -458,9 +462,8 @@ export async function runOp(db: Database, ctx: Ctx, name: string, given: Record<
       ctl.signal.addEventListener("abort", () => { r.why = `stopped at the spend cap ($${capLeft.toFixed(2)} left on the grant)`; }, { once: true });
     }
     if (approvedAct && !owner) {
-      const { check } = await import("./owner-approvals");
       let u: { ok: boolean; why: string | null; approval: { id: number } | null };
-      try { u = check(db, ctx, { what: approvedAct, use: true }); } catch (e) { u = { ok: false, why: (e as Error).message, approval: null }; }
+      try { u = can<import("./owner-approvals").CheckOut>(db, gl.callerOf(db, ctx), { action: approvedAct, resource: "approvals", detail: { ctx, use: true }, now: now() }).hold; } catch (e) { u = { ok: false, why: (e as Error).message, approval: null }; }
       if (!u.ok) { r.outcome = "refused"; r.why = `the owner approval for "${approvedAct}" no longer counts: ${u.why}`; return await finish(); }
       r.approval = { id: u.approval!.id, what: approvedAct };
     }
@@ -541,7 +544,7 @@ export function listView(db: Database, now = nowS()) {
   return {
     dir: opsDir(db), halted: isHalted(db),
     ops: ops.map((op) => {
-      const g = op.approval === "grant" ? grantFor(db, op, now) : null;
+      const g = op.approval === "grant" ? anyGrant(db, op, now) : null;
       const last = db.query<{ state: string; ended_at: number | null; started_at: number }, [string]>("SELECT state, ended_at, started_at FROM ops_runs WHERE op = ? ORDER BY id DESC LIMIT 1").get(op.name);
       return { name: op.name, class: op.class, purpose: op.purpose, approval: op.approval, digest: op.digest,
         grant: g && "grant" in g ? { until: g.grant.until, cap_usd: g.grant.cap_usd, used_usd: g.grant.used_usd } : null, no_grant: g && "why" in g ? g.why : null,
@@ -578,7 +581,7 @@ export function describeLines(db: Database, name: string, now = nowS()): string[
   const cap = loadCapabilities(opsDir(db)).caps.find((c) => c.name === name);
   if (cap) return [...capabilityLines(cap), `  file      ${cap.path}`];
   const op = findOp(db, name);
-  const g = op.approval === "grant" ? grantFor(db, op, now) : null;
+  const g = op.approval === "grant" ? anyGrant(db, op, now) : null;
   return [
     `${op.name}: ${op.purpose}`,
     `class ${op.class} · machines ${op.machines.join(", ")} · timeout ${op.timeout_s}s${op.fleetq ? ` · via fleetq (${op.fleetq.label})` : ""}`,

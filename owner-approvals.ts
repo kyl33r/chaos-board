@@ -400,7 +400,7 @@ export const COMMANDS: Command[] = [
         return { ...mv, compact: mv.used ? `approved by the owner on the page: A${x.id} used for move ${a.move}; ledger D${mv.ledger}. Do it now, then report and cite A${x.id}.` : `approved by the owner on the page: A${x.id} covers move ${a.move} as it is now. Add --use when you act.` };
       }
       if (a.what == null || a.what === "") throw new BoardError("approval check needs the action, or --move <ask>", "invalid", 'chaos approval check "merge <ref> at <sha>" | chaos approval check --move 12 --use');
-      const out = check(db, ctx, a);
+      const out = (require("./rules") as typeof import("./rules")).can<CheckOut>(db, { pane: null, agent_token: "" }, { action: String(a.what), resource: "approvals", detail: { ctx, pane: a.pane, use: a.use, sha: a.sha, cap_usd: a.cap_usd } }).hold;
       if (!out.ok) throw new BoardError(`not approved: ${out.why}`, "forbidden", `ask the owner: chaos approval request "${parseAction(a.what, a).what}"`);
       const x = out.approval!;
       return { ...out, compact: out.used ? `approved by the owner: A${x.id} used (${x.used} of ${x.uses}); ledger D${out.ledger}. Cite A${x.id} when you report.` : `approved by the owner: A${x.id}, ${x.uses - x.used} use${x.uses - x.used === 1 ? "" : "s"} left until ${localDay(x.until * 1000)}. Add --use when you act.` };

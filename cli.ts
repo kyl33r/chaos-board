@@ -667,7 +667,7 @@ async function permsHook(db: Database, args: string[]) {
     const cmd = args.slice(1, c < 0 ? undefined : c).join(" ");
     if (!cmd) throw new BoardError("which command?", "invalid", `${B} perms hook --dry "git push origin HEAD:main" --cwd ~/code/app`);
     const cwd = c < 0 ? process.cwd() : (await import("node:path")).resolve(args[c + 1] ?? ".");
-    const o = x.decideExternal(x.policyOf(db), cmd, cwd);
+    const o = (await import("./rules")).can<import("./perms-external").Outcome>(db, { pane: null, agent_token: "" }, { action: "command", resource: "perms/external", detail: { cmd, cwd } }).hold;
     return say([`Decision: ${o.decision === "none" ? "no opinion (Claude Code's own rules decide)" : o.decision}`, ...(o.rule ? [`Rule: ${o.rule}`] : []), `Why: ${o.reason}`].join("\n"));
   }
   if (args.length) throw new BoardError(`perms hook takes its input on stdin, or --dry; not ${args[0]}`, "invalid", `${B} perms hook --dry "<command>" --cwd DIR`);

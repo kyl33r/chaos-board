@@ -14,6 +14,7 @@ import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import type { Command } from "./api";
 import { BoardError, logEvent, type Ctx } from "./store";
+import { can } from "./rules";
 import { get as getAsk, by as byOf, moveType, numbered, type Ask } from "./moves";
 import { moveDetail } from "./move-detail";
 import { ownerPage } from "./owner-session";
@@ -147,7 +148,7 @@ export async function checkMove(db: Database, ctx: Ctx, id: number, o: { pane?: 
   const b = await bindingOf(db, id, cap, run);
   const what = whatOf(id, b.digest, cap);
   if (!rows.some((r) => r.what === what)) return { ok: false, approval: oa.get(db, rows[0].id), why: `move ${id} changed since the owner approved it (its text, a head or the cap): ask again`, what };
-  return { ...oa.check(db, ctx, { what, pane: o.pane, use: o.use }), what };
+  return { ...can<oa.CheckOut>(db, { pane: null, agent_token: "" }, { action: what, resource: "approvals", detail: { ctx, pane: o.pane, use: o.use } }).hold, what };
 }
 
 /** POST /api/moves/<id>/act { action, cap?, over?, reason?, question? } and /assign { pane }: the owner's page session only. */

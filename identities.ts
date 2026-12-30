@@ -15,6 +15,7 @@ import { CONFIG, PRODUCT, inData } from "./config";
 import { ensureAlloc } from "./resource-alloc";
 import { append, verify as verifyJournal } from "./perm-journal";
 import * as gl from "./grant-ledger";
+import { can } from "./rules";
 import { redact } from "./prompt";
 import { getSetting } from "./settings";
 import { BoardError, INBOX, ops, type Ctx } from "./store";
@@ -452,7 +453,7 @@ export async function prepareRun(db: Database, ctx: Ctx, id: string, argv: strin
   const owner = ownerAtTerminal(ctx);
   if (!owner) {
     if (o.holder && o.holder !== pane) refuse("an agent runs as itself: --for is the owner's", `drop --for`);
-    if (!liveGrants(db, id, pane, now).some((g) => covers(g.scope, argv))) refuse(`no live grant lets ${pane || ctx.actor} run ${basename(argv[0])} as ${id}`, `the owner types: ${B} identity grant ${id} --holder ${pane || "<pane>"} --scope "${basename(argv[0])}" --until YYYY-MM-DD`);
+    if (can(db, { pane, agent_token: "" }, { action: "run", resource: `identity/${id}`, target: pane, detail: { argv }, now }).outcome !== "allow") refuse(`no live grant lets ${pane || ctx.actor} run ${basename(argv[0])} as ${id}`, `the owner types: ${B} identity grant ${id} --holder ${pane || "<pane>"} --scope "${basename(argv[0])}" --until YYYY-MM-DD`);
   }
   const freshMin = Number(getSetting(db, "identity.fresh_min") ?? 30);
   if (i.verify && (!i.checked_at || now - i.checked_at > freshMin * 60 || i.state !== "ok")) { await checkOne(db, i, now); i = getIdentity(db, id); }
@@ -469,7 +470,7 @@ export async function prepareRun(db: Database, ctx: Ctx, id: string, argv: strin
 export async function envLines(db: Database, ctx: Ctx, id: string) {
   const owner = ownerAtTerminal(ctx), pane = paneOf(ctx) ?? "";
   const i = getIdentity(db, id);
-  if (!owner && !liveGrants(db, id, pane).some((g) => !g.scope.length)) throw new BoardError(`no live grant with an open scope lets ${pane || ctx.actor} take ${id}'s env`, "forbidden", `use ${B} identity run ${id} -- <command>, or the owner grants it with no --scope`);
+  if (!owner && can(db, { pane, agent_token: "" }, { action: "env", resource: `identity/${id}`, target: pane }).outcome !== "allow") throw new BoardError(`no live grant with an open scope lets ${pane || ctx.actor} take ${id}'s env`, "forbidden", `use ${B} identity run ${id} -- <command>, or the owner grants it with no --scope`);
   if (i.provider === "api") throw new BoardError("an API-key identity has no env to hand out: its value stays in chaos secrets", "invalid", `${B} identity run ${id} -- <command>`);
   const set = Object.fromEntries(Object.entries(envFor(db, i, {})).filter(([k]) => k !== "PATH"));
   return { identity: id, unset: CREDENTIAL_VARS.filter((v) => !(v in set)), set, compact: [...CREDENTIAL_VARS.filter((v) => !(v in set)).map((v) => `unset ${v}`), ...Object.entries(set).map(([k, v]) => `export ${k}=${sh(v)}`)].join("\n") };
@@ -490,7 +491,7 @@ export function leaseIdentity(db: Database, ctx: Ctx, a: { id?: string; pool?: s
   if (!owner && a.holder && a.holder !== holder) throw new BoardError("an agent leases for itself: --for is the owner's", "forbidden", "drop --for");
   const pool = a.id ? [getIdentity(db, a.id)] : listIdentities(db, { pool: a.pool });
   if (!pool.length) throw new BoardError(a.pool ? `no identities in pool ${a.pool}` : "give an identity or --pool", "not_found", `${B} identity list`);
-  const allowed = pool.filter((i) => owner || liveGrants(db, i.id, holder, now).length);
+  const allowed = pool.filter((i) => owner || can(db, { pane: holder, agent_token: "" }, { action: "lease", resource: `identity/${i.id}`, target: holder, now }).outcome === "allow");
   if (!allowed.length) throw new BoardError(`no live grant covers ${holder} on ${a.id ?? `pool ${a.pool}`}`, "forbidden", `the owner types: ${B} identity grant ${pool[0].id} --holder ${holder} --until YYYY-MM-DD`);
   const free = allowed.filter((i) => i.state === "ok" && i.seats > 0 && seatsInUse(db, i.id, now) < i.seats);
   if (!free.length) throw new BoardError(`no healthy identity with a free seat in ${a.id ?? `pool ${a.pool}`}`, "conflict", `${B} identity list${a.pool ? ` --pool ${a.pool}` : ""} shows seats and health`);

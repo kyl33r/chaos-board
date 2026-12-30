@@ -22,6 +22,7 @@ import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { localDay } from "./clock";
 import { env, PRODUCT } from "./config";
 import { BoardError, type Ctx } from "./store";
+import { can } from "./rules";
 import { denySegments, matchArgv, normalizeGit, patternWords, plainWords, readPush } from "./perms-shell";
 import * as journal from "./perm-journal";
 
@@ -334,10 +335,10 @@ export function hook(db: Database, input: HookInput, o: { today?: string; git?: 
   if (EDIT_TOOLS.has(input.tool_name ?? "") && typeof file === "string") {
     const scope = o.edits ?? ((require("./settings") as typeof import("./settings")).getSetting(db, "perms.edit_hook") as EditScope);
     cmd = `${input.tool_name} ${file}`;
-    outcome = decideEdit(policyOf(db), file, scope, o);
+    outcome = can<Outcome>(db, { pane: null, agent_token: "" }, { action: "edit", resource: "perms/external", detail: { file, scope, opts: o } }).hold;
   } else if (input.tool_name === "Bash" && typeof input.tool_input?.command === "string") {
     cmd = input.tool_input.command;
-    outcome = decideExternal(policyOf(db), cmd, cwd, o);
+    outcome = can<Outcome>(db, { pane: null, agent_token: "" }, { action: "command", resource: "perms/external", detail: { cmd, cwd, opts: o } }).hold;
   } else return { out: "", outcome: none("not a Bash call or a file edit"), journal: null };
   let id: number | null = null;
   const session = input.session_id ?? null;

@@ -37,6 +37,7 @@ import * as ledger from "./decisions";
 import { INBOX, ops as store } from "./store";
 import { localStamp } from "./clock";
 import * as gl from "./grant-ledger";
+import { can } from "./rules";
 import * as recovery from "./storage-recovery";
 import * as boardCaches from "./storage-caches";
 
@@ -263,8 +264,8 @@ export interface CleanupView {
 export function cleanupView(db: Database, host: string, now = Math.floor(Date.now() / 1000)): CleanupView {
   ensure(db);
   const h = host.toLowerCase();
-  const g = grants.liveCleanGrant(db, h, now);
-  const grant = "grant" in g ? { id: g.grant.id, name: g.grant.name, by: g.grant.by } : null;
+  const g = can<{ grant: grants.CleanGrant | null }>(db, { pane: null, agent_token: "no token" }, { action: "clean", resource: "resources/storage", target: h, detail: { anyHolder: true }, now }).hold.grant;
+  const grant = g ? { id: g.id, name: g.name, by: g.by } : null;
   const base: CleanupView = { state: "idle", id: null, at: null, by: null, apply: null, freed: null, removed: null, why: null, grant, covered: false, audit: lastAudit(h) };
   const row = db.query<any, [string]>("SELECT * FROM resource_requests WHERE kind = 'storage' AND verb = 'clean' AND host = ? ORDER BY id DESC LIMIT 1").get(h);
   if (!row) return base;
@@ -446,9 +447,7 @@ export function removals(r: CleanRequest): grants.Removal[] {
 }
 /** The machine's live cleanup grant and what of the request it doesn't cover. */
 function coverage(db: Database, r: CleanRequest, now: number, who?: { pane: string | null; agent_token: string }): { grant: grants.CleanGrant | null; why: string | null; missing: { what: string; why: string }[] } {
-  const g = grants.liveCleanGrant(db, r.host, now, who);
-  if ("why" in g) return { grant: null, why: g.why, missing: [] };
-  return { grant: g.grant, why: null, missing: grants.uncovered(g.grant, removals(r)) };
+  return can<ReturnType<typeof coverage>>(db, who ?? { pane: null, agent_token: "no token" }, { action: "clean", resource: "resources/storage", target: r.host, detail: { removals: removals(r), anyHolder: !who }, now }).hold;
 }
 const cacheLines = (c: CacheRow[]) => c.map((x) => `  cache   ${x.path}  ${gb(x.bytes)}  ${x.what}: ${boardCaches.classOf(x.path) ? `the board runs ${boardCaches.classOf(x.path)!.cmd}` : `needs you: ${x.cmd}`}`);
 const fqPlanLines = (f: FqPlan | null) => (!f ? [] : [`  fleetq: ${f.call}`, ...f.clean.slice(0, 20).map((c) => `  clean   ${c.name}  ${c.kind}  ${gb(c.size_bytes)}  ${c.owner}: ${c.does}`), ...(f.clean.length > 20 ? [`  … ${f.clean.length - 20} more`] : []), ...f.keep.map((c) => `  keep    ${c.name}: ${c.why}`)]);
@@ -620,7 +619,7 @@ async function applyClaimed(db: Database, ctx: Ctx, id: number, run: Exec, now: 
   // Caches: the board runs the board-run classes itself (the owner's apply; under a grant only the classes it names),
   // each with the tool's own command, a recovery card first; the rest need the owner (an app to quit, a choice).
   let cacheRes: Awaited<ReturnType<typeof boardCaches.clear>> = { rows: [], freed: 0, line: "" };
-  const allowed = owner ? null : grants.liveCacheKinds(db, r.host, now);
+  const allowed = owner ? null : can<Set<string>>(db, gl.callerOf(db, ctx), { action: "clear-cache", resource: "resources/storage", target: r.host, detail: { anyHolder: true }, now }).hold;
   const cacheGo = r.caches.filter((c) => { const k = boardCaches.classOf(c.path)?.kind; return !!k && (allowed == null || allowed.has(k)); });
   const cacheLeft = r.caches.filter((c) => !cacheGo.includes(c));
   if (cacheGo.length) { cacheRes = await boardCaches.clear(db, r.host, cacheGo, run, { request: id, fleetq: o.fleetq }); if (cacheRes.line) notes.push(cacheRes.line); }

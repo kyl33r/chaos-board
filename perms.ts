@@ -25,6 +25,7 @@ import * as journal from "./perm-journal";
 import { editExternal, externalLines, parseExternal, type ExtRule, type ExtSpec } from "./perms-external";
 import { localStamp } from "./clock";
 import * as gl from "./grant-ledger";
+import { can } from "./rules";
 
 export interface Rules { allow: string[]; ask: string[]; deny: string[] }
 export type Mode = "explicit" | "audit";
@@ -247,7 +248,7 @@ export const exitOf = (e: unknown) => (e instanceof BoardError && e.code === "in
 export function admit(db: Database, ctx: Ctx, cmd: string, names: string[] = []): { ctx: Ctx; done: (exit: number) => void } {
   if (ctx.role === "owner" || ctx.role === "import") return { ctx, done: () => {} };
   const l = loadRules(db);
-  const v = verdict(l.rules, l.mode, cmd, paneOf(ctx));
+  const v = can<ReturnType<typeof verdict>>(db, { pane: paneOf(ctx), agent_token: "" }, { action: "command", resource: "perms/board", detail: { cmd, loaded: l } }).hold;
   const entry = { actor: ctx.actor, session: ctx.session ?? null, pane: paneOf(ctx), mode: l.mode, command: cmd, class: v.klass, decision: v.decision, by: v.by };
   const ruled = v.by.startsWith("rule ");
   const log = (d: "allowed" | "refused") => ruled && logUse(db, { actor: ctx.actor, session: ctx.session, pane: paneOf(ctx), host: deps.here()[0] ?? "", names, command: cmd, decision: d, why: v.by.replace(/^rule /, "") });
@@ -272,7 +273,7 @@ export function admit(db: Database, ctx: Ctx, cmd: string, names: string[] = [])
 export function checkLines(db: Database, ctx: Ctx, cmd: string) {
   cmd = runLine(cmd);
   const l = loadRules(db);
-  const v = verdict(l.rules, l.mode, cmd, ctx.role === "owner" ? null : paneOf(ctx));
+  const v = can<ReturnType<typeof verdict>>(db, { pane: ctx.role === "owner" ? null : paneOf(ctx), agent_token: "" }, { action: "command", resource: "perms/board", detail: { cmd, loaded: l } }).hold;
   const you = ctx.role === "owner" ? "You: the owner (never held by the rules)" : `You: ${ctx.actor}, an agent`;
   const { rule } = decide(l.rules, cmd, ctx.role === "owner" ? null : paneOf(ctx));
   const what = v.decision === "passed"
