@@ -276,7 +276,9 @@ document.querySelector("header").addEventListener("click", (e) => {
   e.preventDefault();
   showPage(a.dataset.page, true);
 });
-addEventListener("popstate", () => showPage(ROUTES[location.pathname] ?? "board", false));
+/** The page a URL shows: a sidebar page, a canvas page (/map/<view>, public/pages/canvas.js), else the board. */
+const routeOf = (path) => ROUTES[path] ?? (/^\/map\/[a-z][a-z-]*$/.test(path) ? "canvas" : "board");
+addEventListener("popstate", () => showPage(routeOf(location.pathname), false));
 document.addEventListener("keydown", (e) => {
   if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
   if (document.querySelector("#palette.open, #help.open, #tagpick.open, #tagman.open")) return;
@@ -289,7 +291,7 @@ document.addEventListener("keydown", (e) => {
   if (n && PAGE_META[n] && Pages[n]?.enabled?.() !== false) { e.preventDefault(); e.stopImmediatePropagation(); showPage(n, true); }
 }, true);
 NavBar.render();
-showPage(ROUTES[location.pathname] ?? (/^\/item\/\d+$/.test(location.pathname) ? "board" : "board"), false);
+showPage(routeOf(location.pathname), false);
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** One badge on Approvals: what waits on you plus the denied calls awaiting a decision (red when one is high risk), the split in its tooltip. */

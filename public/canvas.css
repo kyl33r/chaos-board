@@ -1,0 +1,62 @@
+/* The canvas web layer (public/canvas.js): a node canvas on a dotted grid, corner controls, a minimap, and a details
+   panel. Our own styles, drawn from the theme tokens, so every theme (dark too) applies. */
+.cv-host { position: relative; display: flex; flex-direction: column; gap: 6px; }
+.cv-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cv-bar .cv-info { margin-right: auto; }
+.cv-wrap { display: flex; gap: 10px; align-items: stretch; min-height: 440px; height: min(74vh, 860px); }
+.cv-stage { position: relative; flex: 1 1 auto; min-width: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; outline: none; touch-action: none; cursor: grab;
+  background: radial-gradient(circle, color-mix(in srgb, var(--muted) 45%, transparent) 1px, transparent 1.2px) 0 0 / 20px 20px, var(--bg); }
+.cv-stage:active { cursor: grabbing; }
+.cv-stage:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
+.cv-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; user-select: none; overflow: visible; }
+/* Cards lift on hover; the selected one wears a ring. */
+.cv-svg .cv-node { cursor: pointer; }
+.cv-svg .cv-node .cv-lift { transition: transform .12s ease, filter .12s ease; }
+.cv-svg .cv-node:hover .cv-lift, .cv-svg .cv-node:focus-visible .cv-lift { transform: translateY(-2px); filter: drop-shadow(0 4px 8px var(--shadow)); }
+.cv-svg .cv-node:focus { outline: none; }
+.cv-svg .cv-node.dragging .cv-lift { filter: drop-shadow(0 8px 16px var(--shadow)); cursor: grabbing; }
+.cv-svg .cv-node.nav:hover .cv-open { stroke: var(--accent); }
+/* Zoom and fit, bottom left; the minimap, bottom right. */
+.cv-controls { position: absolute; left: 12px; bottom: 12px; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); box-shadow: 0 2px 6px var(--shadow); }
+.cv-ctl { width: 30px; height: 30px; border: 0; border-bottom: 1px solid var(--border); background: var(--surface); color: var(--text); font: 600 15px/1 system-ui, sans-serif; cursor: pointer; padding: 0; }
+.cv-ctl:last-child { border-bottom: 0; }
+.cv-ctl:hover { background: var(--select); }
+.cv-mini { position: absolute; right: 12px; bottom: 12px; width: 180px; height: 120px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: 0 2px 6px var(--shadow); cursor: crosshair; }
+.cv-mininode { fill: color-mix(in srgb, var(--muted) 40%, transparent); }
+.cv-mininode.s-pending-owner { fill: color-mix(in srgb, var(--warn) 70%, transparent); }
+.cv-mininode.s-in-progress { fill: color-mix(in srgb, var(--idle) 60%, transparent); }
+.cv-miniview { fill: color-mix(in srgb, var(--accent) 10%, transparent); stroke: var(--accent); }
+/* The details panel. */
+.cv-panel { flex: 0 0 min(380px, 42%); overflow: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 10px 12px; font-size: 13px; }
+.cv-phead { display: flex; align-items: center; gap: 6px; }
+.cv-phead .cv-x { margin-left: auto; }
+.cv-ptitle { margin: 6px 0 8px; font-size: 15px; line-height: 1.3; }
+.cv-openpage { text-decoration: none; }
+.cv-kind, .cv-st { font-size: 11px; }
+.cv-st.s-applied { border-color: var(--ok); color: var(--ok); }
+.cv-st.s-in-progress { border-color: var(--idle); color: var(--idle); }
+.cv-st.s-pending { border-color: var(--busy); color: var(--busy); }
+.cv-st.s-pending-owner { border-color: var(--warn); color: var(--warn); }
+.cv-st.s-held, .cv-st.s-reversed { border-color: var(--err); color: var(--err); }
+.cv-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+.cv-side { border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; background: var(--bg); overflow-wrap: anywhere; }
+.cv-side .clabel { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.cv-fields { display: grid; grid-template-columns: max-content 1fr; gap: 3px 10px; margin: 0 0 8px; }
+.cv-fields dt { color: var(--muted); }
+.cv-fields dd { margin: 0; overflow-wrap: anywhere; }
+.cv-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.cv-ask { display: inline-flex; gap: 4px; }
+.cv-ask input { min-width: 180px; }
+.cv-links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+.cv-mmbox { position: absolute; z-index: 5; top: 36px; right: 0; width: min(640px, 100%); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px; box-shadow: 0 8px 24px var(--shadow); }
+.cv-mm { width: 100%; box-sizing: border-box; font: 12px var(--mono, ui-monospace, monospace); }
+/* The canvas page (public/pages/canvas.js): the trail, then the map. */
+.cv-pagehead { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 4px 0 8px; }
+.cv-trail { font-size: 15px; margin-right: auto; }
+.cv-page .cv-wrap { height: max(440px, calc(100vh - 260px)); }
+@media (max-width: 760px) {
+  .cv-wrap, .cv-page .cv-wrap { flex-direction: column; height: auto; }
+  .cv-stage { height: 62vh; flex: 0 0 auto; }
+  .cv-panel { flex: 0 0 auto; }
+  .cv-mini { display: none; }
+}

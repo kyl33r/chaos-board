@@ -202,7 +202,7 @@
   };
 
   /** Which adapters each page renders; a page with none shows that filters don't apply there. */
-  const PAGES = { board: ["board", "panes"], approvals: ["needs", "denials", "ledger"], stats: ["stats"], compute: ["compute"], fleet: [], jobs: ["jobs"], schedules: ["schedules"], goals: ["steps"], secrets: [], settings: [], map: [] }; // jobs: its own filters (state, class, machine, pane); the scope narrows it
+  const PAGES = { board: ["board", "panes"], approvals: ["needs", "denials", "ledger"], stats: ["stats"], compute: ["compute"], fleet: [], jobs: ["jobs"], schedules: ["schedules"], goals: ["steps"], secrets: [], settings: [], map: [], canvas: [] }; // jobs: its own filters (state, class, machine, pane); the scope narrows it
   const pageFields = (page) => FIELDS.filter((f) => (PAGES[page] ?? []).some((a) => ADAPTERS[a].fields.includes(f)));
 
   globalThis.ChaosFilterCore = { FIELDS, STATUSES, EMPTY, parse, serialize, patch, fromFlags, initialFilter, apply, windowSeconds, ADAPTERS, PAGES, pageFields, useProjects, projectsOf };
