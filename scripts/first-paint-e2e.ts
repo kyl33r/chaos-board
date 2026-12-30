@@ -2,7 +2,8 @@
 // Real-browser check that the first paint is final (docs/layout.md, "Page state"): every full page load draws the
 // saved page order, layout, theme and game mode at once, and nothing redraws them once settings arrive. A script
 // injected before the page's own records each distinct shell state (the tabs in order, top bar or sidebar, folded
-// sections, theme, game mode, the Board drawn as a grid or as rows); a flicker is a second state for one load.
+// sections, theme, game mode, the height of the shell above the page (header, filter bar, game HUD), the Board drawn
+// as a grid or as rows); a flicker is a second state for one load.
 // Usage: bun scripts/first-paint-e2e.ts [browser-binary]       a throwaway board: saves an order, reorders, reloads
 //        bun scripts/first-paint-e2e.ts --url http://host:port  read-only: loads the pages of a running board
 // FIRST_PAINT_SHOTS=<dir> saves a screenshot of each first paint.
@@ -64,7 +65,8 @@ const RECORDER = `(() => {
     const tabs = [...document.querySelectorAll('#topnav a[data-page], #sidebar a[data-page]:not([hidden])')].map((a) => a.dataset.page);
     if (!tabs.length) return null;
     const board = document.querySelector('#page-board:not([hidden])') ? (document.querySelector('#glance .grid-stack') ? 'grid' : document.querySelector('#focus > *') ? 'rows' : '') : '-';
-    return JSON.stringify({ tabs, nav: document.body.classList.contains('nav-top') ? 'top' : 'sidebar',
+    const shell = Math.round(document.getElementById('top')?.getBoundingClientRect().height ?? 0); // the header, filter bar and HUD above the page
+    return JSON.stringify({ tabs, shell, nav: document.body.classList.contains('nav-top') ? 'top' : 'sidebar',
       folded: [...document.querySelectorAll('#sidebar .sbsec.folded')].map((s) => s.dataset.section),
       theme: document.documentElement.dataset.theme ?? 'system', game: !document.body.classList.contains('no-game'), board });
   };

@@ -231,6 +231,10 @@
     try { s = await (await fetch("/api/game")).json(); } catch { return; }
     if (s.on && theme?.id !== s.theme) { try { theme = await (await fetch("/api/game/theme")).json(); } catch {} }
     if (mine !== gen) return; // an older answer must not look like a reset (seq going back) and replay events
+    show(s);
+  }
+  /** Draw one /api/game answer: the HUD, the theme, and the events not played yet. */
+  function show(s) {
     const wasOn = !!last?.on;
     last = s;
     applyTheme(s.on);
@@ -267,5 +271,7 @@
     /** fn(kind, data) on every refresh ("state") and every event played ("score", "quest", "boss", …). */
     listen(fn) { listeners.add(fn); return () => listeners.delete(fn); },
   };
-  refresh();
+  // The served page carries the first answer (server.ts), so the HUD is there at first paint; later ones are fetched.
+  const seeded = globalThis.PageState?.seed.game;
+  if (seeded?.state) { theme = seeded.theme ?? null; show(seeded.state); } else refresh();
 })();

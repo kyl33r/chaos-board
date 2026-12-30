@@ -12,7 +12,8 @@ import { denialDetail, itemDetail, paneDetail } from "./detail";
 import { availability, ROW_ACTIONS } from "./actions";
 import { getSetting, listSettings } from "./settings";
 import { pageState as layoutsPageState } from "./layouts";
-import { load as gameState } from "./game";
+import { load as gameState, status as gameStatus } from "./game";
+import { loadTheme } from "./game-theme";
 import { noteWatch, startPoller } from "./procs";
 import { ensureToken } from "./runs";
 import { underService } from "./service";
@@ -78,7 +79,8 @@ async function readOnlyOp(req: Request): Promise<boolean> {
 
 /**
  * What the page's first paint needs, put into the served page (public/uistate.js reads it before any page script):
- * every setting (the page order, layout, theme, folds; docs/layout.md "Page state") and the Board's cards and layouts.
+ * every setting (the page order, layout, theme, folds; docs/layout.md "Page state"), the Board's cards and layouts, and
+ * game mode's HUD (its state and theme, as GET /api/game and /api/game/theme answer them).
  * A part that fails to build is left out, and the page reads it as it loads. `<` is escaped so no value closes the tag.
  */
 export function seedJson(db: ReturnType<typeof open>): string {
@@ -86,6 +88,7 @@ export function seedJson(db: ReturnType<typeof open>): string {
   const seed = {
     settings: part(() => listSettings(db).map((s) => ({ key: s.key, value: s.value, kind: s.kind, default: s.default }))),
     layouts: part(() => layoutsPageState(db, "owner")),
+    game: part(() => { const state = gameStatus(db); return { state, theme: state.on ? loadTheme(state.theme) : null }; }),
   };
   return JSON.stringify(seed).replace(/</g, "\\u003c");
 }
