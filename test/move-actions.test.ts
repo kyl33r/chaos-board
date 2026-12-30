@@ -131,3 +131,39 @@ describe("acting on a move", () => {
     expect(d.state).toBe("answered");
   });
 });
+
+describe("the rules every owner approval keeps", () => {
+  test("once a passkey is enrolled, approvals are phone-only: a page session doesn't approve a move (Reject and Hold still work)", async () => {
+    const { setSetting } = await import("../settings");
+    const pk = await import("../passkey");
+    const id = (await run("ask.add", { text: "say \"after the key\"" })).id;
+    const s = await login();
+    setSetting(db, owner, "approvals.passkey", true);
+    pk.ensure(db);
+    db.run("INSERT INTO passkeys (at, cred_id, jwk, rp_id, label, state, code, activated_at) VALUES (unixepoch(), 'cred-1', '{}', 'board', 'phone', 'active', 'c', unixepoch())");
+    try {
+      const h = { cookie: s.cookie, "x-chaos-csrf": s.csrf, "sec-fetch-site": "same-origin" };
+      const res = await post(id, { action: "approve" }, h);
+      expect(res.status).toBe(403);
+      expect((await res.json()).error).toMatch(/phone-only/);
+      expect(db.query<{ n: number }, [string]>("SELECT COUNT(*) n FROM owner_approvals WHERE what LIKE ?").get(`move ${id} %`)!.n).toBe(0);
+      expect((await post(id, { action: "hold" }, h)).status).toBe(200);
+    } finally {
+      db.run("DELETE FROM passkeys");
+      setSetting(db, owner, "approvals.passkey", false);
+    }
+  });
+
+  test("an approved move goes only to the pane its approval names: assigning it elsewhere is refused while the approval counts", async () => {
+    const { assign } = await import("../move-brief");
+    db.run("INSERT INTO panes (name, state, surface, seen_at) VALUES ('helper-2', 'working', 'surface:21', unixepoch())");
+    const id = (await run("ask.add", { text: "say \"only worker\"" })).id;
+    const s = await login();
+    const out = await (await post(id, { action: "approve" }, { cookie: s.cookie, "x-chaos-csrf": s.csrf, "sec-fetch-site": "same-origin" })).json();
+    expect(out.pane).toBe("worker");
+    await expect(assign(db, owner, id, "helper-2")).rejects.toThrow(/approved for worker .* doesn't cover helper-2/);
+    expect(db.query<{ filer_pane: string }, [number]>("SELECT filer_pane FROM asks WHERE id = ?").get(id)!.filer_pane).toBe("worker");
+    await run("approval.revoke", { id: String(out.approval) }, owner);
+    expect((await assign(db, owner, id, "helper-2")).assigned).toBe("helper-2");
+  });
+});

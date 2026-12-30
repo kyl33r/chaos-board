@@ -80,6 +80,9 @@ export async function act(db: Database, session: number, id: number, action: Mov
   if (action === "approve") {
     const type = moveType(m);
     if (type === "terminal") throw new BoardError("this move is typed at your own terminal: publishing, logins, secrets and credentials are never approved from the page", "forbidden", "Open in terminal shows its lines");
+    // The same rule as every owner approval (owner-approvals.ts approve): once a passkey is enrolled, approvals are
+    // phone-only, signed with Face ID. A page session is not a signature.
+    if ((require("./passkey") as typeof import("./passkey")).phoneOnly(db)) throw new BoardError("approvals are phone-only since a passkey was enrolled: a move isn't approved from a page session", "forbidden", "the pane asks with chaos approval request, and you approve that with Face ID on the phone; Reject and Hold still work here");
     const stated = m.cost === "paid" ? capOf(m.cap) : null;
     const cap = m.cost === "paid" ? (a.cap == null || a.cap === "" ? stated : Number(a.cap)) : null;
     if (m.cost === "paid") {

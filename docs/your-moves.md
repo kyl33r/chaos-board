@@ -110,7 +110,13 @@ with Copy, Done and Drop.
 approvals use), prints a one-time link (10 minutes); opening it sets an HttpOnly, SameSite=Strict cookie for this board.
 Every action also sends that session's CSRF token. A request without both (an agent on localhost, a script, the page
 token alone) is refused, and the refusal is a ledger row. `chaos owner sessions` lists the sessions; `chaos owner logout
-[id]` ends one, or all.
+[id]` ends one, or all. The same session is what the rest of the page's owner calls need (docs/permissions.md,
+"Who an HTTP request is").
+
+**Once a passkey is enrolled, approvals are phone-only** (docs/owner-approvals.md): Approve on a move is refused from a
+page session, as `chaos approve` is at the terminal. Reject, Hold and Ask why still work. **An approved move goes only
+to the pane its approval names:** assigning it to another pane is refused while the approval counts; revoke the
+approval (`chaos approval revoke <id>`) and approve again once it is assigned.
 
 **An approval is an owner approval** (`chaos approval list`), channel `page:owner`, its proof the session: the action is
 `move <ask> at <digest> [cap $N]`, the digest binding the move's exact text, the head of every PR or MR it names (read

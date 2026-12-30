@@ -175,6 +175,15 @@ export async function assign(db: Database, ctx: Ctx, id: number, pane: string, o
   const a = getAsk(db, id);
   const p = db.query<{ name: string; session_id: string | null; surface: string | null }, [string]>("SELECT name, session_id, surface FROM panes WHERE name = ? AND state != 'gone'").get(String(pane ?? ""));
   if (!p) throw new BoardError(`no live pane named "${pane}"`, "not_found", "pick one the board shows as live");
+  // An approval is for one pane (move-actions.ts paneFor): handing an approved move to another pane would deliver a brief
+  // its approval doesn't cover. While the approval still counts, it goes only to the pane it names.
+  if (a.approval_id != null) {
+    const oa = require("./owner-approvals") as typeof import("./owner-approvals");
+    let x: ReturnType<typeof oa.get> | null = null;
+    try { x = oa.get(db, a.approval_id); } catch { x = null; }
+    if (x && x.pane !== p.name && oa.whyNot(db, x) == null)
+      throw new BoardError(`move ${a.id} is approved for ${x.pane} (A${x.id}); that approval doesn't cover ${p.name}`, "conflict", `assign it to ${x.pane}, or revoke the approval (chaos approval revoke ${x.id}) and approve again once it is assigned`);
+  }
   db.run("UPDATE asks SET filer_pane = ?, filer_session = ?, filer_surface = ?, filer_kind = 'agent' WHERE id = ?", [p.name, p.session_id ?? "", p.surface ?? "", a.id]);
   db.run("INSERT INTO ask_events (ask_id, at, actor, kind, data) VALUES (?, ?, ?, 'assigned', ?)", [a.id, nowS(), ctx.actor, JSON.stringify({ from: a.filer_pane, to: p.name })]);
   return { assigned: p.name, delivery: await deliver(db, ctx, id, o) };
