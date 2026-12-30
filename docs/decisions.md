@@ -194,6 +194,12 @@ filter, sort, group by project and a History box, all kept in the URL. A row ope
 line that supersedes it. `?d=<id>` opens one row. The grants themselves, with their scope, exclusions and the
 rows under each, are in the Grants lane beside it. Ctrl+J jumps to the counts, each project and each row.
 
+**Map | List.** The lane and each goal's Ledger open on Map (`?lv=list` keeps List): the canvas service's ledger
+view (docs/canvas.md), goals and the agent runs and rows under them as cards. A click opens a card's details beside
+the map, with OK, Question and Reverse for a row waiting on your review; a double-click opens a goal's or a run's own
+page (`/map/ledger?goal=<id>`, `&run=<id>`). The pills, search, status and History above steer the map too. Review
+mode stays cards.
+
 ## Pending owner
 
 A current row with status `pending owner` is a decision in the Decide lane of Approvals and in Next 3 (its focus is the tag its project

@@ -81,3 +81,10 @@
   .ledger-lane .lhead .lday, .ledger-lane .lhead .ltag, .ledger-lane .lhead .lchosen, .ledger-lane .lhead .lby, .ledger-lane .lhead .lbasis { display: none; }
   .ledger-lane .ldetail { padding-left: 0; }
 }
+/* Map | List (ledger.js): the toggle, and the map (public/canvas.css) in place of the rows. */
+.ledger-lane .lv { display: inline-flex; gap: 0; }
+.ledger-lane .lv .chip { border-radius: 0; }
+.ledger-lane .lv .chip:first-child { border-radius: 999px 0 0 999px; }
+.ledger-lane .lv .chip:last-child { border-radius: 0 999px 999px 0; margin-left: -1px; }
+.ledger-lane .lv .chip.on { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.ledger-lane .lmap { margin-top: 6px; }

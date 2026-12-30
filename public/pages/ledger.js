@@ -7,6 +7,10 @@
 // keeps the rows that cite one); a goal's Ledger keeps them to itself and shows only the rows that belong to the
 // goal (review.ts goalsOf: linked, auto, by run, by project). On top, Active agents: every row still in progress.
 //
+// Map | List (?lv=list keeps List): Map, the default, is the canvas service's ledger view (canvas.ts, public/canvas.js):
+// goals, the agent runs under them and each run's rows, drawn as a map; a click on a node opens its details. The
+// filters above apply to both.
+//
 // Review (?review=1, docs/decisions.md "Review"): the rows agents wrote on their own that the owner hasn't
 // reviewed, oldest first, each a card with Recommended and Chosen side by side, a run folded under its start row.
 // OK, Question and Reverse each write the owner's own row (review.ts); j/k move, o OK, q question, r reverse,
@@ -64,7 +68,7 @@
   function create(opts = {}) {
     const goal = opts.goal ?? null, inUrl = goal == null;
     const own = new URLSearchParams(opts.review ? "review=1" : "");
-    let root = null, resultsEl = null, searchEl = null, unsubData = null, unsubScope = null, sel = 0;
+    let root = null, resultsEl = null, searchEl = null, unsubData = null, unsubScope = null, sel = 0, mapHost = null, map = null, mapD = null;
     const self = {};
     const q = () => (inUrl ? new URLSearchParams(location.search) : own);
     function setParam(k, v, full = true) {
@@ -87,6 +91,7 @@
       return d.rows.filter((r) => scoped.has(r.id));
     }
     const reviewing = () => q().get("review") === "1";
+    const mapMode = () => !reviewing() && q().get("lv") !== "list";
 
     /** The rows the filters keep; `skip` leaves one filter out (for that filter's own counts). */
     function kept(skip) {
@@ -349,9 +354,29 @@
       else if (k === "A") { handled(); markAll(); }
     }
 
+    /** The map's params: this Ledger's filters, its goal, and the project scope (as the projects it keeps). */
+    function mapParams() {
+      const p = q(), out = {};
+      if (goal != null) out.goal = String(goal);
+      for (const k of ["project", "kind", "actor", "status"]) if (p.get(k)) out[k] = p.get(k);
+      const text = (searchEl?.value ?? p.get("q") ?? "").trim();
+      if (text) out.text = text;
+      if (p.get("all") === "1") out.all = "1";
+      if (goal == null && data()) { const b = base(); if (b.length < data().rows.length) out.projects = [...new Set(b.map((r) => r.project))].join(",") || "none"; }
+      return out;
+    }
+    function renderMap() {
+      if (!mapHost) { mapHost = h("div", { class: "lmap" }); map = Canvas.mount(mapHost, { view: "ledger", params: mapParams }); } else map.load();
+      resultsEl.replaceChildren(mapHost);
+      const d = q().get("d");
+      if (d && d !== mapD) map.show(`v${d}`);
+      mapD = d;
+    }
+
     function renderResults() {
       if (!resultsEl || !data()) return;
       if (reviewing()) { renderReview(); return; }
+      if (mapMode()) { renderMap(); return; }
       const rows = sorted(kept());
       const group = q().get("group");
       const cur = rows.filter((r) => r.current), by = countBy(cur, (r) => r.basis);
@@ -377,9 +402,13 @@
       const toReview = base().filter((r) => reviewable(r) && !facts(r).reviewed && (data().review?.bases ?? []).includes(r.basis)).length;
       const reviewBtn = h("button", { type: "button", "data-op": "ui:view", class: `chip lreviewbtn${rev ? " on" : ""}${toReview ? " hot" : ""}`, "aria-pressed": String(rev), title: "only the rows you haven't reviewed, oldest first, as cards",
         onclick: () => { keyOwner = self; sel = 0; setParam("review", rev ? "" : "1"); } }, rev ? "Review on" : "Review", h("b", {}, ` ${toReview}`));
+      const shown = mapMode() ? "map" : "list";
+      const lv = rev ? null : h("span", { class: "lv", role: "tablist", "aria-label": "map or list" }, ...[["map", "Map"], ["list", "List"]].map(([v, l]) =>
+        h("button", { "data-op": "ui:view", type: "button", role: "tab", class: `chip${shown === v ? " on" : ""}`, "aria-selected": String(shown === v), title: v === "map" ? "goals, runs and rows as a map; click a node for its details" : "every row as a table", onclick: () => setParam("lv", v === "map" ? "" : "list") }, l)));
       root.replaceChildren(h("div", { class: `ledger${rev ? " reviewing" : ""}` },
-        h("p", { class: "small lintro" }, reviewBtn, " ", h("span", { class: "muted" }, goal != null ? "The ledger rows that belong to this goal. " : "What was decided, on what basis, and what followed. "),
+        h("p", { class: "small lintro" }, lv, " ", reviewBtn, " ", h("span", { class: "muted" }, goal != null ? "The ledger rows that belong to this goal. " : "What was decided, on what basis, and what followed. "),
           h("span", { class: c.ok ? "muted small" : "chip hot" }, c.ok ? `chain intact (${c.rows} rows)` : `chain broken: ${c.why}`)),
+        shown === "map" && !rev ? resultsEl : null, // the map comes first; the strips and filters below still steer it
         rev ? null : activeStrip(),
         rev ? null : h("div", { id: goal == null ? "ledger-basis" : null }, h("h4", {}, "By basis"), strip(base())),
         p.get("grant") ? h("p", { class: "small" }, `under grant ${p.get("grant")} `, h("button", { "data-op": "ui:view", class: "chip", type: "button", onclick: () => setParam("grant", "") }, "× every basis")) : null,
@@ -390,12 +419,12 @@
           h("div", { class: "lctl" }, searchEl,
             rev ? null : h("select", { "data-op": "decisions", "aria-label": "status", onchange: (e) => setParam("status", e.target.value) }, h("option", { value: "" }, "status: current"),
               ...STATUSES.map((s) => h("option", { value: s, ...(p.get("status") === s ? { selected: true } : {}) }, s))),
-            rev ? null : h("select", { "data-op": "decisions", "aria-label": "sort", onchange: (e) => setParam("sort", e.target.value === "at" ? "" : e.target.value) },
+            rev || shown === "map" ? null : h("select", { "data-op": "decisions", "aria-label": "sort", onchange: (e) => setParam("sort", e.target.value === "at" ? "" : e.target.value) },
               ...SORTS.map(([v, l]) => h("option", { value: v, ...((p.get("sort") ?? "at") === v ? { selected: true } : {}) }, `sort: ${l}`))),
-            rev ? null : h("select", { "data-op": "ui:view", "aria-label": "group", onchange: (e) => setParam("group", e.target.value) },
+            rev || shown === "map" ? null : h("select", { "data-op": "ui:view", "aria-label": "group", onchange: (e) => setParam("group", e.target.value) },
               ...[["", "no grouping"], ["project", "group by project"], ["run", "group by agent run"]].map(([v, l]) => h("option", { value: v, ...((p.get("group") ?? "") === v ? { selected: true } : {}) }, l))),
             rev ? null : h("label", { class: "small" }, h("input", { type: "checkbox", "data-op": "ui:view", checked: p.get("all") === "1", onchange: (e) => setParam("all", e.target.checked ? "1" : "") }), " history"))),
-        resultsEl, goal == null ? Media.gallery() : null));
+        shown === "map" && !rev ? null : resultsEl, goal == null ? Media.gallery() : null));
       renderResults();
     }
 
@@ -423,7 +452,7 @@
         addEventListener("keydown", onKey, true);
         el.addEventListener("pointerdown", () => { keyOwner = self; });
       },
-      unmount() { unsubData?.(); unsubScope?.(); unsubData = unsubScope = null; removeEventListener("keydown", onKey, true); if (keyOwner === self) keyOwner = null; root = null; resultsEl = null; searchEl = null; },
+      unmount() { unsubData?.(); unsubScope?.(); unsubData = unsubScope = null; mapHost = map = mapD = null; removeEventListener("keydown", onKey, true); if (keyOwner === self) keyOwner = null; root = null; resultsEl = null; searchEl = null; },
       jumpTargets,
       /** Open one row (D<id>), history shown if it was superseded, and bring it into view. */
       open(id) {
