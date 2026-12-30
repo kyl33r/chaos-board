@@ -7,7 +7,7 @@
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
 import { BoardError, UI, type Ctx } from "./store";
-import { fromBrowserUi } from "./gate";
+import { callerOf } from "./http-gate";
 import { cardNamed, cardsFor, record, userOf, handle as cardsHandle, COMMANDS as CARD_COMMANDS, type Card } from "./cards";
 import "./public/layout-core.js";
 
@@ -369,7 +369,8 @@ export const PREVIEW_WRITES = new Set(COMMANDS.filter((c) => c.write).map((c) =>
 export async function handle(db: Database, url: URL, req?: Request): Promise<Response | null> {
   if (url.pathname === "/api/cards/data") return cardsHandle(db, url);
   if (url.pathname !== "/api/layouts") return null;
-  const ctx: Ctx = req && fromBrowserUi(req) ? { ...UI, browser: true } : UI;
+  // http-gate.ts: the owner's page saves and reads the owner's layouts; any other caller is an unknown HTTP agent, with its own.
+  const ctx: Ctx = req ? callerOf(db, req).ctx : UI;
   try {
     if (req?.method === "PUT") {
       const body = (await req.json()) as { breakpoint?: string; diff?: unknown; placements?: unknown };

@@ -3,6 +3,7 @@
 // cards' default places (a card added later still appears; reset is one step), each breakpoint keeps its own, versions
 // undo and restore, presets save, switch and share, and a user writes only their own layout. Scratch board only.
 import { afterAll, describe, expect, test } from "bun:test";
+import { uiToken } from "../gate";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import "../public/layout-core.js";
@@ -223,7 +224,7 @@ describe("layouts in the board db", () => {
 });
 
 describe("GET and PUT /api/layouts, GET /api/cards/data", () => {
-  const req = (method: string, body?: unknown) => new Request("http://x/api/layouts", { method, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const req = (method: string, body?: unknown) => new Request("http://x/api/layouts", { method, headers: { "x-chaos-ui": uiToken(), "sec-fetch-site": "same-origin" }, ...(body ? { body: JSON.stringify(body) } : {}) }); // the board page
   test("the page reads the cards and every breakpoint, and saves one", async () => {
     const put = await layouts.handle(db, new URL("http://x/api/layouts"), req("PUT", { breakpoint: "laptop", diff: { moves: { w: 12 } } }));
     expect(put!.status).toBe(200);

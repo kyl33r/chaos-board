@@ -9,13 +9,22 @@ import { call } from "../api";
 import { handle } from "../actions";
 import { uiToken } from "../gate";
 import { askFor } from "../ask";
+import * as os from "../owner-session";
+import { terminal } from "../owner-approvals";
 
 const dir = mkdtempSync(`${tmpdir()}/chaos-approvals-`);
 const db = open(`${dir}/t.db`);
 afterAll(() => { closeDb(db); rmSync(dir, { recursive: true, force: true }); });
 const master: Ctx = { actor: "cli:master", role: "master" };
 const agent: Ctx = { actor: "cli:worker", role: "agent", reason: "test" };
-const PAGE = { "x-chaos-ui": uiToken(), "sec-fetch-site": "same-origin" };
+const TOKEN_ONLY = { "x-chaos-ui": uiToken(), "sec-fetch-site": "same-origin" };
+// Approve and Decline speak for the owner: the page with the owner's session (http-gate.ts), not the page token alone.
+const realCheck = terminal.check;
+terminal.check = () => null;
+const login = os.mintLogin(db, { actor: "cli:owner", role: "owner" });
+terminal.check = realCheck;
+const ownerSession = os.redeem(db, new URL(login.url).searchParams.get("code")!)!;
+const PAGE = { ...TOKEN_ONLY, cookie: `chaos_owner=${ownerSession.cookie}`, "x-chaos-csrf": ownerSession.csrf };
 const act = (body: object, h: Record<string, string> = PAGE) => handle(db, new URL("http://x/api/act"), new Request("http://x/api/act", { method: "POST", headers: { "content-type": "application/json", ...h }, body: JSON.stringify(body) }));
 const pending = async () => ((await call(db, "approvals", { pending: true }, agent)) as any).approvals;
 
@@ -27,6 +36,7 @@ test("the ask: the ask field, else the note's say / command", async () => {
 test("approve binds to the exact ask and revision; agents read it as pending; only the owner decides", async () => {
   const id = ((await call(db, "item.add", { table: "Work", title: "merge 123", needs_you: true, ask: "merge eval !123 at sha 1a2b3c4d" }, agent)) as any).item.id;
   expect((await act({ action: "approve", item: id }, {}))!.status).toBe(403); // not the page: refused
+  expect((await act({ action: "approve", item: id }, TOKEN_ONLY))!.status).toBe(403); // the page token alone: refused
   expect((await act({ action: "approve", item: id }))!.status).toBe(200);
   expect(await pending()).toEqual([expect.objectContaining({ item: id, ask_text: "merge eval !123 at sha 1a2b3c4d", item_revision: 1, actor: "ui", state: "pending" })]);
   const show = ((await call(db, "focus", {}, agent)) as any).tables.flatMap((t: any) => t.items).find((i: any) => i.id === id);

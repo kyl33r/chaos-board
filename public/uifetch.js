@@ -7,6 +7,8 @@
   /**
    * f: a fetch; token: the page's token from its meta tag. o.bootChanged: the page's own "did the board restart?"
    * (app.js asks boardReachable, which also reloads the views); without it, this compares /api/health itself.
+   * o.csrf(fresh): the owner session's CSRF token (GET /api/owner/session), sent with every request so an owner-only
+   * call counts as the owner (http-gate.ts); fresh asks the server again.
    */
   function create(f, token, o = {}) {
     let tok = token, boot = null;
@@ -17,13 +19,16 @@
       return was != null && now != null && now !== was;
     });
     async function uiFetch(url, init = {}) {
-      const send = () => f(url, { ...init, headers: { ...(init.headers ?? {}), "x-chaos-ui": tok } });
+      let csrf = o.csrf ? await o.csrf(false) : null;
+      const send = () => f(url, { ...init, headers: { ...(init.headers ?? {}), "x-chaos-ui": tok, ...(csrf ? { "x-chaos-csrf": csrf } : {}) } });
       let r = await send();
       if (r.status !== 403) return r;
       try {
         const n = await (await f("/api/ui-nonce")).json();
         if (n.nonce && n.nonce !== tok) { tok = n.nonce; r = await send(); }
       } catch {}
+      // An owner-only call refused for want of the owner's session: a session started since the page loaded counts.
+      if (r.status === 403 && o.csrf) { try { const c = await o.csrf(true); if (c && c !== csrf) { csrf = c; r = await send(); } } catch {} }
       if (r.status === 403 && await bootChanged()) r.gone = true;
       return r;
     }

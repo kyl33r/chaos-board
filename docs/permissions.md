@@ -45,7 +45,32 @@ Two limits: `item done *` also covers a reopen (`item done 12 --on false`). An a
 - No pane (a script, launchd): the owner, as before.
 - A pane with no terminal (an agent's shell), or any MCP client: an agent, or the master on the master
   pane. The rules apply to both.
-- The board page in a browser: the owner.
+- The board page in a browser: the owner's page, for everyday calls. The owner's own calls need the owner's
+  session too (below).
+
+### Who an HTTP request is
+
+Every request to the board's server passes one door first (`http-gate.ts`), and every handler takes its caller
+from it.
+
+1. **The address.** A request whose `Host` isn't the board's own address (its bind address, a loopback name, or
+   `approvals.origin`) is refused: a site that renames itself to this machine (DNS rebinding) never reads the page
+   or its token. A write whose `Origin` isn't this board, or whose `Sec-Fetch-Site` is `cross-site` or `same-site`,
+   is refused too. Each refusal is a 403 and a ledger row (kind `audit`, one per reason per 10 minutes).
+2. **The caller.** The board page in a browser (`Sec-Fetch-Site: same-origin` plus the page token) is the owner's
+   page. With the owner's session as well (`chaos owner login`: its cookie and its CSRF token, which the page sends
+   on every request) it is the owner, proven: its grant-ledger rows are class `owner-page`. Anything else (curl, a
+   script, an agent) is `http:unknown`, an agent held to these rules.
+3. **The owner's calls.** The page token is in the page, so any process on this machine can send it. A call the
+   classes in "Audit mode" mark A-gate or secret needs the owner's session: a panes close or merge with `--apply`
+   or `--force`, any setting but the view ones (appearance, page folds, filters, sort, refresh), grants, reviews
+   and the ledger's owner marks, backups, secrets, merge trains, spawns, schedules, deletes. An op that previews
+   by default needs it only when applied; one that takes `--dry_run` not when dry. On the page, ✓ Approve and
+   Decline on an item need it too. Without it: 403, a ledger row, and the fix (`chaos owner login`, once, in a
+   terminal of your own).
+
+The CLI never comes through the door: it opens the database itself, and is the owner only at a real terminal (the
+rules above; the terminal check for what needs it).
 
 ### Commands
 

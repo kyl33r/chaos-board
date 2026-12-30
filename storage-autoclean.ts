@@ -528,7 +528,7 @@ export async function handle(db: Database, url: URL, req?: Request): Promise<Res
     const p = ownerPage(db, req);
     if (!p.ok) return Response.json({ ok: false, error: `only the owner does this from the page: ${p.why}`, code: "owner_login", fix: "chaos owner login" }, { status: 403 });
     const a = (await req.json().catch(() => ({}))) as { action?: string; machine?: string; path?: string; kinds?: string[]; apply?: boolean; drop_ignored?: boolean };
-    const ctx: Ctx = { actor: "ui:owner", role: "owner", browser: true };
+    const ctx: Ctx = { actor: "ui:owner", role: "owner", browser: true, session: `owner-page:${p.session}` }; // the proven session: the grant ledger attributes by it
     try {
       if (a.action === "clean-path" && a.machine && a.path) return Response.json({ ok: true, result: await cleanPath(db, ctx, a.machine, a.path, { apply: a.apply !== false, ownerSession: p.session, dropIgnored: a.drop_ignored === true }) });
       if (a.action === "caches" && a.machine) return Response.json({ ok: true, result: await boardCaches.cachesCommand(db, ctx, a.machine, { kinds: a.kinds, apply: a.apply !== false }, exec, { ownerSession: p.session }) });

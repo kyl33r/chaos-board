@@ -43,7 +43,7 @@
   }
   async function load() {
     try {
-      const r = await fetch("/api/layouts", { cache: "no-store" });
+      const r = await uiFetch("/api/layouts", { cache: "no-store" }); // the page's token: without it the server reads another caller's layouts (http-gate.ts)
       const j = r.ok ? await r.json() : null;
       if (!j?.cards) throw new Error("no cards");
       use(j);

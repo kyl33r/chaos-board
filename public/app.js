@@ -193,7 +193,10 @@ async function bootChanged() {
   return (await boardReachable()) && was != null && bootSeen !== was;
 }
 /** The page's requests: its token, and a refusal told apart from a restart (public/uifetch.js). */
-const PAGE_FETCH = UiFetch.create((...a) => fetch(...a), UI_TOKEN, { bootChanged });
+/** This browser's owner session (owner-session.ts): its CSRF token, or null. Owner-only calls need it (http-gate.ts). */
+let ownerCsrf = null;
+const OWNER_CSRF = (fresh) => (fresh || !ownerCsrf ? (ownerCsrf = fetch("/api/owner/session", { cache: "no-store" }).then((r) => r.json()).then((j) => (j.owner ? j.csrf : null)).catch(() => null)) : ownerCsrf);
+const PAGE_FETCH = UiFetch.create((...a) => fetch(...a), UI_TOKEN, { bootChanged, csrf: OWNER_CSRF });
 const uiFetch = (url, init = {}) => PAGE_FETCH.uiFetch(url, init);
 const RELOAD = "the board restarted: reload the page (⌘R)";
 

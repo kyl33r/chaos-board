@@ -1,6 +1,7 @@
-import { open, BoardError, UI, auditTags } from "./store";
+import { open, BoardError, auditTags } from "./store";
 import { CardRoutes } from "./card-routes";
-import { fromBrowserUi, uiToken } from "./gate";
+import { uiToken } from "./gate";
+import { callerOf, doorRefusal, ownerOnly, OWNER_FIX, refuse } from "./http-gate";
 import { call, errorOut, boardState, PAGES, COMMANDS } from "./api";
 import { useProjects } from "./filter";
 import { projectIndex, projectList } from "./projects";
@@ -156,6 +157,9 @@ export function serve(port: number) {
     idleTimeout: 30, // SSE streams ping every 8 s
     async fetch(req) {
       const url = new URL(req.url);
+      // The door (http-gate.ts): another address (DNS rebinding), another site's write: refused before any handler.
+      const shut = doorRefusal(db, req);
+      if (shut) return refuse(db, req, `${req.method} ${url.pathname}`, shut);
       if (preview && req.method !== "GET" && req.method !== "HEAD" && !(await readOnlyOp(req))) return Response.json({ error: "preview: read only (this board is a copy shown before a change lands)", code: "forbidden" }, { status: 403 });
       // The page's token, again (after a restart or a daily rotation): same-origin pages only.
       if (url.pathname === "/api/ui-nonce") return req.headers.get("sec-fetch-site") === "same-origin" ? Response.json({ nonce: uiToken() }, { headers: NO_CACHE }) : Response.json({ error: "not found" }, { status: 404 });
@@ -217,10 +221,14 @@ export function serve(port: number) {
       }
       if (url.pathname === "/api/ops") return Response.json({ ops: COMMANDS.map((c) => c.name) });
       if (url.pathname === "/api/op" && req.method === "POST") {
-        const { op, args } = (await req.json()) as { op: string; args: any };
+        const { op, args } = (await req.json().catch(() => ({}))) as { op?: string; args?: any };
+        // Who calls (http-gate.ts): the owner's page (marked, so UI-only settings accept it), the owner with a session,
+        // or an unknown HTTP agent held to the rules. An owner-only call needs the owner's session.
+        const who = callerOf(db, req);
+        const owners = ownerOnly(String(op), args ?? {});
+        if (owners && who.owner == null) return refuse(db, req, `op ${op}`, `${owners}: it needs the owner's session on the board page`, OWNER_FIX);
         try {
-          // The page in a browser is marked, so UI-only settings (settings.ts) accept it and nothing else.
-          return Response.json({ ok: true, result: await call(db, op, args ?? {}, fromBrowserUi(req) ? { ...UI, browser: true } : UI) });
+          return Response.json({ ok: true, result: await call(db, String(op), args ?? {}, who.ctx) });
         } catch (e) {
           const out = errorOut(e);
           return Response.json({ ...out, error: out.error.message, code: out.error.code, fix: out.error.fix }, { status: 400 });

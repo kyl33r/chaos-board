@@ -17,7 +17,7 @@
 import type { Database } from "bun:sqlite";
 import { BoardError, item, logEvent, ops, type Ctx } from "./store";
 import { itemEvent, refusedNow, transition, type Verb } from "./lifecycle";
-import { fromBrowserUi } from "./gate";
+import { callerOf, OWNER_FIX, refuse } from "./http-gate";
 import { askMaster, masterSurface, newTerminal, pasteTo, perform, resolveItem, focusSurface } from "./jump";
 import { itemPrompt } from "./prompt";
 import { approveText, copyDenial, denialRow, dismiss, rowHooks, sendToPane } from "./denials";
@@ -329,6 +329,9 @@ export function availability(db: Database, ref: RowRef, ids: ActionId[]): Record
   }));
 }
 
+/** The actions that speak for the owner to a pane (an approval, a decline): the owner's session only (http-gate.ts). */
+export const OWNER_SESSION_ACTIONS = new Set<ActionId>(["approve", "decline"]);
+
 /** The declared actions of each kind of row (the page renders exactly these, in this order). */
 export const ROW_ACTIONS: Record<string, ActionId[]> = {
   item: ["open", "paste", "submit", "copy", "ask-master", "done", "dismiss", "archive", "trash", "restore", "approve", "decline", "unqueue", "terminal"],
@@ -362,8 +365,11 @@ export async function handle(db: Database, url: URL, req: Request): Promise<Resp
   const a = (await req.json().catch(() => ({}))) as Record<string, unknown>;
   const id = a.action as ActionId, ref = refOf(a);
   if (!ACTIONS[id] || !ref) return Response.json({ error: "one action on one row: { action, item | denial | pane }", code: "invalid" }, { status: 400 });
-  if (ACTIONS[id].owner && !fromBrowserUi(req)) return Response.json({ error: `human only: ${id} happens on the board page in the browser; agents must not act for the owner`, code: "forbidden" }, { status: 403 });
-  const ctx: Ctx = fromBrowserUi(req) ? { actor: "ui", role: "owner", browser: true } : { actor: "ui", role: "owner" };
+  const who = callerOf(db, req); // http-gate.ts: the owner's page, the owner with a session, or an unknown HTTP agent
+  if (ACTIONS[id].owner && !who.page) return Response.json({ error: `human only: ${id} happens on the board page in the browser; agents must not act for the owner`, code: "forbidden" }, { status: 403 });
+  // An approval or a decline is the owner's word to an agent: the page token alone (any process here can read it) doesn't make it.
+  if (OWNER_SESSION_ACTIONS.has(id) && who.owner == null) return refuse(db, req, `act ${id}`, `${id} is the owner's word to a pane: it needs the owner's session on the board page`, OWNER_FIX);
+  const ctx: Ctx = who.ctx;
   try {
     return Response.json({ ok: true, ...(await runAction(db, ctx, id, ref, { text: typeof a.text === "string" ? a.text : undefined, pbcopy: a.pbcopy === true, rev: typeof a.rev === "number" ? a.rev : undefined })) });
   } catch (e) {

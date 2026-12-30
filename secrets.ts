@@ -4,7 +4,8 @@
 // cached probes of this machine (secrets-probe.ts).
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
-import { BoardError, logEvent, UI, type Ctx } from "./store";
+import { BoardError, logEvent, type Ctx } from "./store";
+import { callerOf } from "./http-gate";
 import { redact } from "./prompt";
 import { isLocal, localNames, parseCheck, probe, spawnRunner, CHECK_FORMS, type Runner } from "./secrets-probe";
 
@@ -328,7 +329,7 @@ export async function handle(db: Database, url: URL, req: Request): Promise<Resp
     if (p === "/api/secrets" && req.method === "GET") return Response.json(listSecrets(db));
     if (p === "/api/secrets/check" && req.method === "POST") {
       const a = (await req.json().catch(() => ({}))) as { name?: string };
-      return Response.json({ ok: true, ...(await checkSecrets(db, UI, { name: a.name || undefined })) });
+      return Response.json({ ok: true, ...(await checkSecrets(db, callerOf(db, req).ctx, { name: a.name || undefined })) });
     }
     if (p === "/api/secrets/copy" && req.method === "POST") {
       const a = (await req.json()) as { name: string };
