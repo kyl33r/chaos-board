@@ -184,20 +184,17 @@ function readFailed(what, e) {
 /** This page's token (gate.ts): marks requests from the board page in a browser. Refreshed on demand. */
 let UI_TOKEN = document.querySelector('meta[name="ui-token"]')?.content ?? "";
 
-/**
- * A request from the page (with its token). If the server refuses the token (it restarted, or the token
- * rotated), fetch a fresh one and retry once, silently. Returns the response; `gone` means the page
- * itself is out of date (reload).
- */
-async function uiFetch(url, init = {}) {
-  const send = () => fetch(url, { ...init, headers: { ...(init.headers ?? {}), "x-chaos-ui": UI_TOKEN } });
-  let r = await send();
-  if (r.status !== 403) return r;
-  try { const n = await (await fetch("/api/ui-nonce")).json(); if (n.nonce) UI_TOKEN = n.nonce; } catch {}
-  r = await send();
-  if (r.status === 403) r.gone = true;
-  return r;
+// One boot for the page: the server's start time as the page loaded. boardReachable compares against it (a restart
+// reloads the views); the page's requests ask it too, so a refused request says "restarted" only after a real restart.
+fetch("/api/health", { cache: "no-store" }).then((r) => r.json()).then((j) => { bootSeen ??= j.started_at ?? null; }).catch(() => {});
+/** Did the board restart since the page loaded? One answer, from boardReachable's health check. */
+async function bootChanged() {
+  const was = bootSeen;
+  return (await boardReachable()) && was != null && bootSeen !== was;
 }
+/** The page's requests: its token, and a refusal told apart from a restart (public/uifetch.js). */
+const PAGE_FETCH = UiFetch.create((...a) => fetch(...a), UI_TOKEN, { bootChanged });
+const uiFetch = (url, init = {}) => PAGE_FETCH.uiFetch(url, init);
 const RELOAD = "the board restarted: reload the page (⌘R)";
 
 /** Run a registry op. Returns { ok, result } or { ok: false, error }. quiet: no toast on error; refresh: false skips the board reload. */
