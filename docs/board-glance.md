@@ -53,9 +53,12 @@ shows none. `stop` copies the line that stops it, for you to run: `fleetq cancel
 <pid>` for a process on this machine, else `chaos run end <id> --state failed`, which ends the record only. The
 board never runs it.
 
-**Reads.** The widgets read the data their pages already serve, at a slower pace than those pages (30 s for compute
-and runs, 60 s for goals, review and health, 5 min for schedules, secrets and spend), and only while the Board is on
-screen. A glance read (`?glance=1`) never speeds up the process poller the way an open Resources page does.
+**Reads.** The widgets show the data their pages already serve, in one answer (`/api/overview`) from server-side
+snapshots: a source is rebuilt when a table it read changes, or when its time runs out (30 s for compute and runs, 60 s
+for goals, review and health, 5 min for schedules, secrets and spend), and a slow one (compute, schedules, spend) is
+served from its last answer while it rebuilds. The live stream says when a source changed, so the page reads again
+only then, and only that source; nothing runs while the Board is off screen. A glance read (`?glance=1`) never speeds
+up the process poller the way an open Resources page does. See docs/performance.md.
 
 ## Card views
 
