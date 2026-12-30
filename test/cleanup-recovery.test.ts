@@ -11,7 +11,10 @@ import { closeDb, open, type Ctx } from "../store";
 import { call, errorOut } from "../api";
 import * as ledger from "../decisions";
 import { backupDir, cardScript, cards, parseCards, prune, writeCards, type Target } from "../storage-recovery";
-import { BOOT, findView, handle as findApi, startFind } from "../storage-clean";
+import { AUTO, autocleanLine, autocleanView, cleanupPage, dueWhy, findView, handle as findApi, keep, pass, scanMachine, startFind } from "../storage-autoclean";
+import { OWNER_WORD } from "../storage-clean";
+import { cachesCommand, clear as clearCaches } from "../storage-caches";
+import { liveCacheKinds } from "../storage-grants";
 
 setDefaultTimeout(60_000);
 const root = realpathSync(mkdtempSync(`${tmpdir()}/chaos-recover-`));
@@ -35,6 +38,7 @@ beforeAll(async () => {
   await call(db, "settings.set", { key: "storage.scratch_roots", value: JSON.stringify([build]) }, OWNER);
   await call(db, "settings.set", { key: "storage.fleetq", value: "false" }, OWNER);
   await call(db, "settings.set", { key: "storage.clean_min_batch_mb", value: "0" }, OWNER);
+  await call(db, "settings.set", { key: "storage.autoscan_caches", value: "false" }, OWNER); // the caches' du walks the real home folder
   // A fake second machine: reached through a probe the tests answer themselves.
   await call(db, "settings.set", { key: "compute.host_ssh", value: JSON.stringify({ box: "box.example" }) }, OWNER);
   await call(db, "settings.set", { key: "compute.host_probe", value: JSON.stringify(["fake-probe"]) }, OWNER);
@@ -223,23 +227,21 @@ describe("clean --all", () => {
 });
 
 describe("Find cleanup in the background", () => {
-  test("starting returns at once with the server's boot; the run finishes on its own and its result is read over GET", async () => {
+  test("starting returns at once; the run finishes on its own and its result is read over GET", async () => {
     mkdirSync(`${root}/roots/empty`, { recursive: true });
     await call(db, "settings.set", { key: "storage.candidate_roots", value: JSON.stringify([`${root}/roots`]) }, OWNER);
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     const slow = async (argv: string[], ms: number) => { await gate; return (await import("../compute")).exec(argv, ms); };
     const t = Date.now();
-    const v = startFind(db, [here], slow, { caches: false });
+    const v = startFind(db, [here], slow);
     expect(Date.now() - t).toBeLessThan(500);
-    expect(v.boot).toBe(BOOT);
-    expect(v.runs.find((x) => x.host === here)).toMatchObject({ state: "running", result: null });
-    expect(startFind(db, [here], slow, { caches: false }).runs.filter((x) => x.host === here)).toHaveLength(1); // a second click keeps the run
+    expect(v.runs.find((x) => x.host === here)).toMatchObject({ state: "running", note: null });
+    expect(startFind(db, [here], slow).runs.filter((x) => x.host === here)).toHaveLength(1); // a second click keeps the run
     release();
     for (let i = 0; i < 100 && findView().runs.find((x) => x.host === here)!.state === "running"; i++) await Bun.sleep(100);
     const res = (await (await findApi(db, new URL("http://x/api/storage/find")))!.json()) as any;
-    expect(res.boot).toBe(BOOT);
-    expect(res.runs.find((x: any) => x.host === here)).toMatchObject({ state: "done", error: null, result: { host: here, candidates: [] } });
+    expect(res.runs.find((x: any) => x.host === here)).toMatchObject({ state: "done", error: null, note: { ok: true, trigger: "scan now", host: here } });
   });
 
   test("a machine nobody can reach fails with why, and the others still finish", async () => {
@@ -248,3 +250,182 @@ describe("Find cleanup in the background", () => {
     expect(findView().runs.find((x) => x.host === "nowhere-host")).toMatchObject({ state: "failed", error: "no way to reach nowhere-host" });
   });
 });
+
+describe("auto-clean", () => {
+  const D = 86_400_000, now = Date.now();
+  const ws = (name: string, kind: string, ageD: number, o: Record<string, unknown> = {}) => ({ host: "box", name, kind, owner: "pane=pane-q", path: `/srv/u/fq/${name}`, size_bytes: 2 * 1024 ** 3, last_used_ms: now - ageD * D, pinned: false, in_use: false, state: "live", ...o });
+  const READ = { installed: true, ok: true, error: null, at: now, hosts: [{ host: "box", ok: true }], workspaces: [
+    ws("jobs/j-old", "job", 3), ws("jobs/j-young", "job", 1), ws("jobs/j-running", "job", 9, { in_use: true, in_use_by: "job 77" }), ws("cache/c-unpushed", "cache", 10), ws("lane/l-idle", "lane", 20)] };
+  /** box answers the audit with no repositories, refuses the scratch and disk reads, and answers card reads; the cache folder holds unpushed commits. */
+  const events: string[] = [];
+  const run = async (argv: string[]) => {
+    const script = argv.at(-1) ?? "";
+    if (argv[0] !== "fake-probe") return null;
+    if (script.includes("#card")) {
+      const blocks = [...script.matchAll(/p=([^;]+); echo "#card (\d+)"/g)].map(([, raw, i]) => {
+        const path = raw.replace(/'/g, "");
+        events.push(`card ${path}`);
+        return [`#card ${i}`, "files 4", "bytes 2048", ...(path.includes("c-unpushed") ? ["git\tmain\tabc123\torigin/main\t2\t0\t/srv/u/fq/cache/c-unpushed\t"] : []), "#endcard"].join("\n");
+      });
+      return `${blocks.join("\n")}\n#end`;
+    }
+    if (script.includes("#repos")) return "#home /srv/u\n#cwd\n#repos\n#end\n";
+    return null;
+  };
+  const fleetqRun = async (argv: string[]) => {
+    if (argv[1] === "archives") return JSON.stringify({ archives: [{ name: "lane/a@1", workspace: "lane/a", host: "box", archive: "/srv/u/fq/archives/lane-a-1.tar.zst", bytes: 3e9, created_ms: now - 30 * D, current: false, pinned: false, owner: "pane=pane-q" }] });
+    if (argv[1] === "clean") { const names = argv.slice(argv.indexOf("box") + 1); events.push(`delete ${names.join(",")}`); return JSON.stringify(argv.includes("--purge") ? { cleaned: names.map((name) => ({ name, freed_bytes: 3e9 })) } : { cleaned: names.map((name) => ({ name, freed_bytes: 2 * 1024 ** 3 })), refused: [], not_found: [], freed_bytes: 0 }); }
+    return null;
+  };
+
+  test("due: the first scan, then every storage.autoscan_h; a low disk or NEEDS-DISK sooner, never inside the gap; 0 is off", async () => {
+    const t = Math.floor(Date.now() / 1000);
+    expect(dueWhy(db, "box", t, { needsDisk: () => false })).toBe("first scan");
+    db.run("INSERT INTO cache (key, at, value) VALUES ('storage:autoscan:box', unixepoch(), ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [JSON.stringify({ host: "box", at: t - 3600, ok: true, rows: [] })]);
+    expect(dueWhy(db, "box", t, { needsDisk: () => false })).toBeNull();
+    expect(dueWhy(db, "box", t, { needsDisk: () => true })).toBe("fleetq NEEDS-DISK");
+    expect(dueWhy(db, "box", t - 3600 + 600, { needsDisk: () => true })).toBeNull(); // 10 minutes after the last: inside the 30-minute gap
+    expect(dueWhy(db, "box", t + 6 * 3600, { needsDisk: () => false })).toBe("every 6 h");
+    await call(db, "settings.set", { key: "storage.autoscan_h", value: "0" }, OWNER);
+    expect(dueWhy(db, "box", t + 99 * 3600, { needsDisk: () => true })).toBeNull();
+    expect(autocleanView(db).why_off).toBe("storage.autoscan_h is 0");
+    await call(db, "settings.set", { key: "storage.autoscan_h", value: "6" }, OWNER);
+  });
+
+  test("the scan cleans the safe classes at once, a card before every delete; never a running job, never unpushed work, never a lane", async () => {
+    await call(db, "settings.set", { key: "storage.fleetq", value: "true" }, OWNER);
+    events.length = 0;
+    const n = await scanMachine(db, "box", "test", run, { fleetq: async () => READ as any, fleetqRun });
+    await call(db, "settings.set", { key: "storage.fleetq", value: "false" }, OWNER);
+    expect(n.ok).toBe(true);
+    // What went: the old finished job's folder and the old archive. Each path's card came before its delete.
+    const deletes = events.filter((e) => e.startsWith("delete "));
+    expect(deletes).toEqual(["delete jobs/j-old", "delete lane/a@1"]);
+    for (const [path, name] of [["/srv/u/fq/jobs/j-old", "jobs/j-old"], ["/srv/u/fq/archives/lane-a-1.tar.zst", "lane/a@1"]])
+      expect(events.indexOf(`card ${path}`)).toBeLessThan(events.findIndex((e) => e.startsWith("delete ") && e.includes(name)));
+    // Never: the running job's folder (not even read for a card), the cache holding unpushed commits, the lane.
+    expect(events.some((e) => e.includes("j-running"))).toBe(false);
+    expect(events.filter((e) => e.startsWith("delete ")).join()).not.toMatch(/c-unpushed|l-idle|j-young/);
+    expect(n.cleaned!.line).toMatch(/^cleaned .+ on box: 1 fleetq workspace cleaned, 1 archive purged$/);
+    const row = ledger.all(db).filter((x) => x.kind === "cleanup").at(-1)!;
+    expect(row).toMatchObject({ basis: "owner", actor: AUTO.actor, title: n.cleaned!.line });
+    expect(`owner:"${row.basis_ref}"`).toBe(OWNER_WORD);
+    expect(db.query<{ title: string; needs_you: number }, [string]>("SELECT title, needs_you FROM items WHERE key = ?").get(`auto:storage-clean:${n.cleaned!.request}`)).toEqual({ title: n.cleaned!.line, needs_you: 0 });
+    // The cleanup page: by criticality, then what went, each with Restore.
+    const page = cleanupPage(db, "box");
+    expect(page.needs.map((x) => x.label)).toEqual(["fleetq lane lane/l-idle"]);
+    expect(page.needs[0].why).toContain("your call");
+    expect(page.next.map((x) => [x.label, x.why])).toEqual([["fleetq job jobs/j-young", "a finished job's folder, idle 1 d (cleans at 2 d)"]]);
+    expect(page.recent.map((x) => [x.label, x.outcome])).toContainEqual(["fleetq job jobs/j-old", "deleted"]);
+    expect(page.recent.find((x) => x.label === "fleetq job jobs/j-old")!.restore).toBe("chaos storage restore /srv/u/fq/jobs/j-old --apply");
+    expect(cards(db, { path: "/srv/u/fq/cache/c-unpushed" })).toEqual([]);
+    expect(autocleanLine(autocleanView(db).machines.find((m) => m.host === "box")!)).toBe("auto-clean on for box (fleetq job folders after 2 d; repo caches, archives, CI scratch after 7 d; caches: none granted)");
+    // Keep moves a Needs-you row out of the way.
+    keep(db, OWNER, "box", "/srv/u/fq/lane/l-idle");
+    expect(cleanupPage(db, "box")).toMatchObject({ needs: [], kept: [{ label: "fleetq lane lane/l-idle" }] });
+  });
+
+  test("board-run caches: a grant names the classes; nothing runs while a fleetq job runs; a card first, then the tool's own command, and what each class freed", async () => {
+    const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    await call(db, "resources.storage.grant", { machine: "box", kinds: ["caches:npm", "caches:docker"], until: day(2) }, OWNER);
+    await call(db, "resources.storage.grant", { machine: "all", kinds: ["caches:uv"], until: day(2) }, OWNER);
+    expect([...liveCacheKinds(db, "box")].sort()).toEqual(["caches:docker", "caches:npm", "caches:uv"]);
+    expect([...liveCacheKinds(db, "elsewhere")]).toEqual(["caches:uv"]);
+    const G = 1024 ** 3, K = 1024;
+    const run3 = async (argv: string[]) => {
+      const sc = argv.at(-1) ?? "";
+      if (argv[0] !== "fake-probe") return null;
+      if (sc.includes("#card")) return run(argv);
+      if (sc.includes('echo "ok caches:')) { events.push(`command ${sc}`); return "ok caches:npm\n#end"; }
+      if (sc.includes('echo "#caches"')) return `#caches\n${(G / K) | 0}\t.npm\n${(2 * G / K) | 0}\t.bun/install/cache\n#end`;
+      return null;
+    };
+    events.length = 0;
+    const busy = async () => ({ ...READ, workspaces: [ws("jobs/j-running", "job", 0, { in_use: true, in_use_by: "job 77" })] }) as any;
+    const waiting = await clearCaches(db, "box", [{ path: ".npm", bytes: 3 * G }], run3, { fleetq: busy });
+    expect(waiting.rows.map((x) => x.action)).toEqual(["waiting: a fleetq job runs on box (job 77); the next scan clears it"]);
+    expect(events).toEqual([]);
+    const idle = async () => ({ ...READ, workspaces: [] }) as any;
+    const res = await clearCaches(db, "box", [{ path: ".npm", bytes: 3 * G }, { path: ".vscode/extensions", bytes: G }], run3, { fleetq: idle });
+    expect(res.rows).toEqual([expect.objectContaining({ kind: "caches:npm", action: "cleared", before: 3 * G, after: G, freed: 2 * G })]);
+    expect(res.line).toBe("cleared 2.0 GB of caches on box: npm cache 2.0 GB");
+    const cmd = events.findIndex((e) => e.startsWith("command "));
+    expect(events[cmd]).toContain("npm cache clean --force");
+    expect(events[cmd]).not.toMatch(/vscode|rm -rf "\$HOME"\s*$/);
+    expect(events.findIndex((e) => e.startsWith("card ") && e.includes(".npm"))).toBeLessThan(cmd);
+    expect(cards(db, { path: "~/.npm" })[0]).toMatchObject({ kind: "package-cache", recover: "recipe", outcome: "cleared, 2.0 GB freed" });
+    // The "all" grant would reach this machine's real caches in later scans: revoke it.
+    for (const g of ((await call(db, "storage.clean.grants", {}, agent)) as any).grants.filter((x: any) => x.host === "all" && !x.revoked_at)) await call(db, "storage.clean.revoke", { grant: g.id }, OWNER);
+    expect([...liveCacheKinds(db, "elsewhere")]).toEqual([]);
+  });
+
+  test("storage caches: an agent clears only what a grant names, or what the owner's own words ask for (quoted in the ledger)", async () => {
+    const idle = async () => ({ ...READ, workspaces: [] }) as any;
+    const run4 = async (argv: string[]) => {
+      const sc = argv.at(-1) ?? "";
+      if (argv[0] !== "fake-probe") return null;
+      if (sc.includes("#card")) return run(argv);
+      if (sc.includes('echo "ok caches:')) return [...sc.matchAll(/echo "ok (caches:\w+)"/g)].map((m) => `ok ${m[1]}`).join("\n") + "\n#end";
+      if (sc.includes('echo "#caches"')) return `#caches\n${1024 * 1024}\t.bun/install/cache\n#end`;
+      return null;
+    };
+    const look = await cachesCommand(db, agent, "box", { kinds: ["caches:bun"] }, run4, { fleetq: idle });
+    expect(look.compact).toContain("needs a grant (caches:bun) or the owner's word");
+    expect((await refusal(cachesCommand(db, agent, "box", { kinds: ["caches:bun"], apply: true }, run4, { fleetq: idle }))).message).toBe("nothing the board may clear on box");
+    const out = await cachesCommand(db, agent, "box", { kinds: ["caches:bun"], apply: true, word: "clear the bun cache on box" }, run4, { fleetq: idle }) as any;
+    expect(out.rows.map((x: any) => [x.kind, x.action])).toEqual([["caches:bun", "cleared"]]);
+    const row = ledger.all(db).filter((x) => x.kind === "cleanup").at(-1)!;
+    expect(row).toMatchObject({ basis: "owner", basis_ref: "clear the bun cache on box", actor: agent.actor });
+  });
+
+  test("off for a machine: the scan lists and deletes nothing, and says why", async () => {
+    await call(db, "settings.set", { key: "storage.fleetq", value: "true" }, OWNER);
+    await call(db, "settings.set", { key: "storage.autoclean_off", value: JSON.stringify(["box"]) }, OWNER);
+    events.length = 0;
+    const READ2 = { ...READ, workspaces: [ws("jobs/j-old2", "job", 5)] };
+    const n = await scanMachine(db, "box", "test", run, { fleetq: async () => READ2 as any, fleetqRun });
+    await call(db, "settings.set", { key: "storage.fleetq", value: "false" }, OWNER);
+    await call(db, "settings.set", { key: "storage.autoclean_off", value: "[]" }, OWNER);
+    expect(events.filter((e) => e.startsWith("delete "))).toEqual([]);
+    expect(n.cleaned).toBeNull();
+    expect(n.rows.find((x) => x.label === "fleetq job jobs/j-old2")).toMatchObject({ section: "next", why: "safe, but storage.autoclean_off lists box" });
+  });
+
+  test("an unpushed worktree is never auto-cleaned; the owner's clean-path removes it only after its card holds the bundle and the patch", async () => {
+    const w = `${root}/wt/later`;
+    git(`${root}/repo`, "worktree", "add", "-q", "-b", "later", w);
+    writeFileSync(`${w}/c.txt`, "mine\n"); git(w, "add", "c.txt"); git(w, "commit", "-q", "-m", "local");
+    await call(db, "settings.set", { key: "storage.candidate_roots", value: JSON.stringify([`${root}/wt`]) }, OWNER);
+    const n = await scanMachine(db, here, "test");
+    expect(existsSync(w)).toBe(true);
+    expect(n.rows.find((x) => x.path === w)).toMatchObject({ section: "needs", cls: "git worktree with unique work", clean: `chaos storage clean-path ${here} ${w} --apply` });
+    expect((await refusal(call(db, "storage.clean-path", { machine: here, path: w, apply: true }, agent))).message).toBe("only the owner, at a terminal, removes a path with unique work");
+    const out = (await call(db, "storage.clean-path", { machine: here, path: w, apply: true }, OWNER)) as any;
+    expect(out.removed).toBe(true);
+    expect(existsSync(w)).toBe(false);
+    expect(cards(db, { path: w })[0]).toMatchObject({ recover: "bundle", outcome: "removed (forced; branch kept)", git: { unpushed: 1 } });
+  });
+
+  test("the loop: every due machine at once; a machine that fails is said once when it starts failing and once when it recovers", async () => {
+    const logs: string[] = [];
+    const { exec } = await import("../compute");
+    let boxUp = false;
+    const run2 = async (argv: string[], ms: number) => (argv[0] === "fake-probe" ? (boxUp ? run(argv) : null) : exec(argv, ms));
+    const t = Math.floor(Date.now() / 1000) + 30 * 86_400; // every machine is due
+    const first = await pass(db, { run: run2, now: t, needsDisk: () => false, log: (x) => logs.push(x) });
+    expect(first.map((x) => [x.host, x.ok]).sort()).toEqual([["box", false], [here, true]].sort());
+    await pass(db, { run: run2, now: t + 30 * 86_400, needsDisk: () => false, log: (x) => logs.push(x) });
+    boxUp = true;
+    await pass(db, { run: run2, now: t + 60 * 86_400, needsDisk: () => false, log: (x) => logs.push(x) });
+    expect(logs).toEqual([expect.stringMatching(/^auto-clean: scan of box failing: /), "auto-clean: scan of box recovered"]);
+  });
+});
+
+describe("tests never reach a real home folder", () => {
+  test("clearing this machine's caches with the plain shell is refused under bun test", async () => {
+    expect(process.env.NODE_ENV).toBe("test");
+    const e = await refusal(clearCaches(db, here, [{ path: ".npm/_npx", bytes: 1 }]));
+    expect(e.message).toBe("a test must not clear this machine's real caches: pass a run that sets HOME to a temp folder");
+  });
+});
+

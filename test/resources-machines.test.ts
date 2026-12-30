@@ -151,17 +151,8 @@ test("one top bar holds the machine pills, the resource pills and the actions; c
   const bar = all(page, cls("cbar"));
   expect(bar).toHaveLength(1);
   const ops = (n: El) => all(n, (x) => x.tag === "button").map((b) => b.attrs["data-op"]);
-  expect(ops(bar[0])).toEqual(expect.arrayContaining(["compute", "resources.storage.candidates", "storage.scan"]));
+  expect(ops(bar[0])).toEqual(expect.arrayContaining(["compute", "storage.find", "storage.scan"]));
   for (const c of all(page, cls("machine"))) expect(ops(c).filter((o) => o !== "ui:display")).toEqual([]);
-});
-
-test("a pending request keeps its apply line and Copy on the machine's card", async () => {
-  const c = compute();
-  c.hosts[2].cleans = [{ id: 9, kind: "storage", verb: "clean", title: "Clean 2 worktrees", by: "web-ui", reason: "free disk", expired: false, apply: "chaos storage clean apply 9", lines: [] }];
-  const { page } = await renderPage("?m=gpu-box", null, c);
-  const row = all(page, cls("cclean"))[0];
-  expect(text(row)).toContain("the owner applies, at a terminal: chaos storage clean apply 9");
-  expect(all(row, (n) => n.attrs["data-op"] === "ui:copy-text").map(text)).toEqual(["Copy"]);
 });
 
 // ---- cleanup: the bar's primary action, what is at stake, and every state in words ----
@@ -177,7 +168,7 @@ test("every cleanup state renders its own label, not only a colour", () => {
   expect(label({ state: "applying", id: 12 })).toBe("applying request #12…");
   expect(label({ state: "applied", id: 12, freed: 18 * G })).toBe("applied, freed 18.0 GB (df)");
   expect(label({ state: "refused", id: 12, why: "fleetq: in use" })).toBe("refused (fleetq: in use)");
-  expect(label({ state: "expired", id: 9 })).toBe("request #9 expired (refile: Find cleanup)");
+  expect(label({ state: "expired", id: 9 })).toBe("request #9 expired (the next scan files a new one)");
   const waiting = M.cleanupState(m({ state: "waiting", id: 12, apply: "board storage clean --request 12 --apply" }), {}, now);
   expect([waiting.line, waiting.who]).toEqual(["board storage clean --request 12 --apply", "you apply it, at a terminal"]);
   const covered = M.cleanupState(m({ state: "waiting", id: 12, apply: "x", covered: true, grant: { id: 3, name: "nightly-scratch", by: "the owner" } }), {}, now);
@@ -185,31 +176,30 @@ test("every cleanup state renders its own label, not only a colour", () => {
   expect(M.cleanupState(m({ audit: { bytes: 6 * G, at: now - 3600 } }), {}, now).audit).toEqual({ bytes: 6 * G, age_s: 3600 });
 });
 
-test("the bar: Find cleanup is the filled primary button with what is at stake; each machine pill shows reclaimable space and its disk state in words", async () => {
+test("the bar: Scan now is a secondary button with what is at stake (the scan runs by itself); each machine pill shows reclaimable space and its disk state in words", async () => {
   const { page } = await renderPage("");
   const bar = all(page, cls("cbar"))[0];
   const find = all(bar, (n) => n.attrs.id === "cleanup-find")[0];
-  expect(find.attrs.class).toBe("primary");
-  expect(text(find)).toBe("Find cleanupreclaimable 134 GB · 3d ago");
+  expect(find.attrs.class).toBe("secondary");
+  expect(text(find)).toBe("Scan nowreclaimable 134 GB · 3d ago");
   const pill = (k: string) => text(all(bar, (n) => n.tag === "button" && n.attrs["data-machine"] === k)[0]);
   expect(pill("build-1")).toContain("disk okreclaimable 64.0 GB");
   expect(pill("gpu-box")).toContain("disk low");
-  for (const b of all(bar, (n) => n.tag === "button")) expect(b.attrs.class === "primary" ? b.attrs.id : null).toBeOneOf([null, "cleanup-find"]);
+  for (const b of all(bar, (n) => n.tag === "button")) expect(b.attrs.class === "primary" ? b.attrs.id : null).toBeOneOf([null, "cleanup-all"]);
 });
 
-test("a filed request shows its Copy line and who applies it right in the bar, and state changes go to one live region", async () => {
-  const { page } = await renderPage("");
+test("the bar says what auto-clean did on each machine and links its cleanup page; no request step shows", async () => {
+  const c = compute();
+  const now = Math.floor(Date.now() / 1000);
+  (c as any).autoclean = { on: true, every_h: 6, machines: [{ host: "build-1", scanning: false, age_s: 7200, next_at: now + 4 * 3600, last: { ok: true, needs: 3, next: 2, cleaned: { line: "cleaned 31.0 GB on build-1: 214 fleetq workspaces cleaned" } }, auto: { on: true, job_d: 2, age_d: 7, caches: [] } }] };
+  const { page } = await renderPage("", null, c);
   const rows = all(page, cls("cstaterow"));
-  expect(rows.map((r) => [r.attrs["data-machine"], r.attrs["data-state"]])).toEqual([["build-mac", "expired"], ["build-1", "waiting"], ["gpu-box", "applied"]]);
-  const b1 = rows[1];
-  expect(text(b1)).toContain("request #12 filed, waiting for you board storage clean --request 12 --apply Copy");
-  expect(text(b1)).toContain("covered by grant nightly-scratch, I can apply it");
-  expect(all(b1, (n) => n.attrs["data-op"] === "ui:copy-text")).toHaveLength(1);
-  const live = page.kids.find((n) => n.attrs["aria-live"] === "polite")!;
-  expect(live.attrs.role).toBe("status");
-  expect((live as any).textContent).toContain("build-1: request #12 filed, waiting for you");
+  expect(rows.map((r) => [r.attrs["data-machine"], r.attrs["data-state"]])).toEqual([["build-1", "idle"]]);
+  expect(text(rows[0])).toMatch(/^build-1 · cleaned 31.0 GB · 3 need you · 2.0h ago · next scan in 4.0h Cleanup page$/);
+  expect(all(rows[0], (n) => n.tag === "a")[0].attrs.href).toBe("/work/compute/ci-build-1/cleanup"); // the name the storage reads know it by
+  expect(text(page)).not.toContain("request #12");
   const one = await renderPage("?m=nas");
-  expect(all(one.page, cls("cstaterow")).map(text)).toEqual(["nas idle · last audit 26.0h ago"]);
+  expect(all(one.page, cls("cstaterow")).map(text)).toEqual(["nas · last audit 26.0h ago Cleanup page"]);
 });
 
 test("the three bar actions say what they do: labels, tooltips, the last measure's age and a progress line while it runs", async () => {
@@ -220,7 +210,7 @@ test("the three bar actions say what they do: labels, tooltips, the last measure
   const { page } = await renderPage("?m=nas", null, c, () => new Promise((r) => { finish = r; }));
   const btn = (id: string) => all(all(page, cls("cbar"))[0], (n) => n.attrs.id === id)[0];
   expect([btn("cleanup-find"), btn("measure-folders"), btn("refresh-status")].map((b) => [text(b).replace(/reclaimable.*/, ""), b.attrs.title])).toEqual([
-    ["Find cleanup", "finds what is safe to remove and lets you request it"],
+    ["Scan now", "the cleanup scan runs by itself every few hours and cleans the safe classes; this runs it now"],
     ["Measure folders", "walks the disk to find the biggest folders on nas; can take minutes; shows where space goes, does NOT decide what is removable"],
     ["Refresh status", "re-reads fleetq and probes the machines now; seconds; the page also refreshes on its own"],
   ]);

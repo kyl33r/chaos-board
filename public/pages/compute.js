@@ -146,67 +146,50 @@
     ];
   }
   const copyBtn = (line) => h("button", { "data-op": "ui:copy-text", type: "button", title: "copy the line", onclick: () => navigator.clipboard?.writeText(line).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, "Copy");
-  /** A pending request on this machine, any kind (resource-kinds.ts): the owner applies it by typing the line at a terminal. */
-  const cleanRows = (x) => (x.cleans ?? []).filter((c) => c.verb !== "allocate").map((c) => h("div", { class: "cclean" },
-    h("b", {}, c.title), h("span", { class: "muted" }, ` · ${c.by} asks: ${c.reason}${c.expired ? " · expired" : ""}`),
-    h("div", { class: "capply" }, h("span", { class: "muted small" }, "the owner applies, at a terminal: "), h("code", { class: "ckill" }, c.apply), " ", copyBtn(c.apply)),
-    (c.lines ?? []).length ? h("div", { class: "muted small" }, "caches you clear yourself (the board never does): ", c.lines.map((k) => h("div", {}, h("code", { class: "ckill" }, k)))) : null));
   /** The machine's newest request of one kind and what came of it. */
   const lastLine = (x, kind) => { const l = x.last?.[kind]; return l ? h("p", { class: "muted small" }, `Last ${kind} request #${l.id}: ${l.state} ${age(Math.floor(Date.now() / 1000) - l.at)} ago, by ${l.by}${l.note ? ` · ${l.note}` : ""}`) : null; };
+  /** The machine's cleanup page (storage-autoclean.ts cleanupPage, public/cardviews.js): what is left, by criticality. */
+  const cleanupHref = (m) => `/work/compute/${encodeURIComponent(m.opName ?? m.key)}/cleanup`;
+  const cleanupLink = (m) => h("a", { "data-op": "focus", class: "chip", href: cleanupHref(m), title: "what is left to clean on this machine, by criticality, and what was cleaned" }, "Cleanup page");
 
   /**
-   * Cleanup on the selected machines: Find cleanup (top bar) audits each one (storage.candidates, with the known
-   * caches measured now); every removable worktree, the idle fleetq workspaces and every known cache start
-   * ticked; Request cleanup (top bar) files one storage.clean.request per machine with what stays ticked.
-   * Nothing here removes anything: the owner applies each request at a terminal.
+   * Auto-clean (storage-autoclean.ts) scans every machine on a schedule and deletes the safe classes by itself. Scan now
+   * runs that scan at once, on the server in the background (storage.find), one run per machine at once; the page
+   * polls GET /api/storage/find and never holds a request open for the minutes a big disk takes. A run the server no
+   * longer knows means it restarted (app.js bootChanged says so, one restart check for the page): the page says that.
    */
-  const found = new Map(); // machine key → { name, r, wt: Set, fq, older, caches: Set }
   const finding = new Set();
-  let reason = "";
-  let requesting = false;
-  /** What one machine's ticks would ask for: the request's arguments, how many picks, and the most it frees. */
-  function picked(f) {
-    const r = f.r, rm = r.candidates.filter((c) => c.action === "remove"), fqm = r.fleetq?.managed ? r.fleetq : null;
-    const wt = rm.filter((c) => f.wt.has(c.display)), caches = r.caches.filter((c) => f.caches.has(c.path));
-    const n = wt.length + (f.fq && fqm ? 1 : 0) + caches.length;
-    const bytes = wt.reduce((a, c) => a + (c.size ?? 0), 0) + (f.fq ? fqm?.reclaim ?? 0 : 0) + caches.reduce((a, c) => a + c.bytes, 0);
-    return { n, bytes, args: { machine: f.name, candidates: wt.map((c) => c.display), caches: caches.map((c) => c.path), ...(f.fq && fqm ? { older_than: f.older } : {}), reason: reason.trim() || `free disk on ${f.name}` } };
-  }
-  /**
-   * Find cleanup runs on the server in the background (storage.find), one run per machine at once; the page polls
-   * GET /api/storage/find and never holds a request open for the minutes a big disk takes. A changed `boot` means
-   * the board restarted and the runs are gone: the page says that, and only then.
-   */
-  let findTick = null, findBoot = null, findAt = 0;
+  let findTick = null, findAt = 0;
   async function findCleanup(ms) {
     const r = await op("storage.find", { machines: ms.map((m) => m.opName) }, { refresh: false });
     if (!r.ok) return;
-    findBoot = r.result.boot; findAt = Date.now();
-    for (const m of ms) { finding.add(m.key); found.delete(m.key); }
+    findAt = Date.now();
+    for (const m of ms) finding.add(m.key);
     watchFind();
   }
   const machineOf = (host) => machines.find((x) => String(x.opName ?? x.key).toLowerCase() === String(host).toLowerCase());
   function takeRuns(v) {
-    const errs = [];
+    const errs = [], said = [];
     for (const run of v.runs) {
       const m = machineOf(run.host);
       if (!m || !finding.has(m.key) || run.state === "running") continue;
       finding.delete(m.key);
       if (run.state === "failed") { errs.push(`${m.name}: ${run.error}`); continue; }
-      const res = run.result, rm = res.candidates.filter((c) => c.action === "remove");
-      const fqGo = res.fleetq?.managed ? res.fleetq.candidates.filter((c) => c.action === "clean") : [];
-      found.set(m.key, { name: m.opName, r: res, wt: new Set(rm.map((c) => c.display)), fq: fqGo.length > 0, older: res.fleetq?.older?.days ?? 7,
-        caches: new Set(res.caches.filter((c) => c.requestable).map((c) => c.path)) });
+      const n = run.note, needs = (n?.rows ?? []).filter((x) => x.section === "needs").length;
+      said.push(`${m.name}: ${n?.cleaned?.line ?? "nothing to clean"}${needs ? `; ${needs} need you` : ""}`);
     }
-    if (errs.length) toast(`Find cleanup: ${errs.join(" · ")}`, "err");
+    if (said.length) toast(said.join(" · "));
+    if (errs.length) toast(`Scan: ${errs.join(" · ")}`, "err");
+    if (said.length || errs.length) poll();
   }
   function watchFind() {
     if (findTick) return;
     rerender();
     findTick = setInterval(async () => {
       let v = null;
-      try { v = await (await fetch("/api/storage/find")).json(); } catch { rerender(); return; } // away for a moment: the next tick asks again
-      if (findBoot && v.boot !== findBoot) { finding.clear(); toast("the board restarted while finding cleanup, so that run is gone: Find cleanup again", "err"); }
+      try { v = await (await fetch("/api/storage/find")).json(); } catch (e) { readFailed("scan", e); rerender(); return; } // away for a moment: the next tick asks again
+      const lost = [...finding].filter((k) => !v.runs.some((x) => machineOf(x.host)?.key === k));
+      if (lost.length && await bootChanged()) { finding.clear(); toast("the board restarted during the scan, so that run is gone: Scan now again, or wait for the next scheduled scan", "err"); }
       else takeRuns(v);
       if (!finding.size) { clearInterval(findTick); findTick = null; }
       rerender();
@@ -218,55 +201,14 @@
       const v = await (await fetch("/api/storage/find")).json();
       const going = v.runs.filter((x) => x.state === "running").map((x) => [x, machineOf(x.host)]).filter(([, m]) => m);
       if (!going.length) return;
-      findBoot = v.boot; findAt = Math.min(...going.map(([x]) => x.started));
+      findAt = Math.min(...going.map(([x]) => x.started));
       for (const [, m] of going) finding.add(m.key);
       watchFind();
     } catch {}
   }
-  async function requestCleanup(ms) {
-    requesting = true; rerender();
-    for (const m of ms) {
-      const f = found.get(m.key);
-      if (!f || !picked(f).n) continue;
-      const res = await op("resources.storage.request", picked(f).args, { refresh: false });
-      if (res.ok) { toast(`request ${res.result.request.id} filed for ${m.name}: the owner applies it at a terminal`); found.delete(m.key); }
-    }
-    requesting = false;
-    poll();
-  }
-  /**
-   * Clean all pending: every open, unexpired clean request on every machine (storage clean --all), the most they
-   * free, and the one line that applies them all. Applying stays the owner's, at a terminal; each path gets its
-   * recovery card first.
-   */
-  let cleanAllOpen = false;
-  function cleanAllPanel(p) {
-    return h("div", { class: "cclean ccleanall", id: "cleanup-all-panel" },
-      h("b", {}, `${p.ids.length} open clean request${p.ids.length === 1 ? "" : "s"}, up to ${Machines.GB(p.bytes)}`), h("span", { class: "muted small" }, " (du upper bounds; df measures each batch)"),
-      h("table", { class: "ctable" }, h("tbody", {}, p.requests.map((r) => h("tr", {}, h("td", { class: "n" }, `#${r.id}`), h("td", {}, r.host), h("td", {}, r.title))))),
-      h("div", { class: "capply" }, h("span", { class: "muted small" }, "you apply them all, at a terminal: "), h("code", { class: "ckill" }, p.line), " ", copyBtn(p.line)),
-      h("p", { class: "muted small" }, "Each request is checked again; a recovery card is written for every path before it goes (Cleanup history, below)."));
-  }
-  /** One machine's Find cleanup result: what is ticked for the request. The buttons are in the top bar. */
+  /** The machine's cleanup in a few words on its storage view: the scan's last word and the link to its page. */
   function cleanupPanel(x) {
-    const f = found.get(x.key);
-    const last = lastLine(x, "storage");
-    if (finding.has(x.key)) return [h("h3", {}, "Cleanup ", h("span", { class: "muted" }, "finding…")), last];
-    if (!f) return last ? [last] : [];
-    const r = f.r, rm = r.candidates.filter((c) => c.action === "remove"), keep = r.candidates.filter((c) => c.action === "keep");
-    const tick = (set, key) => h("input", { type: "checkbox", "data-op": "ui:pick", checked: set.has(key), onchange: (e) => { e.target.checked ? set.add(key) : set.delete(key); rerender(); } });
-    const fqm = r.fleetq?.managed ? r.fleetq : null, fqGo = fqm ? fqm.candidates.filter((c) => c.action === "clean") : [];
-    const { n, bytes } = picked(f);
-    return [h("h3", {}, "Cleanup ", h("span", { class: "muted" }, `${n} picked, up to ${gb(bytes)}; Request cleanup, above, only asks: the owner applies at a terminal`)), last,
-      h("h4", {}, `Removable worktrees (${rm.length}) `, h("span", { class: "muted small" }, "clean, pushed, unused, older than " + r.min_age_d + " d; du upper bounds")),
-      rm.length ? h("table", { class: "ctable" }, h("tbody", {}, rm.map((c) => h("tr", {}, h("td", {}, tick(f.wt, c.display)), h("td", { class: "mono" }, c.display), h("td", { class: "muted" }, c.branch), h("td", { class: "n" }, gb(c.size)), h("td", { class: "muted" }, `last commit ${c.age_d} d ago`))))) : h("p", { class: "muted small" }, "none"),
-      keep.length ? h("details", {}, h("summary", { "data-op": "ui:display" }, `Kept (${keep.length}), with why`),
-        h("table", { class: "ctable" }, h("tbody", {}, keep.map((c) => h("tr", {}, h("td", { class: "mono" }, c.display), h("td", { class: "muted" }, c.kind), h("td", { class: "n" }, c.size == null ? "–" : gb(c.size)), h("td", {}, c.why.join("; "))))))) : null,
-      fqm ? h("p", { class: "cfqpick" }, h("label", {}, h("input", { type: "checkbox", "data-op": "ui:pick", checked: f.fq, onchange: (e) => { f.fq = e.target.checked; rerender(); } }), ` fleetq workspaces idle at least `),
-        h("input", { type: "number", "data-op": "ui:pick", min: "1", value: String(f.older), class: "cnum", onchange: (e) => { f.older = Math.max(1, Number(e.target.value) || 7); } }),
-        ` days: ${fqGo.length} now at ${fqm.older.days} d, about ${gb(fqm.reclaim)} (fleetq's measure; it refuses anything pinned, in use or holding unpushed work)`) : null,
-      h("h4", {}, `Caches (${r.caches.length}) `, h("span", { class: "muted small" }, `${r.caches_measured ? "measured now" : "from the last scan"}; you clear them with the command, the board never does; rows can overlap`)),
-      r.caches.length ? h("table", { class: "ctable" }, h("tbody", {}, r.caches.map((c) => h("tr", {}, h("td", {}, c.requestable ? tick(f.caches, c.path) : null), h("td", { class: "n" }, gb(c.bytes)), h("td", {}, c.what), h("td", {}, h("code", { class: "ckill" }, c.cmd)))))) : h("p", { class: "muted small" }, "none found")];
+    return [h("h3", {}, "Cleanup ", h("span", { class: "muted" }, finding.has(x.key) ? "scanning…" : (scanWords(x) ?? "").replace(/^ · /, "")), " ", cleanupLink(x))];
   }
   /**
    * One kind's allocation on one machine (resource-alloc.ts): capacity, the host's reserve, the ceiling, who
@@ -408,7 +350,6 @@
       facts(m),
       ...services(m),
       heavyRow(m),
-      ...cleanRows(m),
       ...cleanupPanel(m),
       detail(m));
   }
@@ -469,37 +410,48 @@
   }
   /** The three bar actions in words: what each does, how long it takes. Pinned by the tests. */
   const ACTIONS = {
-    find: { label: "Find cleanup", tip: () => "finds what is safe to remove and lets you request it" },
+    find: { label: "Scan now", tip: () => "the cleanup scan runs by itself every few hours and cleans the safe classes; this runs it now" },
     measure: { label: "Measure folders", tip: (where) => `walks the disk to find the biggest folders on ${where}; can take minutes; shows where space goes, does NOT decide what is removable` },
     refresh: { label: "Refresh status", tip: () => "re-reads fleetq and probes the machines now; seconds; the page also refreshes on its own" },
   };
   /** One machine's cleanup state for the bar (Machines.cleanupState), from this page's Find and Request. */
-  const stateOf = (m) => { const f = found.get(m.key); return Machines.cleanupState(m, { finding: finding.has(m.key), filing: requesting && !!f, picked: f ? picked(f) : null }, Math.floor((data?.at ?? Date.now()) / 1000)); };
+  const stateOf = (m) => Machines.cleanupState(m, { finding: finding.has(m.key) }, Math.floor((data?.at ?? Date.now()) / 1000));
   const DISKCLS = { ok: "ok", low: "warn", critical: "bad" };
   /** The disk state in words with its colour, and the last audit's reclaimable space with its age. */
   const atStake = (m, st) => [
     Machines.diskState(m) ? h("span", { class: `cdisk ${DISKCLS[Machines.diskState(m)]}`, title: m.storage?.main ? `${gb(m.storage.main.free)} free of ${gb(m.storage.main.total)}` : "" }, `disk ${Machines.diskState(m)}`) : null,
-    st.audit ? h("span", { class: "creclaim", title: `the last Find cleanup found this much it could remove, ${age(st.audit.age_s)} ago (upper bound)` }, `reclaimable ${Machines.GB(st.audit.bytes)}`) : null];
+    st.audit ? h("span", { class: "creclaim", title: `the last scan found this much it could remove, ${age(st.audit.age_s)} ago (upper bound)` }, `reclaimable ${Machines.GB(st.audit.bytes)}`) : null];
+  /** The scheduled scan's last word on a machine: "cleaned … · 3 need you · 2h ago · next scan in 4h" (storage-autoclean.ts). */
+  const autoOf = (m) => (data?.autoclean?.machines ?? []).find((x) => [m.key, ...m.names].some((n) => String(n).toLowerCase() === x.host.toLowerCase()));
+  function scanWords(m) {
+    const a = autoOf(m), n = a?.last;
+    if (!a) return null;
+    if (a.scanning) return " · scanning now";
+    const next = a.next_at ? ` · next scan in ${age(Math.max(0, a.next_at - Math.floor(Date.now() / 1000)))}` : " · scheduled scan off";
+    if (!n) return ` · not scanned yet${next}`;
+    if (!n.ok) return ` · last scan failed ${age(a.age_s)} ago: ${n.error}${next}`;
+    const did = n.cleaned?.line && !n.cleaned.line.startsWith("not ") ? n.cleaned.line.split(" on ")[0] : "nothing to clean";
+    return ` · ${did} · ${n.needs ? `${n.needs} need you` : "nothing needs you"} · ${age(a.age_s)} ago${next}`;
+  }
   /** The cleanup state rows for the selection: every machine with something to say, and the selected one always. */
   function stateRows(shown, all) {
-    const rows = shown.map((m) => [m, stateOf(m)]).filter(([, st]) => !all || st.state !== "idle");
-    return h("div", { class: "cstates" }, rows.map(([m, st]) => h("div", { class: `cstaterow s-${st.state}`, "data-machine": m.key, "data-state": st.state },
-      h("b", {}, m.name), " ", h("span", { class: "cstate" }, st.label),
-      st.state === "idle" ? h("span", { class: "muted small" }, st.audit ? ` · last audit ${age(st.audit.age_s)} ago` : " · not audited yet: Find cleanup") : null,
-      st.line ? h("span", { class: "capply" }, " ", h("code", { class: "ckill" }, st.line), " ", copyBtn(st.line)) : null,
-      st.who ? h("span", { class: "muted small cwho" }, ` · ${st.who}`) : null)));
+    // What auto-clean did and what is left, per machine; the cleanup page has the rest. No request step shows here.
+    const rows = shown.filter((m) => !all || finding.has(m.key) || autoOf(m)?.last);
+    return h("div", { class: "cstates" }, rows.map((m) => {
+      const st = stateOf(m), state = finding.has(m.key) ? "finding" : "idle";
+      return h("div", { class: `cstaterow s-${state}`, "data-machine": m.key, "data-state": state },
+        h("b", {}, m.name), h("span", { class: "muted small" }, finding.has(m.key) ? " · scanning…" : scanWords(m) ?? (st.audit ? ` · last audit ${age(st.audit.age_s)} ago` : " · not scanned yet")), " ", cleanupLink(m));
+    }));
   }
+
   /** The top bar: which machines, which resource, the cleanup flow first, and the cleanup state. Nothing below repeats them. */
   function controlBar(ms, shown, sel) {
     const all = !sel || shown.length !== 1;
     const storageOn = shown.filter((m) => m.storage || m.here);
-    const busy = finding.size > 0 || scanning.size > 0 || requesting;
-    const asks = shown.map((m) => found.get(m.key)).filter(Boolean).map(picked);
-    const n = asks.reduce((a, x) => a + x.n, 0), bytes = asks.reduce((a, x) => a + x.bytes, 0);
+    const busy = finding.size > 0 || scanning.size > 0;
     const where = all ? `${storageOn.length} machine${storageOn.length === 1 ? "" : "s"}` : shown[0].name;
     const audits = storageOn.map((m) => stateOf(m).audit).filter(Boolean);
     const stake = audits.length ? `reclaimable ${Machines.GB(audits.reduce((a, x) => a + x.bytes, 0))} · ${age(Math.max(...audits.map((x) => x.age_s)))} ago` : null;
-    const picks = n > 0;
     const scans = storageOn.map((m) => m.storage?.scan).filter((x) => x?.ok);
     const lastScan = scans.length ? `last ${age(Math.max(...scans.map((x) => x.age_s)))} ago` : storageOn.length ? "never measured" : null;
     return h("div", { class: "cbar", role: "toolbar", "aria-label": "Machines and actions" },
@@ -512,22 +464,15 @@
         })),
       h("div", { class: "cbarrow" },
         h("span", { class: "cactions ccleanup", role: "group", "aria-label": "Cleanup" },
-          h("button", { id: "cleanup-find", "data-fk": "find", "data-op": "resources.storage.candidates", class: picks ? "secondary" : "primary", disabled: busy || !storageOn.length ? "" : null,
+          h("button", { id: "cleanup-find", "data-fk": "find", "data-op": "storage.find", class: "secondary", disabled: busy || !storageOn.length ? "" : null,
             title: ACTIONS.find.tip(where), onclick: () => findCleanup(storageOn) },
-            finding.size ? "Finding…" : asks.length ? "Find again" : ACTIONS.find.label, stake && !finding.size ? h("span", { class: "bbadge" }, stake) : null),
-          asks.length ? h("input", { type: "text", "data-fk": "reason", "data-op": "ui:pick", class: "creason", value: reason, placeholder: "reason (default: free disk on <machine>)", "aria-label": "reason", onchange: (e) => { reason = e.target.value; } }) : null,
-          asks.length ? h("button", { "data-fk": "request", "data-op": "resources.storage.request", class: picks ? "primary" : "secondary", disabled: picks && !busy ? null : "", title: "files a request; the owner applies it at a terminal", onclick: () => requestCleanup(shown) },
-            requesting ? "Requesting…" : `Request cleanup (${n} picked, up to ${Machines.GB(bytes)})`) : null,
-          h("span", { class: "muted small" }, `for ${where}`),
-          data?.clean_all?.ids?.length ? h("button", { id: "cleanup-all", "data-fk": "clean-all", "data-op": "ui:display", class: "secondary", "aria-expanded": String(cleanAllOpen),
-            title: "every open clean request on every machine: the line that applies them all, for you at a terminal", onclick: () => { cleanAllOpen = !cleanAllOpen; rerender(); } },
-            `Clean all pending (${data.clean_all.ids.length}, up to ${Machines.GB(data.clean_all.bytes)})`) : null),
+            finding.size ? "Scanning…" : ACTIONS.find.label, stake && !finding.size ? h("span", { class: "bbadge" }, stake) : null),
+          h("span", { class: "muted small" }, `for ${where}`)),
         h("span", { class: "cactions" },
           h("button", { id: "measure-folders", "data-fk": "scan", "data-op": "storage.scan", class: "secondary", disabled: busy || !storageOn.length ? "" : null, title: ACTIONS.measure.tip(where), onclick: () => scanFolders(storageOn) }, scanning.size ? "Measuring…" : ACTIONS.measure.label),
           lastScan && !measure ? h("span", { class: "muted small cscanage" }, lastScan) : null,
           h("button", { id: "refresh-status", "data-fk": "refresh", "data-op": "compute", class: "secondary", title: ACTIONS.refresh.tip(), onclick: () => { lastKey = ""; poll(); } }, ACTIONS.refresh.label))),
-      finding.size ? h("div", { class: "cprogress", role: "status", id: "cleanup-progress" }, `Finding cleanup on ${machines.filter((m) => finding.has(m.key)).map((m) => m.name).join(", ")}: ${age(Math.round((Date.now() - findAt) / 1000))} so far; each machine's audit reads its disk (git and du), a big home folder takes a couple of minutes`) : null,
-      cleanAllOpen && data?.clean_all?.ids?.length ? cleanAllPanel(data.clean_all) : null,
+      finding.size ? h("div", { class: "cprogress", role: "status", id: "cleanup-progress" }, `Scanning ${machines.filter((m) => finding.has(m.key)).map((m) => m.name).join(", ")}: ${age(Math.round((Date.now() - findAt) / 1000))} so far; each machine's scan reads its disk (git and du), a big home folder takes a couple of minutes`) : null,
       measure ? h("div", { class: "cprogress", role: "status" }, `Measuring folders on ${measure.name}${measure.n > 1 ? ` (${measure.i} of ${measure.n})` : ""}: ${age(Math.round((Date.now() - measure.at) / 1000))} so far; a disk walk can take minutes`) : null,
       stateRows(shown, all),
       h("div", { class: "cbarrow" }, pills()));
@@ -602,7 +547,7 @@
       runs ? runsSection(shown) : null,
       historySection(shown)].filter(Boolean));
     if (fk) root.querySelector(`[data-fk="${CSS.escape(fk)}"]`)?.focus();
-    announce(shown.map((m) => [m, stateOf(m)]).filter(([, st]) => st.state !== "idle").map(([m, st]) => `${m.name}: ${st.label}`).join(". "));
+    announce(shown.filter((m) => finding.has(m.key)).map((m) => `${m.name}: scanning`).join(". "));
   }
   // State changes are spoken once: one live region outside the redrawn cards, its text set only when it changes.
   let live = null, said = "";
@@ -628,13 +573,13 @@
   // Ctrl+J: every machine (it selects it), then the sections.
   globalThis.Jump?.register("compute", () => [
     ...machines.map((m) => ({ label: m.name, group: "Machine", badge: m.names.join(", ") || undefined, anchor: () => { setSel(m.key); document.getElementById(`host-${m.key}`)?.scrollIntoView({ block: "start" }); } })),
-    { label: "Cleanup: Find cleanup", anchor: () => document.getElementById("cleanup-find")?.focus(), group: "Section" },
+    { label: "Cleanup: Scan now", anchor: () => document.getElementById("cleanup-find")?.focus(), group: "Section" },
     { label: "Runs", anchor: "runs", group: "Section" },
     { label: "Cleanup history", anchor: "cleanup-history", group: "Section" },
     { label: "Processes by item", anchor: () => Procs.open(), group: "Section" },
   ]);
 
-  // Jump to the cleanup flow: open this page and focus Find cleanup (the go-mode key "g c" calls this).
+  // Jump to the cleanup flow: open this page and focus Scan now (the go-mode key "g c" calls this).
   globalThis.ResourcesCleanup = { go() { if (typeof showPage === "function") showPage("compute", true); setTimeout(() => document.getElementById("cleanup-find")?.focus(), 400); } };
 
   const page = ((globalThis.Pages ??= {}).compute = {

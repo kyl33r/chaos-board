@@ -59,7 +59,7 @@ export const OLD_URLS: Record<string, string> = {
 export const PREVIEW = () => process.env.CHAOS_PREVIEW === "1";
 
 /** The ops a preview answers over POST /api/op: what the pages read as they load. Everything else is refused. */
-const PREVIEW_OPS = new Set(["settings.list", "settings.get", "kinds", "panes.audit", "decisions", "storage.recovery"]);
+const PREVIEW_OPS = new Set(["settings.list", "settings.get", "kinds", "panes.audit", "decisions", "storage.recovery", "storage.autoclean"]);
 /** The writes a preview takes: display state of the viewer's own, kept in the copy it serves. */
 const PREVIEW_WRITES = new Set(["canvas.state"]);
 async function readOnlyOp(req: Request): Promise<boolean> {
@@ -117,6 +117,8 @@ export function serve(port: number) {
     snapLoop();
     ensureToken(); // launchers on this machine POST /api/runs/* with it (docs/runs.md)
     startPoller(db); // processes per machine, every procs.poll_s (docs/processes.md)
+    // The cleanup scan on its own (storage-autoclean.ts): each machine every storage.autoscan_h, sooner when its disk is low.
+    import("./storage-autoclean").then((m) => m.startAutoClean(db)).catch((e) => console.error("auto-clean", e));
   }
 
   const server = Bun.serve({
@@ -208,7 +210,7 @@ export function serve(port: number) {
       // A tag whose focus was closed (and not reopened) is dropped, and named, so a fresh page never starts
       // on a finished focus; Settings flags the stale default until the owner resets it.
       if (url.pathname === "/api/filter-defaults") return Response.json((await import("./settings")).filterDefaults(db));
-      const path = PAGE_URLS.includes(url.pathname) || /^\/(?:work\/)?item\/\d+$/.test(url.pathname) || /^\/work\/board\/t\/[^/]+$/.test(url.pathname) || /^\/work\/move\/\d+$/.test(url.pathname) || /^\/work\/board\/(compute|moves|running|goals|spend|schedules|review|health)$/.test(url.pathname) || /^\/map\/[a-z][a-z-]*$/.test(url.pathname) ? "/index.html" : url.pathname;
+      const path = PAGE_URLS.includes(url.pathname) || /^\/(?:work\/)?item\/\d+$/.test(url.pathname) || /^\/work\/board\/t\/[^/]+$/.test(url.pathname) || /^\/work\/move\/\d+$/.test(url.pathname) || /^\/work\/compute\/[^/]+\/cleanup$/.test(url.pathname) || /^\/work\/board\/(compute|moves|running|goals|spend|schedules|review|health)$/.test(url.pathname) || /^\/map\/[a-z][a-z-]*$/.test(url.pathname) ? "/index.html" : url.pathname;
       if (path.includes("..")) return new Response("no", { status: 400 });
       const f = Bun.file(PUBLIC + path);
       if (!(await f.exists())) return new Response("not found", { status: 404 });

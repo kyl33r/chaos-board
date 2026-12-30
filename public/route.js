@@ -22,6 +22,8 @@
   /** The overview's cards that have a view of their own, with the name the breadcrumb shows. */
   const CARDS = { compute: "Compute", moves: "Your moves", running: "Running now", goals: "Goals", spend: "Spend", schedules: "Schedules", review: "Review", health: "Health" };
   for (const c of Object.keys(CARDS)) VIEWS[c] = { href: () => `/work/board/${c}`, up: () => ({ view: "board", params: {} }) };
+  // One machine's cleanup page (storage-autoclean.ts cleanupPage): what is left to clean, by criticality, under Compute.
+  VIEWS.cleanup = { href: (p) => `/work/compute/${encodeURIComponent(p.machine)}/cleanup`, up: () => ({ view: "compute", params: {} }) };
 
   /** The route a URL names, or null for a page that isn't one of the Board's levels. `search` may carry ?table= (the old one-table scope). */
   function parse(pathname, search = "") {
@@ -30,6 +32,7 @@
     if ((m = /^\/work\/board\/([a-z]+)\/?$/.exec(pathname)) && CARDS[m[1]]) return { view: m[1], params: {} };
     if ((m = /^\/(?:work\/)?item\/(\d+)\/?$/.exec(pathname))) return { view: "item", params: { id: Number(m[1]) } };
     if ((m = /^\/work\/move\/(\d+)\/?$/.exec(pathname))) return { view: "move", params: { id: Number(m[1]) } };
+    if ((m = /^\/work\/compute\/([^/]+)\/cleanup\/?$/.exec(pathname))) return { view: "cleanup", params: { machine: decodeURIComponent(m[1]) } };
     if (["/", "/board", "/work/board"].includes(pathname)) {
       const t = new URLSearchParams(search).get("table");
       return t ? { view: "board.table", params: { table: t } } : { view: "board", params: {} };
@@ -44,12 +47,12 @@
   function crumbs(r, names = {}) {
     const out = [];
     for (let x = r; x; x = up(x)) out.unshift(x);
-    const LABEL = { board: () => "Board", "board.table": (x) => x.params.table, focus: () => "Focus", "focus.moves": () => "Your moves", move: (x) => names.move ?? `move ${x.params.id}`, item: (x) => names.item ?? `#${x.params.id}` };
+    const LABEL = { board: () => "Board", "board.table": (x) => x.params.table, focus: () => "Focus", "focus.moves": () => "Your moves", move: (x) => names.move ?? `move ${x.params.id}`, item: (x) => names.item ?? `#${x.params.id}`, cleanup: (x) => `${x.params.machine} cleanup` };
     return out.map((x) => ({ ...x, label: LABEL[x.view] ? LABEL[x.view](x) : CARDS[x.view] }));
   }
   const nested = (r) => !!r && r.view !== "board" && r.view !== "focus";
 
   /** Is this route one of the overview cards' own views? */
-  const isCard = (r) => !!r && r.view in CARDS;
+  const isCard = (r) => !!r && (r.view in CARDS || r.view === "cleanup");
   globalThis.Route = { VIEWS: Object.keys(VIEWS), CARDS, parse, href, up, crumbs, nested, isCard };
 })();

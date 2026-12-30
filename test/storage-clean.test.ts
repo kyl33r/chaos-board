@@ -9,7 +9,7 @@ import { closeDb, open, type Ctx } from "../store";
 import { call, errorOut } from "../api";
 import { classify as permClass } from "../perm-classes";
 import { needsList } from "../needs";
-import { candidates, classify, lastCleans, parseAudit, request } from "../storage-clean";
+import { apply, candidates, classify, lastCleans, parseAudit, request } from "../storage-clean";
 import { exec } from "../compute";
 import { record } from "../storage";
 
@@ -126,7 +126,7 @@ describe("request and apply", () => {
 });
 
 describe("caches and the page", () => {
-  test("known caches are measured now, ticked into a request, shown with the owner's command, and never cleared by apply", async () => {
+  test("known caches are measured now, ticked into a request, and cleared by the owner's apply with the tool's own command, in the machine's home only", async () => {
     const home = `${root}/home`;
     const run = (argv: string[], t: number) => exec(["env", `HOME=${home}`, ...argv], t); // the machine's home, for this test
     mkdirSync(`${home}/.npm/_npx/pkg`, { recursive: true });
@@ -144,13 +144,18 @@ describe("caches and the page", () => {
       expect(r.request.caches.map((x: any) => x.path)).toEqual([".npm/_npx"]);
       expect(r.request.remove).toBe(0);
       expect(r.apply).toBe(`chaos storage clean --request ${r.request.id} --apply`);
-      expect(needsList(db).find((x) => x.source === "clean")?.title).toMatch(/^Clean .+: 1 cache for the owner to clear, up to /);
+      expect(needsList(db).find((x) => x.source === "clean")?.title).toMatch(/^Clean .+: 1 cache, up to /);
       expect(r.compact).toContain("cache   .npm/_npx");
+      expect(r.compact).toContain('the board runs rm -rf "$HOME/.npm/_npx"');
 
-      const out = (await call(db, "storage.clean", { request: r.request.id, apply: true }, OWNER)) as any;
-      expect(out.caches).toEqual([expect.objectContaining({ path: ".npm/_npx", cmd: "rm -rf ~/.npm/_npx" })]);
-      expect(out.compact).toContain("caches: you run these; the board never does");
-      expect(existsSync(`${home}/.npm/_npx/pkg/big.bin`)).toBe(true);
+      // Applied with the test's home as the machine's home (never the real one), and fleetq answering "no jobs".
+      const noJobs = async () => ({ installed: true, ok: true, error: null, at: Date.now(), hosts: [], workspaces: [] });
+      const out = (await apply(db, OWNER, r.request.id, run, undefined, { fleetq: noJobs })) as any;
+      expect(out.caches).toEqual([expect.objectContaining({ kind: "caches:npx", action: "cleared", freed: expect.any(Number) })]);
+      expect(out.caches[0].freed).toBeGreaterThan(100_000);
+      expect(out.compact).toMatch(/\n  npx downloads: cleared, .+ freed \(rm -rf "\$HOME\/\.npm\/_npx"\)/);
+      expect(out.compact).not.toContain("the board never does");
+      expect(existsSync(`${home}/.npm/_npx`)).toBe(false);
       expect(lastCleans(db)[here.toLowerCase()]).toMatchObject({ id: r.request.id, state: "applied", removed: 0, caches: 1 });
     }
   }, 60_000);

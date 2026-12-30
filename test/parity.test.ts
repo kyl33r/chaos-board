@@ -16,8 +16,9 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/cards/data": ["card.data"], // what the Board's query and metric cards show (cards.ts)
   "/api/layouts": ["layout.show", "layout.save"], // the Board's layouts (layouts.ts): GET every breakpoint, PUT the autosave
   "/api/media": ["media.list"], // media.js: the attachments and their links (media.ts handle)
-  "/api/storage/find": ["storage.find"], // compute.js: where each background Find cleanup run stands (storage-clean.ts handle)
-  "/api/storage/recovery": ["storage.recovery"], // compute.js: Cleanup history, the recovery cards (storage-recovery.ts handle)
+  "/api/storage/find": ["storage.find"], // compute.js: where each Scan now run stands (storage-autoclean.ts handle)
+  "/api/storage/recovery": ["storage.recovery"],
+  "/api/storage/cleanup": ["storage.autoclean"], // cardviews.js: one machine's cleanup page (storage-autoclean.ts handle) // compute.js: Cleanup history, the recovery cards (storage-recovery.ts handle)
   "/api/op": [], // dispatches straight into the registry (checked op by op below)
   "/api/detail": ["show", "denials.show", "panes"], // an item, a denied call (?denial=) or a pane (?pane=)
   "/api/focus": ["open"],

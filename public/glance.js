@@ -251,13 +251,13 @@
       rows: shown.map((x, k) => row({ n: k + 1, state: x.state, text: x.text, href: viewHref("review"), op: "decisions", meta: x.meta })) });
   }
   function healthData() {
-    return C.health({ identities: identities(), grants: D.grants?.grants, secrets: D.secrets?.secrets, active: D.active?.rows, stale_h: D.active?.stale_h, failed: D.failed?.runs, midnight: midnight(), service: D.health?.service });
+    return C.health({ identities: identities(), grants: D.grants?.grants, secrets: D.secrets?.secrets, active: D.active?.rows, stale_h: D.active?.stale_h, failed: D.failed?.runs, midnight: midnight(), service: D.health?.service, autoclean: D.compute?.autoclean });
   }
   function healthTile() {
     const hh = healthData();
     const { shown, more } = top(hh.rows, ROWS);
     return widget({ id: "health", view: "health", op: "secret.list", title: "Health", state: hh.state, more, empty: "all well: logins, grants, secrets, agents, runs, service",
-      headline: hh.rows.length ? `${hh.rows.length} to look at` : "all well",
+      headline: ((n) => (n ? `${n} to look at` : "all well"))(hh.rows.filter((x) => x.state !== "green").length),
       rows: shown.map((x, k) => row({ n: k + 1, state: x.state, text: x.text, title: x.text, href: viewHref("health"), op: "secret.list" })) });
   }
   function panesTile() {
@@ -285,7 +285,7 @@
     const ms = machinesOf(); // the Resources page's machines, folded once per render
     const focused = document.activeElement?.closest?.("[data-card]")?.dataset.card;
     if (Route.isCard(ROUTE_NOW) && globalThis.CardViews) {
-      root.replaceChildren(CardViews.render(ROUTE_NOW.view, ctx(ms)));
+      root.replaceChildren(CardViews.render(ROUTE_NOW.view, { ...ctx(ms), params: ROUTE_NOW.params }));
       return;
     }
     // The widget registry: the viewer's own layout (public/layout.js, docs/board-layouts.md) places these by id; with

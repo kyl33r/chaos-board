@@ -22,7 +22,7 @@ import { BoardError, type Ctx } from "./store";
 import * as ledger from "./decisions";
 import { localStamp } from "./clock";
 
-export type CardKind = "worktree" | "fleetq-workspace" | "ci-scratch" | "fleetq-archive";
+export type CardKind = "worktree" | "fleetq-workspace" | "ci-scratch" | "fleetq-archive" | "package-cache";
 /** How a card gets its path back: the recipe (regenerable), a bundle and patch (git), a copy (small logs), or nothing (manifest). */
 export type Recover = "recipe" | "bundle" | "copy" | "manifest";
 
@@ -184,6 +184,12 @@ export async function writeCards(db: Database, host: string, request: number | n
     if (!f) { missing.set(t.path, out == null ? `${host} didn't answer the recovery card's read` : "the recovery card's read didn't finish"); continue; }
     // Not on disk (fleetq still lists it, or a worktree folder already went): a manifest card from the plan, and the
     // cleanup goes on; only a read that never answered keeps a path.
+    // Unique work is never deleted through a cleanup: only a worktree's card carries it (a bundle and a patch), and the
+    // worktree path removes only clean, pushed ones unless the owner asks for that one path (storage clean-path).
+    if (t.kind !== "worktree" && f.git && ((f.git.unpushed ?? 1) > 0 || f.git.dirty > 0)) {
+      missing.set(t.path, f.git.unpushed == null ? "a repository whose commits on no remote couldn't be counted" : f.git.unpushed ? `holds ${f.git.unpushed} unpushed commit${f.git.unpushed === 1 ? "" : "s"}` : `holds ${f.git.dirty} uncommitted change${f.git.dirty === 1 ? "" : "s"}`);
+      continue;
+    }
     const kept: string[] = f.gone ? ["not on disk when the card was read"] : [];
     if (f.gone) f.bytes = t.bytes ?? null;
     const take = (b64: string | null, what: string) => {

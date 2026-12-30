@@ -145,8 +145,8 @@ A scan suggests commands for space that can be regenerated:
   Xcode build output;
 - build output found two levels down: `node_modules`, `target`, `dist`, `build`, `.next` and the like.
 
-Each suggestion prints the exact command, through `ssh <target>` for another machine. The board never runs
-it.
+Each suggestion prints the exact command, through `ssh <target>` for another machine. The scan only measures; the
+caches the board clears itself are in "Caches the board clears".
 
 **The alert** uses the main disk's free space:
 
@@ -177,7 +177,8 @@ action path from the CLI, MCP and the page.
 | `chaos storage clean request [<machine>] --candidates <folders> --reason "…"` | `storage_clean_request` | anyone | Records a pending cleanup with its plan frozen. Removes nothing. |
 | `chaos storage clean --request N [--apply]` | `storage_clean` | the owner only, to apply | Shows the plan, or applies it. |
 | `chaos storage clean --all [--apply]` | `storage_clean` | the owner only, to apply | Every open clean request on every machine: the list and the total, or applies them all. |
-| `chaos storage find [--machines a,b]` | `storage_find` | anyone | Find cleanup in the background: starts the audit on each machine and returns at once. |
+| `chaos storage find [--machines a,b]` | `storage_find` | anyone | Scan now: the scheduled scan started at once on each machine, in the background. |
+| `chaos storage autoclean` | `storage_autoclean` | anyone | Each machine's last scan, what a grant let it clean, the filed request, the next scan. Read-only. |
 | `chaos storage recovery [<request>] [--machine M]` | `storage_recovery` | anyone | The recovery cards of cleaned paths. Read-only. |
 | `chaos storage restore <request\|path> [--apply]` | `storage_restore` | anyone | Shows the cards; with `--apply`, restores into fresh folders. |
 
@@ -208,21 +209,63 @@ mine`, and on the machine's Compute card: "Clean <machine>: N worktrees, up to X
 measures each batch)", with the exact line the owner types to apply it and a Copy button. A new request for
 the same machine replaces the old one, and a request expires after 24 hours.
 
-**Caches.** A request can also name known caches (`--caches <path>,<path>`, the paths `chaos storage
-candidates --caches` shows; the list is `CACHES` in `storage.ts`, an allowlist). Each is measured with `du`
-when the request is made. The board never clears a cache: the request, Approvals and the apply output show
-the owner's command for each ("npm cache clean --force", "docker image prune -a").
+**Caches the board clears** (`storage-caches.ts`). Each board-run class is cleared with the tool's own command, or
+the removal of exactly that one cache folder when the tool has none, on the machine where it lives, never while a
+fleetq job runs there (it waits for the next scan), a recovery card first (recipe only: a cache rebuilds itself), and
+du before and after gives the space freed per class:
 
-**On the Resources page.** **Find cleanup**, in the top bar, runs `storage candidates --caches` on each
-selected machine, all at once and in the background (`storage find`): the click returns at once, a progress line
-says which machines are still being read and for how long (a big home folder takes a couple of minutes), and the
-page polls `GET /api/storage/find` for each result. A run started in another tab or before a reload shows its
-progress too. The answer carries the server's boot id: when it changes, the board restarted and the run is gone, and
-the page says exactly that. A failed machine says why ("no way to reach …"). It finds removable worktrees, kept ones with why, idle fleetq workspaces (`--older-than`,
-default 7 days), and the known caches measured now. Every removable worktree, the fleetq workspaces and
-every known cache start ticked on the machine's card; untick what should stay. **Request cleanup**, in the
-top bar, files one `storage clean request` per machine with what is ticked. The card also shows the machine's last request: its state, and for an
-applied one, what it removed and the space `df` measured as freed. No button on any page applies a cleanup.
+| Class (`--kinds`) | Command |
+|---|---|
+| `caches:npm`, `caches:npx` | `npm cache clean --force`; `rm -rf ~/.npm/_npx` |
+| `caches:pnpm`, `caches:yarn`, `caches:bun`, `caches:uv`, `caches:pip` | `pnpm store prune`, `yarn cache clean`, `bun pm cache rm`, `uv cache clean`, `pip cache purge` |
+| `caches:gradle`, `caches:cargo`, `caches:xcode` | the one folder: `~/.gradle/caches`, `~/.cargo/registry/cache`, Xcode's DerivedData |
+| `caches:homebrew`, `caches:go`, `caches:simulator` | `brew cleanup --prune=all`, `go clean -modcache`, `xcrun simctl delete unavailable` |
+| `caches:docker` | `docker image prune -a -f && docker builder prune -a -f` (never containers or volumes) |
+
+Who may run them: the owner at a terminal (an apply of a request that names caches clears them and says what each
+freed; `chaos storage caches <machine> --apply`), an owner's grant naming the classes for that machine or for all
+(`chaos resources storage grant <machine|all> --kinds caches:npm,caches:docker --until <date>`, or `--kinds caches`
+for every class; at most 14 days, revocable, ledgered), which auto-clean then runs on every scan for caches over
+256 MB, or an agent passing the owner's own words for this run (`--word "…"`, quoted in the ledger row). Each run is a
+ledger row and a notification. Never board-run, because they need a choice or a quit app: VS Code extensions and its
+caches, per-app `~/Library/Caches` folders, Codex runtime downloads; they show under Needs you with Open in terminal.
+
+**Auto-clean** (`storage-autoclean.ts`, on the owner's word: "no need for filing, it should just instantly start
+cleaning up"). Every `storage.autoscan_h` hours (default 6) per machine, and sooner when the machine's main disk is
+under its floor (any state but ok) or fleetq's NEEDS-DISK notice is there (never sooner than `storage.autoscan_gap_m`,
+30 minutes, after the last scan), the board scans every machine at once (`storage candidates` with the known caches,
+CI scratch and fleetq's archives, `du` niced) and, while `storage.autoclean` is on (default; `storage.autoclean_off`
+lists machines that only get listed), deletes the safe classes at once, a recovery card before each path:
+
+| Class | Goes after | Never |
+|---|---|---|
+| fleetq job folder of a finished job | `storage.autoclean_job_d` idle days (2) | a workspace a job uses, anything pinned |
+| fleetq repo cache, fleetq archive, CI scratch | `storage.autoclean_age_d` idle days (7) | a folder holding unpushed commits or uncommitted changes (its card read refuses it) |
+| board-run caches (see "Caches the board clears"), by the tool's own command | every scan, for the classes an owner's grant names | while a fleetq job runs on the machine |
+
+A git worktree, a clone and a fleetq lane are never auto-cleaned. Each batch is one ledger row (basis: the owner's
+word) and one notification item ("cleaned 31 GB on mini: 214 fleetq workspaces cleaned, 3 archives purged"). Inside,
+a batch is an internal clean request applied at once (the same checks, cards, df and run record as an owner's apply);
+nothing is filed for anyone. A machine whose scan fails is retried at its next time, with one log line when it starts
+failing and one when it recovers; `storage.autoscan_h = 0` stops the scan and the views say so.
+
+**The cleanup page** of each machine, `/work/compute/<machine>/cleanup` (linked from the Compute card, the Resources
+bar and the Health card), shows free disk against its floor and how long until full at the current pace, then what
+auto-clean left, by criticality: **Needs you** (worktrees and clones holding unpushed commits or changes, clean old
+worktrees, idle fleetq lanes, folders over 20 GB nothing on the board explains; never auto-deleted), with **Keep**
+(`chaos storage keep`), **Clean with recovery bundle** (copies `chaos storage clean-path <machine> <path> --apply`, the
+owner at a terminal: the card with a bundle of the unpushed commits and a patch of the changes, then `git worktree
+remove --force`; the branch stays) and **Open in terminal**; **Will clean next run** (safe, under its age); **Recently
+cleaned** (30 days, each with Restore, which copies `chaos storage restore <path> --apply`); and what you kept.
+`chaos storage autoclean [<machine>]` prints the same. The Board's Health card has one row per machine: "auto-clean on
+for mini (…)" or "off" with why and the line that turns it on.
+
+**On the Resources page.** Each machine's row in the bar says what the last scan did and when ("cleaned 31 GB ·
+3 need you · 2h ago · next scan in 4h") with a link to its cleanup page. **Scan now** (secondary) runs the same scan at once on the selected
+machines, in the background (`storage find`): the click returns at once, a progress line names the machines still
+being read and for how long, and the page polls `GET /api/storage/find`. A scan started in another tab or before a
+reload shows its progress too. A run the server no longer knows means it restarted (the page's one restart check,
+`bootChanged` in `public/app.js`), and the page says exactly that. A failed machine says why ("no way to reach …"). The machine's storage view shows the same line and the link. No button on this page deletes anything.
 
 **Apply** is the owner's, typed at a terminal, unless the owner's cleanup grant for that machine covers the
 whole request (see "Cleanup grants"). Otherwise an agent, the master, the board page and a command that audit
@@ -245,13 +288,9 @@ storage apply 4 5`) applies each request in order. Each is checked again on its 
 cleanup grant. One that is refused, expired or fails is reported and the rest still run. The output is one
 line per request and a total. Needs shows a **Copy all** line with every pending clean request in it.
 
-**All of them.** `chaos storage clean --all` lists every open, unexpired clean request on every machine, what each
-would remove and the most they free together (du upper bounds, plus the caches you clear yourself), and the one line
-that applies them: `chaos storage clean --all --apply`. It applies them in order exactly like `--request 4 5`, with
-the same rules: the owner at a terminal, or an agent only for the requests a cleanup grant covers; each request is
-checked again; a fleetq workspace a running job uses is never cleaned (fleetq refuses it, and the board skips one in
-use since the plan). On the Resources page, **Clean all pending** in the top bar shows the same list, the total and
-the line with Copy. No button applies it.
+**All of them.** `chaos storage clean --all` lists every open, unexpired clean request on every machine (an agent can
+still file one by hand), what each would remove and the most they free together, and `chaos storage clean --all
+--apply` applies them in order exactly like `--request 4 5`, under the same rules.
 
 ### Recovery cards
 
@@ -466,21 +505,19 @@ the poller reads to `/api/compute`, with role `probe` when fleetq does not manag
 
 **One top bar** holds everything you choose: the machine pills (All, then each machine with its state's dot
 and its cause count), the resource pills (All, Storage, Memory, CPU, GPU, Identities) and the actions for the
-selected machines: Find cleanup, Request cleanup once Find has ticked something, Clean all pending while any clean request is open, Measure folders (where space goes; it decides nothing) and Refresh status.
+selected machines: Scan now, Measure folders (where space goes; it decides nothing) and Refresh status.
 Nothing below repeats a selector or an action. The selection is one state for every section: the cards, the
 runs, the heavy rows and the Processes section all show only the selected machine. It is in the URL
 (`?m=build-1`; any of the machine's names works, and the old `?dev=` still does) and remembered per browser.
 
-**Cleanup is the bar's primary action.** Find cleanup is the filled button (the theme's accent with its
-on-accent text, at least 4.5:1 in every theme); once Find has ticked something, Request cleanup takes that
-place. Before anyone clicks, the button and each machine pill show the last audit's reclaimable space with its
+**Cleanup runs by itself**, so Scan now is a secondary button. Before anyone clicks, the button and each machine pill show the last audit's reclaimable space with its
 age (`storage candidates` records it), and each pill shows the disk state in words: ok, low or critical. Under
 the buttons, one row per machine says where its cleanup stands, in words: idle, finding…, N picked and how
 much, request #N filed and waiting for you (with the apply line and Copy, and who applies: you at a terminal,
 or "covered by grant <name>, I can apply it"), applying, applied with the space `df` measured as freed,
 refused with why, or expired (find again and refile). `storage-clean.ts` `cleanupView` reads the newest
 request; one live region announces a change. The bar's controls keep keyboard focus across refreshes and show
-the theme's focus ring; `ResourcesCleanup.go()` opens the page with Find cleanup focused (go mode's `g c`).
+the theme's focus ring; `ResourcesCleanup.go()` opens the page with Scan now focused (go mode's `g c`).
 
 **A machine's card** shows its role badges (coordinator, fleetq runner, not in fleetq, this machine), its
 other names, its worst state with each cause, four gauges, and its facts: load, memory, disk, jobs, slots,
@@ -496,7 +533,7 @@ facts, the process poller, the storage poller, the run record). Then:
   a label ending `@machine,…` is expected there and shows down when nothing matches.
 - **Heavy work**, one folded row: "2 heavy processes outside fleetq". Unfolded, each process has its
   resubmit line or its kill line, with Copy; the board never runs them.
-- **Pending requests**, each with the owner's apply line and Copy, and the picks from Find cleanup.
+- **Pending requests**, each with the owner's apply line and Copy, and the picks from the last scan.
 - **The chosen resource**: its allocation and its tables. Process tables fold under "Top processes".
 
 With All, a fleet line over the selected machines sits above the cards: CPU, memory and storage gauges, jobs,

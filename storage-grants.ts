@@ -18,6 +18,9 @@ import * as gl from "./grant-ledger";
 
 export const CLEAN_KINDS = ["fleetq-workspaces", "fleetq-archives", "ci-scratch"] as const;
 export type CleanKind = (typeof CLEAN_KINDS)[number];
+/** The cache classes the board runs with the tool's own command (storage-caches.ts); a grant can name each. */
+export const CACHE_KINDS = ["caches:npm", "caches:npx", "caches:pnpm", "caches:yarn", "caches:bun", "caches:uv", "caches:gradle", "caches:homebrew", "caches:go", "caches:pip", "caches:cargo", "caches:docker", "caches:xcode", "caches:simulator"] as const;
+const isCacheKind = (k: string) => (CACHE_KINDS as readonly string[]).includes(k);
 const MAX_S = 14 * 86_400;
 
 export interface CleanGrant { id: number; host: string; kinds: CleanKind[]; older_than_d: number; until: number; digest: string; name: string; by: string; at: number; journal: number; revoked_at: number | null; revoked_by: string | null; holder: string | null }
@@ -52,23 +55,25 @@ export function grantClean(db: Database, ctx: Ctx, host: string, o: { kinds: str
   ensureGrants(db);
   const h = host.toLowerCase();
   if (!ownerAtTerminal(ctx)) throw new BoardError("only the owner, at a terminal, grants cleanups", "forbidden", `the owner types: ${ownerGrantLine(h, o.kinds.length ? o.kinds : CLEAN_KINDS, o.olderThanD || 7, now)}`);
-  const kinds = [...new Set(o.kinds)].sort() as CleanKind[];
-  const bad = kinds.filter((k) => !CLEAN_KINDS.includes(k));
-  if (!kinds.length || bad.length) throw new BoardError(bad.length ? `not a cleanup kind: ${bad.join(", ")}` : "--kinds names what the grant covers", "invalid", `--kinds ${CLEAN_KINDS.join(",")} (git worktrees are never covered)`);
-  if (!Number.isInteger(o.olderThanD) || o.olderThanD < 1) throw new BoardError("--older-than is a whole number of days, at least 1", "invalid", "--older-than 7");
+  const kinds = [...new Set(o.kinds.flatMap((k) => (k === "caches" || k === "caches:*" ? [...CACHE_KINDS] : [k])))].sort() as CleanKind[];
+  const bad = kinds.filter((k) => !CLEAN_KINDS.includes(k) && !isCacheKind(k));
+  if (!kinds.length || bad.length) throw new BoardError(bad.length ? `not a cleanup kind: ${bad.join(", ")}` : "--kinds names what the grant covers", "invalid", `--kinds ${CLEAN_KINDS.join(",")} or cache classes (${CACHE_KINDS.join(",")}, or caches for all of them); git worktrees are never covered`);
+  const cachesOnly = kinds.every(isCacheKind);
+  if (!Number.isInteger(o.olderThanD) || o.olderThanD < (cachesOnly ? 0 : 1)) throw new BoardError("--older-than is a whole number of days, at least 1", "invalid", "--older-than 7");
   const until = parseUntil(o.until, now);
   const digest = scopeDigest(h, kinds, o.olderThanD);
   const g = { host: h, kinds, older_than_d: o.olderThanD, until, digest };
   const caller = gl.callerOf(db, ctx);
   const holder = gl.holderFor(caller, o.holder);
-  const scope = `agents apply clean requests on ${h} whose every row is ${kinds.join(", ")} idle at least ${o.olderThanD} d, until ${localDay(until * 1000)}`;
+  const scope = cachesOnly ? `the board clears ${kinds.join(", ")} on ${h === "all" ? "every machine" : h} with each tool's own command, until ${localDay(until * 1000)}`
+    : `agents apply clean requests on ${h} whose every row is ${kinds.join(", ")} idle at least ${o.olderThanD} d, until ${localDay(until * 1000)}`;
   const { id, name } = gl.inTx(db, () => {
     const journal = append(db, { actor: ctx.actor, session: ctx.session ?? null, pane: "", mode: "resources", command: grantLine({ ...g, holder }), class: "resources", decision: "allowed", by: "owner", exit: 0 });
     const id = Number(db.run("INSERT INTO storage_clean_grants (host, kinds, older_than_d, until, digest, name, by, at, journal, holder) VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?)",
       [h, JSON.stringify(kinds), o.olderThanD, until, digest, ctx.actor, now, journal, holder]).lastInsertRowid);
     const name = `storage-clean-${h}-${id}`.replace(/[^a-z0-9._-]/g, "-").slice(0, 40);
     db.run("UPDATE storage_clean_grants SET name = ? WHERE id = ?", [name, id]);
-    ledger.recordGrant(db, ctx, { name, scope, exclude: "git worktrees and clones; scratch folders with tracked changes, untracked files or unpushed commits; anything a process has open; caches (the owner runs those)", project: "chaos-board" });
+    ledger.recordGrant(db, ctx, { name, scope, exclude: "git worktrees and clones; scratch folders with tracked changes, untracked files or unpushed commits; anything a process has open; Docker containers and volumes; VS Code extensions, per-app caches and Codex runtimes", project: "chaos-board" });
     gl.record(db, ctx, { event: "grant", source: "storage-clean", ref: id, command: `resources storage grant ${h} --kinds ${kinds.join(",")} --older-than ${o.olderThanD} --until ${o.until} --holder ${holder}`, scope, until, holder }, now, caller);
     return { id, name };
   });
@@ -79,7 +84,8 @@ export function grantClean(db: Database, ctx: Ctx, host: string, o: { kinds: str
 export function liveCleanGrant(db: Database, host: string, now = nowS(), who?: { pane: string | null; agent_token: string }): { grant: CleanGrant } | { why: string } {
   ensureGrants(db);
   const h = host.toLowerCase();
-  const r = db.query<any, [string]>("SELECT * FROM storage_clean_grants WHERE host = ? AND revoked_at IS NULL ORDER BY id DESC LIMIT 1").get(h);
+  // The newest grant that covers a removal kind; a grant of cache classes only is read by liveCacheKinds.
+  const r = db.query<any, [string]>("SELECT * FROM storage_clean_grants WHERE host = ? AND revoked_at IS NULL ORDER BY id DESC").all(h).find((x) => (JSON.parse(x.kinds) as string[]).some((k) => !isCacheKind(k)));
   if (!r) return { why: `no cleanup grant for ${h}` };
   const g = rowOf(r);
   if (g.until <= now) return { why: `the cleanup grant for ${h} expired ${localDay(g.until * 1000)}` };
@@ -90,6 +96,21 @@ export function liveCleanGrant(db: Database, host: string, now = nowS(), who?: {
   const chain = verifyJournal(db);
   if (!chain.ok) return { why: `the review journal's chain is broken (${chain.why}): no grant counts until it's checked` };
   return { grant: g };
+}
+
+/** The cache classes live grants let the board clear on this machine: its own grants and those for "all", each checked like a cleanup grant. */
+export function liveCacheKinds(db: Database, host: string, now = nowS()): Set<string> {
+  ensureGrants(db);
+  const out = new Set<string>();
+  const rows = db.query<any, [string]>("SELECT * FROM storage_clean_grants WHERE host IN (?, 'all') AND revoked_at IS NULL").all(host.toLowerCase()).map(rowOf);
+  if (!rows.length || !verifyJournal(db).ok) return out;
+  for (const g of rows) {
+    if (g.until <= now || g.digest !== scopeDigest(g.host, g.kinds, g.older_than_d)) continue;
+    const j = db.query<{ actor: string; command: string }, [number]>("SELECT actor, command FROM perm_journal WHERE id = ?").get(g.journal);
+    if (!j || j.actor !== "cli:owner" || j.command !== redact(grantLine(g))) continue;
+    for (const k of g.kinds) if (isCacheKind(k)) out.add(k);
+  }
+  return out;
 }
 
 export function revokeClean(db: Database, ctx: Ctx, id: number, now = nowS()) {

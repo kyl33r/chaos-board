@@ -166,7 +166,7 @@
       case "applying": return out("applying", `applying request #${c.id}…`);
       case "applied": return out("applied", c.freed == null ? `request #${c.id} applied, freed space not measured` : `applied, freed ${GB(Math.max(0, c.freed))} (df)`);
       case "refused": return out("refused", `refused (${c.why ?? "no reason given"})`);
-      case "expired": return out("expired", `request #${c.id} expired (refile: Find cleanup)`);
+      case "expired": return out("expired", `request #${c.id} expired (the next scan files a new one)`);
       default: return out("idle", "idle");
     }
   }

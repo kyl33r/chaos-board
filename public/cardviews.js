@@ -43,7 +43,7 @@
       const trend = m.storage?.trend?.points?.map((p) => p.free) ?? null;
       return h("article", { class: `cvpanel s-${c.state}`, id: `m-${c.key}` },
         h("div", { class: "cvphead" }, h("span", { class: `gdot s-${c.state}` }), h("b", {}, c.name), c.here ? h("span", { class: "muted small" }, "this machine") : null,
-          h("span", { class: "spacer" }), link(`/fleet/resources?m=${encodeURIComponent(c.key)}`, "Resources ›", "compute")),
+          h("span", { class: "spacer" }), link(Route.href("cleanup", { machine: m.opName ?? c.key }), "Cleanup ›", "focus"), " ", link(`/fleet/resources?m=${encodeURIComponent(c.key)}`, "Resources ›", "compute")),
         c.alerts.length ? h("ul", { class: "cvalerts" }, ...c.alerts.map((a) => h("li", { class: `s-${a.state}` }, h("span", { class: `gdot s-${a.state}` }), " ", a.why))) : h("p", { class: "muted small" }, "ok"),
         gauge("CPU", c.cpu, c.cpu != null ? `${c.cpu}%${c.cpu_src === "top processes" ? " (top processes)" : ""}` : c.load ? `load ${c.load.l1?.toFixed(1)} / ${c.load.cores}` : "–", c.cpu >= 90 ? "amber" : null),
         c.mem ? gauge("memory", pct(c.mem.used, c.mem.total), `${gb(c.mem.used)} of ${gb(c.mem.total)}${c.mem.pressure ? ` · ${c.mem.pressure}` : ""}`, c.mem.pressure === "critical" ? "red" : c.mem.pressure === "warn" ? "amber" : null) : null,
@@ -235,6 +235,48 @@
     if (keys[r.view]?.(e)) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
 
-  const VIEWS = { compute, moves, running, goals: goalsView, spend, schedules, review, health };
+  // ---- one machine's cleanup page: free disk against its floor, then what is left by criticality, then what went ----
+  // Auto-clean (storage-autoclean.ts) deletes the safe classes by itself; this page is what it left: Needs you (never
+  // auto-deleted), Will clean next run, Recently cleaned (each with its recovery card's restore line).
+  const cleanupData = new Map(); // machine → { at, v }
+  const copyLine = (line, label) => h("button", { type: "button", "data-op": "ui:copy-text", title: line, onclick: () => navigator.clipboard?.writeText(line).then(() => toast(`copied: ${line}`), () => toast("couldn't copy", "err")) }, label);
+  function cleanup(x) {
+    const machine = x.params?.machine ?? "";
+    const got = cleanupData.get(machine);
+    const node = h("div", { class: "cvcleanupwrap" });
+    const draw = (v) => node.replaceChildren(cleanupFrame(x, machine, v));
+    if (got) draw(got.v); else node.append(frame({ title: `Cleanup · ${machine}`, body: empty("reading the last scan…") }));
+    if (!got || Date.now() - got.at > 15_000) fetch(`/api/storage/cleanup?machine=${encodeURIComponent(machine)}`).then((r) => r.json()).then((v) => { cleanupData.set(machine, { at: Date.now(), v }); draw(v); }).catch(() => {});
+    return node;
+  }
+  function cleanupFrame(x, machine, v) {
+    const ago = (s) => (s == null ? "–" : x.age ? x.age(s) : `${Math.round(s / 60)}m`);
+    const d = v.disk;
+    const row = (r, acts) => h("tr", { class: `cvcrow s-${r.section}`, title: r.why },
+      h("td", { class: "mono" }, r.label), h("td", { class: "muted" }, r.cls), h("td", { class: "n" }, gb(r.bytes)), h("td", { class: "n muted" }, r.age_d == null ? "–" : `${r.age_d} d`), h("td", {}, r.why), h("td", { class: "cvcacts" }, ...acts(r)));
+    const table = (rows, acts) => h("table", { class: "cvtable cvcleanup" }, h("thead", {}, h("tr", {}, ...["what", "class", "size", "age", "why", ""].map((t) => h("th", {}, t)))), h("tbody", {}, ...rows.map((r) => row(r, acts))));
+    const keep = (r, off = false) => h("button", { type: "button", "data-op": "storage.keep", onclick: async () => { const res = await op("storage.keep", { machine, path: r.path, ...(off ? { off: true } : {}) }, { refresh: false }); if (res.ok) { toast(res.result.compact); cleanupData.delete(machine); x.render?.(); } } }, off ? "Unkeep" : "Keep");
+    const needsActs = (r) => [keep(r), r.clean ? copyLine(r.clean, r.clean.startsWith("chaos storage clean-path") ? "Clean with recovery bundle" : r.clean.startsWith("fleetq") ? "Clean (fleetq archives it)" : "Clean") : null, copyLine(r.terminal, "Open in terminal")].filter(Boolean);
+    const stats = [
+      d ? { label: `free · floor ${d.floor_pct}%`, value: `${gb(d.free)} (${d.free_pct}%)`, state: d.level === "ok" ? "green" : d.level === "low" ? "red" : "amber" } : { label: "disk", value: "not read yet" },
+      d?.full_in_s ? { label: "until full at this pace", value: ago(d.full_in_s), state: d.full_in_s < 3 * 86_400 ? "red" : null } : null,
+      { label: "need you", value: v.needs.length, state: v.needs.length ? "amber" : "green" },
+      v.scan ? { label: v.scan.ok ? `since the last scan (${v.scan.trigger})` : `since the scan failed: ${v.scan.error}`, value: ago(v.scan.age_s), state: v.scan.ok ? null : "red" } : { label: "scan", value: "not yet" },
+    ];
+    return frame({ title: `Cleanup · ${machine}`, cls: "cv-cleanup", stats,
+      actions: [h("button", { type: "button", "data-op": "storage.find", class: "secondary", onclick: async () => { const r = await op("storage.find", { machines: [machine] }, { refresh: false }); if (r.ok) toast(`scanning ${machine}: this page fills in when it is done`); } }, v.scanning ? "Scanning…" : "Scan now"),
+        link(`/fleet/resources?m=${encodeURIComponent(machine)}`, "Resources", "compute")],
+      body: [
+        h("p", { class: "muted small" }, v.auto?.on ? `Auto-clean is on: fleetq job folders after ${v.auto.job_d} d; repo caches, archives and CI scratch after ${v.auto.age_d} d; caches: ${v.auto.caches?.length ? v.auto.caches.map((k) => k.slice(7)).join(", ") : `none granted yet (${v.auto.grant_caches})`}. A recovery card is written before every delete; nothing runs while a fleetq job runs here.` : `Auto-clean is off: ${v.auto?.why ?? "not read yet"} (${v.auto?.line ?? ""}).`,
+          v.scan?.cleaned ? h("span", {}, ` Last run: ${v.scan.cleaned.line}.`) : null),
+        section(`Needs you (${v.needs.length})`, v.needs.length ? table(v.needs, needsActs) : empty("nothing: auto-clean handles the rest")),
+        section(`Will clean next run (${v.next.length})`, v.next.length ? table(v.next, (r) => (r.clean ? [copyLine(r.clean, "Clean now")] : [])) : empty("nothing waiting")),
+        section(`Recently cleaned (${v.recent.length})`, v.recent.length ? h("table", { class: "cvtable cvcleanup" }, h("tbody", {}, ...v.recent.map((c) => h("tr", { title: c.recipe },
+          h("td", { class: "mono" }, c.label), h("td", { class: "muted" }, c.kind), h("td", { class: "n" }, gb(c.bytes)), h("td", { class: "muted" }, x.age ? `${x.age(Math.floor(Date.now() / 1000) - c.at)} ago` : ""), h("td", {}, c.outcome), h("td", {}, copyLine(c.restore, "Restore")))))) : empty("nothing in the last 30 days")),
+        v.kept.length ? h("details", { class: "cvsect" }, h("summary", { "data-op": "ui:display" }, `Kept by you (${v.kept.length})`), table(v.kept, (r) => [keep(r, true), copyLine(r.terminal, "Open in terminal")])) : null,
+      ] });
+  }
+
+  const VIEWS = { compute, moves, running, goals: goalsView, spend, schedules, review, health, cleanup };
   globalThis.CardViews = { frame, gauge, render: (view, x) => (VIEWS[view] ?? (() => frame({ title: view, body: empty("no such view") })))(x) };
 })();
