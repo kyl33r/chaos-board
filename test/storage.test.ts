@@ -2,12 +2,13 @@
 // the 24 h trend and time to full, the bounded folder scan with commands for regenerable caches (printed, not
 // run), the Needs You item for a low disk that resolves itself, and each run's disk delta. GPU reads too.
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { closeDb, open, type Ctx } from "../store";
 import { call } from "../api";
 import { classify } from "../perm-classes";
-import { alert, DISK_SCRIPT, freeAt, lastScan, levelOf, parseDisk, parseScan, record, scan, SCAN_SCRIPT, storageByHost, trend, type DiskRead } from "../storage";
+import { alert, DISK_SCRIPT, freeAt, lastScan, levelOf, parseDisk, parseScan, record, scan, SCAN_SCRIPT, scanScript, storageByHost, trend, type DiskRead } from "../storage";
+import { exec } from "../compute";
 import { parseGpu } from "../gpu";
 import { script } from "../procs";
 
@@ -78,7 +79,7 @@ describe("the disk probe", () => {
     expect(DISK_SCRIPT).toContain("df -kP");
     expect(DISK_SCRIPT).toContain("diskutil info");
     expect(DISK_SCRIPT).not.toContain("du ");
-    expect(SCAN_SCRIPT).toContain("nice -n 19 du -xk -d 2");
+    expect(SCAN_SCRIPT).toContain('nice -n 19 du -xk -d 1 "./$n"'); // one top-level folder at a time, two levels
     expect(script(false)).toContain('echo "#gpu"');
     expect(script(false)).not.toContain("du -");
   });
@@ -132,7 +133,7 @@ describe("the folder scan", () => {
 
   test("one scan at a time; a scan that times out is kept with why", async () => {
     let release!: () => void;
-    const slow = (argv: string[]) => new Promise<string | null>((res) => { release = () => res(SCAN_OUT); expect(argv.at(-1)).toBe(SCAN_SCRIPT); });
+    const slow = (argv: string[]) => new Promise<string | null>((res) => { release = () => res(SCAN_OUT); expect(argv.at(-1)).toContain('du -xk -d 1 "./$n"'); });
     const first = scan(db, here, slow, 1_000_000);
     await expect(scan(db, here, async () => SCAN_OUT)).rejects.toThrow(/a scan of .* is running/);
     release();
@@ -142,6 +143,26 @@ describe("the folder scan", () => {
     expect(lastScan(db, here)?.ok).toBe(false);
     await scan(db, here, async () => SCAN_OUT, 3_000_000);
   });
+
+  test("a full home answers with what the budget reached: a stopped du keeps its finished subfolders, the rest are named, and the next scan starts with the biggest", async () => {
+    const home = mkdtempSync(`${tmpdir()}/chaos-scan-`), bin = `${home}/.bin`;
+    for (const d of ["big/a", "big/b", "slow/x", "zz-late"]) mkdirSync(`${home}/${d}`, { recursive: true });
+    writeFileSync(`${home}/big/a/f`, Buffer.alloc(300_000));
+    mkdirSync(bin);
+    // du of ./slow prints one finished subfolder and then hangs, as du in a huge folder does
+    writeFileSync(`${bin}/du`, `#!/bin/sh\ncase "$*" in *./slow*) echo "8\t./slow/x"; exec sleep 60;; esac\nexec /usr/bin/du "$@"\n`, { mode: 0o755 });
+    const t0 = Date.now();
+    const out = await exec(["env", `PATH=${bin}:${process.env.PATH}`, `HOME=${home}`, "/bin/sh", "-c", scanScript(null, 2, 6, ["big", "slow"])], 60_000);
+    expect(Date.now() - t0).toBeLessThan(20_000);
+    const p = parseScan(out!);
+    expect(p.rows.find((r) => r.path === "big")!.bytes).toBeGreaterThan(250_000);
+    expect(p.rows.find((r) => r.path === "slow")).toEqual({ path: "slow", bytes: 8 * 1024 }); // a lower bound
+    expect(p.partial).toEqual({ skipped: [".bin", "zz-late"].filter((n) => !p.rows.some((r) => r.path === n)), cut: ["slow"] });
+    rmSync(home, { recursive: true, force: true });
+    let seen = "";
+    await scan(db, here, async (argv) => { seen = argv.at(-1)!; return SCAN_OUT; }, 4_000_000);
+    expect(seen).toContain("printf '%s\\n' 'Library' 'code'; ls -A1"); // the last good scan's biggest first
+  }, 60_000);
 });
 
 describe("the alert", () => {

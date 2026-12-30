@@ -1,0 +1,1 @@
+**A folder scan of a full home answers instead of timing out.** `chaos storage scan` sizes one top-level folder at a time inside its own budget, starts with the last scan's biggest, stops a `du` that runs past the budget (its finished subfolders kept, as a lower bound) and names the folders it didn't reach, so the Storage page has a folder breakdown again.
