@@ -1,8 +1,13 @@
-// Every built-in card on the Board opens its own view with its data (docs/board-glance.md, "Card views"). The page's
-// own scripts run in one vm context over a stand-in DOM (test/fake-dom.ts) at /work/board/<card>, against a fictional
-// overview: each view must draw its own frame (not the overview's cards, not a placeholder) and throw nothing. A name
-// the views' context handed over after its helper was removed threw on every view, so every card opened an empty
-// Board. A real browser runs the same check cold and warm: scripts/card-views-e2e.ts. Fixtures only.
+// The Board's cards (docs/board-glance.md, docs/performance.md "Live updates patch in place"). The page's own scripts
+// run in one vm context over a stand-in DOM (test/fake-dom.ts) against a fictional overview:
+//   - every built-in card opens its own view with its data and throws nothing (a name the views' context handed over
+//     after its helper was removed threw on every view, so every card opened an empty Board); a real browser runs the
+//     same check cold and warm: scripts/card-views-e2e.ts;
+//   - five minutes of the live stream's pushes, on a fake clock, patch the grid's cards in place: the same elements
+//     stay on the page (so a card's scroll, focus and an open popover survive), new data shows in them, and a read
+//     that changed nothing writes nothing;
+//   - the project index, read again every 30 s, redraws the pages only when it changed.
+// Fixtures only.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -13,14 +18,16 @@ const root = `${import.meta.dir}/..`;
 const src = (f: string) => readFileSync(`${root}/${f}`, "utf8");
 const NOW = Math.floor(Date.now() / 1000);
 
-/** The overview answer the page reads (GET /api/overview), every source fictional. */
-function overview() {
+/** The overview answer the page reads (GET /api/overview), every source fictional; `goal` names the one open goal. */
+function overview(o: { goal?: string; probeAt?: number } = {}) {
+  const c = compute();
+  if (o.probeAt) for (const r of (c as any).reads ?? []) r.at = o.probeAt; // a probe's time moves on every read
   return {
-    mark: "m1", at: NOW, known: ["compute", "runs", "failed", "active", "goals", "schedules", "review", "selfgrants", "grants", "secrets", "health", "spend", "spend7"], pending: [], stale: [],
+    mark: `m${o.probeAt ?? 0}${o.goal ?? ""}`, at: NOW, known: ["compute", "runs", "failed", "active", "goals", "schedules", "review", "selfgrants", "grants", "secrets", "health", "spend", "spend7"], pending: [], stale: [],
     sources: {
-      compute: compute(), runs: runs(), failed: { runs: [] },
+      compute: c, runs: runs(), failed: { runs: [] },
       active: { rows: [{ id: 7, at: NOW - 300, title: "docs-bot: rewrite the guide", by: "docs-bot", age_s: 300, status: "in progress" }], stale_h: 4, count: 1, stale: 0 },
-      goals: { goals: [{ id: 11, title: "Ship the radar tiles", status: "open", progress: { done: 1, total: 3 }, steps: [] }] },
+      goals: { goals: [{ id: 11, title: o.goal ?? "Ship the radar tiles", status: "open", progress: { done: 1, total: 3 }, steps: [] }] },
       schedules: { schedules: [{ key: "s1", name: "nightly tiles", origin: "ours", where: "build-1", words: "every day at 02:00", next_at: NOW + 3600, first_seen: NOW - 100, enabled: true }] },
       review: { count: 2, goals: { 11: 2 } }, selfgrants: { rows: [], since_review: 0 },
       grants: { grants: [] }, secrets: { secrets: [] }, health: { ok: true, service: "service", started_at: NOW - 60 },
@@ -31,15 +38,22 @@ function overview() {
 }
 /** The Board's state as the page holds it (S in app.js): one needs-you item, for Your moves. */
 const BOARD = { focus: [{ id: 1, name: "Work", items: [{ id: 21, n: 1, title: "Approve the tile budget", needs_you: true, ask: "say go", updated_at: NOW - 60 }], panes: [] }], parked: [], inbox: { id: 2, name: "Inbox", items: [], panes: [] } };
-/** The page's scripts at `path`, after their first read. */
-async function pageAt(path: string) {
+/** The built-in cards as the server seeds them (cards.ts), from the kinds layout-core.js declares. */
+function seedCards(ctx: any) {
+  return ctx.LayoutCore.KINDS.filter((k: any) => k.builtin && !k.per && k.kind !== "panes").map((k: any, i: number) =>
+    ({ id: i + 1, key: k.kind, kind: k.kind, title: k.title, x: k.at.x, y: k.at.y, w: k.size.w, h: k.size.h, min: k.min, max: k.max, builtin: true, updated_at: NOW }));
+}
+
+/** The page's scripts at `path`, after their first read. `answer` is what /api/overview says, read by read. */
+async function pageAt(path: string, o: { grid?: boolean; answer?: (n: number) => unknown } = {}) {
   const document = fakeDocument(["glance", "toast", "top", "customize-btn"]);
   const glance = document.getElementById("glance");
   const clock = fakeClock();
   const errors: string[] = [];
+  let reads = 0;
   const fetch = async (u: string) => {
     const url = String(u);
-    const json = url.startsWith("/api/overview") ? overview() : url.startsWith("/api/ops") ? { ops: [] } : null;
+    const json = url.startsWith("/api/overview") ? (o.answer ?? (() => overview()))(reads++) : url.startsWith("/api/ops") ? { ops: [] } : null;
     return json ? new Response(JSON.stringify(json), { headers: { "content-type": "application/json" } }) : new Response("{}", { status: 404 });
   };
   const ctx: any = vm.createContext({
@@ -53,12 +67,18 @@ async function pageAt(path: string) {
   });
   ctx.globalThis = ctx;
   const run = (f: string, code = src(f)) => { try { vm.runInContext(code, ctx, { filename: f }); } catch (e) { errors.push(`${f}: ${(e as Error).message}`); } };
+  run("public/morph.js");
   run("public/app.js", /^function h\(tag[\s\S]*?\n}\n/m.exec(src("public/app.js"))![0]); // app.js's own element builder
-  for (const f of ["route.js", "machines.js", "glance-core.js"]) run(`public/${f}`);
-  ctx.PageState = { set() {}, seed: {} };
+  for (const f of ["route.js", "machines.js", "glance-core.js", "layout-core.js"]) run(`public/${f}`);
+  if (o.grid) {
+    // GridStack's part the Board's grid calls: its items are the grid element's children.
+    ctx.GridStack = { init: (_: unknown, el: El) => ({ getGridItems: () => el.children.filter((c) => c.classList.contains("grid-stack-item")), on() {}, destroy() {}, removeWidget() {}, makeWidget() {} }) };
+    ctx.PageState = { set() {}, seed: { layouts: { user: null, cards: seedCards(ctx), layouts: {}, presets: [] } } };
+    run("public/layout.js");
+  } else ctx.PageState = { set() {}, seed: {} };
   for (const f of ["cardviews.js", "glance.js"]) run(`public/${f}`);
   try { await ctx.Glance.tick(true); } catch (e) { errors.push(`tick: ${(e as Error).message}`); }
-  return { glance, errors };
+  return { glance, errors, ctx, clock, document, reads: () => reads };
 }
 const find = (n: any, f: (e: El) => boolean): El | null => {
   if (!(n instanceof El)) return null;
@@ -66,6 +86,7 @@ const find = (n: any, f: (e: El) => boolean): El | null => {
   for (const c of n.children) { const r = find(c, f); if (r) return r; }
   return null;
 };
+const card = (g: El, id: string) => find(g, (e) => e.getAttribute("data-widget") === id);
 
 const VIEWS: Record<string, string> = { compute: "build-1", moves: "Approve the tile budget", running: "e2e web", goals: "Ship the radar tiles", spend: "radar tiles", schedules: "nightly tiles", review: "2", health: "Board service" };
 
@@ -85,4 +106,54 @@ describe("each built-in card opens its own view with its data", () => {
       expect(frame!.textContent).not.toMatch(/reading (machines|usage|schedules)…/);
     });
   }
+});
+
+describe("live updates patch the Board in place", () => {
+  test("five minutes of pushes keep every card's element; new data shows in it; an unchanged read writes nothing", async () => {
+    // The server pushes `overview` about every 1.5 s (a probe's time moves on each read); at 2 minutes a goal is renamed.
+    let renamed = false;
+    const p = await pageAt("/work/board", { grid: true, answer: () => overview({ probeAt: Date.now(), goal: renamed ? "Ship the radar tiles v2" : undefined }) });
+    expect(p.errors).toEqual([]);
+    const grid = find(p.glance, (e) => e.classList.contains("grid-stack"))!;
+    expect(grid).not.toBeNull(); // the grid draws the cards
+    const ids = ["compute", "moves", "running", "goals", "spend", "schedules", "review", "health"];
+    const before = new Map(ids.map((id) => [id, card(p.glance, id)]));
+    for (const [id, el] of before) expect(el, id).not.toBeNull();
+    // What a person has open: a machine chip's popover anchor, and the goals card scrolled.
+    const chip = find(before.get("compute")!, (e) => e.tag === "button")!;
+    before.get("goals")!.scrollTop = 120;
+    let writes = 0;
+    const count = (n: El) => { const ins = n.insertBefore.bind(n); n.insertBefore = (a: any, b: any) => { writes++; return ins(a, b); }; for (const c of n.children) count(c); };
+    const reads0 = p.reads();
+    for (let s = 0; s < 300; s += 1.5) {
+      if (s >= 120) renamed = true;
+      p.document.dispatchEvent({ type: "live:overview" });
+      await p.clock.advance(1500);
+      if (s === 60) count(p.glance); // from here on, count every node the page puts in
+    }
+    expect(p.reads() - reads0).toBeGreaterThan(150); // the pushes were read
+    expect(p.errors).toEqual([]);
+    for (const [id, el] of before) { expect(card(p.glance, id), id).toBe(el); expect(el!.isConnected, id).toBe(true); }
+    expect(chip.isConnected).toBe(true);
+    expect(before.get("goals")!.scrollTop).toBe(120);
+    expect(before.get("goals")!.textContent).toContain("Ship the radar tiles v2"); // the rename patched into the same card
+    expect(writes).toBeLessThan(10); // only the renamed goal's text, not 15 cards every push
+  });
+});
+
+describe("the project index", () => {
+  test("read again every 30 s, it redraws the pages only when it changed", () => {
+    const calls: string[] = [];
+    const ctx: any = vm.createContext({ console, URL, URLSearchParams, JSON, Map, Set, location: { search: "", href: "http://board.test/work/board" }, history: { state: null, replaceState() {} },
+      localStorage: { getItem: () => null, setItem() {} }, document: { getElementById: () => null, activeElement: null, addEventListener() {} }, fetch: async () => new Response("{}"), currentPage: () => "board" });
+    ctx.globalThis = ctx;
+    vm.runInContext(src("filter/core.js"), ctx);
+    vm.runInContext(src("public/filterbar.js"), ctx);
+    ctx.Filter.subscribe("board", () => calls.push("board"));
+    const index = { items: { 21: ["alpha"] }, panes: {}, names: { alpha: "Alpha" } };
+    for (let i = 0; i < 10; i++) ctx.Filter.projectsLoaded(JSON.parse(JSON.stringify(index)));
+    expect(calls.length).toBe(1);
+    ctx.Filter.projectsLoaded({ ...index, items: { 21: ["alpha"], 22: ["alpha"] } });
+    expect(calls.length).toBe(2);
+  });
 });

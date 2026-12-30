@@ -43,6 +43,25 @@ an answer changes, the stream sends `overview`; the page then asks with its mark
 page's own timer (30 s) is a fallback for a closed stream. A widget source the server does not list (a widget newer
 than the server) is still read on its own URL at its own pace.
 
+## Live updates patch in place
+
+New data never redraws a page from scratch. A view builds its nodes afresh on every update (`h()` in `public/app.js`)
+and `public/morph.js` patches them into the page: a node that still matches (same tag and, where it has one, the same
+key: `id`, `data-key`, `data-widget`, `data-card`, `data-table`, `gs-id`) is kept and only its changed attributes and
+text are written; a read that changed nothing writes nothing. So the scroll inside a card, the focus, a hover, an open
+popover's anchor, a text selection and an `<details>` the person opened survive the live stream's pushes (on a busy
+board the compute source changes every second or two). A kept node runs the handlers of its latest build (`h()` binds
+one dispatcher per event type). The glance, the card views, the Board's grid cards, the board controls, the Panes
+table and the project row patch this way. The project index (`GET /api/projects`, every 30 s) redraws the pages only
+when it changed.
+
+The one full reload is a restart with newer code (the page's build differs from the server's). It keeps the route
+(the URL) and puts the scroll back once the page has drawn, until the person scrolls themselves. A restart with the
+same code reloads only the views' data.
+
+`test/card-views.test.ts` runs five minutes of pushes on a fake clock against the grid and fails when a card's
+element is replaced.
+
 ## /api/state
 
 The Board's tables come from `/api/state`, a snapshot too: rebuilt when a table it read changes, at most 15 s old,

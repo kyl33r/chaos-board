@@ -281,21 +281,20 @@
   function render() {
     if (!C) return;
     const ms = machinesOf(); // the Resources page's machines, folded once per render
-    const focused = document.activeElement?.closest?.("[data-card]")?.dataset.card;
+    // Every update patches the page in place (public/morph.js): what the person has open stays open.
     if (Route.isCard(ROUTE_NOW) && globalThis.CardViews) {
-      root.replaceChildren(CardViews.render(ROUTE_NOW.view, { ...ctx(ms), params: ROUTE_NOW.params }));
+      Morph.children(root, [CardViews.render(ROUTE_NOW.view, { ...ctx(ms), params: ROUTE_NOW.params })]);
       return;
     }
     // The widget registry: the viewer's own layout (public/layout.js, docs/board-layouts.md) places these by id; with
     // the default layout and Customize off, it declines and the rows below are the Board.
     const widgets = { compute: () => computeCard(ms), moves, running: () => runningNow(ms), goals, spend, schedules: schedulesTile, review, health: healthTile, panes: panesTile };
     if (globalThis.BoardLayout?.render(root, { has: (id) => id in widgets, build: (id) => widgets[id](), tools: tools() })) return;
-    root.replaceChildren(
+    Morph.children(root, [
       h("div", { class: "grow grow1" }, computeCard(ms), tools()),
       h("div", { class: "grow grow2" }, moves(), runningNow(ms)),
       h("div", { class: "grow grow3" }, goals()),
-      h("div", { class: "grow grow4" }, spend(), schedulesTile(), review(), healthTile(), panesTile()));
-    if (focused) root.querySelector(`[data-card="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+      h("div", { class: "grow grow4" }, spend(), schedulesTile(), review(), healthTile(), panesTile())]);
   }
   /** What a card's view reads: the data, the folded facts and the helpers the cards use. */
   function ctx(ms) {

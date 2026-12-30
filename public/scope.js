@@ -40,7 +40,7 @@
     const sel = Filter.scope();
     const known = new Set(list.map((p) => p.id));
     const tip = (p) => [`${p.title}: ${p.needs} need you${p.blocking ? `, ${p.blocking} blocking` : ""}`, `${p.agents} agents moving · ${p.runs} runs`, p.next ? `next: ${p.next.title}` : "nothing waits on you"].join("\n");
-    row.replaceChildren(
+    Morph.children(row, [
       h("span", { class: "muted slabel" }, picking ? "project: 0 all · 1-9 · first letter" : "projects"),
       h("button", { "data-op": "ui:filter", class: `spill${sel.length ? "" : " on"}`, "aria-pressed": String(!sel.length), title: "every project (P 0)", onclick: () => pick(null) },
         picking ? h("kbd", {}, "0") : null, "All"),
@@ -52,7 +52,7 @@
           p.needs ? h("b", { class: p.blocking ? "risky" : "", title: `${p.needs} need you` }, String(p.needs)) : null);
       }),
       ...sel.filter((id) => !known.has(id)).map((id) => h("button", { "data-op": "ui:filter", class: "spill on gone", title: "no open project with this id: click to drop it", onclick: () => pick(id, true) }, `${id} ✕`)),
-    );
+    ]);
   }
 
   /** Take a GET /api/projects answer. */

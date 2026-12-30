@@ -201,7 +201,14 @@
   }
 
   /** The project index arrived (scope.js): rows get their project facts, so every page renders again. */
-  function projectsLoaded(index) { C.useProjects(index); for (const src of last.keys()) last.delete(src); notify(); }
+  // The project index, read again every 30 s (scope.js): the pages redraw only when it changed, not on every read.
+  let projectsSeen = null;
+  function projectsLoaded(index) {
+    const seen = JSON.stringify(index);
+    if (seen === projectsSeen) return;
+    projectsSeen = seen;
+    C.useProjects(index); for (const src of last.keys()) last.delete(src); notify();
+  }
 
   globalThis.Filter = Object.freeze({ setFilter, setScope, scope: () => state.projects, projectsLoaded, view, subscribe, query, link, state: () => state, renderBar });
   syncUrl();

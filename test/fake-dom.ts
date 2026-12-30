@@ -23,6 +23,13 @@ export class El extends Node_ {
   constructor(public tag: string) { super(1, tag.toUpperCase()); }
   get children() { return this.childNodes.filter((n): n is El => n instanceof El); }
   get firstChild() { return this.childNodes[0] ?? null; }
+  // A control's live state: its attribute until something sets it (a person's click, a script), as in a browser.
+  private live: Record<string, unknown> = {};
+  get checked() { return (this.live.checked as boolean) ?? this.attrs.has("checked"); }
+  set checked(v: boolean) { this.live.checked = v; }
+  get value() { return (this.live.value as string) ?? this.attrs.get("value") ?? ""; }
+  set value(v: string) { this.live.value = v; }
+  get type() { return this.attrs.get("type") ?? ""; }
   get attributes() { return [...this.attrs].map(([name, value]) => ({ name, value })); }
   get className() { return this.attrs.get("class") ?? ""; }
   set className(v: string) { this.attrs.set("class", v); }

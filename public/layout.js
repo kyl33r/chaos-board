@@ -258,13 +258,11 @@
     const shown = placements.filter((p) => cards.has(p.id));
     const sig = `${bp}|${S.editing}|${S.cards.map((c) => `${c.key}:${c.updated_at}`).join(",")}|${S.editing ? "" : shown.map((p) => `${p.id}:${p.x},${p.y},${p.w},${p.h}`).join(";")}`;
     if (wrap && root.contains(wrap) && gridSig === sig) {
-      // The same grid: new data in each card, places untouched (never mid-drag).
-      wrap.querySelector(".glbar").firstChild.replaceWith(reg.tools);
+      // The same grid: new data patched into each card in place (public/morph.js), places untouched (never mid-drag),
+      // so a card's scroll, focus, hover and open popover survive the update.
+      Morph.patch(wrap.querySelector(".glbar").firstChild, reg.tools);
       if (grid && !gridEl.classList.contains("gl-dragging")) {
-        const focused = document.activeElement?.closest?.(".grid-stack-item-content [data-widget], .grid-stack-item-content [data-table]");
-        const fkey = focused?.closest(".grid-stack-item")?.getAttribute("gs-id");
-        for (const el of grid.getGridItems()) { const b = cards.get(el.getAttribute("gs-id")); if (b) el.querySelector(".grid-stack-item-content")?.replaceChildren(b); }
-        if (fkey) gridEl.querySelector(`.grid-stack-item[gs-id="${CSS.escape(fkey)}"] .grid-stack-item-content > *`)?.focus?.({ preventScroll: true });
+        for (const el of grid.getGridItems()) { const b = cards.get(el.getAttribute("gs-id")), c = el.querySelector(".grid-stack-item-content"); if (b && c) Morph.children(c, [b]); }
       }
       return;
     }

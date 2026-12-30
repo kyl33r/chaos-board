@@ -114,7 +114,7 @@ function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
     if (v === undefined || v === null || v === false) continue; // null: no attribute (setAttribute would write "null")
-    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    if (k.startsWith("on")) Morph.on(el, k.slice(2), v); // a kept node runs its latest build's handler (public/morph.js)
     else if (k === "class") el.className = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
@@ -587,7 +587,7 @@ function render(s) {
   applySel(false);
   if (drawerOpen() && drawerFor != null) loadDrawer(drawerFor);
   clampPills();
-  if (first) applyView();
+  if (first) { applyView(); restorePlace(); }
   globalThis.Glance?.render(); // the glance's Your moves, table counts and the grid's table cards read this state
 }
 
@@ -607,6 +607,23 @@ function reloadViews(force) {
   const p = typeof currentPage === "function" ? currentPage() : "board";
   if (p !== "board" && (force || !typing())) Pages[p]?.reload?.();
 }
+// The one full reload: the server restarted with newer code (its build changed; a build lives as long as its server).
+// The route is the URL; the scroll is kept for the reloaded page, which puts it back once it has drawn, until the
+// person scrolls themselves. Every other update patches the page in place (public/morph.js).
+const RELOAD_PLACE = "chaos.reload.place";
+function reloadForNewCode() {
+  try { sessionStorage.setItem(RELOAD_PLACE, JSON.stringify({ at: location.pathname + location.search + location.hash, y: scrollY })); } catch {}
+  location.reload();
+}
+function restorePlace() {
+  let place = null;
+  try { place = JSON.parse(sessionStorage.getItem(RELOAD_PLACE) ?? "null"); sessionStorage.removeItem(RELOAD_PLACE); } catch {}
+  if (!place || place.at !== location.pathname + location.search + location.hash || !place.y) return;
+  let moved = false;
+  const mine = () => { moved = true; };
+  for (const t of ["wheel", "keydown", "touchstart", "mousedown"]) addEventListener(t, mine, { once: true, passive: true });
+  for (const ms of [0, 400, 1200, 2500]) setTimeout(() => { if (!moved) scrollTo(0, place.y); }, ms); // the cards fill in as their data arrives
+}
 async function refresh(force, again = false) {
   if (!force && (dragging || typing())) return;
   try {
@@ -617,7 +634,7 @@ async function refresh(force, again = false) {
     const s = await r.json();
     lastTag = tag;
     const mine = document.querySelector('meta[name="build"]')?.content;
-    if (s.build && mine && s.build !== mine) return location.reload(); // the server has newer code
+    if (s.build && mine && s.build !== mine) return reloadForNewCode(); // the server restarted with newer code
     const key = JSON.stringify(s);
     if (key !== last || force) { last = key; render(s); }
   } catch (e) {
@@ -648,7 +665,7 @@ document.addEventListener("settingschange", () => { if (pollTimer) setPoll(SETTI
 
 // ---- board controls: views, not filters (the filter bar is the one under the nav) ----
 function renderFilterBar() {
-  document.getElementById("filterbar").replaceChildren(h("div", { class: "frow" },
+  Morph.children(document.getElementById("filterbar"), [h("div", { class: "frow" },
     h("button", { "data-op": "tag.list", class: "big", title: "all tags: rename, merge, colour (g)", onclick: () => openTagManager() }, "# Tags"),
     h("span", { class: "mode", title: "group items inside each table" },
       h("span", { class: "mlabel muted" }, "group"),
@@ -661,7 +678,7 @@ function renderFilterBar() {
       h("span", { class: "mlabel muted" }, "sort"),
       h("select", { "data-op": "focus", "aria-label": "Sort items", onchange: (e) => setSort(e.target.value) },
         ...BoardSearch.SORT_KEYS.map((k) => h("option", { value: k, ...(k === sortKey() ? { selected: true } : {}) }, SORT_LABEL[k] ?? k))),
-      h("button", { "data-op": "focus", class: DESC ? "on" : "", title: "reverse", "aria-label": "Reverse sort", onclick: () => setSort(sortKey(), !DESC) }, DESC ? "↑" : "↓"))));
+      h("button", { "data-op": "focus", class: DESC ? "on" : "", title: "reverse", "aria-label": "Reverse sort", onclick: () => setSort(sortKey(), !DESC) }, DESC ? "↑" : "↓")))]);
 }
 /** The current filter plus one tag, as a filter string (for a tag group's pop-out window). */
 const filterWithTag = (tag) => new URL(Filter.link({ tag }), location.origin).searchParams.get("f") ?? "";
@@ -717,10 +734,11 @@ async function refreshPanes() {
   const counts = {};
   for (const p of j.panes) for (const st of p.states ?? []) counts[st] = (counts[st] ?? 0) + 1;
   const shownPanes = new Set(Filter.view("panes", j.panes).visible);
-  document.getElementById("panes-states")?.replaceChildren(paneStateBar(counts));
+  const states = document.getElementById("panes-states");
+  if (states) Morph.children(states, [paneStateBar(counts)]);
   const order = { waiting: 0, busy: 1, shell: 2, idle: 3 };
   const rows = [...j.panes].filter((p) => shownPanes.has(p.name)).sort((a, b) => (order[a.state] ?? 9) - (order[b.state] ?? 9) || (b.context ?? 0) - (a.context ?? 0));
-  document.getElementById("panes").replaceChildren(h("table", { class: "ptbl" },
+  Morph.children(document.getElementById("panes"), [h("table", { class: "ptbl" },
     h("tr", {}, ...["", "Pane", "States", "Since", "Table", "Tags", "Context", ""].map((t) => h("th", {}, t))),
     ...rows.map((p) => h("tr", {},
       h("td", {}, h("span", { class: `dot ${p.state}` })),
@@ -730,7 +748,7 @@ async function refreshPanes() {
       h("td", { class: "muted" }, p.table ?? "–"),
       h("td", {}, h("span", { class: "tags" }, p.tags.map((t) => tagLink(t)))),
       h("td", { class: `num${p.context > 400000 ? " hot" : ""}`, title: p.context_at ? `as of ${new Date(p.context_at * 1000).toLocaleTimeString()}` : "" }, fmtK(p.context)),
-      h("td", {}, h("button", { "data-op": "open", class: "big open", onclick: () => jump({ pane: p.name }) }, "Open"))))));
+      h("td", {}, h("button", { "data-op": "open", class: "big open", onclick: () => jump({ pane: p.name }) }, "Open")))))]);
 }
 refreshPanes();
 setInterval(refreshPanes, 15_000);
