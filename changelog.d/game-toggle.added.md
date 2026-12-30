@@ -1,0 +1,1 @@
+**Game mode turns off from the page.** Settings → Misc has checkboxes for game mode and its sound, and while game mode is on a button right of the Settings gear turns it off in one click. `G` and `chaos game off` still work. `scripts/game-toggle-e2e.ts` checks it in a real browser.

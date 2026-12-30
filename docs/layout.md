@@ -222,7 +222,8 @@ the theme, game mode, the Board's grid) is drawn once; `--url <board>` checks a 
 ## The header (the owner, 2026-12-23)
 
 The header holds only three things: the page tabs (in the top layout), the Settings button, and the
-"updated" clock with its dot. Everything else it used to hold lives in Settings:
+"updated" clock with its dot. Two buttons join the gear when they apply: the Board's Customize pen on its left (on
+the Board page), and game mode's off button on its right (while game mode is on; Settings → Misc turns it back on). Everything else it used to hold lives in Settings:
 
 | Was in the header | Now | Key |
 |---|---|---|

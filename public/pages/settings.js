@@ -6,10 +6,11 @@
 const Q = { quiet: true, refresh: false };
 const SECTIONS = [
   ["keys", "Keyboard shortcuts"], ["appearance", "Appearance"], ["window", "Window"], ["help", "Help"], ["board", "Board behaviour"], ["integrations", "Integrations"],
-  ["agents", "Agents"], ["cleanup", "Cleanup"], ["data", "Data"], ["about", "About"],
+  ["agents", "Agents"], ["cleanup", "Cleanup"], ["data", "Data"], ["misc", "Misc"], ["about", "About"],
 ];
 let root = null, meta = [], about = null, actors = [], backups = { dir: "", backups: [] }, cleanup = null;
 let recording = null; // action id while waiting for a keypress
+let unlistenGame = null;
 let importText = null, importDiff = null;
 
 const bytes = (n) => (n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
@@ -306,12 +307,28 @@ function cleanupSection() {
   ];
 }
 
+/** Game mode (docs/game.md): on or off, and its sound. The same write as G and the off button by the gear. */
+function miscSection() {
+  const s = globalThis.Game?.state?.();
+  if (!s) return [h("p", { class: "muted" }, "Loading…")];
+  const key = Keymap.display(Keymap.keyFor("game.toggle") ?? "") || "none";
+  const row = (id, label, checked, disabled, help, onchange) => h("div", { class: "sfield sbool" },
+    h("label", { for: id, class: "slabel" }, label),
+    h("div", { class: "sctl" }, h("input", { "data-op": "game.set", type: "checkbox", id, checked, disabled, onchange: (e) => onchange(e.target.checked) })),
+    h("div", { class: "shelp muted" }, help));
+  return [
+    row("set-game-on", "Game mode", !!s.on, false, `XP, streaks and confetti for closing items. Key: ${key} from any page; while it is on, the button right of the gear turns it off.`, (on) => Game.setOn(on)),
+    row("set-game-sound", "Game sound", !!s.sound, !s.on, "Sounds on the page and bells in the terminal while game mode is on.", (on) => Game.setSound(on)),
+  ];
+}
+
 function sectionBody(id) {
   const fields = (keys) => keys.map((k) => field(k));
   const keysIn = (prefix) => meta.filter((s) => s.key.startsWith(prefix)).map((s) => s.key);
   switch (id) {
     case "keys": return [keysSection()];
     case "cleanup": return cleanupSection();
+    case "misc": return miscSection();
     // What the header used to hold: a new window for a view, and the help overlay, with their keys.
     case "window": return [
       h("p", { class: "muted" }, `Open a page in a window of its own: it stays live with this one. From here it opens the page you were on before Settings. Key: ${Keymap.display(Keymap.keyFor("view.popout") ?? "") || "none"}.`),
@@ -378,8 +395,16 @@ function render() {
 }
 
 (globalThis.Pages ??= {}).settings = {
-  mount(el) { root = el; if (meta.length) render(); load(); },
-  unmount() { root = null; recording = null; },
+  mount(el) { root = el; if (meta.length) render(); load(); unlistenGame ??= globalThis.Game?.listen?.(onGame) ?? null; },
+  unmount() { root = null; recording = null; unlistenGame?.(); unlistenGame = null; },
 };
 document.addEventListener("settingschange", () => { if (root && !recording) renderKeys(); });
+// Game mode changes from G, the off button or another tab: redraw Misc only (the rest keeps its inputs).
+function onGame(kind, s) {
+  if (kind !== "state" || !root) return;
+  const sect = root.querySelector("#set-misc");
+  const on = sect?.querySelector("#set-game-on"), snd = sect?.querySelector("#set-game-sound");
+  if (!sect || (on && on.checked === !!s.on && snd && snd.checked === !!s.sound && snd.disabled === !s.on)) return;
+  sect.replaceChildren(h("h2", { id: "set-misc-h" }, "Misc"), ...miscSection());
+}
 })();

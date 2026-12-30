@@ -343,6 +343,11 @@ body:has(#page-board:not([hidden])) #customize-btn { display: inline-flex; }
 #customize-btn:hover { border-color: var(--accent); background: var(--select); color: var(--accent); }
 #customize-btn[aria-pressed="true"] { color: var(--accent); background: var(--select); border-color: var(--accent); }
 #customize-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* Game mode's off button (public/game.js): right of the gear, only while the mode is on. */
+#game-off-btn { display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 2.5rem; min-height: 2.5rem; padding: 0; border: 1px solid var(--border); border-radius: 6px; color: var(--text); background: var(--surface); cursor: pointer; }
+body.no-game #game-off-btn { display: none; }
+#game-off-btn:hover { border-color: var(--accent); background: var(--select); color: var(--accent); }
+#game-off-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 [data-density=compact] .item { padding-top: 0.1875rem; padding-bottom: 0.1875rem; row-gap: 0.125rem; }
 [data-density=compact] .item > .title { line-height: 1.15rem; }
 [data-density=compact] .item > .brief { -webkit-line-clamp: 1; }

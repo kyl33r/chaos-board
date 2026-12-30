@@ -256,18 +256,38 @@
   reloadViews = function (force) { reload(force); refresh(); };
   setInterval(refresh, 60_000);
 
+  /** Game mode on or off (G, the off button in the top bar, Settings → Misc): one write, a toast, a fresh read. */
+  async function setOn(on) {
+    const r = await op("game.set", { on: on ? "on" : "off" }, { quiet: true, refresh: false });
+    if (r && r.ok === false) return;
+    if (typeof toast === "function") toast(`Game mode ${on ? "on" : "off"}`);
+    await refresh();
+  }
+  /** Its sound on or off; turning it on plays one coin (the click is the gesture the browser needs). */
+  async function setSound(on) {
+    const r = await op("game.set", { sound: on ? "on" : "off" }, { quiet: true, refresh: false });
+    if (r && r.ok === false) return;
+    await refresh();
+    if (on) { GameFX.wake(); setTimeout(() => sound("coin"), 60); }
+  }
+
   document.addEventListener("keydown", async (e) => {
     if (Keymap.action(e) !== "game.toggle") return;
     if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
     e.preventDefault();
-    const on = !(last?.on);
-    await op("game.set", { on: on ? "on" : "off" }, { quiet: true, refresh: false });
-    if (typeof toast === "function") toast(`Game mode ${on ? "on" : "off"}`);
-    refresh();
+    setOn(!(last?.on));
   });
 
+  // The off button beside the gear: shown only while the mode is on (CSS keys it on body.no-game).
+  const offBtn = document.getElementById("game-off-btn");
+  if (offBtn) {
+    offBtn.addEventListener("click", () => setOn(false));
+    const key = () => { const k = globalThis.Keymap?.display?.(Keymap.keyFor("game.toggle") ?? ""); return k ? ` (${k})` : ""; };
+    offBtn.title = `Turn game mode off${key()}`;
+  }
+
   globalThis.Game = {
-    state: () => last, theme: () => theme, on: () => !!last?.on, refresh, sound, fill, art, rankAt, comboMeter, flame, riskText, justDone,
+    state: () => last, theme: () => theme, on: () => !!last?.on, refresh, setOn, setSound, sound, fill, art, rankAt, comboMeter, flame, riskText, justDone,
     /** fn(kind, data) on every refresh ("state") and every event played ("score", "quest", "boss", …). */
     listen(fn) { listeners.add(fn); return () => listeners.delete(fn); },
   };

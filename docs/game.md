@@ -15,7 +15,8 @@ chaos game volume 0.4    # the page's master volume, 0 to 1
 chaos game off
 ```
 
-On the web page: `G` turns it on or off, `M` opens the map.
+On the web page: `G` turns it on or off, `M` opens the map. Settings → Misc has a checkbox for game mode and one
+for its sound. While game mode is on, a button right of the Settings gear turns it off in one click.
 
 ## What scores
 
