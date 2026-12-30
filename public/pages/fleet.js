@@ -1,6 +1,6 @@
 // Fleet (docs/fleet.md): every agent on one page, grouped by table, from /api/fleet. Per agent: its state,
 // its item, its open executor jobs and the oldest wait, and when it last reported. The counts row, the queue
-// strip and the plugin line sit on top. Read-only; polls every 10 s while open.
+// strip and the plugin line sit on top. Read-only; polls every 10 s while open. The panes audit sits under it.
 (() => {
   const POLL_MS = 10_000;
   let root = null, timer = null, data = null;
@@ -55,7 +55,8 @@
     try { const r = await fetch("/api/fleet"); if (r.ok) { data = await r.json(); render(); } } catch (e) { if (root) toast(`fleet: ${e.message}`); }
   }
   (globalThis.Pages ??= {}).fleet = {
-    mount(el) { root = el; render(); poll(); timer = setInterval(poll, POLL_MS); },
-    unmount() { clearInterval(timer); timer = null; root = null; },
+    // Two sections: the agents (this file) and the panes audit under them (panes-audit.js).
+    mount(el) { root = h("div"); const audit = h("div"); el.replaceChildren(root, audit); render(); poll(); timer = setInterval(poll, POLL_MS); globalThis.PanesAudit?.mount(audit); },
+    unmount() { clearInterval(timer); timer = null; root = null; globalThis.PanesAudit?.unmount(); },
   };
 })();

@@ -11,3 +11,16 @@
 #page-fleet .fwarn { color: var(--warn); }
 #page-fleet .ichip { border: 1px solid var(--accent, var(--text)); border-radius: 4px; padding: 0 4px; text-decoration: none; }
 #page-fleet tr.f-waiting .fmark, #page-fleet tr.f-stale .fmark { color: var(--warn); }
+#page-fleet .paudit { margin-top: 18px; overflow-x: auto; }
+#page-fleet .paudit tr.pws { cursor: pointer; }
+#page-fleet .paudit tr.pws td { border-top: 1px solid var(--line); }
+#page-fleet .paudit tr.ptab td { font-size: 11.5px; }
+#page-fleet .paudit .ptoggle { width: 1.2em; color: var(--muted); }
+#page-fleet .paudit .ptitle { max-width: 280px; }
+#page-fleet .paudit .pwhy { max-width: 360px; color: var(--muted); }
+#page-fleet .paudit .prec { font-weight: 600; font-size: 11px; }
+#page-fleet .paudit .r-close { color: var(--err); }
+#page-fleet .paudit .r-merge { color: var(--warn); }
+#page-fleet .paudit .r-keep { color: var(--muted); font-weight: 400; }
+#page-fleet .paudit .pwarn { color: var(--warn); }
+#page-fleet .paudit .pbad { color: var(--err); }
