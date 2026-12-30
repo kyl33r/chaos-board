@@ -3,8 +3,9 @@
 //           detached (log in <data dir>/logs/serve.log), wait for /api/health, print the URL.
 //           --open opens it (a cmux browser pane inside cmux, else the default browser).
 //           --watch stays in the foreground and restarts the server whenever it stops answering:
-//           run it in its own cmux pane (cmux's socket only accepts processes started inside cmux, so
-//           a launchd agent would give a board that can't sync, focus or paste panes).
+//           run it in its own cmux pane (cmux's socket only accepts processes started inside cmux).
+//           With the board's OS service installed (chaos service, service.ts), up restarts that instead
+//           of starting a second server that would race it for the port.
 //   down    stop the board servers on the port.
 //   status  health, pid, port, database, log, uptime, and whether it can drive cmux.
 import { existsSync, mkdirSync, openSync } from "node:fs";
@@ -71,6 +72,12 @@ export async function up(port: number, o: { open?: boolean; quiet?: boolean } = 
   const old = !!h && h.version !== disk;
   if (h && !old) {
     say(`${urlOf(port)}  (already up: pid ${h.pid}${h.cmux === false ? "; it can't drive cmux: start it from a cmux pane" : ""})`);
+  } else if ((await import("./service")).installedPort() === port) {
+    if (old) say(`restarting: the board (pid ${h!.pid}) runs code ${h!.version ?? "from before versions"}, the files are ${disk}`);
+    const { restartBoard, LABEL } = await import("./service");
+    await restartBoard(port);
+    const now = await health(port);
+    say(`${urlOf(port)}  (restarted by the service ${LABEL}: pid ${now?.pid ?? "?"}, log ${logPath()})`);
   } else {
     const stale = await down(port);
     if (old) say(`restarting: the board (pid ${h!.pid}) runs code ${h!.version ?? "from before versions"}, the files are ${disk}`);

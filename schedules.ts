@@ -22,6 +22,7 @@ import { getSetting } from "./settings";
 import { FILTER_PROPS, fromFlags, keep } from "./filter";
 import { hostArgv, reach, RECONNECTED } from "./compute";
 import * as probes from "./probes";
+import { SERVICE_NAMES } from "./service";
 
 // ---- the shape (the `chaos schedules --json` contract) ----
 
@@ -191,7 +192,7 @@ const SYSTEM_NAMES = /^(com\.apple|com\.google|com\.microsoft|com\.adobe|com\.or
 
 /** What a discovered row is, by name: ours when it starts with one of schedules.ours, the system's when a vendor's, else other. */
 export function originOf(name: string, ours: string[]): Origin {
-  if (ours.some((p) => p && name.startsWith(p))) return "ours";
+  if (SERVICE_NAMES.includes(name) || ours.some((p) => p && name.startsWith(p))) return "ours";
   return SYSTEM_NAMES.test(name) ? "system" : "other";
 }
 
@@ -459,7 +460,8 @@ export async function listSchedules(db: Database, o: { fresh?: boolean; now?: nu
   const discovered = found.flatMap((f) => f?.rows ?? []).map((r): Schedule => {
     const sn = seen.get(r.key), lb = labels.get(r.key);
     const origin = lb?.origin ?? (r.source === "gitlab" ? r.origin : originOf(r.name, ours));
-    return { ...r, origin, creator: lb?.creator || r.creator, first_seen: sn?.first_seen ?? null, reviewed: !!lb || !sn || !!sn.baseline || origin === "system" };
+    const board = SERVICE_NAMES.includes(r.name); // the live board's own service (chaos service): the owner installed it
+    return { ...r, origin, creator: lb?.creator || r.creator || (board ? "chaos service" : ""), first_seen: sn?.first_seen ?? null, reviewed: !!lb || !sn || !!sn.baseline || origin === "system" || board, note: board ? ["the live board", r.note].filter(Boolean).join(" · ") : r.note };
   });
   const schedules = [...discovered, ...manualRows(db, now).map((r) => (labels.has(r.key) ? { ...r, origin: labels.get(r.key)!.origin } : r))];
   const rank: Record<Result, number> = { failed: 0, never: 1, unknown: 2, ok: 3 };

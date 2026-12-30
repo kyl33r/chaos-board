@@ -61,7 +61,8 @@ The command works in five steps. When one fails it says which, what the error sa
    stops and asks you to rebase.
 2. **Check the schema.** If the database was last opened by a newer schema than the code's, it stops. If
    the code's schema is newer, it makes a backup first.
-3. **Restart.** It restarts the live board.
+3. **Restart.** It restarts the live board: through its OS service when one is installed
+   (docs/service.md), else as a plain process.
 4. **Smoke check.** It checks that:
    - `/api/health` answers, running the new code;
    - every page URL answers with the page;

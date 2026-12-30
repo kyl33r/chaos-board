@@ -1,8 +1,9 @@
 // `chaos update` (docs/releasing.md, "Seeing a change on your own board"): the live board runs from this
 // checkout, so a change merged to main can be checked on it at once, without a release. It fetches,
 // fast-forwards to origin/main (or keeps a local HEAD that is ahead of it), checks the store schema,
-// restarts the board, and runs a smoke check: health on the new code, every page URL, every page script,
-// the redirects, the main APIs, and every page script loading in one shared scope. A failed smoke undoes the
+// restarts the board (through its OS service when one is installed: service.ts), and runs a smoke check:
+// health on the new code, every page URL, every page script, the redirects, the main APIs, and every page
+// script loading in one shared scope. A failed smoke undoes the
 // fast-forward and restarts again. It prints the commit before and after.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -84,7 +85,8 @@ export async function update(port: number, say: (s: string) => void = console.lo
 }
 
 async function run(port: number, say: (s: string) => void, step: { now: string }): Promise<{ ok: boolean; before: string; after: string; checks: Check[] }> {
-  const { up, down, urlOf, logPath } = await import("./up");
+  const { urlOf, logPath } = await import("./up");
+  const { restartBoard } = await import("./service");
   const { codeVersion } = await import("./version");
   const before = git("rev-parse", "--short", "HEAD").out;
   step.now = "fetching origin";
@@ -102,17 +104,15 @@ async function run(port: number, say: (s: string) => void, step: { now: string }
   } else if (p.action === "keep") say(`update: this checkout is ${p.ahead} commit${p.ahead === 1 ? "" : "s"} ahead of origin/main; checking it as it is`);
   const after = git("rev-parse", "--short", "HEAD").out;
   const undo = async (why: string) => {
-    if (moved) { git("reset", "-q", "--keep", before); say(`update: ${why}; rolled back to ${before}`); await down(port); await up(port, { quiet: true }); }
+    if (moved) { git("reset", "-q", "--keep", before); say(`update: ${why}; rolled back to ${before}`); await restartBoard(port); }
     else say(`update: ${why}; nothing was fast-forwarded, so nothing to roll back`);
   };
   step.now = "reading the schema";
   const s = schemas();
   if (s.file > s.code) { await undo(`the database is at schema ${s.file}, newer than this code's ${s.code}`); return { ok: false, before, after: moved ? before : after, checks: [] }; }
   if (s.code > s.file) { const b = spawnSync("bun", [`${root}/cli.ts`, "backup", "create"], { cwd: root, encoding: "utf8" }); say(`update: schema ${s.file} → ${s.code}; backup ${b.status === 0 ? "made" : "failed (continuing)"}`); }
-  step.now = "stopping the server";
-  await down(port);
-  step.now = "starting the server";
-  await up(port, { quiet: true });
+  step.now = "restarting the server";
+  if (await restartBoard(port) === "service") say(`update: restarted the board's service (${(await import("./service")).LABEL})`);
   step.now = "running the smoke checks";
   const checks = await smoke(urlOf(port), codeVersion());
   const failed = checks.filter((c) => !c.ok);

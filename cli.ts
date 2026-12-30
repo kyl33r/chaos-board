@@ -164,7 +164,7 @@ function overview() {
     "",
     ...[...groups.values()].map((l) => l.join("\n")),
     "",
-    `  ${B} up [--open] [--watch] | down | status | update | serve [--port N] | import | seed | docs | --version | help agents | help <command>`,
+    `  ${B} up [--open] [--watch] | down | status | update | serve [--port N] | service install|status|logs|uninstall | import | seed | docs | --version | help agents | help <command>`,
   ].join("\n");
 }
 
@@ -474,6 +474,66 @@ async function opsCommand(argv: string[]) {
   } catch (e) { failPlain(e); }
 }
 
+/**
+ * chaos service install|uninstall|status|logs (docs/service.md): CLI only, no registry op, so no page or MCP
+ * path installs an OS service. install and uninstall are the owner's, at a terminal (a --dry-run is anyone's).
+ */
+async function serviceCommand(argv: string[]) {
+  if (argv.length === 1 || argv.includes("--help") || argv.includes("-h")) return say(groupHelp(["service"]));
+  const { words, flags } = parse(argv);
+  const verb = words[1];
+  const db = open();
+  try {
+    const s = await import("./service");
+    const u = await import("./up");
+    const dry = !!flags.dry_run;
+    const { ctx, done } = admit(db, await actorFor(db, "cli", { tty: TTY }), `service ${words.slice(1).join(" ")}${dry ? " --dry-run" : ""}`);
+    const json = flags.json !== undefined && flags.json !== false;
+    const out = (lines: string[], data: object) => say(json ? JSON.stringify({ ok: true, ...data }) : lines.join("\n"));
+    const owner = (what: string) => {
+      if (dry) return;
+      if (!(ctx.role === "owner" && !ctx.granted && TTY)) throw new BoardError(`only the owner, at a terminal, can ${what} the board's service`, "forbidden", `the owner types: ${B} service ${what}   (${B} service ${what} --dry-run shows what it does)`);
+    };
+    try {
+      if (verb === "install") {
+        owner("install");
+        const port = Number(flags.port ?? CONFIG.port);
+        const p = await s.install(await s.specFor(port), { dryRun: dry });
+        if (dry) { done(0); return out([`# ${p.file}`, p.text, "# then:", ...p.commands], { dry_run: true, ...p }); }
+        let h: Awaited<ReturnType<typeof u.health>> = null;
+        for (let i = 0; i < 100 && !h; i++) { await Bun.sleep(150); h = await u.health(port, 500); }
+        done(h ? 0 : 1);
+        if (!h) process.exitCode = 1;
+        return out([
+          `installed ${p.file}`,
+          h ? `the board answers on ${u.urlOf(port)} (pid ${h.pid}); it restarts if it stops and starts at login` : `the board didn't answer on port ${port} within 15 s: ${B} service logs`,
+          `undo: ${B} service uninstall`,
+        ], { file: p.file, answering: !!h, pid: h?.pid ?? null });
+      }
+      if (verb === "uninstall") {
+        owner("uninstall");
+        const r = s.uninstall({ dryRun: dry });
+        done(0);
+        if (dry) return out(r.commands.length ? r.commands : ["nothing installed"], { dry_run: true, ...r });
+        return out([r.removed ? `removed ${r.file}; the board is stopped (${B} up starts it as a plain process)` : "no service installed"], r);
+      }
+      if (verb === "status") {
+        const st = s.state();
+        const h = st.port ? await u.health(st.port) : null;
+        done(0);
+        return out(s.statusLines(st, h), { ...st, answering: !!h, log: u.logPath() });
+      }
+      if (verb === "logs") {
+        if (ctx.role !== "owner") throw new BoardError("the server's log is the owner's", "forbidden", `the owner types: ${B} service logs`);
+        const r = await s.logs(Number(flags.lines ?? 50));
+        done(0);
+        return out(r.lines.length ? [`# ${r.log}`, ...r.lines] : [`no log yet at ${r.log}`], r);
+      }
+      throw new BoardError(`no command "service ${verb ?? ""}"`.trim(), "invalid", `${B} service install|uninstall|status|logs`);
+    } catch (e) { done(exitOf(e)); throw e; }
+  } catch (e) { failPlain(e); }
+}
+
 /** chaos perms … (docs/permissions.md): CLI only. Raw words: a pattern or command keeps its --flags. */
 async function permsCommand(argv: string[]) {
   if (argv.includes("--help") || argv.includes("-h")) return say(groupHelp(["perms"]));
@@ -582,6 +642,12 @@ const CLI_ONLY: Record<string, string[]> = {
     `${B} ops clear <op>\n      The owner, at a terminal: after checking the machine, let an op whose rollback failed run again.`,
     `${B} ops status · ${B} ops log [--op NAME] [--since 1d]\n      Running ops, live grants, the last day; every run with why.`,
   ],
+  service: [
+    `${B} service install [--port N] [--dry-run]\n      The owner, at a terminal: keep the live board running under the OS (a per-user LaunchAgent on macOS, a systemd --user unit on Linux): restarted when it stops, started at login. --dry-run prints the file and the commands. docs/service.md`,
+    `${B} service uninstall [--dry-run]\n      The owner, at a terminal: unload and remove it. The board stops; ${B} up starts it as a plain process.`,
+    `${B} service status [--json]\n      Installed, running, pid, port, last exit, and whether the board answers.`,
+    `${B} service logs [--lines N]\n      The owner: the last lines of the server's log (logs/serve.log next to the database).`,
+  ],
   perms: [
     `${B} perms list\n      The rules: allow, ask and deny command patterns, and the file they live in.`,
     `${B} perms check <command…>\n      Which rule decides that command for an agent, and why.`,
@@ -668,6 +734,7 @@ async function main(argv: string[]) {
   if (argv[0] === "approval" && (argv[1] === "enroll" || argv[1] === "passkey") && !argv.includes("--help")) return passkeyCommand(argv);
   if (argv[0] === "perms") return permsCommand(argv);
   if (argv[0] === "ops") return opsCommand(argv);
+  if (argv[0] === "service") return serviceCommand(argv);
   if (argv[0] === "run" && (argv[1] === "start" || argv[1] === "exec") && argv.includes("--")) return runCommand(argv);
   const { words, flags } = parse(argv);
   const json = flags.json !== undefined && flags.json !== false;
@@ -699,8 +766,12 @@ async function main(argv: string[]) {
       const db = open(); // settings (server.port, server.bind) live in the database: read them, not the schema defaults
       const port = Number(flags.port ?? CONFIG.port);
       try {
-        if (words[0] === "down") { const p = await u.down(port); return say(p.length ? `stopped ${p.join(", ")} on port ${port}` : `no board server on port ${port}`); }
-        if (words[0] === "status") { const s = await u.status(port); if (flags.json) return say(JSON.stringify({ ok: true, ...s })); say((await import("./game")).statusRow(db)); const rel = (await import("./release-plan")).statusLine((await import("./release-plan")).here()); return say(s.up ? `up · v${rel.replace(/^[^ ]+/, s.running_label ?? s.running_release ?? s.release)}${s.running_release && s.running_release !== s.release ? ` (on disk: ${s.release})` : ""} · schema ${s.schema} · ${s.url} · pid ${s.pid} · ${Math.round((s.uptime_s ?? 0) / 60)} min · ${s.current ? "current code" : `OLD code (${s.version ?? "?"} vs ${s.disk_version} on disk): run chaos up`} · db ${s.db} · log ${s.log}${s.cmux === false ? " · can't drive cmux (start it from a cmux pane)" : ""}` : `down · ${s.url}${s.stale_servers.length ? ` · stale servers: ${s.stale_servers.join(", ")}` : ""} · log ${s.log}`); }
+        if (words[0] === "down") {
+          const p = await u.down(port);
+          const kept = (await import("./service")).installedPort() === port ? `; the board's service starts it again (${B} service uninstall stops it for good)` : "";
+          return say(`${p.length ? `stopped ${p.join(", ")} on port ${port}` : `no board server on port ${port}`}${kept}`);
+        }
+        if (words[0] === "status") { const s = await u.status(port); if (flags.json) return say(JSON.stringify({ ok: true, ...s })); say((await import("./game")).statusRow(db)); const rel = (await import("./release-plan")).statusLine((await import("./release-plan")).here()); return say(s.up ? `up · v${rel.replace(/^[^ ]+/, s.running_label ?? s.running_release ?? s.release)}${s.running_release && s.running_release !== s.release ? ` (on disk: ${s.release})` : ""} · schema ${s.schema} · ${s.url} · pid ${s.pid} · ${Math.round((s.uptime_s ?? 0) / 60)} min · ${s.current ? "current code" : `OLD code (${s.version ?? "?"} vs ${s.disk_version} on disk): run chaos up`} · db ${s.db} · log ${s.log}${s.cmux === false ? " · can't drive cmux (start it from a cmux pane)" : ""}${(await import("./service")).installedPort() === port ? ` · kept up by ${B} service` : ""}` : `down · ${s.url}${s.stale_servers.length ? ` · stale servers: ${s.stale_servers.join(", ")}` : ""} · log ${s.log}`); }
         if (flags.watch) return await u.watch(port);
         return await u.up(port, { open: !!flags.open });
       } catch (e) { console.error(`${B}: ${(e as Error).message}`); process.exitCode = 1; return; }

@@ -17,7 +17,7 @@ export const CLASSES: Klass[] = [
       "table new", "table rename", "table rank", "table park", "table unpark",
       "run", "compute", "procs", "proc tag", "proc untag", "schedules", "schedule sources", "schedule requests", "schedule drop",
       "game", "focus close preview", "focus close request", "focus close notices", "focus close notify", "storage", "storage clean request", "storage clean grants", "storage clean revoke", "resources", "version next", "jobs", "cleanup", "fleet", "plugin list", "plugin grants", "plugin revoke",
-      "train show", "train list", "spawn list", "follow list", "follow poll",
+      "service status", "train show", "train list", "spawn list", "follow list", "follow poll",
       "decide", "decide supersede", "decide start", "decide finish", "decide list", "decide kind", "decide review", "decisions", "decision", "grants",
       "attach", "shot", "media list", "media show", "media open", "media verify", "media clean request",
       "identity list", "identity status", "identity verify", "identity uses", "identity need", "identity lease", "identity release", "identity revoke", "identity env", "identity repo",
@@ -29,8 +29,8 @@ export const CLASSES: Klass[] = [
   { id: "A5", kind: "gate", label: "acting on sessions and panes that aren't the caller's", commands: ["act"] },
   { id: "A7", kind: "gate", label: "deleting data or replacing it in bulk", commands: ["item purge", "table delete", "tag delete", "import json", "focus close", "focus reopen", "storage clean", "resources storage apply", "decide import", "media rm", "media clean"] },
   {
-    id: "secret", kind: "secret", label: "secrets, permissions, settings, backups: always an exact allow rule",
-    commands: ["secrets", "secret", "perms", "settings", "backup", "plugin grant", "resources storage grant", "resources memory grant", "resources cpu grant", "resources gpu grant", "identity grant", "identity add", "identity login", "identity retire", "identity import", "decide grant", "grants reviewed", "decide ok", "decide question", "decide reverse", "decide link", "approve", "approval decline", "approval enroll", "approval passkey"],
+    id: "secret", kind: "secret", label: "secrets, permissions, settings, the board's OS service, backups: always an exact allow rule",
+    commands: ["secrets", "secret", "perms", "settings", "service", "backup", "plugin grant", "resources storage grant", "resources memory grant", "resources cpu grant", "resources gpu grant", "identity grant", "identity add", "identity login", "identity retire", "identity import", "decide grant", "grants reviewed", "decide ok", "decide question", "decide reverse", "decide link", "approve", "approval decline", "approval enroll", "approval passkey"],
   },
 ];
 

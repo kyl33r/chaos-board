@@ -25,6 +25,7 @@ You need [Bun](https://bun.sh) 1.1 or later. There are no other dependencies.
 git clone https://github.com/kyl33r/chaos-board && cd chaos-board
 ln -s "$PWD/bin/chaos" "$PWD/bin/board" ~/.local/bin/   # any folder on your PATH
 chaos serve            # web UI on 127.0.0.1, port 4790 by default
+chaos service install  # or keep it running under launchd / systemd --user (docs/service.md)
 chaos help             # every command
 chaos help agents      # the short guide for agents
 ```

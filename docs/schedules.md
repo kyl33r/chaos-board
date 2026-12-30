@@ -22,8 +22,8 @@ schedule variables stay where they are.
 - **type**: `schedule` (runs at times) or `service` (always on: launchd KeepAlive, an enabled systemd
   `--user` service). A service has no next run. Its last result is `ok` while it runs.
 - **origin**: `system` (the OS or an app vendor: `com.apple.*`, `homebrew.mxcl.*` and the like), `ours`
-  (added through the board, a GitLab project you added, or a name that starts with one of the setting
-  `schedules.ours`), or `other`.
+  (added through the board, the board's own service from `chaos service install` (docs/service.md), a
+  GitLab project you added, or a name that starts with one of the setting `schedules.ours`), or `other`.
 - **creator**: who made it, when the board knows. That is the owner or the agent that added it, or the
   GitLab schedule's owner.
 - **flags**: `never ran`, `failed`, `inactive`, `not running` (a service), `dormant` (on, but no run in
