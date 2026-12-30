@@ -239,6 +239,27 @@
   // Auto-clean (storage-autoclean.ts) deletes the safe classes by itself; this page is what it left: Needs you (never
   // auto-deleted), Will clean next run, Recently cleaned (each with its recovery card's restore line).
   const cleanupData = new Map(); // machine → { at, v }
+  let cleanupDry = false, ownerHint = false; // the page's dry-run switch; the "run chaos owner login once" line
+  /**
+   * What only the owner may do (remove a worktree with unique work, clear caches no grant covers): sent with this browser's
+   * owner session (owner-session.ts: its cookie and CSRF token). With none, the page says to run `chaos owner login` once.
+   */
+  async function ownerClean(x, body, machine) {
+    let s = null;
+    try { s = await (await fetch("/api/owner/session", { cache: "no-store" })).json(); } catch {}
+    if (!s?.owner) { ownerHint = true; x.render?.(); return; }
+    const r = await fetch("/api/storage/owner", { method: "POST", headers: { "content-type": "application/json", "x-chaos-csrf": s.csrf }, body: JSON.stringify({ ...body, machine, apply: !cleanupDry }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { if (j.code === "owner_login") { ownerHint = true; x.render?.(); } else toast(j.error ?? "failed", "err"); return; }
+    toast(String(j.result?.compact ?? "done").split("\n")[0]);
+    cleanupData.delete(machine); x.render?.();
+  }
+  /** A board op from the page (op() in app.js), then the page reads again. */
+  async function cleanOp(x, machine, name, args) {
+    const r = await op(name, args, { refresh: false });
+    if (r.ok) { toast(String(r.result?.compact ?? "done").split("\n")[0]); cleanupData.delete(machine); x.render?.(); }
+    return r;
+  }
   const copyLine = (line, label) => h("button", { type: "button", "data-op": "ui:copy-text", title: line, onclick: () => navigator.clipboard?.writeText(line).then(() => toast(`copied: ${line}`), () => toast("couldn't copy", "err")) }, label);
   function cleanup(x) {
     const machine = x.params?.machine ?? "";
@@ -249,6 +270,19 @@
     if (!got || Date.now() - got.at > 15_000) fetch(`/api/storage/cleanup?machine=${encodeURIComponent(machine)}`).then((r) => r.json()).then((v) => { cleanupData.set(machine, { at: Date.now(), v }); draw(v); }).catch(() => {});
     return node;
   }
+  /** Apply now runs in the background on the server (storage.find): read its run until it ends, then say what it did. */
+  function watchCleanup(x, machine) {
+    toast(cleanupDry ? `dry run on ${machine}: reading what would go…` : `cleaning ${machine}: a recovery card before each delete…`);
+    const t = setInterval(async () => {
+      let v = null;
+      try { v = await (await fetch("/api/storage/find")).json(); } catch { return; }
+      const run = v.runs.find((r) => r.host.toLowerCase() === machine.toLowerCase());
+      if (!run || run.state === "running") return;
+      clearInterval(t);
+      toast(run.state === "failed" ? `${machine}: ${run.error}` : run.note?.cleaned?.line ?? `nothing to clean on ${machine}`, run.state === "failed" ? "err" : "");
+      cleanupData.delete(machine); x.render?.();
+    }, 2000);
+  }
   function cleanupFrame(x, machine, v) {
     const ago = (s) => (s == null ? "–" : x.age ? x.age(s) : `${Math.round(s / 60)}m`);
     const d = v.disk;
@@ -256,7 +290,20 @@
       h("td", { class: "mono" }, r.label), h("td", { class: "muted" }, r.cls), h("td", { class: "n" }, gb(r.bytes)), h("td", { class: "n muted" }, r.age_d == null ? "–" : `${r.age_d} d`), h("td", {}, r.why), h("td", { class: "cvcacts" }, ...acts(r)));
     const table = (rows, acts) => h("table", { class: "cvtable cvcleanup" }, h("thead", {}, h("tr", {}, ...["what", "class", "size", "age", "why", ""].map((t) => h("th", {}, t)))), h("tbody", {}, ...rows.map((r) => row(r, acts))));
     const keep = (r, off = false) => h("button", { type: "button", "data-op": "storage.keep", onclick: async () => { const res = await op("storage.keep", { machine, path: r.path, ...(off ? { off: true } : {}) }, { refresh: false }); if (res.ok) { toast(res.result.compact); cleanupData.delete(machine); x.render?.(); } } }, off ? "Unkeep" : "Keep");
-    const needsActs = (r) => [keep(r), r.clean ? copyLine(r.clean, r.clean.startsWith("chaos storage clean-path") ? "Clean with recovery bundle" : r.clean.startsWith("fleetq") ? "Clean (fleetq archives it)" : "Clean") : null, copyLine(r.terminal, "Open in terminal")].filter(Boolean);
+    const btn = (label, title, onclick, op = "ui:owner-clean") => h("button", { type: "button", "data-op": op, title, onclick }, cleanupDry ? `${label} (dry run)` : label);
+    const needsActs = (r) => [keep(r),
+      r.clean?.startsWith("chaos storage clean-path") ? btn("Clean with recovery bundle", "the owner's call: its recovery card (a bundle of its unpushed commits, a patch of its changes) first, then git worktree remove --force; the branch stays", () => ownerClean(x, { action: "clean-path", path: r.path }, machine))
+        : r.clean ? copyLine(r.clean, r.clean.startsWith("fleetq") ? "Clean (fleetq archives it)" : "Clean") : null,
+      copyLine(r.terminal, "Open in terminal")].filter(Boolean);
+    // A cache: under a grant the board clears it now (the grant is the authority); otherwise it is the owner's click.
+    const kindOf = (r) => /--kinds (\S+)/.exec(r.clean ?? "")?.[1] ?? null;
+    const nextActs = (r) => {
+      const k = kindOf(r);
+      if (!k) return [];
+      const granted = r.why.includes("waits for the fleetq jobs");
+      return [btn("Clear now", granted ? "your grant covers it: the tool's own command, a recovery card first, never while a fleetq job runs here" : "no grant covers it: clearing it is your call, from this page with your owner session", () =>
+        granted ? cleanOp(x, machine, "storage.caches", { machine, kinds: [k], apply: !cleanupDry }) : ownerClean(x, { action: "caches", kinds: [k] }, machine), granted ? "storage.caches" : "ui:owner-clean")];
+    };
     const stats = [
       d ? { label: `free · floor ${d.floor_pct}%`, value: `${gb(d.free)} (${d.free_pct}%)`, state: d.level === "ok" ? "green" : d.level === "low" ? "red" : "amber" } : { label: "disk", value: "not read yet" },
       d?.full_in_s ? { label: "until full at this pace", value: ago(d.full_in_s), state: d.full_in_s < 3 * 86_400 ? "red" : null } : null,
@@ -264,15 +311,19 @@
       v.scan ? { label: v.scan.ok ? `since the last scan (${v.scan.trigger})` : `since the scan failed: ${v.scan.error}`, value: ago(v.scan.age_s), state: v.scan.ok ? null : "red" } : { label: "scan", value: "not yet" },
     ];
     return frame({ title: `Cleanup · ${machine}`, cls: "cv-cleanup", stats,
-      actions: [h("button", { type: "button", "data-op": "storage.find", class: "secondary", onclick: async () => { const r = await op("storage.find", { machines: [machine] }, { refresh: false }); if (r.ok) toast(`scanning ${machine}: this page fills in when it is done`); } }, v.scanning ? "Scanning…" : "Scan now"),
+      actions: [h("button", { type: "button", "data-op": "storage.find", class: "primary", title: "scans this machine and cleans the safe classes now, auto-clean's rules, a recovery card before each delete; with dry run on it only says what would go",
+          onclick: async () => { const r = await op("storage.find", { machines: [machine], ...(cleanupDry ? { dry_run: true } : {}) }, { refresh: false }); if (r.ok) watchCleanup(x, machine); } }, v.scanning ? "Cleaning…" : cleanupDry ? "Apply now (dry run)" : "Apply now"),
+        h("label", { class: "muted small", title: "every button on this page says what it would do and deletes nothing" }, h("input", { type: "checkbox", "data-op": "ui:display", checked: cleanupDry, onchange: (e) => { cleanupDry = e.target.checked; x.render?.(); } }), " dry run"),
         link(`/fleet/resources?m=${encodeURIComponent(machine)}`, "Resources", "compute")],
       body: [
         h("p", { class: "muted small" }, v.auto?.on ? `Auto-clean is on: fleetq job folders after ${v.auto.job_d} d; repo caches, archives and CI scratch after ${v.auto.age_d} d; caches: ${v.auto.caches?.length ? v.auto.caches.map((k) => k.slice(7)).join(", ") : `none granted yet (${v.auto.grant_caches})`}. A recovery card is written before every delete; nothing runs while a fleetq job runs here.` : `Auto-clean is off: ${v.auto?.why ?? "not read yet"} (${v.auto?.line ?? ""}).`,
           v.scan?.cleaned ? h("span", {}, ` Last run: ${v.scan.cleaned.line}.`) : null),
+        ownerHint ? h("div", { class: "cvhint", role: "status" }, "That one is yours to do: run ", h("code", {}, "chaos owner login"), " once in a terminal of your own; its link opens the board as you, then press it again. ", copyLine("chaos owner login", "Copy"),
+          " ", h("button", { type: "button", "data-op": "ui:display", onclick: () => { ownerHint = false; x.render?.(); } }, "Dismiss")) : null,
         section(`Needs you (${v.needs.length})`, v.needs.length ? table(v.needs, needsActs) : empty("nothing: auto-clean handles the rest")),
-        section(`Will clean next run (${v.next.length})`, v.next.length ? table(v.next, (r) => (r.clean ? [copyLine(r.clean, "Clean now")] : [])) : empty("nothing waiting")),
+        section(`Will clean next run (${v.next.length})`, v.next.length ? table(v.next, nextActs) : empty("nothing waiting")),
         section(`Recently cleaned (${v.recent.length})`, v.recent.length ? h("table", { class: "cvtable cvcleanup" }, h("tbody", {}, ...v.recent.map((c) => h("tr", { title: c.recipe },
-          h("td", { class: "mono" }, c.label), h("td", { class: "muted" }, c.kind), h("td", { class: "n" }, gb(c.bytes)), h("td", { class: "muted" }, x.age ? `${x.age(Math.floor(Date.now() / 1000) - c.at)} ago` : ""), h("td", {}, c.outcome), h("td", {}, copyLine(c.restore, "Restore")))))) : empty("nothing in the last 30 days")),
+          h("td", { class: "mono" }, c.label), h("td", { class: "muted" }, c.kind), h("td", { class: "n" }, gb(c.bytes)), h("td", { class: "muted" }, x.age ? `${x.age(Math.floor(Date.now() / 1000) - c.at)} ago` : ""), h("td", {}, c.outcome), h("td", {}, btn("Restore", "brings it back into a fresh folder (never over anything), or says how it regenerates", () => cleanOp(x, machine, "storage.restore", { ref: c.restore.replace(/^chaos storage restore /, "").replace(/ --apply$/, ""), ...(cleanupDry ? {} : { apply: true }) }), "storage.restore")))))) : empty("nothing in the last 30 days")),
         v.kept.length ? h("details", { class: "cvsect" }, h("summary", { "data-op": "ui:display" }, `Kept by you (${v.kept.length})`), table(v.kept, (r) => [keep(r, true), copyLine(r.terminal, "Open in terminal")])) : null,
       ] });
   }

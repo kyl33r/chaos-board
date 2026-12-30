@@ -429,3 +429,48 @@ describe("tests never reach a real home folder", () => {
   });
 });
 
+describe("cleanup from the page", () => {
+  test("a dry run says what Apply now would clean and deletes nothing; the last real scan stays", async () => {
+    await call(db, "settings.set", { key: "storage.fleetq", value: "true" }, OWNER);
+    const D = 86_400_000, t = Date.now();
+    const READ = { installed: true, ok: true, error: null, at: t, hosts: [{ host: "box", ok: true }], workspaces: [{ host: "box", name: "jobs/dry-old", kind: "job", owner: "", path: "/srv/u/fq/jobs/dry-old", size_bytes: 1e9, last_used_ms: t - 5 * D, pinned: false, in_use: false, state: "live" }] };
+    const before = JSON.stringify(cleanupPage(db, "box").scan);
+    const calls: string[] = [];
+    const run = async (argv: string[]) => { calls.push(argv.at(-1) ?? ""); return (argv.at(-1) ?? "").includes("#repos") ? "#home /srv/u\n#cwd\n#repos\n#end\n" : null; };
+    const n = await scanMachine(db, "box", "dry run", run, { fleetq: async () => READ as any, fleetqRun: async () => JSON.stringify({ archives: [] }), dryRun: true });
+    await call(db, "settings.set", { key: "storage.fleetq", value: "false" }, OWNER);
+    expect(n.cleaned!.line).toBe("dry run: would clean 1 fleetq workspace on box");
+    expect(calls.some((c) => c.includes("#card"))).toBe(false);
+    expect(JSON.stringify(cleanupPage(db, "box").scan)).toBe(before);
+  });
+
+  test("the owner's clicks need an owner session: without one the answer says to run chaos owner login; with one a worktree with unique work goes, its bundle first", async () => {
+    const { handle } = await import("../storage-autoclean");
+    const { ensure } = await import("../owner-session");
+    const post = (body: unknown, headers: Record<string, string> = {}) => handle(db, new URL("http://x/api/storage/owner"), new Request("http://x/api/storage/owner", { method: "POST", headers: { "content-type": "application/json", "sec-fetch-site": "same-origin", ...headers }, body: JSON.stringify(body) }));
+    const no = (await post({ action: "clean-path", machine: here, path: "/x" }))!;
+    expect(no.status).toBe(403);
+    expect(await no.json()).toMatchObject({ code: "owner_login", fix: "chaos owner login" });
+    // A session as the owner's login link would start it (the code is what `chaos owner login` prints).
+    ensure(db);
+    const { createHash } = await import("node:crypto");
+    const now = Math.floor(Date.now() / 1000);
+    db.run("INSERT INTO owner_login_codes (code_hash, created_at, expires_at) VALUES (?, ?, ?)", [createHash("sha256").update("test-code").digest("hex"), now, now + 600]);
+    const { redeem } = await import("../owner-session");
+    const s = redeem(db, "test-code")!;
+    const w = `${root}/wt/owner-click`;
+    git(`${root}/repo`, "worktree", "add", "-q", "-b", "owner-click", w);
+    writeFileSync(`${w}/d.txt`, "unpushed\n"); git(w, "add", "d.txt"); git(w, "commit", "-q", "-m", "local");
+    const wrongCsrf = (await post({ action: "clean-path", machine: here, path: w }, { cookie: `chaos_owner=${s.cookie}`, "x-chaos-csrf": "nope" }))!;
+    expect(wrongCsrf.status).toBe(403);
+    expect(existsSync(w)).toBe(true);
+    const ok = (await post({ action: "clean-path", machine: here, path: w }, { cookie: `chaos_owner=${s.cookie}`, "x-chaos-csrf": s.csrf }))!;
+    const j = (await ok.json()) as any;
+    expect(ok.status).toBe(200);
+    expect(j.result.removed).toBe(true);
+    expect(existsSync(w)).toBe(false);
+    expect(cards(db, { path: w })[0]).toMatchObject({ recover: "bundle", outcome: "removed (forced; branch kept)" });
+    expect(ledger.all(db).filter((x) => x.kind === "cleanup").at(-1)!.evidence).toContain(`owner session S${s.id}`);
+  });
+});
+

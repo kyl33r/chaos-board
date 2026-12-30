@@ -107,8 +107,9 @@ export function record(db: Database, ctx: Ctx, host: string, res: { rows: CacheR
 }
 
 /** chaos storage caches: which classes the board may clear here and why; with --apply, clear them. */
-export async function cachesCommand(db: Database, ctx: Ctx, host: string, a: { kinds?: string[]; apply?: boolean; word?: string }, run: Exec = exec, o: { fleetq?: () => Promise<fq.Read> } = {}) {
-  const owner = ctx.role === "owner" && !ctx.granted && !ctx.browser && ctx.actor === "cli:owner";
+export async function cachesCommand(db: Database, ctx: Ctx, host: string, a: { kinds?: string[]; apply?: boolean; word?: string }, run: Exec = exec, o: { fleetq?: () => Promise<fq.Read>; ownerSession?: number } = {}) {
+  // The owner: at a terminal, or clicking on the board page with a live owner session (POST /api/storage/owner).
+  const owner = o.ownerSession != null || (ctx.role === "owner" && !ctx.granted && !ctx.browser && ctx.actor === "cli:owner");
   const word = (a.word ?? "").trim();
   const granted = grants.liveCacheKinds(db, host);
   const sized = await reach(recovery.argvOn(host, cacheSizeScript(CACHE_CLASSES.flatMap((c) => c.paths))), Number(getSetting(db, "storage.scan_timeout_s") ?? 180) * 1000, run);

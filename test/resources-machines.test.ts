@@ -181,7 +181,7 @@ test("the bar: Scan now is a secondary button with what is at stake (the scan ru
   const bar = all(page, cls("cbar"))[0];
   const find = all(bar, (n) => n.attrs.id === "cleanup-find")[0];
   expect(find.attrs.class).toBe("secondary");
-  expect(text(find)).toBe("Scan nowreclaimable 134 GB · 3d ago");
+  expect(text(find)).toBe("Apply nowreclaimable 134 GB · 3d ago");
   const pill = (k: string) => text(all(bar, (n) => n.tag === "button" && n.attrs["data-machine"] === k)[0]);
   expect(pill("build-1")).toContain("disk okreclaimable 64.0 GB");
   expect(pill("gpu-box")).toContain("disk low");
@@ -210,7 +210,7 @@ test("the three bar actions say what they do: labels, tooltips, the last measure
   const { page } = await renderPage("?m=nas", null, c, () => new Promise((r) => { finish = r; }));
   const btn = (id: string) => all(all(page, cls("cbar"))[0], (n) => n.attrs.id === id)[0];
   expect([btn("cleanup-find"), btn("measure-folders"), btn("refresh-status")].map((b) => [text(b).replace(/reclaimable.*/, ""), b.attrs.title])).toEqual([
-    ["Scan now", "the cleanup scan runs by itself every few hours and cleans the safe classes; this runs it now"],
+    ["Apply now", "scans and cleans the safe classes now (auto-clean's rules, a recovery card before each delete); it also runs by itself every few hours; what needs you is on each machine's cleanup page"],
     ["Measure folders", "walks the disk to find the biggest folders on nas; can take minutes; shows where space goes, does NOT decide what is removable"],
     ["Refresh status", "re-reads fleetq and probes the machines now; seconds; the page also refreshes on its own"],
   ]);

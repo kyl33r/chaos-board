@@ -409,7 +409,7 @@
   }
   /** The three bar actions in words: what each does, how long it takes. Pinned by the tests. */
   const ACTIONS = {
-    find: { label: "Scan now", tip: () => "the cleanup scan runs by itself every few hours and cleans the safe classes; this runs it now" },
+    find: { label: "Apply now", tip: () => "scans and cleans the safe classes now (auto-clean's rules, a recovery card before each delete); it also runs by itself every few hours; what needs you is on each machine's cleanup page" },
     measure: { label: "Measure folders", tip: (where) => `walks the disk to find the biggest folders on ${where}; can take minutes; shows where space goes, does NOT decide what is removable` },
     refresh: { label: "Refresh status", tip: () => "re-reads fleetq and probes the machines now; seconds; the page also refreshes on its own" },
   };
@@ -465,7 +465,7 @@
         h("span", { class: "cactions ccleanup", role: "group", "aria-label": "Cleanup" },
           h("button", { id: "cleanup-find", "data-fk": "find", "data-op": "storage.find", class: "secondary", disabled: busy || !storageOn.length ? "" : null,
             title: ACTIONS.find.tip(where), onclick: () => findCleanup(storageOn) },
-            finding.size ? "Scanning…" : ACTIONS.find.label, stake && !finding.size ? h("span", { class: "bbadge" }, stake) : null),
+            finding.size ? "Cleaning…" : ACTIONS.find.label, stake && !finding.size ? h("span", { class: "bbadge" }, stake) : null),
           h("span", { class: "muted small" }, `for ${where}`)),
         h("span", { class: "cactions" },
           h("button", { id: "measure-folders", "data-fk": "scan", "data-op": "storage.scan", class: "secondary", disabled: busy || !storageOn.length ? "" : null, title: ACTIONS.measure.tip(where), onclick: () => scanFolders(storageOn) }, scanning.size ? "Measuring…" : ACTIONS.measure.label),

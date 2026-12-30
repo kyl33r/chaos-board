@@ -257,6 +257,13 @@ worktrees, idle fleetq lanes, folders over 20 GB nothing on the board explains; 
 owner at a terminal: the card with a bundle of the unpushed commits and a patch of the changes, then `git worktree
 remove --force`; the branch stays) and **Open in terminal**; **Will clean next run** (safe, under its age); **Recently
 cleaned** (30 days, each with Restore, which copies `chaos storage restore <path> --apply`); and what you kept.
+Every action is a button on the page, with no terminal step: **Apply now** (header; also on Resources) scans the
+machine and cleans the safe classes at once under auto-clean's rules, a card before each delete; **Clear now** on a
+cache clears it at once when a grant covers its class (the grant is the authority) and is otherwise the owner's click;
+**Clean with recovery bundle** and an ungranted **Clear now** are the owner's: they go with this browser's owner
+session (`POST /api/storage/owner`, its cookie and CSRF token, `owner-session.ts`), and without one the page says to
+run `chaos owner login` once in a terminal of your own; **Restore** brings a card back into a fresh folder. A **dry
+run** switch makes every button say what it would do and delete nothing (`storage find --dry-run`).
 `chaos storage autoclean [<machine>]` prints the same. The Board's Health card has one row per machine: "auto-clean on
 for mini (…)" or "off" with why and the line that turns it on.
 

@@ -27,6 +27,7 @@ import * as recovery from "./storage-recovery";
 import * as ledger from "./decisions";
 import * as boardCaches from "./storage-caches";
 import * as grants from "./storage-grants";
+import { ownerPage } from "./owner-session";
 
 /** Who auto-clean runs as: the board's own actor, allowed only the safe classes (storage-clean.ts autoRefusal). */
 export const AUTO: Ctx = { actor: clean.AUTO_ACTOR, role: "agent" };
@@ -99,7 +100,7 @@ const cleanPathLine = (host: string, path: string) => `chaos storage clean-path 
  * Scan one machine; when auto-clean is on, delete the safe classes at once (recovery cards first, through
  * storage-clean.ts apply as the auto actor); keep what is left, by criticality, for the cleanup page. Never throws.
  */
-export async function scanMachine(db: Database, host: string, trigger: string, run: Exec = exec, o: { fleetqRun?: Exec; fleetq?: () => Promise<any>; onAudit?: (r: Awaited<ReturnType<typeof clean.audit>>) => void } = {}): Promise<ScanNote> {
+export async function scanMachine(db: Database, host: string, trigger: string, run: Exec = exec, o: { fleetqRun?: Exec; fleetq?: () => Promise<any>; onAudit?: (r: Awaited<ReturnType<typeof clean.audit>>) => void; dryRun?: boolean } = {}): Promise<ScanNote> {
   const t0 = nowS();
   const base: ScanNote = { host, at: t0, took_s: 0, trigger, ok: false, error: null, bytes: 0, cleaned: null, rows: [] };
   try {
@@ -116,6 +117,11 @@ export async function scanMachine(db: Database, host: string, trigger: string, r
     const cacheGo = r.caches.filter((c) => { const k = boardCaches.classOf(c.path)?.kind; return !!k && granted.has(k) && c.bytes >= boardCaches.MIN_BYTES; });
     const note: ScanNote = { ...base, ok: true };
     const done = new Set<string>();
+    if (o.dryRun) {
+      // A dry run says what this scan would delete and deletes nothing; the last real scan's note stays as it was.
+      const would = [fqGo.length ? `${fqGo.length} fleetq workspace${fqGo.length === 1 ? "" : "s"}` : "", scGo.length ? `${scGo.length} CI scratch folder${scGo.length === 1 ? "" : "s"}` : "", arGo.length ? `${arGo.length} archive${arGo.length === 1 ? "" : "s"}` : "", cacheGo.length ? `caches ${cacheGo.map((c) => boardCaches.classOf(c.path)!.kind.slice(7)).join(", ")}` : ""].filter(Boolean);
+      return { ...note, took_s: nowS() - t0, cleaned: { request: null, line: off ? `dry run: nothing would go (${off})` : `dry run: would clean ${would.join(", ") || "nothing"} on ${host}`, bytes: 0 } };
+    }
     if (!off && fqGo.length + scGo.length + arGo.length) {
       // Only the rows named here: an age with no names would widen the request to every eligible row.
       const req = await clean.request(db, AUTO, host, { candidates: [],
@@ -219,14 +225,14 @@ export interface FindRun { host: string; state: "running" | "done" | "failed"; s
 const finds = new Map<string, FindRun>();
 export function findView() { return { runs: [...finds.values()] }; }
 /** Start (or keep) a scan per machine; a machine already scanning, by the page or the loop, keeps its scan. */
-export function startFind(db: Database, hosts: string[], run: Exec = exec) {
+export function startFind(db: Database, hosts: string[], run: Exec = exec, o: { dryRun?: boolean } = {}) {
   for (const host of hosts) {
     const k = host.toLowerCase();
     if (finds.get(k)?.state === "running" || running.has(k)) continue;
     const f: FindRun = { host, state: "running", started: Date.now(), finished: null, error: null, note: null };
     finds.set(k, f);
     running.add(k);
-    scanMachine(db, host, "scan now", run)
+    scanMachine(db, host, o.dryRun ? "dry run" : "scan now", run, { dryRun: o.dryRun })
       .then((n) => { f.note = n; f.state = n.ok ? "done" : "failed"; f.error = n.error; })
       .finally(() => { f.finished = Date.now(); running.delete(k); });
   }
@@ -271,8 +277,8 @@ export function cleanupPage(db: Database, host: string, now = nowS()) {
 // ---- the owner's one path: a worktree with unique work, removed with its recovery bundle ----
 
 /** Remove one git worktree the owner names, whatever it holds: its card (bundle of unpushed commits, patch of changes) first, then git worktree remove --force. The owner only, at a terminal. */
-export async function cleanPath(db: Database, ctx: Ctx, host: string, path: string, o: { apply?: boolean } = {}, run: Exec = exec) {
-  if (!(ctx.role === "owner" && !ctx.granted && !ctx.browser && ctx.actor === "cli:owner")) throw new BoardError("only the owner, at a terminal, removes a path with unique work", "forbidden", `the owner types: ${cleanPathLine(host, path)}`);
+export async function cleanPath(db: Database, ctx: Ctx, host: string, path: string, o: { apply?: boolean; ownerSession?: number } = {}, run: Exec = exec) {
+  if (o.ownerSession == null && !(ctx.role === "owner" && !ctx.granted && !ctx.browser && ctx.actor === "cli:owner")) throw new BoardError("only the owner, at a terminal, removes a path with unique work", "forbidden", `the owner types: ${cleanPathLine(host, path)}`);
   const c = (await clean.candidates(db, host, { only: [path], minAgeD: 0, fleetq: false }, run)).candidates[0];
   if (!c) throw new BoardError(`${path} on ${host} isn't a git repository`, "not_found", "chaos storage autoclean lists what needs you");
   if (c.kind !== "worktree") throw new BoardError(`${path} is a clone, not a linked worktree: the board removes worktrees only`, "invalid", "remove a clone yourself");
@@ -287,7 +293,7 @@ export async function cleanPath(db: Database, ctx: Ctx, host: string, path: stri
   const ok = out.trim().endsWith("ok");
   recovery.noteOutcomes(db, [{ id, outcome: ok ? "removed (forced; branch kept)" : "not removed" }]);
   const line = `${ok ? "removed" : "couldn't remove"} ${c.display} on ${host} (${c.why.join("; ")}); recovery card ${id}: chaos storage restore ${c.path} --apply`;
-  try { ledger.decide(db, ctx, { kind: "cleanup", project: "chaos-board", title: `Removed ${c.display} on ${host} with its recovery bundle`.slice(0, 200), recommended: "keep it until its work is pushed", chosen: line.slice(0, 500), basis: "owner", evidence: line }); } catch {}
+  try { ledger.decide(db, ctx, { kind: "cleanup", project: "chaos-board", title: `Removed ${c.display} on ${host} with its recovery bundle`.slice(0, 200), recommended: "keep it until its work is pushed", chosen: line.slice(0, 500), basis: "owner", evidence: o.ownerSession != null ? `${line}\nfrom the board page, owner session S${o.ownerSession}` : line }); } catch {}
   return { removed: ok, card: id, compact: line };
 }
 
@@ -308,8 +314,8 @@ export const COMMANDS: Command[] = [
   {
     name: "storage.find", tool: "storage_find",
     summary: "Scan now, in the background: the scheduled scan started at once on each machine (all at once). It deletes the safe classes when auto-clean is on (recovery cards first) and lists the rest on the machine's cleanup page. Returns at once; GET /api/storage/find reads each run.",
-    props: { machines: { type: "array", items: { type: "string" }, description: "the machines, comma-separated (none: only read where the runs stand)" } },
-    run: (db, a) => (list(a.machines).length ? startFind(db, list(a.machines)) : findView()),
+    props: { machines: { type: "array", items: { type: "string" }, description: "the machines, comma-separated (none: only read where the runs stand)" }, dry_run: { type: "boolean", description: "say what it would clean, delete nothing" } },
+    run: (db, a) => (list(a.machines).length ? startFind(db, list(a.machines), exec, { dryRun: a.dry_run === true }) : findView()),
   },
   {
     name: "storage.autoclean", tool: "storage_autoclean",
@@ -354,9 +360,27 @@ export const COMMANDS: Command[] = [
   },
 ];
 
-/** GET /api/storage/find (Scan now runs) and /api/storage/cleanup?machine= (the cleanup page): reads, so a preview answers them. */
-export async function handle(db: Database, url: URL): Promise<Response | null> {
+/**
+ * GET /api/storage/find (Scan now runs) and /api/storage/cleanup?machine= (the cleanup page): reads, so a preview answers them.
+ * POST /api/storage/owner: what only the owner may do, clicked on the cleanup page with a live owner session (owner-session.ts:
+ * same-origin, its cookie and its CSRF token): remove a worktree with unique work (clean-path) or clear caches no grant covers.
+ * Without a session the answer is 403 with code owner_login, and the page says to run `chaos owner login` once.
+ */
+export async function handle(db: Database, url: URL, req?: Request): Promise<Response | null> {
   const nc = { headers: { "cache-control": "no-cache" } };
+  if (url.pathname === "/api/storage/owner" && req?.method === "POST") {
+    const p = ownerPage(db, req);
+    if (!p.ok) return Response.json({ ok: false, error: `only the owner does this from the page: ${p.why}`, code: "owner_login", fix: "chaos owner login" }, { status: 403 });
+    const a = (await req.json().catch(() => ({}))) as { action?: string; machine?: string; path?: string; kinds?: string[]; apply?: boolean };
+    const ctx: Ctx = { actor: "ui:owner", role: "owner", browser: true };
+    try {
+      if (a.action === "clean-path" && a.machine && a.path) return Response.json({ ok: true, result: await cleanPath(db, ctx, a.machine, a.path, { apply: a.apply !== false, ownerSession: p.session }) });
+      if (a.action === "caches" && a.machine) return Response.json({ ok: true, result: await boardCaches.cachesCommand(db, ctx, a.machine, { kinds: a.kinds, apply: a.apply !== false }, exec, { ownerSession: p.session }) });
+      return Response.json({ ok: false, error: "action is clean-path (machine, path) or caches (machine, kinds)", code: "invalid" }, { status: 400 });
+    } catch (e) {
+      return Response.json({ ok: false, error: e instanceof BoardError ? e.message : String(e), code: e instanceof BoardError ? e.code : "error" }, { status: 400 });
+    }
+  }
   if (url.pathname === "/api/storage/find") return Response.json(findView(), nc);
   if (url.pathname === "/api/storage/cleanup") return Response.json(cleanupPage(db, String(url.searchParams.get("machine") ?? here())), nc);
   return null;
