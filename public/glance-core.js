@@ -237,10 +237,8 @@
     if (stale.length) rows.push({ state: "amber", text: `${stale.length} agent${stale.length === 1 ? "" : "s"} quiet over ${o.stale_h ?? 6} h: ${stale.slice(0, 2).map((a) => a.by).join(", ")}`, href: "/approvals#ledger" });
     const failed = (o.failed ?? []).filter((r) => r.ended_at != null && r.ended_at >= (o.midnight ?? 0));
     if (failed.length) rows.push({ state: "red", text: `${failed.length} run${failed.length === 1 ? "" : "s"} failed today: ${failed.slice(0, 2).map((r) => `#${r.id}`).join(", ")}`, href: "/fleet/jobs" });
-    // Auto-clean per machine (storage-autoclean.ts): on, with its ages, or off with why and the line that turns it on.
-    for (const m of o.autoclean?.machines ?? []) rows.push(m.auto.on
-      ? { state: "green", text: `auto-clean on for ${m.host} (fleetq job folders after ${m.auto.job_d} d; repo caches, archives, CI scratch after ${m.auto.age_d} d; caches: ${m.auto.caches?.length ? m.auto.caches.map((k) => k.slice(7)).join(", ") : `none granted (${m.auto.grant_caches})`})${m.last?.needs ? `; ${m.last.needs} need you` : ""}`, href: `/work/compute/${encodeURIComponent(m.host)}/cleanup` }
-      : { state: "amber", text: `auto-clean off for ${m.host}: ${m.auto.why} (${m.auto.line})`, href: `/work/compute/${encodeURIComponent(m.host)}/cleanup` });
+    // Cleanup per machine (storage-autoclean.ts): what the last scan listed as ready to clean, waiting for Apply.
+    for (const m of o.autoclean?.machines ?? []) if (m.last?.ready) rows.push({ state: "amber", text: `ready to clean on ${m.host}: ${m.last.ready} item${m.last.ready === 1 ? "" : "s"}, ${gb(m.last.ready_bytes ?? 0)} (Apply on its cleanup page)`, href: `/work/compute/${encodeURIComponent(m.host)}/cleanup` });
     if (o.service === "by hand") rows.push({ state: "amber", text: "board runs by hand, not as a service (chaos service install)", href: "/system/settings" });
     rows.sort((a, b) => STATES.indexOf(b.state) - STATES.indexOf(a.state));
     return { rows, state: worst(rows.map((r) => r.state)) };

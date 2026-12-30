@@ -271,6 +271,9 @@ export function cleanupView(db: Database, host: string, now = Math.floor(Date.no
 }
 // ---- auto-clean's rules (storage-autoclean.ts runs it) ----
 export const AUTO_ACTOR = "auto:storage-clean";
+/** The cleanup page's Apply: the listed safe items, on the owner's word for it (the ledger basis below). */
+export const APPLY_ACTOR = "board:apply";
+export const APPLY_WORD = 'owner:"just one apply button manually is enough to clean listed items"';
 /** The owner's word that turned auto-clean on, the basis of every auto-clean ledger row. */
 export const OWNER_WORD = 'owner:"no need for filing, it should just instantly start cleaning up"';
 export const autoAges = (db: Database) => ({ job: Number(getSetting(db, "storage.autoclean_job_d") ?? 2), other: Number(getSetting(db, "storage.autoclean_age_d") ?? 7) });
@@ -291,8 +294,8 @@ export function fqUnsafe(db: Database, c: { kind: string; pinned: boolean; in_us
   return `${c.kind === "lane" ? "a lane" : `an ${c.kind} lane`} can hold work: fleetq archives it (restorable), your call`;
 }
 /** Why auto-clean may not apply this request, or null: every row must be a safe class at its age. */
-function autoRefusal(db: Database, r: CleanRequest): string | null {
-  const off = autocleanOff(db, r.host);
+function autoRefusal(db: Database, r: CleanRequest, manual = false): string | null {
+  const off = manual ? null : autocleanOff(db, r.host); // Apply is the owner's click; the setting only governs the schedule
   if (off) return off;
   const a = autoAges(db);
   if (r.plan.some((c) => c.action === "remove")) return "a git worktree: never auto-cleaned";
@@ -453,10 +456,11 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
   const r = out(row, now);
   if (r.expired) throw new BoardError(`clean request ${id} expired`, "conflict", `audit it again under a new id: ${refileLine(id)}`);
   let under: grants.CleanGrant | null = null;
-  const auto = !owner && ctx.actor === AUTO_ACTOR;
+  const manual = !owner && ctx.actor === APPLY_ACTOR;
+  const auto = !owner && (ctx.actor === AUTO_ACTOR || manual);
   if (auto) {
-    // The board's own auto-clean, on the owner's word (storage.autoclean): only the safe classes, each at its age.
-    const no = autoRefusal(db, r);
+    // Auto-clean (storage.autoclean) or the page's Apply, each on the owner's word: only the safe classes, each at its age.
+    const no = autoRefusal(db, r, manual);
     if (no) throw new BoardError(`auto-clean can't apply request ${id}: ${no}`, "forbidden", `the owner types: ${applyLine(id)}`);
   } else if (!owner) {
     if (ctx.browser) throw new BoardError("only the owner, at a terminal, applies a cleanup (the page never does)", "forbidden", `the owner types: ${applyLine(id)}`);
@@ -623,7 +627,7 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
   const evidence = [compactHead, ...notes, ...(cardsLine ? [cardsLine] : [])].join("\n").slice(0, 2000);
   // Every apply writes its ledger row: under a grant (its basis), or the owner's own at a terminal.
   const headline = `cleaned ${gb(deleted)} on ${r.host}: ${did.join(", ") || "nothing"}`;
-  try { ledger.decide(db, ctx, { kind: "cleanup", project: "chaos-board", title: (auto ? headline : `Cleaned ${r.host} (request ${id})`).slice(0, 200), recommended: auto ? "auto-clean the safe classes, recovery cards first" : "apply the request as frozen, recovery cards first", chosen: `${what.length} removed: ${what.slice(0, 8).join(", ")}${what.length > 8 ? ", …" : ""}`.slice(0, 500), basis: under ? `grant:${under.name}` : auto ? OWNER_WORD : "owner", evidence }); } catch (e) { notes.push(`ledger row not written: ${(e as Error).message}`); }
+  try { ledger.decide(db, ctx, { kind: "cleanup", project: "chaos-board", title: (auto ? headline : `Cleaned ${r.host} (request ${id})`).slice(0, 200), recommended: manual ? "clean what Apply named, each checked again, recovery cards first" : auto ? "auto-clean the safe classes, recovery cards first" : "apply the request as frozen, recovery cards first", chosen: `${what.length} removed: ${what.slice(0, 8).join(", ")}${what.length > 8 ? ", …" : ""}`.slice(0, 500), basis: under ? `grant:${under.name}` : manual ? APPLY_WORD : auto ? OWNER_WORD : "owner", evidence }); } catch (e) { notes.push(`ledger row not written: ${(e as Error).message}`); }
   // Auto-clean tells the owner what it did: one line, no action asked (the ledger row has the detail).
   if (auto && what.length) {
     const t = db.query("SELECT 1 FROM tables WHERE name = ?").get(CONFIG.importTable) ? CONFIG.importTable : INBOX;

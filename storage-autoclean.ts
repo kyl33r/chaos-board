@@ -9,7 +9,7 @@
 //   Never a workspace a job uses, never anything pinned, never a folder holding unpushed commits or uncommitted
 //   changes, never a git worktree. Each batch is one ledger row (basis: the owner's word) and one notification.
 //   Everything else is listed, by criticality, on the machine's cleanup page (/work/compute/<machine>/cleanup):
-//   Needs you (unique work, lanes, large folders nothing knows), Will clean next run, Recently cleaned.
+//   Needs you (unique work, lanes, large folders nothing knows), Ready to clean (one Apply), Recently cleaned.
 // The loop never stops itself: a machine whose scan fails is retried at its next time, with one log line when it
 // starts failing and one when it recovers. storage.autoscan_h = 0 turns the scan off, and the views say so and why.
 import type { Database } from "bun:sqlite";
@@ -41,7 +41,9 @@ export const LARGE_UNKNOWN = 20 * GB;
 
 /** One row of the cleanup page. */
 export interface Row {
-  section: "needs" | "next" | "kept"; cls: string; label: string; path: string; bytes: number | null; age_d: number | null; why: string;
+  section: "needs" | "ready" | "kept"; cls: string; label: string; path: string; bytes: number | null; age_d: number | null; why: string;
+  id?: string; // a ready row's name for Apply: fq:<workspace>, sc:<path>, ar:<archive>, cache:<class>
+  paths?: string[]; // a cache row's home-relative folders
   clean: string | null; // the line that removes it (the owner, at a terminal), when there is one
   terminal: string; // the line that opens it in a terminal
 }
@@ -149,25 +151,26 @@ export async function scanMachine(db: Database, host: string, trigger: string, r
       if (unique) add({ cls: c.kind === "clone" ? "git clone with unique work" : "git worktree with unique work", label: c.display, path: c.path, bytes: c.size, age_d: c.age_d, why: c.why.join("; "), clean: c.kind === "worktree" ? cleanPathLine(host, c.path) : null }, "needs");
       else if (c.kind === "worktree" && c.action === "remove" && (c.age_d ?? 0) >= minWt) add({ cls: "git worktree, clean and pushed", label: c.display, path: c.path, bytes: c.size, age_d: c.age_d, why: `${c.why.join("; ")}; worktrees are never auto-cleaned`, clean: cleanPathLine(host, c.path) }, "needs");
     }
+    // Ready to clean: the safe classes at their age, each with the id one Apply names (the page ticks them all by default).
+    for (const c of fqGo) if (!done.has(c.name)) add({ id: `fq:${c.name}`, cls: `fleetq ${c.kind}`, label: `fleetq ${c.kind} ${c.name}`, path: c.path, bytes: c.size_bytes, age_d: c.age_d, why: c.why, clean: null }, "ready");
     for (const c of fqAll) {
-      if (done.has(c.name) || c.in_use || c.pinned || c.state !== "live" || c.kind === "archive") continue;
+      if (c.in_use || c.pinned || c.state !== "live" || c.kind === "archive" || c.kind === "job" || c.kind === "cache") continue;
       const no = clean.fqUnsafe(db, c);
-      if (!no) continue; // safe and due but not cleaned: auto-clean is off; it shows under next below
-      if (c.kind === "job" || c.kind === "cache") add({ cls: `fleetq ${c.kind}`, label: `fleetq ${c.kind} ${c.name}`, path: c.path, bytes: c.size_bytes, age_d: c.age_d, why: no, clean: null }, "next");
-      else if (c.age_d >= a.other) add({ cls: `fleetq ${c.kind}`, label: `fleetq ${c.kind} ${c.name}`, path: c.path, bytes: c.size_bytes, age_d: c.age_d, why: `${no}; idle ${c.age_d} d`, clean: `fleetq clean --host ${host} ${c.name}` }, "needs");
+      if (no && c.age_d >= a.other) add({ cls: `fleetq ${c.kind}`, label: `fleetq ${c.kind} ${c.name}`, path: c.path, bytes: c.size_bytes, age_d: c.age_d, why: `${no}; idle ${c.age_d} d`, clean: `fleetq clean --host ${host} ${c.name}` }, "needs");
     }
-    if (off) for (const c of fqGo) add({ cls: `fleetq ${c.kind}`, label: `fleetq ${c.kind} ${c.name}`, path: c.path, bytes: c.size_bytes, age_d: c.age_d, why: `safe, but ${off}`, clean: null }, "next");
-    for (const x of r.scratch ?? []) {
-      if (done.has(x.path)) continue;
-      if (x.action === "remove") add({ cls: "CI scratch", label: x.path, path: x.path, bytes: x.bytes, age_d: x.age_d, why: (x.age_d ?? 0) >= a.other ? `safe, but ${off}` : `idle ${x.age_d ?? "?"} d (cleans at ${a.other} d)`, clean: null }, "next");
-      else if (x.git && (x.git.dirty || x.git.untracked || x.git.unpushed)) add({ cls: "CI scratch with unique work", label: x.path, path: x.path, bytes: x.bytes, age_d: x.age_d, why: x.why.join("; "), clean: null }, "needs");
-    }
-    for (const x of r.archives ?? []) if (!done.has(x.name) && !x.pinned) add({ cls: "fleetq archive", label: `fleetq archive ${x.name}`, path: x.archive || x.name, bytes: x.bytes, age_d: x.age_d, why: x.age_d >= a.other ? `safe, but ${off}` : `${x.age_d} d old (purged at ${a.other} d)`, clean: null }, "next");
+    for (const x of scGo) if (!done.has(x.path)) add({ id: `sc:${x.path}`, cls: "CI scratch", label: x.path, path: x.path, bytes: x.bytes, age_d: x.age_d, why: x.why.join("; "), clean: null }, "ready");
+    for (const x of r.scratch ?? []) if (x.action !== "remove" && x.git && (x.git.dirty || x.git.untracked || x.git.unpushed)) add({ cls: "CI scratch with unique work", label: x.path, path: x.path, bytes: x.bytes, age_d: x.age_d, why: x.why.join("; "), clean: null }, "needs");
+    for (const x of arGo) if (!done.has(x.name)) add({ id: `ar:${x.name}`, cls: "fleetq archive", label: `fleetq archive ${x.name}`, path: x.archive || x.name, bytes: x.bytes, age_d: x.age_d, why: x.why, clean: null }, "ready");
+    const cacheRows = new Map<string, Row>();
     for (const c of r.caches) {
       if (done.has(c.path) || c.bytes < boardCaches.MIN_BYTES) continue;
       const k = boardCaches.classOf(c.path);
-      if (k) add({ cls: "cache", label: `~/${c.path}`, path: `~/${c.path}`, bytes: c.bytes, age_d: null, why: off ? `safe, but ${off}` : granted.has(k.kind) ? `${k.what}: waits for the fleetq jobs on ${host} to finish (${k.cmd})` : `${k.what}: cleared every scan once you grant it: ${grants.ownerGrantLine(host, [k.kind], 0)}`, clean: `chaos storage caches ${host} --kinds ${k.kind} --apply` }, "next");
-      else if (boardCaches.HUMAN_CACHES.includes(c.path)) add({ cls: "cache that needs you", label: `~/${c.path}`, path: `~/${c.path}`, bytes: c.bytes, age_d: null, why: `${c.what}: needs a choice or a quit app (${c.cmd})`, clean: null }, "needs");
+      if (k) {
+        const row = cacheRows.get(k.kind);
+        if (row) { row.bytes = (row.bytes ?? 0) + c.bytes; row.paths!.push(c.path); continue; }
+        add({ id: `cache:${k.kind}`, paths: [c.path], cls: "cache", label: k.what.split(" (")[0], path: `~/${c.path}`, bytes: c.bytes, age_d: null, why: `${k.cmd}; rebuilds itself; skipped while a fleetq job runs on ${host}`, clean: null }, "ready");
+        cacheRows.set(k.kind, rows[rows.length - 1]);
+      } else if (boardCaches.HUMAN_CACHES.includes(c.path)) add({ cls: "cache that needs you", label: `~/${c.path}`, path: `~/${c.path}`, bytes: c.bytes, age_d: null, why: `${c.what}: needs a choice or a quit app (${c.cmd})`, clean: null }, "needs");
     }
     // Large folders nothing above explains (the last Measure folders), under Needs you: what is it?
     const known = [...r.caches.map((c) => c.path), ...rows.map((x) => x.path)];
@@ -175,7 +178,7 @@ export async function scanMachine(db: Database, host: string, trigger: string, r
       if (f.bytes < LARGE_UNKNOWN || known.some((k) => k === f.path || k.startsWith(`${f.path}/`) || f.path.startsWith(`${k}/`) || k.endsWith(`/${f.path}`))) continue;
       add({ cls: "large folder, owner unknown", label: `~/${f.path}`, path: `~/${f.path}`, bytes: f.bytes, age_d: null, why: "nothing on the board knows what it is (from the last Measure folders)", clean: null }, "needs");
     }
-    const order = { needs: 0, next: 1, kept: 2 } as const;
+    const order = { needs: 0, ready: 1, kept: 2 } as const;
     note.rows = rows.sort((x, y) => order[x.section] - order[y.section] || (y.bytes ?? 0) - (x.bytes ?? 0)).slice(0, 400);
     note.bytes = rows.filter((x) => x.section !== "kept").reduce((s, x) => s + (x.bytes ?? 0), 0);
     note.took_s = nowS() - t0;
@@ -239,6 +242,63 @@ export function startFind(db: Database, hosts: string[], run: Exec = exec, o: { 
   return { ...findView(), compact: `scanning ${hosts.join(", ")}: chaos storage autoclean shows each result` };
 }
 
+// ---- Apply: clean what the last scan listed, as ticked ----
+// The owner's word: "just one apply button manually is enough to clean listed items". Apply names ready rows by id (none:
+// every ready row), freezes them into an internal request and applies it at once: the request reads fleetq and the scratch
+// folders again and apply checks each again (in use, pinned, used since, changed, unique work), a recovery card before each
+// delete. No new scan of the disk. Caches go by the tool's own command, never while a fleetq job runs there.
+export const APPLY: Ctx = { actor: clean.APPLY_ACTOR, role: "agent" };
+export async function applyListed(db: Database, host: string, ids: string[] | null, run: Exec = exec, o: { fleetq?: () => Promise<any>; fleetqRun?: Exec; dryRun?: boolean } = {}) {
+  const n = lastScanNote(host);
+  if (!n?.ok) throw new BoardError(`nothing listed for ${host} yet`, "conflict", `scan it first: chaos storage find --machines ${host}`);
+  const want = ids && ids.length ? new Set(ids) : null;
+  const go = n.rows.filter((r) => r.section === "ready" && r.id && (!want || want.has(r.id)));
+  if (!go.length) throw new BoardError(`nothing ticked to clean on ${host}`, "invalid", "tick something under Ready to clean");
+  const ofKind = (p: string) => go.filter((r) => r.id!.startsWith(p)).map((r) => r.id!.slice(p.length));
+  const fqNames = ofKind("fq:"), scPaths = ofKind("sc:"), arNames = ofKind("ar:"), cacheKinds = ofKind("cache:");
+  const words = [fqNames.length ? `${fqNames.length} fleetq workspace${fqNames.length === 1 ? "" : "s"}` : "", scPaths.length ? `${scPaths.length} CI scratch folder${scPaths.length === 1 ? "" : "s"}` : "",
+    arNames.length ? `${arNames.length} archive${arNames.length === 1 ? "" : "s"}` : "", cacheKinds.length ? `caches ${cacheKinds.map((k) => k.slice(7)).join(", ")}` : ""].filter(Boolean).join(", ");
+  if (o.dryRun) return { line: `dry run: Apply would clean ${words} on ${host}`, request: null as number | null, cleaned: [] as string[] };
+  const a = clean.autoAges(db), lines: string[] = [], cleaned: string[] = [];
+  let request: number | null = null;
+  if (fqNames.length + scPaths.length + arNames.length) {
+    const req = await clean.request(db, APPLY, host, { candidates: [],
+      ...(fqNames.length ? { workspaces: fqNames, olderThanD: Math.min(a.job, a.other) } : {}),
+      ...(scPaths.length ? { scratchPaths: scPaths, scratchOlderThanD: a.other } : {}),
+      ...(arNames.length ? { archiveNames: arNames, archivesOlderThanD: a.other } : {}),
+      reason: "Apply on the cleanup page", fleetq: o.fleetq, fleetqRun: o.fleetqRun }, run);
+    request = req.request.id;
+    const out = await clean.apply(db, APPLY, req.request.id, run, undefined, { fleetq: o.fleetq, fleetqRun: o.fleetqRun });
+    lines.push(out.headline);
+    cleaned.push(...out.fleetq_rows.filter((y: any) => y.action === "deleted" || y.action.startsWith("archived")).map((y: any) => `fq:${y.name}`),
+      ...out.scratch_rows.filter((y: any) => y.action === "removed").map((y: any) => `sc:${y.path}`), ...out.archive_rows.filter((y: any) => y.action.startsWith("purged")).map((y: any) => `ar:${y.name}`));
+  }
+  if (cacheKinds.length) {
+    const items = go.filter((r) => r.id!.startsWith("cache:")).flatMap((r) => (r.paths ?? []).map((p) => ({ path: p, bytes: (r.bytes ?? 0) / (r.paths?.length || 1) })));
+    const c = await boardCaches.clear(db, host, items, run, { request, fleetq: o.fleetq });
+    boardCaches.record(db, APPLY, host, c, clean.APPLY_WORD);
+    if (c.line) lines.push(c.line);
+    cleaned.push(...c.rows.filter((x) => x.action === "cleared").map((x) => `cache:${x.kind}`));
+  }
+  // The list loses what went; the rest stays listed until the next scan.
+  const gone = new Set(cleaned);
+  const left: ScanNote = { ...n, rows: n.rows.filter((r) => !r.id || !gone.has(r.id)), cleaned: { request, line: lines.join("; ") || `nothing cleaned on ${host}`, bytes: 0 } };
+  cachePut(noteKey(host), left);
+  return { line: left.cleaned!.line, request, cleaned };
+}
+/** Apply in the background, its progress read like Scan now's (GET /api/storage/find). */
+export function startApply(db: Database, host: string, ids: string[] | null, run: Exec = exec, o: { dryRun?: boolean } = {}) {
+  const k = host.toLowerCase();
+  if (finds.get(k)?.state === "running" || running.has(k)) throw new BoardError(`${host} is busy (a scan or an Apply runs)`, "conflict", "wait for it to finish");
+  const f: FindRun = { host, state: "running", started: Date.now(), finished: null, error: null, note: null };
+  finds.set(k, f); running.add(k);
+  applyListed(db, host, ids, run, o)
+    .then((r) => { f.note = { ...(lastScanNote(host) ?? ({} as ScanNote)), cleaned: { request: r.request, line: r.line, bytes: 0 } }; f.state = "done"; })
+    .catch((e) => { f.error = e instanceof BoardError ? e.message : String((e as Error)?.message ?? e); f.state = "failed"; })
+    .finally(() => { f.finished = Date.now(); running.delete(k); });
+  return { ...findView(), compact: `${o.dryRun ? "dry run of " : ""}Apply on ${host}: chaos storage autoclean ${host} shows what is left` };
+}
+
 // ---- views ----
 
 /** Per machine: the last scan, whether auto-clean is on (and why not), the next scan. The Resources page and the Health card read it. */
@@ -250,7 +310,7 @@ export function autocleanView(db: Database, now = nowS()) {
       const n = lastScanNote(host), off = clean.autocleanOff(db, host);
       return {
         host, scanning: running.has(host.toLowerCase()), age_s: n ? now - n.at : null, next_at: h > 0 ? (n ? n.at + h * 3600 : now) : null,
-        last: n ? { at: n.at, ok: n.ok, error: n.error, trigger: n.trigger, bytes: n.bytes, cleaned: n.cleaned, needs: n.rows.filter((x) => x.section === "needs").length, next: n.rows.filter((x) => x.section === "next").length } : null,
+        last: n ? { at: n.at, ok: n.ok, error: n.error, trigger: n.trigger, bytes: n.bytes, cleaned: n.cleaned, needs: n.rows.filter((x) => x.section === "needs").length, ready: n.rows.filter((x) => x.section === "ready").length, ready_bytes: n.rows.filter((x) => x.section === "ready").reduce((t, x) => t + (x.bytes ?? 0), 0) } : null,
         auto: off ? { on: false, why: off, line: off.startsWith("storage.autoclean_off") ? "chaos settings set storage.autoclean_off '[]'" : "chaos settings set storage.autoclean true" }
           : { on: true, job_d: a.job, age_d: a.other, caches: [...grants.liveCacheKinds(db, host, now)].sort(), grant_caches: grants.ownerGrantLine(host, ["caches"], 0, now) },
       };
@@ -259,7 +319,7 @@ export function autocleanView(db: Database, now = nowS()) {
 }
 /** One line per machine for the Health card and the CLI. */
 export const autocleanLine = (m: ReturnType<typeof autocleanView>["machines"][number]) =>
-  m.auto.on ? `auto-clean on for ${m.host} (fleetq job folders after ${m.auto.job_d} d; repo caches, archives, CI scratch after ${m.auto.age_d} d; caches: ${m.auto.caches!.length ? m.auto.caches!.map((k) => k.slice(7)).join(", ") : "none granted"})` : `auto-clean off for ${m.host}: ${m.auto.why} (${m.auto.line})`;
+  m.auto.on ? `auto-clean on for ${m.host} (fleetq job folders after ${m.auto.job_d} d; repo caches, archives, CI scratch after ${m.auto.age_d} d; caches: ${m.auto.caches!.length ? m.auto.caches!.map((k) => k.slice(7)).join(", ") : "none granted"})` : `auto-clean off for ${m.host}: the scan lists what is safe, Apply cleans it`;
 
 /** The machine's cleanup page: free disk against its floor and the trend, then what is left by criticality, then what was cleaned. */
 export function cleanupPage(db: Database, host: string, now = nowS()) {
@@ -269,7 +329,7 @@ export function cleanupPage(db: Database, host: string, now = nowS()) {
   return {
     host, disk: s?.main ? { free: s.main.free, total: s.main.total, free_pct: s.main.free_pct, floor_pct: floorPct, level: s.level, full_in_s: s.trend.full_in_s } : null,
     scan: n ? { at: n.at, age_s: now - n.at, ok: n.ok, error: n.error, trigger: n.trigger, cleaned: n.cleaned } : null, scanning: !!v?.scanning, next_at: v?.next_at ?? null, auto: v?.auto ?? null,
-    needs: (n?.rows ?? []).filter((x) => x.section === "needs"), next: (n?.rows ?? []).filter((x) => x.section === "next"), kept: (n?.rows ?? []).filter((x) => x.section === "kept"),
+    needs: (n?.rows ?? []).filter((x) => x.section === "needs"), ready: (n?.rows ?? []).filter((x) => x.section === "ready"), kept: (n?.rows ?? []).filter((x) => x.section === "kept"),
     recent: recent.map((c) => ({ id: c.id, at: c.at, kind: c.kind, label: c.label, bytes: c.bytes, outcome: c.outcome, recover: c.recover, recipe: c.recipe, restore: `chaos storage restore ${c.path} --apply` })),
   };
 }
@@ -318,20 +378,27 @@ export const COMMANDS: Command[] = [
     run: (db, a) => (list(a.machines).length ? startFind(db, list(a.machines), exec, { dryRun: a.dry_run === true }) : findView()),
   },
   {
+    name: "storage.apply", tool: "storage_apply", write: true, noTx: true, positional: ["machine"],
+    summary: "Clean what the last scan listed under Ready to clean on a machine (all of it, or --items by id): each checked again, a recovery card before each delete, a ledger row and a notification. No new scan. Runs in the background; GET /api/storage/find reads it.",
+    props: { machine: { type: "string", description: "the machine" }, items: { type: "array", items: { type: "string" }, description: "the ready rows' ids, comma-separated (fq:<name>, sc:<path>, ar:<name>, cache:<class>); none: every ready row" }, dry_run: { type: "boolean", description: "say what it would clean, delete nothing" } },
+    required: ["machine"],
+    run: (db, a) => startApply(db, String(a.machine), list(a.items).length ? list(a.items) : null, exec, { dryRun: a.dry_run === true }),
+  },
+  {
     name: "storage.autoclean", tool: "storage_autoclean",
-    summary: "Auto-clean per machine: the last scan, what it cleaned, how much needs you and will clean next run, the next scan, and whether auto-clean is on. With a machine: its cleanup page, by criticality. Read-only.",
+    summary: "The cleanup scan per machine: the last scan, what it or the last Apply cleaned, how much needs you and how much is ready to clean, the next scan, and whether auto-clean is on. With a machine: its cleanup page, by criticality. Read-only.",
     props: { machine: { type: "string", description: "one machine's cleanup page" } }, positional: ["machine"],
     run: (db, a) => {
       if (a.machine) {
         const p = cleanupPage(db, String(a.machine));
         const row = (x: Row) => `  ${x.label}  ${x.bytes == null ? "" : gb(x.bytes)}${x.age_d != null ? `  ${x.age_d} d` : ""}  ${x.cls}: ${x.why}${x.clean ? `\n    clean: ${x.clean}` : ""}`;
         return { ...p, compact: [`${p.host}: ${p.disk ? `${gb(p.disk.free)} free (${p.disk.free_pct}%, floor ${p.disk.floor_pct}%)` : "disk not read yet"}${p.scan ? `; scanned ${ago(p.scan.age_s)} ago` : "; not scanned yet"}`,
-          `NEEDS YOU (${p.needs.length})`, ...p.needs.map(row), `WILL CLEAN NEXT RUN (${p.next.length})`, ...p.next.map(row), `RECENTLY CLEANED (${p.recent.length})`, ...p.recent.slice(0, 20).map((c) => `  ${c.label}  ${c.bytes == null ? "" : gb(c.bytes)}  ${c.outcome}: ${c.restore}`)].join("\n") };
+          `NEEDS YOU (${p.needs.length})`, ...p.needs.map(row), `READY TO CLEAN (${p.ready.length}): chaos storage apply ${p.host}`, ...p.ready.map(row), `RECENTLY CLEANED (${p.recent.length})`, ...p.recent.slice(0, 20).map((c) => `  ${c.label}  ${c.bytes == null ? "" : gb(c.bytes)}  ${c.outcome}: ${c.restore}`)].join("\n") };
       }
       const v = autocleanView(db);
       const lines = v.machines.map((m) => {
         const n = m.last;
-        const found = !n ? "not scanned yet" : n.ok ? `scanned ${ago(m.age_s!)} ago (${n.trigger}): ${n.needs} need you, ${n.next} next run` : `last scan failed ${ago(m.age_s!)} ago: ${n.error}`;
+        const found = !n ? "not scanned yet" : n.ok ? `scanned ${ago(m.age_s!)} ago (${n.trigger}): ${n.needs} need you, ${n.ready} ready to clean (${gb(n.ready_bytes)})` : `last scan failed ${ago(m.age_s!)} ago: ${n.error}`;
         return [`${m.host}: ${m.scanning ? "scanning now" : found}`, ...(n?.cleaned ? [`  ${n.cleaned.line}`] : []), `  ${autocleanLine(m)}`].join("\n");
       });
       return { ...v, compact: [v.on ? `scans every ${v.every_h} h per machine, sooner when a disk is low` : `scan off: ${v.why_off}`, ...lines].join("\n") };

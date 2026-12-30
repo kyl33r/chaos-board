@@ -206,6 +206,35 @@
       watchFind();
     } catch {}
   }
+  /**
+   * Ready to clean (storage-autoclean.ts): what the last scan listed as safe, per machine, every row ticked until unticked
+   * (public/cleanup-list.js). One Apply in the bar cleans what is ticked on the selected machines: each checked again, a
+   * recovery card before each delete. No new scan.
+   */
+  const ready = new Map(); // machine host → its ready rows (GET /api/storage/cleanup)
+  const readyOf = (m) => { for (const [host, rows] of ready) if ([m.key, m.opName, ...m.names].some((n) => String(n ?? "").toLowerCase() === host.toLowerCase())) return { host, rows }; return null; };
+  function applyButton(shown, busy) {
+    const per = shown.map((m) => readyOf(m)).filter((x) => x && x.rows.length).map((x) => ({ ...x, sum: CleanupList.summary(x.host, x.rows) })).filter((x) => x.sum.n);
+    if (!per.length) return null;
+    const n = per.reduce((a, x) => a + x.sum.n, 0), bytes = per.reduce((a, x) => a + x.sum.bytes, 0);
+    return h("button", { id: "cleanup-apply", "data-fk": "apply", "data-op": "storage.apply", class: "primary", disabled: busy ? "" : null,
+      title: "cleans every ticked row under Ready to clean on these machines: each checked again, a recovery card before each delete; no new scan",
+      onclick: async () => {
+        for (const x of per) {
+          const r = await op("storage.apply", { machine: x.host, ...(x.sum.ids ? { items: x.sum.ids } : {}) }, { refresh: false });
+          const m = machines.find((mm) => readyOf(mm)?.host === x.host);
+          if (r.ok && m) finding.add(m.key);
+        }
+        findAt = Date.now(); watchFind();
+      } }, `Apply (${n}, ${CleanupList.size(bytes)})`);
+  }
+  function readyLists(shown) {
+    const blocks = shown.map((m) => [m, readyOf(m)]).filter(([, x]) => x && x.rows.length);
+    if (!blocks.length) return null;
+    return h("div", { class: "cready", id: "cleanup-ready" }, ...blocks.map(([m, x]) => h("details", { class: "cfold", open: "" },
+      h("summary", { "data-op": "ui:display" }, `Ready to clean on ${m.name}: ${x.rows.length} item${x.rows.length === 1 ? "" : "s"}, ${CleanupList.size(x.rows.reduce((a, r) => a + (r.bytes ?? 0), 0))} `, cleanupLink(m)),
+      CleanupList.table(x.host, x.rows, rerender, 25))));
+  }
   /** The machine's cleanup in a few words on its storage view: the scan's last word and the link to its page. */
   function cleanupPanel(x) {
     return [h("h3", {}, "Cleanup ", h("span", { class: "muted" }, finding.has(x.key) ? "scanning…" : (scanWords(x) ?? "").replace(/^ · /, "")), " ", cleanupLink(x))];
@@ -409,7 +438,7 @@
   }
   /** The three bar actions in words: what each does, how long it takes. Pinned by the tests. */
   const ACTIONS = {
-    find: { label: "Apply now", tip: () => "scans and cleans the safe classes now (auto-clean's rules, a recovery card before each delete); it also runs by itself every few hours; what needs you is on each machine's cleanup page" },
+    find: { label: "Scan now", tip: () => "scans again now (it also scans by itself every few hours); it lists what is safe to clean, Apply cleans what is ticked" },
     measure: { label: "Measure folders", tip: (where) => `walks the disk to find the biggest folders on ${where}; can take minutes; shows where space goes, does NOT decide what is removable` },
     refresh: { label: "Refresh status", tip: () => "re-reads fleetq and probes the machines now; seconds; the page also refreshes on its own" },
   };
@@ -463,9 +492,10 @@
         })),
       h("div", { class: "cbarrow" },
         h("span", { class: "cactions ccleanup", role: "group", "aria-label": "Cleanup" },
+          applyButton(shown, busy),
           h("button", { id: "cleanup-find", "data-fk": "find", "data-op": "storage.find", class: "secondary", disabled: busy || !storageOn.length ? "" : null,
             title: ACTIONS.find.tip(where), onclick: () => findCleanup(storageOn) },
-            finding.size ? "Cleaning…" : ACTIONS.find.label, stake && !finding.size ? h("span", { class: "bbadge" }, stake) : null),
+            finding.size ? "Working…" : ACTIONS.find.label, stake && !finding.size ? h("span", { class: "bbadge" }, stake) : null),
           h("span", { class: "muted small" }, `for ${where}`)),
         h("span", { class: "cactions" },
           h("button", { id: "measure-folders", "data-fk": "scan", "data-op": "storage.scan", class: "secondary", disabled: busy || !storageOn.length ? "" : null, title: ACTIONS.measure.tip(where), onclick: () => scanFolders(storageOn) }, scanning.size ? "Measuring…" : ACTIONS.measure.label),
@@ -474,6 +504,7 @@
       finding.size ? h("div", { class: "cprogress", role: "status", id: "cleanup-progress" }, `Scanning ${machines.filter((m) => finding.has(m.key)).map((m) => m.name).join(", ")}: ${age(Math.round((Date.now() - findAt) / 1000))} so far; each machine's scan reads its disk (git and du), a big home folder takes a couple of minutes`) : null,
       measure ? h("div", { class: "cprogress", role: "status" }, `Measuring folders on ${measure.name}${measure.n > 1 ? ` (${measure.i} of ${measure.n})` : ""}: ${age(Math.round((Date.now() - measure.at) / 1000))} so far; a disk walk can take minutes`) : null,
       stateRows(shown, all),
+      readyLists(shown),
       h("div", { class: "cbarrow" }, pills()));
   }
 
@@ -528,7 +559,7 @@
     const shownJobs = new Set(Filter.view("compute", raw.hosts.flatMap((x) => x.jobs)).visible);
     const s = { ...raw, hosts: raw.hosts.map((x) => ({ ...x, jobs: x.jobs.filter((j) => shownJobs.has(j.id)) })) };
     const sel = selNow();
-    const key = JSON.stringify({ ...s, at: 0, runs: runs && { ...runs, at: 0 }, recovery, sel, v: viewNow() });
+    const key = JSON.stringify({ ...s, at: 0, runs: runs && { ...runs, at: 0 }, recovery, ready: [...ready.entries()].map(([k, v]) => [k, v.length]), sel, v: viewNow() });
     if (key === lastKey) return;
     lastKey = key;
     machines = Machines.merge(s, runs);
@@ -562,6 +593,8 @@
       if (q.ok) runs = await q.json();
       if (k?.ok) recovery = await k.json();
       const s = await r.json();
+      // Each machine's Ready to clean rows, for the bar's Apply and the lists under it.
+      await Promise.all((s.autoclean?.machines ?? []).map(async (m) => { try { const v = await (await fetch(`/api/storage/cleanup?machine=${encodeURIComponent(m.host)}`)).json(); ready.set(m.host, v.ready ?? []); } catch { /* keep the last */ } }));
       if (root) render(s);
       if (root && !resumed) { resumed = true; resumeFind(); }
     } catch (e) {

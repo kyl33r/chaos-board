@@ -86,7 +86,7 @@ async function renderPage(search: string, stored: string | null = null, c = comp
   const only: (string[] | null)[] = [];
   const settings: Record<string, unknown> = { "page.resources.machine": stored ?? "" }; // PageState's values (public/uistate.js)
   const location = { search, href: `http://board.test/fleet/resources${search}`, hash: "" };
-  const body = { "/api/compute": c, "/api/runs": runs(), "/api/procs": procs() } as Record<string, unknown>;
+  const body = { "/api/compute": c, "/api/runs": runs(), "/api/procs": procs(), "/api/storage/cleanup": (c as any).__ready ?? { ready: [] } } as Record<string, unknown>;
   const ctx: any = vm.createContext({
     h: (t: string, a: Record<string, any> = {}, ...k: any[]) => el(t, a ?? {}, k), location, URL, URLSearchParams, JSON, Math, Date, Number, String, Object, Array, Set, Map, Promise, console,
     history: { state: null, replaceState: (_s: unknown, _t: string, u: URL) => { location.search = u.search; location.href = String(u); } },
@@ -98,7 +98,7 @@ async function renderPage(search: string, stored: string | null = null, c = comp
     ProbeTimes: { block: () => null }, Jump: { register: () => {} }, document: { createElementNS: () => el("svg") },
   });
   ctx.globalThis = ctx;
-  for (const f of ["fleet-health.js", "machines.js", "pages/compute.js"]) vm.runInContext(readFileSync(`${root}/public/${f}`, "utf8"), ctx, { filename: f });
+  for (const f of ["fleet-health.js", "machines.js", "cleanup-list.js", "pages/compute.js"]) vm.runInContext(readFileSync(`${root}/public/${f}`, "utf8"), ctx, { filename: f });
   const page = el("main");
   ctx.Pages.compute.mount(page);
   for (let i = 0; i < 10 && !all(page, cls("machine")).length; i++) await new Promise((r) => setTimeout(r, 5));
@@ -181,11 +181,11 @@ test("the bar: Scan now is a secondary button with what is at stake (the scan ru
   const bar = all(page, cls("cbar"))[0];
   const find = all(bar, (n) => n.attrs.id === "cleanup-find")[0];
   expect(find.attrs.class).toBe("secondary");
-  expect(text(find)).toBe("Apply nowreclaimable 134 GB · 3d ago");
+  expect(text(find)).toBe("Scan nowreclaimable 134 GB · 3d ago");
   const pill = (k: string) => text(all(bar, (n) => n.tag === "button" && n.attrs["data-machine"] === k)[0]);
   expect(pill("build-1")).toContain("disk okreclaimable 64.0 GB");
   expect(pill("gpu-box")).toContain("disk low");
-  for (const b of all(bar, (n) => n.tag === "button")) expect(b.attrs.class === "primary" ? b.attrs.id : null).toBeOneOf([null, "cleanup-all"]);
+  for (const b of all(bar, (n) => n.tag === "button")) expect(b.attrs.class === "primary" ? b.attrs.id : null).toBeOneOf([null, "cleanup-apply"]);
 });
 
 test("the bar says what auto-clean did on each machine and links its cleanup page; no request step shows", async () => {
@@ -210,7 +210,7 @@ test("the three bar actions say what they do: labels, tooltips, the last measure
   const { page } = await renderPage("?m=nas", null, c, () => new Promise((r) => { finish = r; }));
   const btn = (id: string) => all(all(page, cls("cbar"))[0], (n) => n.attrs.id === id)[0];
   expect([btn("cleanup-find"), btn("measure-folders"), btn("refresh-status")].map((b) => [text(b).replace(/reclaimable.*/, ""), b.attrs.title])).toEqual([
-    ["Apply now", "scans and cleans the safe classes now (auto-clean's rules, a recovery card before each delete); it also runs by itself every few hours; what needs you is on each machine's cleanup page"],
+    ["Scan now", "scans again now (it also scans by itself every few hours); it lists what is safe to clean, Apply cleans what is ticked"],
     ["Measure folders", "walks the disk to find the biggest folders on nas; can take minutes; shows where space goes, does NOT decide what is removable"],
     ["Refresh status", "re-reads fleetq and probes the machines now; seconds; the page also refreshes on its own"],
   ]);
@@ -221,3 +221,24 @@ test("the three bar actions say what they do: labels, tooltips, the last measure
   expect(all(page, cls("cprogress")).map(text)).toEqual(["Measuring folders on nas: 0s so far; a disk walk can take minutes"]);
   finish({ ok: false });
 });
+
+test("Ready to clean: the rows the last scan listed, every one ticked; Apply in the bar cleans what stays ticked, with no new scan", async () => {
+  const G = 2 ** 30;
+  const c: any = compute();
+  c.autoclean = { on: true, every_h: 6, machines: [{ host: "ci-build-1", scanning: false, age_s: 600, next_at: null, last: { ok: true, needs: 0, ready: 2, cleaned: null }, auto: { on: false, why: "storage.autoclean is off", line: "" } }] };
+  c.__ready = { ready: [
+    { id: "fq:jobs/a", section: "ready", cls: "fleetq job", label: "fleetq job jobs/a", path: "/w/jobs/a", bytes: 2 * G, age_d: 4, why: "idle 4 d, not pinned, not in use" },
+    { id: "fq:jobs/b", section: "ready", cls: "fleetq job", label: "fleetq job jobs/b", path: "/w/jobs/b", bytes: G, age_d: 5, why: "idle 5 d, not pinned, not in use" }] };
+  const calls: unknown[] = [];
+  const { page } = await renderPage("?m=build-1", null, c, async (...a) => { calls.push(a.slice(0, 2)); return { ok: true, result: {} }; });
+  const btn = () => all(page, (n) => n.attrs.id === "cleanup-apply")[0];
+  expect(text(btn())).toBe("Apply (2, 3.0G)");
+  expect(btn().attrs.class).toBe("primary");
+  const box = all(page, (n) => n.tag === "input" && n.attrs["aria-label"] === "clean fleetq job jobs/b")[0];
+  expect(box.attrs.checked).toBe(true);
+  box.attrs.onchange({ target: { checked: false } });
+  expect(text(btn())).toBe("Apply (1, 2.0G)");
+  await btn().attrs.onclick();
+  expect(calls).toEqual([["storage.apply", { machine: "ci-build-1", items: ["fq:jobs/a"] }]]);
+});
+

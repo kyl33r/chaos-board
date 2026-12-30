@@ -230,42 +230,39 @@ for every class; at most 14 days, revocable, ledgered), which auto-clean then ru
 ledger row and a notification. Never board-run, because they need a choice or a quit app: VS Code extensions and its
 caches, per-app `~/Library/Caches` folders, Codex runtime downloads; they show under Needs you with Open in terminal.
 
-**Auto-clean** (`storage-autoclean.ts`, on the owner's word: "no need for filing, it should just instantly start
-cleaning up"). Every `storage.autoscan_h` hours (default 6) per machine, and sooner when the machine's main disk is
-under its floor (any state but ok) or fleetq's NEEDS-DISK notice is there (never sooner than `storage.autoscan_gap_m`,
-30 minutes, after the last scan), the board scans every machine at once (`storage candidates` with the known caches,
-CI scratch and fleetq's archives, `du` niced) and, while `storage.autoclean` is on (default; `storage.autoclean_off`
-lists machines that only get listed), deletes the safe classes at once, a recovery card before each path:
+**The cleanup scan and Apply** (`storage-autoclean.ts`). Every `storage.autoscan_h` hours (default 6) per machine,
+and sooner when the machine's main disk is under its floor (any state but ok) or fleetq's NEEDS-DISK notice is there
+(never sooner than `storage.autoscan_gap_m`, 30 minutes, after the last scan), the board scans every machine at once
+(`storage candidates` with the known caches, CI scratch and fleetq's archives, `du` niced) and lists what is safe to
+clean under **Ready to clean**:
 
-| Class | Goes after | Never |
+| Class | Listed after | Never |
 |---|---|---|
 | fleetq job folder of a finished job | `storage.autoclean_job_d` idle days (2) | a workspace a job uses, anything pinned |
 | fleetq repo cache, fleetq archive, CI scratch | `storage.autoclean_age_d` idle days (7) | a folder holding unpushed commits or uncommitted changes (its card read refuses it) |
-| board-run caches (see "Caches the board clears"), by the tool's own command | every scan, for the classes an owner's grant names | while a fleetq job runs on the machine |
+| board-run caches (see "Caches the board clears"), by the tool's own command | over 256 MB | while a fleetq job runs on the machine |
 
-A git worktree, a clone and a fleetq lane are never auto-cleaned. Each batch is one ledger row (basis: the owner's
-word) and one notification item ("cleaned 31 GB on mini: 214 fleetq workspaces cleaned, 3 archives purged"). Inside,
-a batch is an internal clean request applied at once (the same checks, cards, df and run record as an owner's apply);
-nothing is filed for anyone. A machine whose scan fails is retried at its next time, with one log line when it starts
-failing and one when it recovers; `storage.autoscan_h = 0` stops the scan and the views say so.
+**Apply** cleans what is listed, on the owner's word ("just one apply button manually is enough to clean listed
+items"): every row starts ticked, untick what should stay, press Apply (on the Resources bar for the selected machines,
+or on a machine's cleanup page; `chaos storage apply <machine> [--items id,…] [--dry-run]`). There is no new scan:
+Apply freezes the ticked rows into an internal clean request and applies it at once, so each row is checked again (in
+use, pinned, used since, changed, unique work: such a row stays and says why) and a recovery card is written before
+each delete. Each Apply is one ledger row (basis: that word) and one notification ("cleaned 31 GB on mini: 214 fleetq
+workspaces cleaned"); what went leaves the list until the next scan. A git worktree, a clone and a fleetq lane are
+never listed there. `storage.autoclean` (off by default; `storage.autoclean_off` lists machines it skips) makes each
+scan also clean the ready rows by itself. A machine whose scan fails is retried at its next time, with one log line
+when it starts failing and one when it recovers; `storage.autoscan_h = 0` stops the scan and the views say so.
 
-**The cleanup page** of each machine, `/work/compute/<machine>/cleanup` (linked from the Compute card, the Resources
-bar and the Health card), shows free disk against its floor and how long until full at the current pace, then what
-auto-clean left, by criticality: **Needs you** (worktrees and clones holding unpushed commits or changes, clean old
-worktrees, idle fleetq lanes, folders over 20 GB nothing on the board explains; never auto-deleted), with **Keep**
-(`chaos storage keep`), **Clean with recovery bundle** (copies `chaos storage clean-path <machine> <path> --apply`, the
-owner at a terminal: the card with a bundle of the unpushed commits and a patch of the changes, then `git worktree
-remove --force`; the branch stays) and **Open in terminal**; **Will clean next run** (safe, under its age); **Recently
-cleaned** (30 days, each with Restore, which copies `chaos storage restore <path> --apply`); and what you kept.
-Every action is a button on the page, with no terminal step: **Apply now** (header; also on Resources) scans the
-machine and cleans the safe classes at once under auto-clean's rules, a card before each delete; **Clear now** on a
-cache clears it at once when a grant covers its class (the grant is the authority) and is otherwise the owner's click;
-**Clean with recovery bundle** and an ungranted **Clear now** are the owner's: they go with this browser's owner
-session (`POST /api/storage/owner`, its cookie and CSRF token, `owner-session.ts`), and without one the page says to
-run `chaos owner login` once in a terminal of your own; **Restore** brings a card back into a fresh folder. A **dry
-run** switch makes every button say what it would do and delete nothing (`storage find --dry-run`).
-`chaos storage autoclean [<machine>]` prints the same. The Board's Health card has one row per machine: "auto-clean on
-for mini (…)" or "off" with why and the line that turns it on.
+**The cleanup page** of each machine, `/work/compute/<machine>/cleanup` (linked from the Resources bar and the
+Health card), shows free disk against its floor and how long until full at the current pace, then, by criticality:
+**Needs you** (worktrees and clones holding unpushed commits or changes, clean old worktrees, idle fleetq lanes,
+folders over 20 GB nothing on the board explains, caches that need a quit app; never cleaned by Apply), with **Keep**
+(`chaos storage keep`), **Clean with recovery bundle** (the owner's: this browser's owner session, `POST
+/api/storage/owner`; without one the page says to run `chaos owner login` once; the card with a bundle of the unpushed
+commits and a patch of the changes, then `git worktree remove --force`, the branch stays) and **Open in terminal**;
+**Ready to clean** with its ticks and **Apply**; **Recently cleaned** (30 days, each with **Restore**, into a fresh
+folder); and what you kept. **Scan now** scans again at once. A **dry run** switch makes Apply say what it would do
+and delete nothing. `chaos storage autoclean [<machine>]` prints the same.
 
 **On the Resources page.** Each machine's row in the bar says what the last scan did and when ("cleaned 31 GB ·
 3 need you · 2h ago · next scan in 4h") with a link to its cleanup page. **Scan now** (secondary) runs the same scan at once on the selected
