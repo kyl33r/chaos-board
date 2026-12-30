@@ -44,6 +44,21 @@ know. Back up before upgrading across a schema change: `chaos backup create`.
 |---|---|---|
 | 1 | 0.2.0 | First numbered schema: everything up to 0.2.0, including focus closes, close requests and close notices, and storage (`storage_samples`, `storage_scans`, `storage_clean_requests`). |
 
+## Preview a change before it lands
+
+To look at a branch on real data without touching the live board, serve the branch's checkout read-only against a
+copy of the database:
+
+```sh
+mkdir -p /tmp/board-preview && sqlite3 "$(chaos status --json | jq -r .db)" ".backup /tmp/board-preview/board.db"
+CHAOS_PREVIEW=1 CHAOS_DB=/tmp/board-preview/board.db CHAOS_DATA_DIR=/tmp/board-preview bun cli.ts serve --port 4900
+```
+
+A preview runs no loop (no import, pane sync, process poller, identity checks or grant sweeps) and refuses every
+request but a GET and the few read ops the pages load with (403 "preview: read only"), so no button reaches a pane, a
+host or a store. `/api/health` says `preview: true` and the Board shows a "preview" chip. What the poller would add
+(CPU per machine, fresh process reads) shows as of the copy.
+
 ## Seeing a change on your own board
 
 The live board runs from its own checkout, so a change merged to main can be seen there at once, without a

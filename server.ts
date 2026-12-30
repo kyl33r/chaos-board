@@ -40,6 +40,19 @@ export const OLD_URLS: Record<string, string> = {
   "/denied": "/approvals#denied", "/system/permissions": "/approvals#denied", "/permissions": "/approvals#denied",
 };
 
+/** Is this server a read-only preview (CHAOS_PREVIEW=1)? */
+export const PREVIEW = () => process.env.CHAOS_PREVIEW === "1";
+
+/** The ops a preview answers over POST /api/op: what the pages read as they load. Everything else is refused. */
+const PREVIEW_OPS = new Set(["settings.list", "settings.get", "kinds", "panes.audit"]);
+async function readOnlyOp(req: Request): Promise<boolean> {
+  if (new URL(req.url).pathname !== "/api/op") return false;
+  try {
+    const { op } = (await req.clone().json()) as { op?: string };
+    return PREVIEW_OPS.has(String(op)) && !COMMANDS.find((x) => x.name === op)?.write;
+  } catch { return false; }
+}
+
 export function serve(port: number) {
   const db = open();
   const version = codeVersion(); // the source this process runs; chaos up compares it with the files on disk
@@ -55,22 +68,29 @@ export function serve(port: number) {
   try { Bun.spawn(["cmux", "identify", "--json"], { stdout: "ignore", stderr: "ignore" }).exited.then((c) => (cmuxOk = c === 0)).catch(() => (cmuxOk = false)); } catch { cmuxOk = false; }
   for (const b of auditTags(db)) console.warn(`tag audit: ${b.shown}: ${b.problem} (rename with: chaos tag rename)`);
   let res: Resources = { hosts: [], status: { lines: [], at: null }, at: 0 };
-  const refreshRes = () => resources().then((r) => (res = r)).catch(() => {});
-  refreshRes();
-  setInterval(refreshRes, 30_000);
-  runImport(db).catch((e) => console.error("import", e));
-  setInterval(() => runImport(db).catch((e) => console.error("import", e)), 60_000);
-  setInterval(() => syncPanes(db).catch(() => {}), 10_000);
-  // Identity checks (docs/identities.md): read-only status per login, each at most every identity.check_h.
-  const checkIds = () => import("./identities").then((m) => m.verifyIdentities(db, { due: true })).catch((e) => console.error("identity checks", e));
-  setTimeout(checkIds, 60_000);
-  setInterval(checkIds, 15 * 60_000);
-  // Grant expiries (grant-ledger.ts): a grant whose end passed gets its own ledger row, once.
-  const sweepGrants = () => import("./grant-ledger").then((m) => m.sweepExpiries(db)).catch((e) => console.error("grant expiries", e));
-  setTimeout(sweepGrants, 5_000);
-  setInterval(sweepGrants, 60_000);
-  ensureToken(); // launchers on this machine POST /api/runs/* with it (docs/runs.md)
-  startPoller(db); // processes per machine, every procs.poll_s (docs/processes.md)
+  // A preview (CHAOS_PREVIEW=1, docs/releasing.md "Preview a change"): a copy of a board served read-only to look at a
+  // change before it lands. No loop runs (no import, pane sync, poller, identity checks or grant sweeps) and nothing
+  // writes: every request but a GET and a read op is refused, so no button reaches a pane, a host or a store.
+  const preview = PREVIEW();
+  if (!preview) startLoops();
+  function startLoops() {
+    const refreshRes = () => resources().then((r) => (res = r)).catch(() => {});
+    refreshRes();
+    setInterval(refreshRes, 30_000);
+    runImport(db).catch((e) => console.error("import", e));
+    setInterval(() => runImport(db).catch((e) => console.error("import", e)), 60_000);
+    setInterval(() => syncPanes(db).catch(() => {}), 10_000);
+    // Identity checks (docs/identities.md): read-only status per login, each at most every identity.check_h.
+    const checkIds = () => import("./identities").then((m) => m.verifyIdentities(db, { due: true })).catch((e) => console.error("identity checks", e));
+    setTimeout(checkIds, 60_000);
+    setInterval(checkIds, 15 * 60_000);
+    // Grant expiries (grant-ledger.ts): a grant whose end passed gets its own ledger row, once.
+    const sweepGrants = () => import("./grant-ledger").then((m) => m.sweepExpiries(db)).catch((e) => console.error("grant expiries", e));
+    setTimeout(sweepGrants, 5_000);
+    setInterval(sweepGrants, 60_000);
+    ensureToken(); // launchers on this machine POST /api/runs/* with it (docs/runs.md)
+    startPoller(db); // processes per machine, every procs.poll_s (docs/processes.md)
+  }
 
   const server = Bun.serve({
     hostname: CONFIG.bind,
@@ -78,6 +98,7 @@ export function serve(port: number) {
     idleTimeout: 30, // SSE streams ping every 8 s
     async fetch(req) {
       const url = new URL(req.url);
+      if (preview && req.method !== "GET" && req.method !== "HEAD" && !(await readOnlyOp(req))) return Response.json({ error: "preview: read only (this board is a copy shown before a change lands)", code: "forbidden" }, { status: 403 });
       // The page's token, again (after a restart or a daily rotation): same-origin pages only.
       if (url.pathname === "/api/ui-nonce") return req.headers.get("sec-fetch-site") === "same-origin" ? Response.json({ nonce: uiToken() }, { headers: NO_CACHE }) : Response.json({ error: "not found" }, { status: 404 });
       // chaos up / status: is this the board, and is it well?
@@ -88,7 +109,7 @@ export function serve(port: number) {
         const l = loadRules(db);
         return Response.json({ path: l.path, exists: l.exists, mode: l.mode, trusted: l.trusted, rules: { allow: l.file.allow, ask: l.file.ask, deny: l.file.deny }, journal: { needs_review: journal.needsReview(db), chain: journal.verify(db) } }, { headers: NO_CACHE });
       }
-      if (url.pathname === "/api/health") return Response.json({ ok: true, product: PRODUCT.name, pid: process.pid, port, db: DB_PATH, started_at: startedAt, build: BUILD, version, release: RELEASE, label, schema: SCHEMA, cmux: cmuxOk, service: underService() ? "service" : "by hand" }, { headers: NO_CACHE });
+      if (url.pathname === "/api/health") return Response.json({ ok: true, product: PRODUCT.name, pid: process.pid, port, db: DB_PATH, started_at: startedAt, build: BUILD, version, release: RELEASE, label, schema: SCHEMA, cmux: cmuxOk, service: underService() ? "service" : "by hand", ...(preview ? { preview: true } : {}) }, { headers: NO_CACHE });
       // The Compute page is open: read processes at procs.poll_s. The Board's glance (?glance=1) reads the same data at the
       // poller's own pace, so it never speeds the poller up.
       if ((url.pathname === "/api/compute" || url.pathname === "/api/runs") && !url.searchParams.has("glance")) noteWatch();
