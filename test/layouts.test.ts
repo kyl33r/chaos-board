@@ -53,7 +53,7 @@ describe("the diff from the default preset", () => {
     expect(() => L.check([], "desktop", defs)).toThrow(/an object/);
   });
   test("the phone is one column in the desktop's reading order", () => {
-    const desk = L.merge(L.defaults("desktop"), { goals: { y: 0 } }, 12);
+    const desk = L.merge(L.defaults("desktop"), { goals: { y: 0 }, compute: { y: 7 } }, 12);
     const phone = L.defaults("phone", desk);
     expect(phone.every((p: any) => p.x === 0 && p.w === 1)).toBe(true);
     expect(L.order(phone)[0].id).toBe("goals");

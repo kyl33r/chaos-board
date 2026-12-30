@@ -37,3 +37,9 @@
 .gllive { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .glayout .ui-resizable-handle { opacity: 0; }
 .glayout.editing .grid-stack-item:hover .ui-resizable-handle, .glayout.editing .grid-stack-item:focus-within .ui-resizable-handle { opacity: 1; }
+
+/* autosave (public/autosave.js) */
+.autosave { font-size: 0.8em; color: var(--muted); transition: opacity 0.6s; white-space: nowrap; }
+.autosave[data-state="saved"] { color: var(--ok); }
+.autosave[data-state="error"] { color: var(--err); }
+.autosave.faded { opacity: 0; }

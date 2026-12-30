@@ -8,7 +8,7 @@ const root = `${import.meta.dir}/..`;
 const tracked = Bun.spawnSync(["git", "ls-files"], { cwd: root }).stdout.toString().split("\n").filter(Boolean);
 
 test("no deployment literals in product code (only defaults.ts may hold neutral defaults)", () => {
-  const code = tracked.filter((f) => /\.(ts|js|html|css)$/.test(f) && !f.startsWith("test/") && !f.startsWith("scripts/") && f !== "defaults.ts");
+  const code = tracked.filter((f) => /\.(ts|js|html|css)$/.test(f) && !f.startsWith("test/") && !f.startsWith("scripts/") && !f.startsWith("public/vendor/") && f !== "defaults.ts"); // vendor: third-party files as published (test/vendor.test.ts)
   const RULES: [string, RegExp][] = [
     ["home path", /\/(Users|home)\/[a-z]/],
     ["cmux surface id", /surface:\d{3,}/],

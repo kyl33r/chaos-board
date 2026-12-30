@@ -2,8 +2,8 @@
 // (gridstack.js, public/vendor/). The Board page hands its widget registry to BoardLayout.render(); with the default
 // layout and Customize off it answers false and the page draws its own rows, so nothing changes for a viewer who never
 // customizes. Customize (off by default) turns the widgets into a grid: drag to move, drag an edge or corner to resize,
-// × to hide, the catalogue to add one back, arrows to move and Shift+arrows to resize from the keyboard, then Save or
-// Cancel. Each breakpoint (desktop, laptop, phone) keeps its own layout. Layouts live in the board's database per user
+// × to hide, the catalogue to add one back, arrows to move and Shift+arrows to resize from the keyboard. Every change
+// saves itself (public/autosave.js); Undo and History step back, Done ends Customize. Each breakpoint (desktop, laptop, phone) keeps its own layout. Layouts live in the board's database per user
 // (GET/PUT /api/layouts, the layout.* ops), as a diff from the default preset (public/layout-core.js); with no server
 // identity they live in this browser instead.
 (() => {
@@ -56,30 +56,35 @@
       return true;
     } finally { busy = false; }
   }
+  /** Save one breakpoint's diff: to the board's db, or to this browser. Throws or answers false when it didn't land. */
   async function persist(bp, diff) {
-    if (!S.local) return act("layout.save", { breakpoint: bp, diff }, `layout saved (${L.BP[bp].label.toLowerCase()})`);
-    const d = localDiffs();
-    if (L.changes(diff)) d[bp] = diff; else delete d[bp];
-    try { localStorage.setItem(LOCAL_KEY, JSON.stringify(d)); } catch { toast("couldn't save the layout in this browser", "err"); return false; }
-    resolveLocal();
-    toast("layout saved in this browser");
-    return true;
+    if (S.local) {
+      const d = localDiffs();
+      if (L.changes(diff)) d[bp] = diff; else delete d[bp];
+      localStorage.setItem(LOCAL_KEY, JSON.stringify(d));
+      resolveLocal();
+      return true;
+    }
+    const r = await op("layout.save", { breakpoint: bp, diff }, { refresh: false, quiet: true });
+    if (r.ok) S.layouts[bp] = r.result;
+    return r.ok;
   }
+  // Every change saves itself: optimistic, debounced, retried (public/autosave.js); `status` says so in the bar.
+  let status = null;
+  const saver = globalThis.Autosave?.create({ delay: 500, onState: (st, info) => status?.show(st, info), save: ({ bp, diff }) => persist(bp, diff) });
+  addEventListener("pagehide", () => saver?.flush());
 
   // ---- edit mode ----
   function start() { Object.assign(S, { editing: true, draft: null, draftBp: null, dirty: false }); redraw(); }
-  function stop() { Object.assign(S, { editing: false, draft: null, draftBp: null, dirty: false }); redraw(); }
-  async function saveDraft() {
-    const bp = S.draftBp;
-    if (!bp || !S.draft) return stop();
-    if (await persist(bp, L.diff(defsFor(bp), S.draft))) stop();
-  }
+  async function stop() { await saver?.flush(); Object.assign(S, { editing: false, draft: null, draftBp: null, dirty: false }); redraw(); }
+  /** After a step back (undo, restore, reset, a preset): the draft starts again from the saved layout. */
+  const fresh = () => { S.draft = null; S.draftBp = null; gridSig = ""; redraw(); };
   async function resetBp() {
     const bp = bpNow();
-    const ok = S.local ? await persist(bp, {}) : await act("layout.reset", { breakpoint: bp }, `${L.BP[bp].label.toLowerCase()} layout reset to the default (undo brings it back)`);
-    if (ok) stop();
+    saver?.cancel();
+    if (S.local ? await persist(bp, {}) : await act("layout.reset", { breakpoint: bp }, `${L.BP[bp].label.toLowerCase()} layout back to the default (Undo brings yours back)`)) fresh();
   }
-  async function undoBp() { if (await act("layout.undo", { breakpoint: bpNow() }, "undone")) stop(); }
+  async function undoBp() { await saver?.flush(); if (await act("layout.undo", { breakpoint: bpNow() }, "undone")) fresh(); }
 
   /** Read the grid's places into the draft (after a drag, a resize or a key). */
   function syncDraft() {
@@ -88,6 +93,7 @@
     S.draft = S.draft.map((p) => { const n = at.get(p.id); return n ? { ...p, x: n.x, y: n.y, w: n.w, h: n.h } : p; });
     S.dirty = true;
     for (const el of grid.getGridItems()) { const n = el.gridstackNode, s = el.querySelector(".glsize"); if (n && s) s.textContent = `${n.w}×${n.h}`; }
+    saver?.queue({ bp: S.draftBp, diff: L.diff(defsFor(S.draftBp), S.draft) });
   }
   const where = (p) => `${L.widget(p.id)?.title ?? p.id}: column ${p.x + 1}, row ${p.y + 1}, ${p.w} wide, ${p.h} tall`;
   function hide(id) {
@@ -129,18 +135,18 @@
       el.append(h("div", { class: "glhandle" },
         h("span", { class: "glname" }, w.title),
         h("span", { class: "glsize" }, `${p.w}×${p.h}`),
-        h("button", { type: "button", class: "glhide", title: `hide ${w.title}`, "aria-label": `hide ${w.title}`, onclick: (e) => { e.stopPropagation(); hide(p.id); } }, "×")));
+        h("button", { type: "button", class: "glhide", "data-op": "layout.save", title: `hide ${w.title}`, "aria-label": `hide ${w.title}`, onclick: (e) => { e.stopPropagation(); hide(p.id); } }, "×")));
     }
     return el;
   }
   function presetPicker() {
     if (S.local) return null;
-    const sel = h("select", { class: "chip", "aria-label": "switch to a preset", title: "switch every breakpoint to a saved preset" },
+    const sel = h("select", { class: "chip", "data-op": "layout.preset.use", "aria-label": "switch to a preset", title: "switch every breakpoint to a saved preset" },
       h("option", { value: "" }, S.presets.length ? "Presets…" : "no presets yet"),
       ...S.presets.map((p, i) => h("option", { value: String(i) }, p.from ? `${p.name} (from ${p.from})` : p.name)));
     sel.onchange = async () => {
       const p = S.presets[Number(sel.value)];
-      if (p && await act("layout.preset.use", { name: p.name, ...(p.from ? { from: p.from } : {}) }, `switched to preset ${p.name}`)) stop();
+      if (p && await act("layout.preset.use", { name: p.name, ...(p.from ? { from: p.from } : {}) }, `switched to preset ${p.name}`)) fresh();
     };
     return sel;
   }
@@ -162,35 +168,36 @@
     const d = h("details", { class: "glmenu" }, h("summary", { class: "chip", title: "earlier versions of this breakpoint's layout" }, "History"), list);
     d.addEventListener("toggle", async () => {
       if (!d.open) return;
+      await saver?.flush();
       const r = await op("layout.history", { breakpoint: bpNow(), limit: 15 }, { quiet: true, refresh: false });
       const vs = r.ok ? r.result.versions : [];
-      list.replaceChildren(...(vs.length ? vs.map((v) => h("button", { type: "button", class: "glver", disabled: v.current, title: v.current ? "the layout now" : "put this version back",
-        onclick: async () => { if (await act("layout.restore", { version: v.version }, `version ${v.version} restored`)) stop(); } },
+      list.replaceChildren(...(vs.length ? vs.map((v) => h("button", { type: "button", class: "glver", "data-op": "layout.restore", disabled: v.current, title: v.current ? "the layout now" : "put this version back",
+        onclick: async () => { await saver?.flush(); if (await act("layout.restore", { version: v.version }, `version ${v.version} restored`)) fresh(); } },
       `${new Date(v.at * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })} · ${v.what} · ${v.changes ? `${v.changes} widget${v.changes === 1 ? "" : "s"} changed` : "default"}${v.current ? " · now" : ""}`)) : [h("span", { class: "muted" }, "no saved versions yet")]));
     });
     return d;
   }
   function editBar(bp) {
     const b = L.BP[bp];
+    status ??= globalThis.Autosave?.chip() ?? null;
     return h("div", { class: "gledit", role: "toolbar", "aria-label": "Customize the Board" },
-      h("button", { type: "button", class: "chip glsave", onclick: saveDraft, title: "keep this layout" }, "Save"),
-      h("button", { type: "button", class: "chip", onclick: stop, title: "drop these changes" }, "Cancel"),
-      h("span", { class: "glsep" }),
-      h("button", { type: "button", class: "chip", onclick: resetBp, title: `back to the default ${b.label.toLowerCase()} layout, now (undo brings it back)` }, "Reset to default"),
-      S.local ? null : h("button", { type: "button", class: "chip", onclick: undoBp, disabled: !S.layouts[bp]?.custom && !S.layouts[bp]?.updated_at, title: "undo the last saved change" }, "Undo"),
+      h("button", { type: "button", class: "chip glsave", "data-op": "layout.save", onclick: stop, title: "stop arranging (every change is already saved)" }, "Done"),
+      S.local ? null : h("button", { type: "button", class: "chip", "data-op": "layout.undo", onclick: undoBp, title: "undo the last change" }, "Undo"),
       historyMenu(),
+      h("button", { type: "button", class: "chip", "data-op": "layout.reset", onclick: resetBp, title: `back to the default ${b.label.toLowerCase()} layout (Undo brings yours back)` }, "Reset to default"),
       h("span", { class: "glsep" }),
       presetPicker(),
-      S.local ? null : h("button", { type: "button", class: "chip", onclick: savePreset }, "Save as preset"),
-      S.local ? null : h("button", { type: "button", class: "chip", onclick: sharePreset, disabled: !S.presets.some((p) => !p.from) }, "Share preset"),
-      h("span", { class: "glhint muted" }, `${b.label} layout · ${b.columns} column${b.columns === 1 ? "" : "s"}${S.local ? " · saved in this browser" : ""} · drag to move, edges to resize`));
+      S.local ? null : h("button", { type: "button", class: "chip", "data-op": "layout.preset.save", onclick: savePreset }, "Save as preset"),
+      S.local ? null : h("button", { type: "button", class: "chip", "data-op": "layout.preset.share", onclick: sharePreset, disabled: !S.presets.some((p) => !p.from) }, "Share preset"),
+      status?.el ?? null,
+      h("span", { class: "glhint muted" }, `${b.label} · ${b.columns} column${b.columns === 1 ? "" : "s"}${S.local ? " · saved in this browser" : ""} · drag to move, edges to resize, saves as you go`));
   }
   let tray = null;
   function drawCatalogue() {
     if (!tray) return;
     const hidden = S.draft.filter((p) => p.hidden && build(p.id));
     tray.replaceChildren(h("span", { class: "gltitle" }, "Widgets"),
-      ...(hidden.length ? hidden.map((p) => { const w = L.widget(p.id); return h("button", { type: "button", class: "chip gladd", title: w.summary, onclick: () => add(p.id) }, `+ ${w.title}`); })
+      ...(hidden.length ? hidden.map((p) => { const w = L.widget(p.id); return h("button", { type: "button", class: "chip gladd", "data-op": "layout.save", title: w.summary, onclick: () => add(p.id) }, `+ ${w.title}`); })
         : [h("span", { class: "muted" }, "every widget is on the board; × on one hides it")]));
   }
 
@@ -260,9 +267,9 @@
   }
   /** The Customize chip in the glance's tools. */
   function toggle() {
-    if (S.editing) return h("span", { class: "chip glon", "aria-pressed": "true", title: "Save or Cancel in the bar to finish" }, "Customizing");
+    if (S.editing) return h("button", { type: "button", class: "chip glon", "data-op": "layout.save", "aria-pressed": "true", title: "stop arranging (every change is already saved)", onclick: stop }, "Customizing");
     const custom = S.layouts[bpNow()]?.custom;
-    return h("button", { type: "button", class: "chip", "data-op": "layout.save", "aria-pressed": "false", title: `arrange the Board's widgets your way${custom ? " (yours now: Reset to default is inside)" : ""}`, onclick: start }, custom ? "Customize ✓" : "Customize");
+    return h("button", { type: "button", class: "chip", "data-op": "layout.save", "aria-pressed": "false", title: `arrange the Board's widgets: drag, resize, hide; it saves as you go${custom ? " (yours now: Reset to default is inside)" : ""}`, onclick: start }, custom ? "Customize ✓" : "Customize");
   }
 
   // Enter on a card opens its view; while customizing it must not (the glance's own key handler runs after this one).
