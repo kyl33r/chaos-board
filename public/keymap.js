@@ -57,6 +57,7 @@
     { id: "view.cycle", op: "view.url", group: "Tables", label: "cycle the view: list, columns, split", key: "v" },
     { id: "drawer.pin", op: "show", group: "Tables", label: "pin the detail drawer (split view)", key: "\\" },
     { id: "board.filter", op: "focus", group: "Tables", label: "filter the board (tag:a tag:b, tag:a,b, -tag:x)", key: "f" },
+    { id: "board.customize", op: "layout.save", group: "Tables", label: "customize the Board: drag, resize and hide its cards (again to finish)", key: "e" },
     // Go mode: the go.mode key, then one of these. They live in their own scope, so "g 3" never clashes with the
     // page key 3, and a go key may reuse any single key (public/gomode.js runs them; the which-key hint lists them).
     { id: "go.mode", op: "ui:go", group: "Pages", label: "go mode: then a key below (Groups, Pages); Esc cancels", key: "g", global: true },

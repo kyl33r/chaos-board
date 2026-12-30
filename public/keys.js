@@ -319,6 +319,7 @@ document.addEventListener("keydown", (e) => {
     },
     "item.tags": () => need() && openTagPicker(it),
     "board.filter": () => { const el = document.getElementById("filter-input"); el.focus(); el.select(); },
+    "board.customize": () => globalThis.BoardLayout?.flip(),
     help: () => help.classList.toggle("open"),
   }[action];
   if (run) { e.preventDefault(); run(); }

@@ -5,7 +5,8 @@ Board shows where, never what the board holds.
 
 ## On the page
 
-**Customize** (the chip next to `comfortable` and `Map ↗`, off by default) turns the widgets into a grid:
+**Customize** (the pen button left of the ⚙ in the top bar, on the Board page, or the key `e`; off by default) turns
+the widgets into a grid; the pen stays pressed while you customize, and pressing it again (or `e`) finishes:
 
 | To | Mouse | Keyboard (a widget focused) |
 | --- | --- | --- |
@@ -15,7 +16,7 @@ Board shows where, never what the board holds.
 | Add back | `+ name` in the Widgets row | Tab to it, Enter |
 
 Every change saves itself: half a second after you let go, the layout is saved, and the bar says `saving…`, then
-`saved ✓` (fading out), or `not saved, retrying in N s` until it lands. **Done** (or the `Customizing` chip) ends
+`saved ✓` (fading out), or `not saved, retrying in N s` until it lands. **Done** (or the pen, or `e`) ends
 Customize. While customizing, a click arranges a card instead of opening its view. Each widget declares the smallest and largest size it reads well at; a resize stops there.
 
 The bar also holds:

@@ -1,7 +1,7 @@
 // Board layouts on the page (docs/board-layouts.md): the viewer's own arrangement of the Board's widgets, on a grid
 // (gridstack.js, public/vendor/). The Board page hands its widget registry to BoardLayout.render(); with the default
 // layout and Customize off it answers false and the page draws its own rows, so nothing changes for a viewer who never
-// customizes. Customize (off by default) turns the widgets into a grid: drag to move, drag an edge or corner to resize,
+// customizes. Customize (the pen left of the gear, or `e`; off by default) turns the widgets into a grid: drag to move, drag an edge or corner to resize,
 // × to hide, the catalogue to add one back, arrows to move and Shift+arrows to resize from the keyboard. Every change
 // saves itself (public/autosave.js); Undo and History step back, Done ends Customize. Each breakpoint (desktop, laptop, phone) keeps its own layout. Layouts live in the board's database per user
 // (GET/PUT /api/layouts, the layout.* ops), as a diff from the default preset (public/layout-core.js); with no server
@@ -75,8 +75,8 @@
   addEventListener("pagehide", () => saver?.flush());
 
   // ---- edit mode ----
-  function start() { Object.assign(S, { editing: true, draft: null, draftBp: null, dirty: false }); redraw(); }
-  async function stop() { await saver?.flush(); Object.assign(S, { editing: false, draft: null, draftBp: null, dirty: false }); redraw(); }
+  function start() { Object.assign(S, { editing: true, draft: null, draftBp: null, dirty: false }); syncPen(); redraw(); }
+  async function stop() { await saver?.flush(); Object.assign(S, { editing: false, draft: null, draftBp: null, dirty: false }); syncPen(); redraw(); }
   /** After a step back (undo, restore, reset, a preset): the draft starts again from the saved layout. */
   const fresh = () => { S.draft = null; S.draftBp = null; gridSig = ""; redraw(); };
   async function resetBp() {
@@ -265,17 +265,27 @@
     mount(root, bp, S.editing ? S.draft : lay.placements);
     return true;
   }
-  /** The Customize chip in the glance's tools. */
-  function toggle() {
-    if (S.editing) return h("button", { type: "button", class: "chip glon", "data-op": "layout.save", "aria-pressed": "true", title: "stop arranging (every change is already saved)", onclick: stop }, "Customizing");
-    const custom = S.layouts[bpNow()]?.custom;
-    return h("button", { type: "button", class: "chip", "data-op": "layout.save", "aria-pressed": "false", title: `arrange the Board's widgets: drag, resize, hide; it saves as you go${custom ? " (yours now: Reset to default is inside)" : ""}`, onclick: start }, custom ? "Customize ✓" : "Customize");
+  // The Customize button: the pen left of the gear in the top bar (public/index.html), pressed while customizing. Its
+  // tooltip names the key the keymap gives it (board.customize, `e` by default).
+  const pen = document.getElementById("customize-btn");
+  function syncPen() {
+    if (!pen) return;
+    const key = globalThis.Keymap?.keyFor?.("board.customize");
+    const k = key && key !== "none" ? ` (${Keymap.display(key)})` : "";
+    pen.setAttribute("aria-pressed", String(S.editing));
+    pen.title = S.editing ? `Done customizing${k}: every change is already saved` : `Customize the Board${k}`;
+    pen.setAttribute("aria-label", S.editing ? "Done customizing the Board" : "Customize the Board");
   }
+  /** Customize on, or off (the pen, its key). */
+  function flip() { (S.editing ? stop : start)(); }
+  pen?.addEventListener("click", flip);
+  document.addEventListener("settingschange", syncPen); // a changed keymap changes the tooltip
+  syncPen();
 
   // Enter on a card opens its view; while customizing it must not (the glance's own key handler runs after this one).
   addEventListener("keydown", (e) => { if (S.editing && e.key === "Enter" && wrap?.contains(e.target) && !e.target.closest("button, select, summary")) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
   let resizeT = 0;
   addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => { if (S.loaded && bpNow() !== gridBp && (gridBp || S.layouts[bpNow()]?.custom)) redraw(); }, 200); });
 
-  globalThis.BoardLayout = { render, toggle, start, stop, state: S, reload: () => load().then(redraw) };
+  globalThis.BoardLayout = { render, flip, start, stop, state: S, reload: () => load().then(redraw) };
 })();

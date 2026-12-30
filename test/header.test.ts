@@ -9,10 +9,10 @@ const K = (globalThis as any).Keymap;
 const root = `${import.meta.dir}/..`;
 const html = readFileSync(`${root}/public/index.html`, "utf8");
 
-test("the header holds the tabs, the sidebar's menu button, Settings and the clock: no other control", () => {
+test("the header holds the tabs, the sidebar's menu button, the Board's Customize pen, Settings and the clock: no other control", () => {
   const header = /<header>([\s\S]*?)<\/header>/.exec(html)![1];
   const ids = [...header.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
-  expect(ids).toEqual(["topnav", "nav-menu", "settings-link", "clock"]);
+  expect(ids).toEqual(["topnav", "nav-menu", "customize-btn", "settings-link", "clock"]); // the pen sits just left of the gear (the owner's ask)
   for (const gone of ["search-btn", "popout-btn", "theme-btn", "help-btn", 'id="palette"', "themepick"]) expect(html).not.toContain(gone);
 });
 

@@ -278,8 +278,7 @@
     return h("div", { class: "gtools" },
       D.health?.preview ? h("span", { class: "chip gpreview", title: "a copy of the board, read only: nothing you press here reaches a pane, a host or the live board" }, "preview") : null,
       h("button", { type: "button", class: "chip", "data-op": "settings.set", "aria-pressed": String(compact), title: "row density (ui.density)", onclick: () => saveSetting("ui.density", compact ? "comfortable" : "compact").then(render) }, compact ? "compact" : "comfortable"),
-      h("a", { "data-op": "game.map", class: "chip", href: "/game/map", title: "the Map page" }, "Map ↗"),
-      globalThis.BoardLayout?.toggle() ?? null);
+      h("a", { "data-op": "game.map", class: "chip", href: "/game/map", title: "the Map page" }, "Map ↗"));
   }
   function render() {
     if (!C) return;

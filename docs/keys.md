@@ -77,6 +77,7 @@ bottom (docs/layout.md, "Order"). The numbers below are the built-in order.
 | `v` | `view.cycle` | cycle the view: list, columns, split |
 | `\` | `drawer.pin` | pin the detail drawer (split view) |
 | `f` | `board.filter` | filter the board (tag:a tag:b, tag:a,b, -tag:x) |
+| `e` | `board.customize` | customize the Board: drag, resize and hide its cards (again to finish) |
 
 ## Go to
 
