@@ -27,7 +27,7 @@ export const CLASSES: Klass[] = [
   { id: "A4", kind: "gate", label: "config of shared systems: schedules (crontab, launchd), onboarding", commands: ["schedule add", "schedule rm", "schedule apply", "schedule label", "schedule source add", "schedule source rm", "onboarding", "resources memory apply", "resources cpu apply", "resources gpu apply", "identity run"] },
   { id: "A1", kind: "gate", label: "merges: a merge train runs under the owner's approval for its exact list", commands: ["train run"] },
   { id: "spawn", kind: "gate", label: "starting agent sessions: chaos spawn needs an exact allow rule", commands: ["spawn"] },
-  { id: "A5", kind: "gate", label: "acting on sessions and panes that aren't the caller's", commands: ["act"] },
+  { id: "A5", kind: "gate", label: "acting on sessions and panes that aren't the caller's", commands: ["act", "panes close", "panes merge"] },
   { id: "A7", kind: "gate", label: "deleting data or replacing it in bulk", commands: ["item purge", "table delete", "tag delete", "import json", "focus close", "focus reopen", "storage clean", "resources storage apply", "decide import", "media rm", "media clean"] },
   {
     id: "secret", kind: "secret", label: "secrets, permissions, settings, the board's OS service, backups: always an exact allow rule",
