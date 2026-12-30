@@ -19,6 +19,7 @@ const UI: Ctx = { actor: "ui", role: "owner" };
 const PANE: Ctx = { actor: "cli:web-ui", role: "agent" };
 db.run("INSERT OR IGNORE INTO panes (name) VALUES ('web-ui')");
 const place = (ps: any[], id: string) => ps.find((p) => p.id === id);
+const op = (name: string, a: Record<string, unknown>, c: Ctx): Promise<any> => call(db, name, a, c) as Promise<any>;
 
 describe("the diff from the default preset", () => {
   test("only what differs is stored, and merging it back gives the layout", () => {
@@ -65,30 +66,30 @@ describe("the diff from the default preset", () => {
 
 describe("layouts in the board db", () => {
   test("save, show and reset: reset deletes the diff and the default comes back", async () => {
-    const r = await call(db, "layout.save", { breakpoint: "desktop", diff: JSON.stringify({ goals: { y: 0 }, panes: { hidden: true } }) }, OWNER);
+    const r = await op("layout.save", { breakpoint: "desktop", diff: JSON.stringify({ goals: { y: 0 }, panes: { hidden: true } }) }, OWNER);
     expect(r).toMatchObject({ user: "owner", custom: true, changes: 2 });
-    const shown = await call(db, "layout.show", { breakpoint: "desktop" }, UI); // the board page is the owner too
+    const shown = await op("layout.show", { breakpoint: "desktop" }, UI); // the board page is the owner too
     expect(shown.diff).toEqual({ goals: { y: 0 }, panes: { hidden: true } });
     expect(place(shown.placements, "goals")).toMatchObject({ y: 0, changed: true });
-    expect(await call(db, "layout.reset", { breakpoint: "desktop" }, OWNER)).toEqual({ user: "owner", reset: ["desktop"] });
-    expect((await call(db, "layout.show", {}, OWNER)).custom).toBe(false);
+    expect(await op("layout.reset", { breakpoint: "desktop" }, OWNER)).toEqual({ user: "owner", reset: ["desktop"] });
+    expect((await op("layout.show", {}, OWNER)).custom).toBe(false);
   });
   test("each breakpoint keeps its own layout", async () => {
-    await call(db, "layout.save", { breakpoint: "laptop", diff: { spend: { hidden: true } } }, OWNER);
-    await call(db, "layout.save", { breakpoint: "phone", diff: { compute: { hidden: true } } }, OWNER);
-    const list = await call(db, "layout.list", {}, OWNER);
+    await op("layout.save", { breakpoint: "laptop", diff: { spend: { hidden: true } } }, OWNER);
+    await op("layout.save", { breakpoint: "phone", diff: { compute: { hidden: true } } }, OWNER);
+    const list = await op("layout.list", {}, OWNER);
     expect(list.layouts.map((l: any) => [l.breakpoint, l.changes])).toEqual([["phone", 1], ["laptop", 1], ["desktop", 0]]);
     expect(layouts.layoutOf(db, "owner", "desktop").custom).toBe(false);
-    expect(await call(db, "layout.reset", {}, OWNER)).toEqual({ user: "owner", reset: ["phone", "laptop"] });
+    expect(await op("layout.reset", {}, OWNER)).toEqual({ user: "owner", reset: ["phone", "laptop"] });
   });
   test("undo walks back through the versions, then to the default; restore puts a version back", async () => {
-    const a = await call(db, "layout.save", { breakpoint: "desktop", diff: { goals: { y: 0 } } }, OWNER);
-    await call(db, "layout.save", { breakpoint: "desktop", diff: { goals: { y: 0 }, review: { x: 3 } } }, OWNER);
-    expect((await call(db, "layout.undo", { breakpoint: "desktop" }, OWNER)).diff).toEqual({ goals: { y: 0 } });
-    const u2 = await call(db, "layout.undo", { breakpoint: "desktop" }, OWNER);
+    const a = await op("layout.save", { breakpoint: "desktop", diff: { goals: { y: 0 } } }, OWNER);
+    await op("layout.save", { breakpoint: "desktop", diff: { goals: { y: 0 }, review: { x: 3 } } }, OWNER);
+    expect((await op("layout.undo", { breakpoint: "desktop" }, OWNER)).diff).toEqual({ goals: { y: 0 } });
+    const u2 = await op("layout.undo", { breakpoint: "desktop" }, OWNER);
     expect(u2.diff).toEqual({}); // the reset before it in this test's history
-    expect((await call(db, "layout.restore", { version: a.version }, OWNER)).diff).toEqual({ goals: { y: 0 } });
-    const h = await call(db, "layout.history", { breakpoint: "desktop" }, OWNER);
+    expect((await op("layout.restore", { version: a.version }, OWNER)).diff).toEqual({ goals: { y: 0 } });
+    const h = await op("layout.history", { breakpoint: "desktop" }, OWNER);
     expect(h.versions[0]).toMatchObject({ what: `restore v${a.version}`, current: true });
   });
   test("a user writes only their own layout", async () => {
@@ -104,7 +105,7 @@ describe("layouts in the board db", () => {
     expect(layouts.userOf({ actor: "cli:web-ui", role: "owner", granted: "layout *" })).toBe("pane:web-ui");
   });
   test("presets: save, share with another user, who switches to it; their own layout stays theirs", async () => {
-    await call(db, "layout.preset.save", { name: "focus" }, OWNER);
+    await op("layout.preset.save", { name: "focus" }, OWNER);
     expect(() => layouts.presetShare(db, OWNER, { name: "focus", with: "pane:nobody" })).toThrow(/no user/);
     expect(layouts.presetShare(db, OWNER, { name: "focus", with: "web-ui" })).toMatchObject({ shared_with: "pane:web-ui" });
     expect(layouts.presetList(db, "pane:web-ui")).toEqual([expect.objectContaining({ name: "focus", from: "owner" })]);
