@@ -87,7 +87,10 @@ export interface Crumb { label: string; nav: Nav; href: string }
 /** What a view builds: nodes with every parent before its children, extra edges, and the trail to it. */
 export interface Graph { title: string; nodes: GraphNode[]; edges: GraphEdge[]; trail: Omit<Crumb, "href">[] }
 
-export interface SpecNode extends GraphNode { depth: number; href: string | null; focused: boolean; pinned: boolean; x: number; y: number; w: number; h: number }
+export interface SpecNode extends GraphNode {
+  /** On a map shown against a snapshot (canvas-snapshots.ts): how this node changed. */
+  diff?: "added" | "changed" | "removed";
+  depth: number; href: string | null; focused: boolean; pinned: boolean; x: number; y: number; w: number; h: number }
 export interface Spec {
   view: string; params: Record<string, string>; title: string;
   /** sha256 of the graph before state and layout: same database, same hash. */
@@ -457,7 +460,9 @@ const dagreLr: LayoutAdapter = {
         g.setEdge(n.id, id);
         return;
       }
-      for (const c of n.children) { add(c); g.setEdge(n.id, c.id); }
+      // dagre lays siblings out in the reverse of the order they were added: add them last first, so the newest
+      // stays at the left (top to bottom) or the top (left to right).
+      for (const c of [...n.children].reverse()) { add(c); g.setEdge(n.id, c.id); }
     };
     add(root);
     d.layout(g);
@@ -576,7 +581,7 @@ function svgStyle(): string {
     + `.cv .cv-badges{fill:var(--muted,#77756f);font-size:10.5px}.cv .cv-dot{fill:var(--cv-s)}`
     + `.cv .cv-port{fill:var(--surface,#fff);stroke:var(--muted,#9a978f);stroke-width:1.4}.cv .cv-open{fill:none;stroke:var(--muted,#9a978f);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}`
     + `.cv .k-more .cv-card{stroke-dasharray:5 4;fill:var(--bg,#f6f6f4)}.cv .k-more .cv-title{font-weight:500}`
-    + `.cv .cv-group{fill:color-mix(in srgb,var(--border,#d8d6d0) 22%,transparent);stroke:var(--border,#d8d6d0);stroke-dasharray:6 5}.cv .cv-line{fill:none;stroke:var(--muted,#9a978f);stroke-width:1.6;opacity:.75}.cv .cv-hit{fill:none;stroke:transparent;stroke-width:14}`
+    + `.cv .d-added .cv-card{stroke:var(--ok,#2f8a4c);stroke-width:3}.cv .d-changed .cv-card{stroke:var(--warn,#b3541e);stroke-width:3}.cv .d-removed .cv-card{stroke:var(--err,#c0392b);stroke-width:3;stroke-dasharray:6 4}.cv .d-removed{opacity:.7}.cv .cv-group{fill:color-mix(in srgb,var(--border,#d8d6d0) 22%,transparent);stroke:var(--border,#d8d6d0);stroke-dasharray:6 5}.cv .cv-line{fill:none;stroke:var(--muted,#9a978f);stroke-width:1.6;opacity:.75}.cv .cv-hit{fill:none;stroke:transparent;stroke-width:14}`
     + `.cv .e-supersedes .cv-line{stroke-dasharray:6 4}.cv .e-reverses .cv-line{stroke-dasharray:6 4;stroke:var(--err,#c0392b)}.cv .e-unblocks .cv-line{stroke-dasharray:2 4}`
     + `.cv .cv-elabel{opacity:0;pointer-events:none;font-size:11px}.cv .cv-elabel rect{fill:var(--surface,#fff);stroke:var(--border,#d8d6d0)}.cv .cv-elabel text{fill:var(--text,#1d1d1b)}.cv .cv-edge:hover .cv-elabel{opacity:1}.cv .cv-edge:hover .cv-line{opacity:1;stroke-width:2.2}`
     + `${st}${ic}</style>`;
@@ -626,7 +631,7 @@ function svg(s: Spec): string {
     const open = n.href ? `<path class="cv-open" d="M${n.w - 18} ${h - 9}l4-4l-4-4" transform="translate(0,-${h / 2 - 9})"/>` : "";
     const badges = n.badges.length && !more ? `<text class="cv-badges" x="4" y="${h + 13}">${esc(clip(n.badges.join(" · "), 46))}</text>` : "";
     const ref = n.ref ? ` data-ref="${n.ref.kind}:${n.ref.id}"` : "";
-    return `<g class="cv-node nopan k-${n.kind} i-${n.icon ?? n.kind} s-${slug(n.status ?? "open")}${n.focused ? " focused" : ""}${n.href ? " nav" : ""}" data-id="${esc(n.id)}"${ref}${n.href ? ` data-href="${esc(n.href)}"` : ""} tabindex="0" role="button" aria-label="${esc(`${n.label}${n.sub ? `, ${n.sub}` : ""}${n.href ? ", double-click opens its page" : ""}`)}" transform="translate(${n.x},${n.y})">`
+    return `<g class="cv-node nopan${n.diff ? ` d-${n.diff}` : ""} k-${n.kind} i-${n.icon ?? n.kind} s-${slug(n.status ?? "open")}${n.focused ? " focused" : ""}${n.href ? " nav" : ""}" data-id="${esc(n.id)}"${ref}${n.href ? ` data-href="${esc(n.href)}"` : ""} tabindex="0" role="button" aria-label="${esc(`${n.label}${n.sub ? `, ${n.sub}` : ""}${n.href ? ", double-click opens its page" : ""}`)}" transform="translate(${n.x},${n.y})">`
       + `<g class="cv-lift"><title>${esc([n.label, subLine(n)].filter(Boolean).join("\n"))}</title><rect class="cv-ring" x="-4" y="-4" width="${n.w + 8}" height="${h + 8}" rx="13"/><rect class="cv-card" width="${n.w}" height="${h}" rx="10"/>`
       + `<g class="cv-icon"><title>${esc(ICON_WORDS[n.icon ?? n.kind])}</title><rect class="cv-tile" x="${tx}" y="${ty}" width="${tile}" height="${tile}" rx="${more ? 6 : 8}"/>${glyph}</g>${title}${n.status && !more ? `<circle class="cv-dot" cx="${n.w - 12}" cy="12" r="4.5"><title>${esc(n.status)}</title></circle>` : ""}${open}${ports}</g>${badges}</g>`;
   };

@@ -109,6 +109,12 @@ export function serve(port: number) {
     const sweepGrants = () => import("./grant-ledger").then((m) => m.sweepExpiries(db)).catch((e) => console.error("grant expiries", e));
     setTimeout(sweepGrants, 5_000);
     setInterval(sweepGrants, 60_000);
+    // Map snapshots (canvas-snapshots.ts): each map, every canvas.snapshot_min minutes, when it changed.
+    const snapshot = () => import("./canvas-snapshots").then((m) => m.snapshotAll(db)).catch((e) => console.error("canvas snapshots", e));
+    const snapMin = () => { try { return Number(getSetting(db, "canvas.snapshot_min")) || 30; } catch { return 30; } };
+    setTimeout(snapshot, 90_000);
+    const snapLoop = () => setTimeout(() => { snapshot().finally(snapLoop); }, snapMin() * 60_000); // the setting is read each round
+    snapLoop();
     ensureToken(); // launchers on this machine POST /api/runs/* with it (docs/runs.md)
     startPoller(db); // processes per machine, every procs.poll_s (docs/processes.md)
   }

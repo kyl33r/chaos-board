@@ -28,7 +28,7 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/decisions": ["decisions"],
   "/api/decisions/active": ["decisions"],
   "/api/decisions/review": ["decide.review"],
-  "/api/canvas": ["canvas", "canvas.node", "canvas.views"], // canvas.js: a view's spec and SVG, a node's details (canvas.ts handle)
+  "/api/canvas": ["canvas", "canvas.node", "canvas.views", "canvas.snapshots", "canvas.at"], // canvas.js: a view's spec and SVG, a node's details (canvas.ts handle)
   "/api/grants": ["grants"],
   "/api/cleanup": ["cleanup"],
   "/api/runs/start": ["run.start"], // launchers, with this machine's run token (docs/runs.md)

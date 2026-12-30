@@ -63,6 +63,23 @@ token, so dark themes apply. Icons and styles are our own.
 - **A preview** (CHAOS_PREVIEW=1) takes `canvas.state` writes into its own copy of the database, so its map
   autosaves like the live one.
 
+## Snapshots
+
+Every `canvas.snapshot_min` minutes (30) the board stores each map, the whole ledger and each open goal's, as a row
+of `canvas_snapshots`: the spec as drawn for the owner (graph, layout, saved state), gzip-compressed and
+content-hashed, and skipped when that map hasn't changed since its last snapshot. A destructive action takes one
+first: `storage.clean --apply`, `focus.close --apply`, a layout reset (`canvas.state --reset` or `--unpin '*'`).
+Retention keeps every snapshot for `canvas.snapshot_keep_all_days` (7), then the last of each day until
+`canvas.snapshot_keep_days` (90), under `canvas.snapshot_cap_mb` (64). Snapshots are rows: any server copy renders any
+of them.
+
+- On a map, History opens a slider: now and one tick per snapshot. A tick shows the map as it was (read-only), with
+  the cards that changed since in amber and the ones gone since in red; "what changed, on today's map" marks today's
+  map instead (added in green, changed in amber).
+- `chaos canvas snapshots ledger [--goal N]` lists them; `chaos canvas at ledger --time 2h --format text|mermaid|json`
+  renders one, with the counts of changed, gone and added; `chaos canvas snapshot` takes one now.
+- HTTP: `GET /api/canvas/<view>/snapshots`, `GET /api/canvas/<view>/at?time=<unix seconds or 2h>`.
+
 ## Libraries
 
 | Package | Version | Licence | Where | Size |

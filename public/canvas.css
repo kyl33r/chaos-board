@@ -73,3 +73,7 @@
 .cv-keyrow { display: grid; grid-template-columns: 24px 7.5em 1fr; gap: 8px; align-items: center; margin-top: 6px; }
 .cv-keytile { width: 24px; height: 24px; display: block; }
 .cv-key p { margin: 8px 0 0; }
+/* History: the slider over a map's snapshots, and what changed since. */
+.cv-history { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.cv-history input[type="range"] { flex: 1 1 240px; min-width: 160px; accent-color: var(--accent); }
+.cv-when { font-variant-numeric: tabular-nums; }

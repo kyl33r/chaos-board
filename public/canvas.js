@@ -35,6 +35,7 @@
    */
   function mount(el, opts) {
     const view = () => (typeof opts.view === "function" ? opts.view() : opts.view);
+    let past = null, histEl = null;
     let spec = null, panel = null, panelId = null, vp = { x: 0, y: 0, zoom: 1 }, fitted = false, lastKey = "", dir = null, keyEl = null, restore = true;
     const qs = (extra = {}) => new URLSearchParams(Object.entries({ ...opts.params(), ...(dir ? { dir } : {}), ...extra }).filter(([, v]) => v != null && v !== "" && v !== false)).toString();
     const scope = () => { const p = opts.params(), out = {}; for (const k of ["goal", "run"]) if (p[k]) out[k] = String(p[k]); return out; };
@@ -59,6 +60,7 @@
     const bar = h("div", { class: "cv-bar" }, info, saved.el, dirs,
       h("button", { "data-op": "ui:view", type: "button", class: "chip", title: "what each icon means", "aria-expanded": "false", onclick: (e) => toggleKey(e.currentTarget) }, "Key"),
       h("button", { "data-op": "canvas.state", type: "button", class: "chip", title: "drop every pin and the saved zoom on this page", onclick: () => resetLayout() }, "Reset layout"),
+      h("button", { "data-op": "canvas.snapshots", type: "button", class: "chip", title: "this map as it was: the snapshots taken every 30 minutes", "aria-expanded": "false", onclick: (e) => toggleHistory(e.currentTarget) }, "History"),
       h("button", { "data-op": "canvas", type: "button", class: "chip", title: "this map as mermaid text, for a doc or a cmux pane", onclick: () => mermaid() }, "Mermaid"));
     const wrap = h("div", { class: "cv-wrap" }, stage);
     el.replaceChildren(h("div", { class: "cv-host" }, bar, wrap));
@@ -133,7 +135,7 @@
       if (zoom < READABLE) {
         zoom = READABLE;
         const root = spec.nodes[0];
-        if (spec.layout.dir === "TB") { x = W / 2 - (root.x + root.w / 2) * zoom; y = 24 - root.y * zoom; } // the root at the top
+        if (spec.layout.dir === "TB") { x = 24; y = 24 - root.y * zoom; } // the top, from the newest (left) side
         else { x = 24 - root.x * zoom; y = H / 2 - (root.y + root.h / 2) * zoom; } // the root at the left
       }
       setVp({ x, y, zoom }, animate ? 200 : 0);
@@ -171,6 +173,7 @@
 
     // ---- drawing ----
     async function load() {
+      if (past) return; // a past map stays until the slider returns to now
       const key = `${view()}?${qs({ dir: "" })}`; // the page: a change of direction refits on its own (setDir)
       try {
         const r = await fetch(`/api/canvas/${view()}?${qs({ format: "json", with: "svg" })}`);
@@ -198,6 +201,53 @@
       } catch (e) { info.textContent = `couldn't draw the map: ${e.message}`; }
     }
     const mark = (id) => { for (const g of world.querySelectorAll(".cv-node")) g.classList.toggle("focused", g.dataset.id === id); };
+
+    // ---- history: the map as it was, from its snapshots (canvas-snapshots.ts) ----
+    /** Open History at a time (unix seconds): the newest snapshot at or before it; changed: mark today's map instead. */
+    async function historyAt(t, changedToo) {
+      const btn = bar.querySelector('[data-op="canvas.snapshots"]');
+      if (!histEl) await toggleHistory(btn);
+      const range = histEl.querySelector('input[type="range"]'), box = histEl.querySelector('input[type="checkbox"]');
+      const ats = histEl.__ats ?? [];
+      let i = ats.length;
+      for (let k = 0; k < ats.length; k++) if (ats[k] <= t) i = k;
+      range.value = String(i);
+      if (changedToo) box.checked = true;
+      range.dispatchEvent(new Event("input"));
+    }
+    async function toggleHistory(btn) {
+      if (histEl) { histEl.remove(); histEl = null; btn.setAttribute("aria-expanded", "false"); if (past) { past = null; spec = null; await load(); } return; }
+      btn.setAttribute("aria-expanded", "true");
+      const p = new URLSearchParams(scope()).toString();
+      const snaps = (await (await fetch(`/api/canvas/${view()}/snapshots${p ? `?${p}` : ""}`)).json()).snapshots ?? [];
+      const when = h("span", { class: "small cv-when" }, "now");
+      const changed = h("input", { "data-op": "ui:view", type: "checkbox", "aria-label": "show what changed on today's map" });
+      const range = h("input", { "data-op": "canvas.at", type: "range", min: "0", max: String(snaps.length), value: String(snaps.length), step: "1", list: "cv-ticks", "aria-label": "when", disabled: !snaps.length });
+      const ticks = h("datalist", { id: "cv-ticks" }, ...snaps.map((_, i) => h("option", { value: String(i) })));
+      const stamp = (t) => { const d = new Date(t * 1000), z = (n) => String(n).padStart(2, "0"); return `${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
+      const show = async () => {
+        const i = Number(range.value);
+        if (i >= snaps.length) { when.textContent = "now"; if (past) { past = null; spec = null; fitted = true; await load(); } return; }
+        const r = await fetch(`/api/canvas/${view()}/at?${new URLSearchParams({ ...scope(), time: String(snaps[i].at) })}`);
+        const j = await r.json();
+        if (!r.ok) { when.textContent = j.error ?? "couldn't read that snapshot"; return; }
+        const n = (c) => Object.values(j.changes).filter((x) => x === c).length;
+        when.textContent = `${stamp(j.snapshot.at)} · ${n("changed")} changed, ${n("removed")} gone, ${j.added.length} added since${changed.checked ? " (marked on today's map)" : ""}`;
+        past = j;
+        const svg = changed.checked ? j.now_svg : j.svg;
+        if (!changed.checked) spec = j.spec;
+        const doc = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
+        world.replaceChildren(...[...doc.childNodes].map((k) => document.importNode(k, true)));
+        drawMini();
+      };
+      range.addEventListener("input", show);
+      changed.addEventListener("change", show);
+      histEl = h("div", { class: "cv-history" }, h("b", { class: "small" }, "History"), range, ticks, when,
+        h("label", { class: "small" }, changed, " what changed, on today's map"),
+        snaps.length ? null : h("span", { class: "muted small" }, "no snapshots yet: one is taken every 30 minutes when the map changed"));
+      histEl.__ats = snaps.map((x) => x.at);
+      bar.after(histEl);
+    }
 
     // ---- the details panel ----
     function linkify(text) {
@@ -312,6 +362,7 @@
       d.g.classList.remove("dragging");
       const n = spec?.nodes.find((x) => x.id === d.id);
       if (!n) return;
+      if (d.moved && past) { toast("a past map is read-only"); load(); return; }
       if (d.moved) { // the card stays where it was dropped; its pin autosaves half a second later and the map redraws
         autosave.set(`pin:${d.id}`, `${d.id}:${Math.round(n.x + (e.clientX - d.x) / vp.zoom)},${Math.round(n.y + (e.clientY - d.y) / vp.zoom)}`);
         return;
@@ -332,7 +383,7 @@
 
     xyReady().then(() => { startPanZoom(); load(); });
     const keyBtn = bar.querySelector('[aria-expanded]');
-    return { load, show: (id) => show(id, { centre: true }), close, fit, el, toggleKey: () => toggleKey(keyBtn), refit: () => { fitted = false; restore = true; dir = null; return load(); } };
+    return { load, show: (id) => show(id, { centre: true }), close, fit, el, toggleKey: () => toggleKey(keyBtn), historyAt, refit: () => { fitted = false; restore = true; dir = null; return load(); } };
   }
   globalThis.Canvas = { mount, go };
 })();
