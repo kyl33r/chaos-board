@@ -15,7 +15,7 @@ import { noteWatch, startPoller } from "./procs";
 import { ensureToken } from "./runs";
 import { underService } from "./service";
 import { needsReview } from "./perm-journal";
-import { overview, serveOverview } from "./snapshot";
+import { hashOf, overview, serveOverview, snapshot } from "./snapshot";
 
 const PUBLIC = `${import.meta.dir}/public`;
 
@@ -137,8 +137,12 @@ export function serve(port: number) {
         }
       }
       if (url.pathname === "/api/state") {
-        const s = boardState(db);
-        return Response.json({ ...s, resources: res, build: BUILD, perms_review: needsReview(db) }, { headers: NO_CACHE });
+        // A snapshot (snapshot.ts): rebuilt when a table it read changes, at most 15 s old; the machines (resources, kept
+        // in memory by their own loop) are added fresh. An unchanged answer is a 304.
+        const { snap } = await snapshot(db, "state", { ttlMs: 15_000, build: () => JSON.stringify({ ...boardState(db), perms_review: needsReview(db) }) });
+        const body = `${snap!.body.slice(0, -1)},"resources":${JSON.stringify(res)},"build":${JSON.stringify(BUILD)}}`;
+        const etag = `"${hashOf(body)}"`, headers = { "content-type": "application/json", ...NO_CACHE, etag };
+        return req.headers.get("if-none-match") === etag ? new Response(null, { status: 304, headers }) : new Response(body, { headers });
       }
       if (url.pathname === "/api/focus" && req.method === "POST") {
         // Docs and handoff notes; items and panes open through the action registry (POST /api/act).

@@ -1,5 +1,5 @@
 // Chaos Board client: polls /api/state every 2 s, sends every change as one op to /api/op.
-let last = "";
+let last = "", lastTag = null; // the last /api/state answer and its ETag
 let S = null; // last rendered state
 // Filtering is the filter module's (public/filterbar.js, filter/core.js): render() hands it the items and
 // keeps the ids it says are visible. FILTERING: is any filter set (tables then say "N of M match").
@@ -585,7 +585,11 @@ function reloadViews(force) {
 async function refresh(force) {
   if (!force && (dragging || typing())) return;
   try {
-    const s = await (await fetch("/api/state")).json();
+    const r = await fetch("/api/state"); // a snapshot with an ETag: the same answer again is a 304 (server.ts)
+    const tag = r.headers.get("etag");
+    if (tag && tag === lastTag && !force) return;
+    const s = await r.json();
+    lastTag = tag;
     const mine = document.querySelector('meta[name="build"]')?.content;
     if (s.build && mine && s.build !== mine) return location.reload(); // the server has newer code
     const key = JSON.stringify(s);
