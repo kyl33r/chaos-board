@@ -1,4 +1,5 @@
 import { open, BoardError, UI, auditTags } from "./store";
+import { CardRoutes } from "./card-routes";
 import { fromBrowserUi, uiToken } from "./gate";
 import { call, errorOut, boardState, PAGES, COMMANDS } from "./api";
 import { useProjects } from "./filter";
@@ -58,6 +59,11 @@ export const OLD_URLS: Record<string, string> = {
   "/denied": "/approvals#denied", "/system/permissions": "/approvals#denied", "/permissions": "/approvals#denied",
 };
 
+/** Is this path one of the page's routes, served as index.html (the page URLs and the levels under them)? */
+export function isPage(pathname: string): boolean {
+  return PAGE_URLS.includes(pathname) || /^\/(?:work\/)?item\/\d+$/.test(pathname) || /^\/work\/board\/t\/[^/]+$/.test(pathname) || /^\/work\/move\/\d+$/.test(pathname)
+    || /^\/work\/compute\/[^/]+\/cleanup$/.test(pathname) || /^\/map\/[a-z][a-z-]*$/.test(pathname);
+}
 /** Is this server a read-only preview (CHAOS_PREVIEW=1)? */
 export const PREVIEW = () => process.env.CHAOS_PREVIEW === "1";
 
@@ -231,7 +237,10 @@ export function serve(port: number) {
       // A tag whose focus was closed (and not reopened) is dropped, and named, so a fresh page never starts
       // on a finished focus; Settings flags the stale default until the owner resets it.
       if (url.pathname === "/api/filter-defaults") return Response.json((await import("./settings")).filterDefaults(db));
-      const path = PAGE_URLS.includes(url.pathname) || /^\/(?:work\/)?item\/\d+$/.test(url.pathname) || /^\/work\/board\/t\/[^/]+$/.test(url.pathname) || /^\/work\/move\/\d+$/.test(url.pathname) || /^\/work\/compute\/[^/]+\/cleanup$/.test(url.pathname) || /^\/work\/board\/(compute|moves|running|goals|spend|schedules|review|health)$/.test(url.pathname) || /^\/map\/[a-z][a-z-]*$/.test(url.pathname) ? "/index.html" : url.pathname;
+      // A retired card URL (/work/board/<card>) opens that card's subpage (public/card-routes.js): never an empty Board.
+      const subpage = CardRoutes.retired(url.pathname);
+      if (subpage) { const [path, hash] = subpage.split("#"); return Response.redirect(`${url.origin}${path}${url.search}${hash ? `#${hash}` : ""}`, 301); }
+      const path = isPage(url.pathname) ? "/index.html" : url.pathname;
       if (path.includes("..")) return new Response("no", { status: 400 });
       const f = Bun.file(PUBLIC + path);
       if (!(await f.exists())) return new Response("not found", { status: 404 });

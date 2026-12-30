@@ -45,7 +45,7 @@
     const num = (v, unknown) => h("td", { class: "n" }, unknown ? "–" : fmt(v));
     const body = u.rows.map((r, k) => {
       const unknown = items && r.owner === null;
-      return h("tr", {},
+      return h("tr", items && r.id ? { "data-key": `item:${r.id}` } : {}, // ?item=<id> highlights it (public/view.js)
         h("td", { class: "n muted" }, String(k + 1)),
         h("td", { class: "name" }, items
           ? [h("span", { class: "t", title: r.name }, r.name), h("span", { class: "muted small" }, ` #${r.id} · ${r.owner ?? "no owner"} · ${r.table}`)]

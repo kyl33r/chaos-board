@@ -29,13 +29,13 @@ colour also has a word in the row or its tooltip.
 
 | Row | Widget | From | Headline and rows | Click goes to |
 | --- | --- | --- | --- | --- |
-| 1 | Compute | Resources (`/api/compute`, `/api/runs`) | One line of what needs a look across every machine, worst first, a few words each (`mini disk 98% full`, `emu swap 100%`), and how many are ok; when nothing does, `3 machines ok`. A chip opens a popover with that machine's facts and a link to Resources | Resources |
+| 1 | Compute | Resources (`/api/compute`, `/api/runs`) | One line of what needs a look across every machine, worst first, a few words each (`mini disk 98% full`, `emu swap 100%`), and how many are ok; when nothing does, `3 machines ok`. A chip opens that machine on Resources | Resources |
 | 2 | Your moves | the Your-moves list on Focus when it is installed; otherwise the needs-you items | `N moves · N older`; a numbered batch (keys `ask:<day>-<n>` or `k/N` titles) in its order, then the rest, pinned first, then newest; the top 5 show, each opening its move's page (`/work/move/<id>`; an item's page before the Your-moves list is installed), with Copy for its line; `+N more` and `+N older` (untouched for 3 days) link to Focus `#moves` | Focus `#moves` |
 | 2 | Running now | the run record (`/api/runs`) and agents' start rows (ledger rows of kind `run` in progress; a policy or a decision row is not work) | `N running · $spent of $cap`, and stale ones as an amber `N stale` link; each live one: what, machine, elapsed, cost of cap, step N of M, and `stop`; a row opens its item's page, else the run record or the Ledger | Jobs (running) |
 | 3 | Goals | Focus (`/api/goals`) | One line per open goal: its rank, a progress bar, done of total and its next step as "step N of M" | the goal, or the step, on Focus |
 | 4 | Spend | Spend (`/api/stats`), the logins' caps | Dollars first: what the items' spend logs say for 24 h and 7 d, against the logins' monthly caps; tokens on the line under it; the top 3 items; the burn, use per hour over 24 h | Spend |
-| 4 | Schedules | Schedules | Ours only by default (origin `ours`; `chaos schedule label <key> ours` marks one), the system's and others' behind the `ours · +N` toggle (kept in this browser); failed (red), never ran (amber), then the next 3 by time | Schedules |
-| 4 | Review | the Ledger's review queue and agent self-grants | `N to review · N new self-grants`; self-grants, then goals by rows to review | the Ledger |
+| 4 | Schedules | Schedules | Ours only by default (origin `ours`; `chaos schedule label <key> ours` marks one), the system's and others' behind the `ours · +N` toggle; failed (red), never ran (amber), then the next 3 by time; a row opens the schedule on Schedules | Schedules |
+| 4 | Review | the Ledger's review queue and agent self-grants | `N to review · N new self-grants`; self-grants (what each granted, the pane and harness), then goals by rows to review | Approvals `#review` |
 | 4 | Health | Resources identities, Secrets, Grants, the ledger, failed runs, `/api/health` | Logins expired or ending in 3 days, secrets expired or expiring, grants ending soon, agents quiet past `ledger.active_stale_h`, runs failed today, the board running by hand | the page that fixes it |
 | 4 | Panes | `chaos panes audit`, when that command exists | Workspaces to close or merge, with the reason | Fleet `#panes` |
 
@@ -84,21 +84,24 @@ place work lives.
 
 | Card | Opens | A row opens |
 | --- | --- | --- |
-| Compute | Resources (`/fleet/resources`) | that machine on Resources, then its cleanup page |
+| Compute | Resources (`/fleet/resources`) | that machine on Resources (`/fleet/resources?m=<machine>`), then its cleanup page (`/work/compute/<machine>/cleanup`, from the machine's card there) |
 | Your moves | Focus `#moves` (`/work/goals#moves`) | the move's page (`/work/move/<id>`) |
-| Running now | Jobs (`/fleet/jobs`) | the run's item page, else its run record (`/fleet/resources#runs`) |
-| Goals | Focus (`/work/goals`) | the goal, or the step, on Focus |
-| Spend | Spend (`/fleet/spend`) | the item's spend on Spend |
-| Schedules | Schedules (`/schedules`) | the schedule on Schedules |
-| Review | Approvals `#review` | the row in the Ledger (`/approvals#ledger`) |
-| Health | the page that fixes the problem (Resources, Secrets, Approvals `#grants`) | the login, secret, grant or run on that page |
-| Panes | Fleet `#panes` | the pane on Fleet |
+| Running now | Jobs (`/fleet/jobs`) | the run's item page, else its run record (`/fleet/resources#runs`); an agent's start row in the Ledger (`/approvals?d=<id>#ledger`) |
+| Goals | Focus (`/work/goals`) | the goal (`/work/goals#g-<id>`), or the step (`/work/goals#g-<id>-s<step>`), on Focus |
+| Spend | Spend (`/fleet/spend`) | the item's spend on Spend (`/fleet/spend?item=<id>`) |
+| Schedules | Schedules (`/work/schedules`) | the schedule on Schedules (`/work/schedules?item=<key>`) |
+| Review | Approvals `#review` (`/approvals#review`) | a self-grant's row in the Ledger (`/approvals?d=<id>#ledger`); a goal's rows to review in its Ledger on Focus (`/work/goals#g-<id>-ledger`) |
+| Health | the page that fixes its first problem (Resources logins, Secrets, Approvals `#grants`, the Ledger); `/system/secrets` when all is well | the login, secret, grant or run on that page |
+| Panes | Fleet `#panes` (`/fleet#panes`) | the workspace on Fleet (`/fleet?item=ws:<id>#panes`) |
 | A table card | the table (`/work/board/t/<table>`) | the item's page (`/work/item/<id>`) |
-| A db-row card | the route its row names | the route its row kind maps to |
+| A db-row card | its link, else where its source reads from (ledger: `/approvals#ledger`, items: `/work/board`, runs: `/fleet/jobs`, asks: `/work/goals#moves`, spend and tokens: `/fleet/spend`); with neither it is not drawn | the route its row kind maps to (a ledger row, an item, a table, a run) |
 
-Checks: `test/card-views.test.ts` opens each view with data in the suite; `bun scripts/card-views-e2e.ts` opens every card on
-the Board in a real browser, cold (the URL loaded fresh) and warm (clicked from the Board), on a throwaway board or,
-with `--url`, read-only on a running one.
+The table is `public/card-routes.js` (`CardRoutes.card`, `CardRoutes.row`), which the page, the db-row cards' rows
+(`cards.ts`) and the server's redirect of a retired `/work/board/<card>` URL all read. `?item=` lands on the row
+(`public/view.js`: an item id, or a row's own key). Checks: `test/card-routes.test.ts` resolves every built-in card and
+every row kind to a route the server serves and that row's page anchors; `bun scripts/board-cards-e2e.ts` clicks every
+card and a row of each kind on the Board in a real browser and asserts the subpage it lands on, and that every retired
+card URL redirects, on a throwaway board or, with `--url`, read-only on a running one.
 
 ## The tables
 

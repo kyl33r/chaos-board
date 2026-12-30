@@ -1,8 +1,6 @@
-// The Board's cards (docs/board-glance.md, docs/performance.md "Live updates patch in place"). The page's own scripts
-// run in one vm context over a stand-in DOM (test/fake-dom.ts) against a fictional overview:
-//   - every built-in card opens its own view with its data and throws nothing (a name the views' context handed over
-//     after its helper was removed threw on every view, so every card opened an empty Board); a real browser runs the
-//     same check cold and warm: scripts/card-views-e2e.ts;
+// The Board's cards on a live board (docs/board-glance.md, docs/performance.md "Live updates patch in place"). The page's
+// own scripts run in one vm context over a stand-in DOM (test/fake-dom.ts) against a fictional overview:
+//   - every card and every row link on the Board is the one mapping's (public/card-routes.js), and nothing throws;
 //   - five minutes of the live stream's pushes, on a fake clock, patch the grid's cards in place: the same elements
 //     stay on the page (so a card's scroll, focus and an open popover survive), new data shows in them, and a read
 //     that changed nothing writes nothing;
@@ -69,14 +67,14 @@ async function pageAt(path: string, o: { grid?: boolean; answer?: (n: number) =>
   const run = (f: string, code = src(f)) => { try { vm.runInContext(code, ctx, { filename: f }); } catch (e) { errors.push(`${f}: ${(e as Error).message}`); } };
   run("public/morph.js");
   run("public/app.js", /^function h\(tag[\s\S]*?\n}\n/m.exec(src("public/app.js"))![0]); // app.js's own element builder
-  for (const f of ["route.js", "machines.js", "glance-core.js", "layout-core.js"]) run(`public/${f}`);
+  for (const f of ["route.js", "card-routes.js", "machines.js", "glance-core.js", "layout-core.js"]) run(`public/${f}`);
   if (o.grid) {
     // GridStack's part the Board's grid calls: its items are the grid element's children.
     ctx.GridStack = { init: (_: unknown, el: El) => ({ getGridItems: () => el.children.filter((c) => c.classList.contains("grid-stack-item")), on() {}, destroy() {}, removeWidget() {}, makeWidget() {} }) };
     ctx.PageState = { set() {}, seed: { layouts: { user: null, cards: seedCards(ctx), layouts: {}, presets: [] } } };
     run("public/layout.js");
   } else ctx.PageState = { set() {}, seed: {} };
-  for (const f of ["cardviews.js", "glance.js"]) run(`public/${f}`);
+  for (const f of ["cleanup-page.js", "glance.js"]) run(`public/${f}`);
   try { await ctx.Glance.tick(true); } catch (e) { errors.push(`tick: ${(e as Error).message}`); }
   return { glance, errors, ctx, clock, document, reads: () => reads };
 }
@@ -88,24 +86,25 @@ const find = (n: any, f: (e: El) => boolean): El | null => {
 };
 const card = (g: El, id: string) => find(g, (e) => e.getAttribute("data-widget") === id);
 
-const VIEWS: Record<string, string> = { compute: "build-1", moves: "Approve the tile budget", running: "e2e web", goals: "Ship the radar tiles", spend: "radar tiles", schedules: "nightly tiles", review: "2", health: "Board service" };
-
-describe("each built-in card opens its own view with its data", () => {
-  test("every card Route knows has a case here", () => {
-    const ctx = vm.createContext({}); vm.runInContext(src("public/route.js"), ctx);
-    expect(Object.keys((ctx as any).Route.CARDS).sort()).toEqual(Object.keys(VIEWS).sort());
+describe("the Board's doors", () => {
+  test("every built-in card opens the page the mapping names, and every row link in it is the mapping's", async () => {
+    const p = await pageAt("/work/board", { grid: true });
+    expect(p.errors).toEqual([]);
+    const R = p.ctx.CardRoutes;
+    for (const key of R.CARDS.filter((k: string) => k !== "panes")) { // Panes draws only on a board with `chaos panes audit`
+      const el = card(p.glance, key);
+      expect(el, key).not.toBeNull();
+      const want = key === "health" ? el!.getAttribute("data-card") : R.card(key);
+      expect(el!.getAttribute("data-card"), key).toBe(want);
+      expect(want!.startsWith("/work/board/") && !want!.startsWith("/work/board/t/"), key).toBe(false); // never a card-only path
+    }
+    // Rows: a machine chip, a move, a goal, a spend row, a schedule, a goal's rows to review.
+    const hrefs = (n: any, out: string[] = []): string[] => { if (n instanceof El) { if (n.tag === "a" && n.getAttribute("href")) out.push(n.getAttribute("href")!); n.children.forEach((c) => hrefs(c, out)); } return out; };
+    const all = new Set(R.CARDS.flatMap((k: string) => hrefs(card(p.glance, k))));
+    for (const want of ["/fleet/resources?m=", "/work/item/21", "/work/goals#g-11", "/fleet/spend?item=48", "/work/schedules?item=s1", "/work/goals#g-11-ledger"])
+      expect([...all].some((x) => x.startsWith(want)), want).toBe(true);
+    expect([...all].filter((x) => x === "#" || /^\/work\/board\/(?!t\/)[a-z]+/.test(x))).toEqual([]);
   });
-  for (const [view, shows] of Object.entries(VIEWS)) {
-    test(`/work/board/${view}: its own frame, its data, nothing thrown`, async () => {
-      const { glance, errors } = await pageAt(`/work/board/${view}`);
-      expect(errors).toEqual([]);
-      const frame = find(glance, (e) => e.tag === "section" && e.classList.contains("cv"));
-      expect(frame).not.toBeNull(); // the card's view, not the overview's cards
-      expect(find(glance, (e) => e.hasAttribute("data-widget"))).toBeNull();
-      expect(frame!.textContent).toContain(shows);
-      expect(frame!.textContent).not.toMatch(/reading (machines|usage|schedules)…/);
-    });
-  }
 });
 
 describe("live updates patch the Board in place", () => {
@@ -119,8 +118,8 @@ describe("live updates patch the Board in place", () => {
     const ids = ["compute", "moves", "running", "goals", "spend", "schedules", "review", "health"];
     const before = new Map(ids.map((id) => [id, card(p.glance, id)]));
     for (const [id, el] of before) expect(el, id).not.toBeNull();
-    // What a person has open: a machine chip's popover anchor, and the goals card scrolled.
-    const chip = find(before.get("compute")!, (e) => e.tag === "button")!;
+    // What a person has open: a machine chip (hovered, or focused), and the goals card scrolled.
+    const chip = find(before.get("compute")!, (e) => e.classList.contains("gachip"))!;
     before.get("goals")!.scrollTop = 120;
     let writes = 0;
     const count = (n: El) => { const ins = n.insertBefore.bind(n); n.insertBefore = (a: any, b: any) => { writes++; return ins(a, b); }; for (const c of n.children) count(c); };
@@ -138,6 +137,24 @@ describe("live updates patch the Board in place", () => {
     expect(before.get("goals")!.scrollTop).toBe(120);
     expect(before.get("goals")!.textContent).toContain("Ship the radar tiles v2"); // the rename patched into the same card
     expect(writes).toBeLessThan(10); // only the renamed goal's text, not 15 cards every push
+  });
+});
+
+describe("a form control in a patched page", () => {
+  test("follows the build (tick every row ticks a box the person unticked), except the control the person is in", () => {
+    const document = fakeDocument(["root"]);
+    const ctx: any = vm.createContext({ document });
+    ctx.globalThis = ctx;
+    vm.runInContext(src("public/morph.js"), ctx);
+    vm.runInContext(/^function h\(tag[\s\S]*?\n}\n/m.exec(src("public/app.js"))![0], ctx);
+    const root = document.getElementById("root"), box = (on: boolean, id: string) => ctx.h("input", { type: "checkbox", id, checked: on });
+    ctx.Morph.children(root, [box(true, "a"), box(true, "b")]);
+    const [a, b] = root.children;
+    a.checked = false; b.checked = false; // the person unticks both, then is still in b
+    document.activeElement = b;
+    ctx.Morph.children(root, [box(true, "a"), box(true, "b")]); // "tick every row" redraws them ticked
+    expect([root.children[0], root.children[1]]).toEqual([a, b]); // the same nodes
+    expect([a.checked, b.checked]).toEqual([true, false]);
   });
 });
 

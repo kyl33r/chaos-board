@@ -1,10 +1,11 @@
 // The Board's glance (docs/board-glance.md): every subpage as one card at the top of the Board page, so the work in
 // flight reads in one look. Row 1 the compute attention line; row 2 Your moves | Running now; row 3 Goals; row 4 the
 // tiles (Spend, Schedules, Review, Health, Panes); the table cards follow. Each card is the one frame (Glance.widget):
-// a headline, at most three one-line rows, numbers first, and one line when empty. A click anywhere on a card opens its
-// own view (/work/board/<card>, public/cardviews.js); a row opens its own page, or a popover when a page would be too
-// much. Cards read the data their pages already serve (no new endpoint, no server loop) at a slow pace, only while the
-// Board is on screen; GlanceCore (public/glance-core.js) holds the pure folding. The project scope applies to every row.
+// a headline, at most three one-line rows, numbers first, and one line when empty. A card is a door, not a destination
+// (docs/board-glance.md, "The rule"): a click anywhere on it opens its subpage, and a row opens its item nested there,
+// both through the one mapping (public/card-routes.js). Cards read the data their pages already serve (no new
+// endpoint, no server loop) at a slow pace, only while the Board is on screen; GlanceCore (public/glance-core.js) holds
+// the pure folding. The project scope applies to every row.
 (() => {
   const root = document.getElementById("glance");
   if (!root) return;
@@ -28,7 +29,6 @@
     health: { url: "/api/health", every: 60_000 },
     spend: { url: "/api/stats?by=item&since=24h", every: 300_000 },
     spend7: { url: "/api/stats?by=item&since=7d", every: 300_000 },
-    spendProj: { url: "/api/stats?by=project&since=7d", every: 300_000, only: "spend" }, // the Spend view's per-project table
   };
   // The Panes tile calls `chaos panes audit` only on a board whose registry has it (/api/ops says so).
   const PANES_AUDIT = "panes.audit";
@@ -39,46 +39,26 @@
   const usd = (x) => (x == null ? "$–" : `$${x < 10 ? x.toFixed(2) : Math.round(x)}`);
   const inScope = (facts) => globalThis.Projects?.inScope(facts) ?? true;
   const midnight = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return Math.floor(d / 1000); };
-  const copy = (line, what) => navigator.clipboard?.writeText(line).then(() => toast(`copied: ${line}${what ? ` (${what})` : ""}`), () => toast("couldn't copy", "err"));
   const onBoard = () => (typeof currentPage !== "function" || currentPage() === "board") && document.visibilityState !== "hidden";
-  const viewHref = (v) => Route.href(v, {});
+  const cardHref = (key, data) => CardRoutes.card(key, data);
+  const rowHref = (kind, r) => CardRoutes.row(kind, r);
   const top = (xs, k) => ({ shown: xs.slice(0, k), more: Math.max(0, xs.length - k) });
   const ROWS = 3; // rows a card shows on the overview; the rest are in its view
 
-  // ---- the popover: the detail of a small thing (a machine alert, a stat), with a link to its page ----
-  let pop = null;
-  function closePopover() { pop?.remove(); pop = null; removeEventListener("mousedown", awayPop, true); }
-  function awayPop(e) { if (pop && !pop.contains(e.target)) closePopover(); }
-  /** o: { title, state, facts: [[label, value]], text, link: {href, label, op} }. Esc or a click elsewhere closes it. */
-  function popover(anchor, o) {
-    closePopover();
-    pop = h("div", { class: "gpop", role: "dialog", "aria-label": o.title, tabindex: "-1" },
-      h("div", { class: "gpophead" }, o.state ? h("span", { class: `gdot s-${o.state}` }) : null, h("b", {}, o.title),
-        h("button", { type: "button", class: "gpopx", "data-op": "ui:close", "aria-label": "close", onclick: closePopover }, "✕")),
-      o.text ? h("p", { class: "gpoptext" }, o.text) : null,
-      o.facts?.length ? h("dl", { class: "gpopfacts" }, ...o.facts.filter(Boolean).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])) : null,
-      o.link ? h("a", { "data-op": o.link.op ?? "focus", class: "gpoplink", href: o.link.href }, `${o.link.label} ›`) : null);
-    const b = anchor.getBoundingClientRect();
-    pop.style.cssText = `top:${b.bottom + scrollY + 4}px;left:${Math.max(8, Math.min(b.left + scrollX, innerWidth - 340))}px`;
-    document.body.append(pop);
-    pop.focus();
-    pop.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); closePopover(); anchor.focus?.(); } });
-    setTimeout(() => addEventListener("mousedown", awayPop, true));
-  }
-
   // ---- the one frame ----
   /**
-   * A card: { id, view (its own view's route name), title, headline, state (green|amber|red), rows (Nodes), more (rows
+   * A card: { id, card (its key in the mapping, public/card-routes.js), data (what the mapping reads for it), title, headline, state (green|amber|red), rows (Nodes), more (rows
    * left out), empty (the one line it shows with no rows), body (a Node instead of rows), sub (a muted line), tools (small
-   * controls at the head's end), op (the data-op of its links), cls }. A click anywhere on it that isn't a link or a
-   * button opens its view; so does Enter when it has focus (j/k move between cards).
+   * controls at the head's end), op (the data-op of its links), cls }, or { href } for a card the mapping resolved
+   * already. A click anywhere on it that isn't a link or a button opens its subpage; so does Enter when it has focus
+   * (j/k move between cards).
    */
   function widget(o) {
-    const href = o.view ? viewHref(o.view) : o.href;
+    const href = o.card ? cardHref(o.card, o.data) : o.href;
     const empty = !o.body && !(o.rows ?? []).length;
     const title = h("a", { "data-op": o.op ?? "focus", class: "gwtitle", href, title: `open ${o.title}` }, o.title);
     const card = (cls, ...kids) => h("section", { class: `gw gw-${o.id}${cls}${o.cls ? ` ${o.cls}` : ""}`, "data-widget": o.id, "data-card": href, tabindex: "0", "aria-label": `${o.title}: ${o.headline ?? o.empty ?? ""}`,
-      onclick: (e) => { if (!e.target.closest("a, button, input, select, summary, .gpop")) location.href = href; } }, ...kids);
+      onclick: (e) => { if (!e.target.closest("a, button, input, select, summary")) location.href = href; } }, ...kids);
     if (empty) return card(" gw-empty", o.state ? h("span", { class: `gdot s-${o.state}`, role: "img", "aria-label": o.state }) : null, title, h("span", { class: "muted gwone" }, o.empty ?? "nothing"), h("span", { class: "spacer" }), o.tools ?? null);
     const head = h("div", { class: "gwhead" }, o.state ? h("span", { class: `gdot s-${o.state}`, role: "img", "aria-label": o.state }) : null, title,
       o.headline ? h("span", { class: "gwheadline" }, o.headline) : null, h("span", { class: "spacer" }), o.tools ?? null);
@@ -87,7 +67,7 @@
       o.body ?? h("ol", { class: "gwrows" }, ...o.rows),
       o.more ? h("a", { "data-op": o.op ?? "focus", class: "gwmore", href }, `+${o.more} more`) : null);
   }
-  /** A row: its number, its state dot, the text (its own page, or a popover via onclick), muted facts, small actions. One line. */
+  /** A row: its number, its state dot, the text (its item's page, public/card-routes.js), muted facts, small actions. One line. */
   function row(o) {
     return h("li", { class: `gwrow${o.state ? ` s-${o.state}` : ""}`, ...(o.n != null ? { value: String(o.n) } : {}), title: o.title ?? null },
       o.n != null ? h("span", { class: "gwn" }, String(o.n)) : null,
@@ -100,48 +80,41 @@
   // ---- row 1: compute, as what needs attention across every machine ----
   const machinesOf = () => (D.compute ? Machines.merge(D.compute, D.runs) : null);
   function computeCard(ms) {
-    if (!ms) return widget({ id: "compute", view: "compute", op: "compute", title: "Compute", empty: "reading machines…" });
+    if (!ms) return widget({ id: "compute", card: "compute", op: "compute", title: "Compute", empty: "reading machines…" });
     const cards = C.strip(ms), alerts = C.attention(cards);
     const ok = cards.filter((c) => c.state === "green").length, bad = new Set(alerts.map((a) => a.key)).size;
     const byKey = new Map(cards.map((c) => [c.key, c]));
     const worst = C.worst(cards.map((c) => c.state));
     const okLine = h("span", { class: "gwmeta muted" }, `${ok} ok`);
-    if (!alerts.length) return widget({ id: "compute", view: "compute", op: "compute", title: "Compute", state: "green", empty: `${cards.length} machine${cards.length === 1 ? "" : "s"} ok` });
-    // One line: each alert as a chip, worst first; a chip opens the machine's detail in a popover.
-    return h("section", { class: `gw gw-compute s-${worst}`, "data-widget": "compute", "data-card": viewHref("compute"), tabindex: "0", "aria-label": `Compute: ${bad} of ${cards.length} machines need a look`,
-      onclick: (e) => { if (!e.target.closest("a, button, .gpop")) location.href = viewHref("compute"); } },
+    if (!alerts.length) return widget({ id: "compute", card: "compute", op: "compute", title: "Compute", state: "green", empty: `${cards.length} machine${cards.length === 1 ? "" : "s"} ok` });
+    // One line: each alert as a chip, worst first; a chip opens that machine on Resources.
+    const href = cardHref("compute");
+    return h("section", { class: `gw gw-compute s-${worst}`, "data-widget": "compute", "data-card": href, tabindex: "0", "aria-label": `Compute: ${bad} of ${cards.length} machines need a look`,
+      onclick: (e) => { if (!e.target.closest("a, button")) location.href = href; } },
       h("span", { class: `gdot s-${worst}` }),
-      h("a", { "data-op": "compute", class: "gwtitle", href: viewHref("compute") }, "Compute"),
+      h("a", { "data-op": "compute", class: "gwtitle", href }, "Compute"),
       h("span", { class: "gwheadline" }, `${bad} of ${cards.length} need a look`),
-      h("span", { class: "gattn" }, ...alerts.slice(0, 4).map((a) => h("button", { "data-op": "compute", type: "button", class: `gachip s-${a.state}`, title: a.why,
-        onclick: (e) => { e.stopPropagation(); machinePopover(e.currentTarget, byKey.get(a.key)); } }, h("b", {}, a.name), " ", a.short))),
-      alerts.length > 4 ? h("a", { "data-op": "compute", class: "gwmore", href: viewHref("compute") }, `+${alerts.length - 4}`) : null,
+      h("span", { class: "gattn" }, ...alerts.slice(0, 4).map((a) => h("a", { "data-op": "compute", class: `gachip s-${a.state}`, href: rowHref("machine", { key: a.key }), title: `${a.why}: open ${byKey.get(a.key)?.name ?? a.name} on Resources` }, h("b", {}, a.name), " ", a.short))),
+      alerts.length > 4 ? h("a", { "data-op": "compute", class: "gwmore", href }, `+${alerts.length - 4}`) : null,
       okLine);
   }
-  function machinePopover(anchor, c) {
-    popover(anchor, { title: `${c.name}${c.here ? " (this machine)" : ""}`, state: c.state,
-      facts: [...C.cardFacts(c).map(([k, v]) => [k, v]), ...c.alerts.map((a) => [a.state === "red" ? "act now" : "look soon", a.why])],
-      link: { href: `/fleet/resources?m=${encodeURIComponent(c.key)}`, label: "open on Resources", op: "compute" } });
-  }
-
   // ---- row 2: Your moves | Running now ----
-  /** A move's own page when this board has one (route move {id}); until then its row on Focus. */
-  const moveHref = (m) => (globalThis.Moves?.hasPage ? Route.href("move", { id: m.ids?.[0] ?? m.id }) : `/work/goals#move-${m.n}`);
+  const moveHref = (m) => rowHref("move", { id: m.ids?.[0] ?? m.id });
   function moves() {
     if (globalThis.Moves?.data) { // the Your-moves list (public/moves.js, /api/moves): each row opens that move's page
       const ms = Moves.data.moves ?? [];
       const { shown, more } = top(ms, ROWS);
-      return widget({ id: "moves", view: "moves", op: "goals", title: "Your moves", headline: `${ms.length} move${ms.length === 1 ? "" : "s"}`, state: ms.length ? "red" : "green",
+      return widget({ id: "moves", card: "moves", op: "goals", title: "Your moves", headline: `${ms.length} move${ms.length === 1 ? "" : "s"}`, state: ms.length ? "red" : "green",
         more, empty: "nothing waits on you",
         rows: shown.map((m) => row({ n: m.n, text: m.title, href: moveHref(m), op: "goals", title: m.text,
           meta: [m.cost_word, m.unblocks_n ? `unblocks ${m.unblocks_n}` : null] })) });
     }
-    if (!S) return widget({ id: "moves", view: "moves", op: "goals", title: "Your moves", empty: "reading the board…" });
+    if (!S) return widget({ id: "moves", card: "moves", op: "goals", title: "Your moves", empty: "reading the board…" });
     const { moves: list, older } = movesData();
     const { shown, more } = top(list, ROWS);
-    return widget({ id: "moves", view: "moves", op: "goals", title: "Your moves", headline: `${list.length} move${list.length === 1 ? "" : "s"}${older.length ? ` · ${older.length} older` : ""}`, state: list.length ? "red" : older.length ? "amber" : "green",
+    return widget({ id: "moves", card: "moves", op: "goals", title: "Your moves", headline: `${list.length} move${list.length === 1 ? "" : "s"}${older.length ? ` · ${older.length} older` : ""}`, state: list.length ? "red" : older.length ? "amber" : "green",
       more, empty: "nothing waits on you",
-      rows: shown.map((m) => row({ n: m.n, text: m.title, href: Route.href("item", { id: m.id }), op: "show", title: m.ask || m.title })) });
+      rows: shown.map((m) => row({ n: m.n, text: m.title, href: rowHref("item", { id: m.id }), op: "show", title: m.ask || m.title })) });
   }
   function movesData() {
     const all = S ? [...S.focus, ...S.parked, S.inbox].flatMap((t) => t.items.map((i) => ({ ...i, table: t.name }))) : [];
@@ -154,14 +127,14 @@
     return C.running(runs, active, { key: machineKey(ms), here: hereKey() });
   }
   /** Where a running row opens: its item's page, else the run record (a run or job) or the Ledger (an agent). */
-  const runHref = (r) => (r.item ? Route.href("item", { id: r.item }) : r.kind === "agent" ? `/approvals?d=${r.id}#ledger` : "/fleet/resources#runs");
+  const runHref = (r) => rowHref("run", { item: r.item, agent: r.kind === "agent", id: r.id });
   function runningNow(ms) {
     const all = runningData(ms);
     const list = all.filter((r) => !r.stale), stale = all.length - list.length; // stale ones: a count, not rows
     const { shown, more } = top(list, ROWS);
     const anyRed = list.some((r) => r.cap && r.cost != null && r.cost >= r.cap);
-    const staleChip = stale ? h("a", { "data-op": "run.list", class: "chip gstale", href: viewHref("running"), title: "runs and agents with no heartbeat or report for a while" }, `${stale} stale`) : null;
-    return widget({ id: "running", view: "running", op: "jobs", title: "Running now", headline: C.runningHeadline(list), state: anyRed ? "red" : stale ? "amber" : list.length ? "green" : null, more, empty: stale ? `nothing running · ${stale} stale` : "nothing running", tools: staleChip,
+    const staleChip = stale ? h("a", { "data-op": "run.list", class: "chip gstale", href: cardHref("running"), title: "runs and agents with no heartbeat or report for a while" }, `${stale} stale`) : null;
+    return widget({ id: "running", card: "running", op: "jobs", title: "Running now", headline: C.runningHeadline(list), state: anyRed ? "red" : stale ? "amber" : list.length ? "green" : null, more, empty: stale ? `nothing running · ${stale} stale` : "nothing running", tools: staleChip,
       rows: shown.map((r) => row({ n: r.n, state: "green", text: r.what, href: runHref(r), op: r.item ? "show" : r.kind === "agent" ? "decisions" : "run.list", title: r.what,
         meta: [r.machine, age(r.elapsed_s), r.cap ? `$${r.cost ?? 0}/$${r.cap}` : null, r.step ? `${r.step.n}/${r.step.of}` : null] })) });
   }
@@ -177,13 +150,13 @@
     const lines = C.goalLines(D.goals?.goals).filter((g) => inScope({ item: g.id }));
     const { shown, more } = top(lines, ROWS);
     const needs = lines.reduce((a, g) => a + g.needs, 0);
-    return widget({ id: "goals", view: "goals", op: "goals", title: "Goals", headline: `${lines.length} open${needs ? ` · ${needs} step${needs === 1 ? "" : "s"} need you` : ""}`, more, empty: "no open goals (chaos goal add)",
+    return widget({ id: "goals", card: "goals", op: "goals", title: "Goals", headline: `${lines.length} open${needs ? ` · ${needs} step${needs === 1 ? "" : "s"} need you` : ""}`, more, empty: "no open goals (chaos goal add)",
       rows: shown.map((g) => h("li", { class: "gwrow ggoal", value: String(g.rank) },
         h("span", { class: "gwn" }, String(g.rank)),
-        h("a", { "data-op": "goals", class: "gwtext ggname", href: `${viewHref("goals")}#goal-${g.id}`, title: g.title }, g.title),
+        h("a", { "data-op": "goals", class: "gwtext ggname", href: rowHref("goal", { id: g.id }), title: g.title }, g.title),
         h("span", { class: "ggbar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(g.total), "aria-valuenow": String(g.done), "aria-label": `${g.done} of ${g.total} done` }, h("span", { style: `width:${g.pct}%` })),
         h("span", { class: "gwmeta muted ggcount" }, `${g.done}/${g.total}`),
-        g.next ? h("a", { "data-op": "show", class: "ggnext", href: Route.href("item", { id: g.next.id }), title: `step ${g.next.n} of ${g.total}: ${g.next.title}` },
+        g.next ? h("a", { "data-op": "goals", class: "ggnext", href: rowHref("step", { goal: g.id, id: g.next.id }), title: `step ${g.next.n} of ${g.total}: ${g.next.title}` },
           h("b", {}, `step ${g.next.n}/${g.total}`), " ", g.next.title) : h("span", { class: "muted" }, g.done >= g.total && g.total ? "all steps done" : "no next step"),
         g.needs ? h("span", { class: "gbadge2 s-red" }, `${g.needs} need you`) : null)) });
   }
@@ -206,12 +179,12 @@
   const identities = () => [...new Map((D.compute?.hosts ?? []).flatMap((x) => x.identities ?? []).map((i) => [i.id, i])).values()];
   function spend() {
     const day = D.spend?.usage, week = D.spend7?.usage;
-    if (!day) return widget({ id: "spend", view: "spend", op: "stats", title: "Spend", empty: "reading usage…" });
+    if (!day) return widget({ id: "spend", card: "spend", op: "stats", title: "Spend", empty: "reading usage…" });
     const rows = (day.rows ?? []).filter((r) => r.weighted != null && inScope({ item: r.id, pane: r.owner })).sort((a, b) => b.weighted - a.weighted).slice(0, ROWS);
     const d1 = C.dollars(day, identities()), d7 = C.dollars(week, identities());
-    return widget({ id: "spend", view: "spend", op: "stats", title: "Spend", headline: `${usd(d1.usd)} 24 h · ${usd(d7.usd)} 7 d · ${tok(day.total?.weighted)} tokens`,
+    return widget({ id: "spend", card: "spend", op: "stats", title: "Spend", headline: `${usd(d1.usd)} 24 h · ${usd(d7.usd)} 7 d · ${tok(day.total?.weighted)} tokens`,
       tools: sparkline(burnOf(), { label: "use per hour over 24 h" }), empty: "no usage in 24 h",
-      rows: rows.map((r, k) => row({ n: k + 1, text: r.name, href: r.id ? Route.href("item", { id: r.id }) : viewHref("spend"), op: "show", title: r.name, meta: [r.spend_usd != null ? `$${r.spend_usd}` : null, tok(r.weighted)] })) });
+      rows: rows.map((r, k) => row({ n: k + 1, text: r.name, href: rowHref("spend", { id: r.id }), op: "stats", title: r.name, meta: [r.spend_usd != null ? `$${r.spend_usd}` : null, tok(r.weighted)] })) });
   }
   const schedulesAll = () => SETTINGS["page.board.schedules"] === "all";
   function schedulesToggle(s, all) {
@@ -219,7 +192,7 @@
       onclick: (e) => { e.stopPropagation(); PageState.set("page.board.schedules", all ? "ours" : "all", { what: "the Schedules card's scope" }); } }, all ? "all" : `ours · +${s.others}`);
   }
   function schedulesTile() {
-    if (!D.schedules) return widget({ id: "schedules", view: "schedules", op: "schedules", title: "Schedules", empty: "reading schedules…" });
+    if (!D.schedules) return widget({ id: "schedules", card: "schedules", op: "schedules", title: "Schedules", empty: "reading schedules…" });
     const all = schedulesAll(), s = C.schedules(D.schedules.schedules, undefined, all);
     const when = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     const rows = [
@@ -228,11 +201,10 @@
       ...s.next.map((x) => ({ state: null, x, meta: [when(x.next_at), x.where] })),
     ];
     const { shown, more } = top(rows, ROWS);
-    return widget({ id: "schedules", view: "schedules", op: "schedules", title: "Schedules", state: s.shown ? s.state : null, more, tools: schedulesToggle(s, all),
+    return widget({ id: "schedules", card: "schedules", op: "schedules", title: "Schedules", state: s.shown ? s.state : null, more, tools: schedulesToggle(s, all),
       empty: all ? "no schedules" : `none of ours · ${s.others} system and other`,
       headline: [s.failed.length ? `${s.failed.length} failed` : null, s.never.length ? `${s.never.length} never ran` : null, `${s.shown} ${all ? "in all" : "ours"}`].filter(Boolean).join(" · "),
-      rows: shown.map((r, k) => row({ n: k + 1, state: r.state, text: r.x.name, op: "schedules", meta: r.meta, title: r.x.words,
-        onclick: (a) => popover(a, { title: r.x.name, state: r.state, facts: [["when", r.x.words], ["where", r.x.where], ["next", r.x.next_at ? new Date(r.x.next_at * 1000).toLocaleString() : "–"], ["last", `${r.x.last ?? "never"}${r.x.last_at ? ` · ${new Date(r.x.last_at * 1000).toLocaleString()}` : ""}`], ["origin", r.x.origin], r.x.note ? ["note", r.x.note] : null], link: { href: "/work/schedules", label: "open Schedules", op: "schedules" } }) })) });
+      rows: shown.map((r, k) => row({ n: k + 1, state: r.state, text: r.x.name, op: "schedules", meta: r.meta, title: r.x.words, href: rowHref("schedule", { key: r.x.key }) })) });
   }
   function review() {
     const r = D.review, g = D.selfgrants;
@@ -240,13 +212,14 @@
     const goalsN = Object.entries(r?.goals ?? {}).sort((a, b) => b[1] - a[1]);
     const names = new Map((D.goals?.goals ?? []).map((x) => [String(x.id), x.title]));
     const rows = [
-      ...(g?.rows ?? []).map((x) => ({ state: "amber", text: `self-grant: ${x.title ?? x.name ?? "grant"}`, meta: [x.by ?? x.actor] })),
-      ...goalsN.map(([id, k]) => ({ state: null, text: names.get(id) ?? `goal #${id}`, meta: [`${k} to review`] })),
+      // A self-grant (grant-ledger.ts GrantView): what it granted and who, opening its row in the Ledger.
+      ...(g?.rows ?? []).map((x) => ({ state: "amber", text: `self-grant: ${x.command || x.scope}`, meta: [x.pane ?? x.holder, x.harness], href: rowHref("ledger", x) })),
+      ...goalsN.map(([id, k]) => ({ state: null, text: names.get(id) ?? `goal #${id}`, meta: [`${k} to review`], href: rowHref("goal-review", { goal: id }) })),
     ];
     const { shown, more } = top(rows, ROWS);
-    return widget({ id: "review", view: "review", op: "decisions", title: "Review", state: self ? "amber" : n ? "amber" : "green", more, empty: "nothing to review",
+    return widget({ id: "review", card: "review", op: "decisions", title: "Review", state: self ? "amber" : n ? "amber" : "green", more, empty: "nothing to review",
       headline: `${n} to review${self ? ` · ${self} self-grant${self === 1 ? "" : "s"}` : ""}`,
-      rows: shown.map((x, k) => row({ n: k + 1, state: x.state, text: x.text, href: viewHref("review"), op: "decisions", meta: x.meta })) });
+      rows: shown.map((x, k) => row({ n: k + 1, state: x.state, text: x.text, href: x.href, op: "decisions", meta: x.meta })) });
   }
   function healthData() {
     return C.health({ identities: identities(), grants: D.grants?.grants, secrets: D.secrets?.secrets, active: D.active?.rows, stale_h: D.active?.stale_h, failed: D.failed?.runs, midnight: midnight(), service: D.health?.service, autoclean: D.compute?.autoclean });
@@ -254,20 +227,20 @@
   function healthTile() {
     const hh = healthData();
     const { shown, more } = top(hh.rows, ROWS);
-    return widget({ id: "health", view: "health", op: "secret.list", title: "Health", state: hh.state, more, empty: "all well: logins, grants, secrets, agents, runs, service",
+    return widget({ id: "health", card: "health", data: hh, op: "secret.list", title: "Health", state: hh.state, more, empty: "all well: logins, grants, secrets, agents, runs, service",
       headline: ((n) => (n ? `${n} to look at` : "all well"))(hh.rows.filter((x) => x.state !== "green").length),
-      rows: shown.map((x, k) => row({ n: k + 1, state: x.state, text: x.text, title: x.text, href: viewHref("health"), op: "secret.list" })) });
+      rows: shown.map((x, k) => row({ n: k + 1, state: x.state, text: x.text, title: x.text, href: rowHref("problem", x), op: "secret.list" })) });
   }
   function panesTile() {
     if (!hasPanesAudit) return null;
     const a = D.panes;
-    if (!a) return widget({ id: "panes", op: "fleet", href: "/fleet#panes", title: "Panes", empty: "reading cmux…" });
+    if (!a) return widget({ id: "panes", card: "panes", op: "fleet", title: "Panes", empty: "reading cmux…" });
     const recs = (a.windows ?? []).flatMap((w) => w.workspaces ?? []).filter((w) => w.rec && w.rec !== "keep");
     const { shown, more } = top(recs, ROWS);
     const c = a.counts ?? {};
-    return widget({ id: "panes", op: "fleet", href: "/fleet#panes", title: "Panes", state: recs.length ? "amber" : "green", more, empty: `${c.workspaces ?? 0} workspaces, nothing to close or merge`,
+    return widget({ id: "panes", card: "panes", op: "fleet", title: "Panes", state: recs.length ? "amber" : "green", more, empty: `${c.workspaces ?? 0} workspaces, nothing to close or merge`,
       headline: `${c.close_tabs ?? 0} to close · ${c.merge ?? 0} to merge`,
-      rows: shown.map((w, k) => row({ n: k + 1, state: "amber", text: `${w.rec}: ${w.title}`, href: "/fleet#panes", op: "fleet", title: w.why })) });
+      rows: shown.map((w, k) => row({ n: k + 1, state: "amber", text: `${w.rec}: ${w.title}`, href: rowHref("pane", w), op: "fleet", title: w.why })) });
   }
 
   // ---- the frame of the glance: toggle, Map link, and the rows ----
@@ -282,8 +255,8 @@
     if (!C) return;
     const ms = machinesOf(); // the Resources page's machines, folded once per render
     // Every update patches the page in place (public/morph.js): what the person has open stays open.
-    if (Route.isCard(ROUTE_NOW) && globalThis.CardViews) {
-      Morph.children(root, [CardViews.render(ROUTE_NOW.view, { ...ctx(ms), params: ROUTE_NOW.params })]);
+    if (Route.isGlancePage(ROUTE_NOW) && globalThis.CleanupPage) {
+      Morph.children(root, [CleanupPage.render({ ...ctx(), params: ROUTE_NOW.params })]);
       return;
     }
     // The widget registry: the viewer's own layout (public/layout.js, docs/board-layouts.md) places these by id; with
@@ -296,10 +269,9 @@
       h("div", { class: "grow grow3" }, goals()),
       h("div", { class: "grow grow4" }, spend(), schedulesTile(), review(), healthTile(), panesTile())]);
   }
-  /** What a card's view reads: the data, the folded facts and the helpers the cards use. */
-  function ctx(ms) {
-    return { D, C, ms, render, tick, widget, row, popover, machinePopover, sparkline, copy, age, tok, usd, inScope, viewHref, runHref, machineKey: () => machineKey(ms),
-      movesData, runningData: () => runningData(ms), healthData, burnOf, identities, schedulesAll, schedulesToggle };
+  /** What the cleanup page reads (public/cleanup-page.js). */
+  function ctx() {
+    return { render, age };
   }
 
   // ---- keys on the overview: j/k move between cards (then the table cards), Enter opens the one with focus ----
@@ -339,7 +311,7 @@
     try {
       let changed = false;
       try { changed = await overview(); } catch { known = null; /* keep the last answers */ }
-      const due = Object.entries(SOURCES).filter(([k, s]) => (!s.only || s.only === ROUTE_NOW.view) && !known?.has(k) && (force || !at[k] || now - at[k] >= s.every));
+      const due = Object.entries(SOURCES).filter(([k, s]) => !known?.has(k) && (force || !at[k] || now - at[k] >= s.every));
       await Promise.all(due.map(async ([k, s]) => { at[k] = now; try { const r = await fetch(s.url); if (r.ok) { D[k] = await r.json(); changed = true; } } catch { /* keep the last answer */ } }));
       if (globalThis.Moves?.load && (force || !at.moves || now - at.moves >= 30_000)) { at.moves = now; await Moves.load(); changed = true; }
       if (hasPanesAudit == null) { try { hasPanesAudit = ((await (await fetch("/api/ops")).json()).ops ?? []).includes(PANES_AUDIT); } catch { hasPanesAudit = false; } }
@@ -350,7 +322,7 @@
   let pushed = null;
   /** The live stream's `overview` (app.js): a source changed on the server; read once the burst settles. */
   const onPush = () => { clearTimeout(pushed); pushed = setTimeout(() => tick(), 150); };
-  globalThis.Glance = { widget, row, render, tick, popover, data: D };
+  globalThis.Glance = { widget, row, render, tick, data: D };
   render();
   addEventListener("DOMContentLoaded", () => { tick(true); setInterval(tick, 30_000); });
   document.addEventListener("live:overview", onPush);

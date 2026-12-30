@@ -148,7 +148,7 @@
   const copyBtn = (line) => h("button", { "data-op": "ui:copy-text", type: "button", title: "copy the line", onclick: () => navigator.clipboard?.writeText(line).then(() => toast("copied"), () => toast("couldn't copy", "err")) }, "Copy");
   /** The machine's newest request of one kind and what came of it. */
   const lastLine = (x, kind) => { const l = x.last?.[kind]; return l ? h("p", { class: "muted small" }, `Last ${kind} request #${l.id}: ${l.state} ${age(Math.floor(Date.now() / 1000) - l.at)} ago, by ${l.by}${l.note ? ` · ${l.note}` : ""}`) : null; };
-  /** The machine's cleanup page (storage-autoclean.ts cleanupPage, public/cardviews.js): what is left, by criticality. */
+  /** The machine's cleanup page (storage-autoclean.ts cleanupPage, public/cleanup-page.js): what is left, by criticality. */
   const cleanupHref = (m) => `/work/compute/${encodeURIComponent(m.opName ?? m.key)}/cleanup`;
   const cleanupLink = (m) => h("a", { "data-op": "focus", class: "chip", href: cleanupHref(m), title: "what is left to clean on this machine, by criticality, and what was cleaned" }, "Cleanup page");
 

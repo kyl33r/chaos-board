@@ -4,6 +4,7 @@
 // Inbox; and anyone, agents included, adds a generic card (query, metric, note, link, canvas) from the CLI with no
 // code, idempotently under a stable --key. Every card added, changed or removed is a ledger row of kind `card`. A card
 // is removed by the owner or by whoever added it; a built-in card is never removed (each viewer can hide it).
+import { CardRoutes } from "./card-routes";
 import type { Database } from "bun:sqlite";
 import type { Command } from "./api";
 import { BoardError, INBOX, type Ctx } from "./store";
@@ -267,16 +268,16 @@ export async function dataOf(db: Database, c: Card, ctx: Ctx): Promise<CardData>
     }
     let list: CardData["rows"] = [];
     if (src.from === "ledger") {
-      list = ledger.list(db, ledgerOpts(src.rest)).map((r, i) => ({ n: i + 1, text: r.title, meta: `${r.shown_status} · ${r.by}${r.links.length ? ` · #${r.links.join(" #")}` : ""}`, href: `/approvals#ledger` }));
+      list = ledger.list(db, ledgerOpts(src.rest)).map((r, i) => ({ n: i + 1, text: r.title, meta: `${r.shown_status} · ${r.by}${r.links.length ? ` · #${r.links.join(" #")}` : ""}`, href: CardRoutes.row("ledger", { id: r.id }) }));
     } else if (src.from === "items") {
       const r = (await call(db, "search", { query: src.rest || "is:open", limit: 100 }, ctx)) as any;
-      list = (r.results ?? []).map((x: any, i: number) => ({ n: i + 1, text: x.title ?? x.name ?? x.heading ?? x.text ?? "", meta: [x.type !== "item" ? x.type : null, x.table, x.status].filter(Boolean).join(" · "), href: x.type === "item" ? `/work/item/${x.id}` : x.type === "table" ? `/work/board/t/${encodeURIComponent(x.name)}` : null }));
+      list = (r.results ?? []).map((x: any, i: number) => ({ n: i + 1, text: x.title ?? x.name ?? x.heading ?? x.text ?? "", meta: [x.type !== "item" ? x.type : null, x.table, x.status].filter(Boolean).join(" · "), href: x.type === "item" ? CardRoutes.row("item", { id: x.id }) : x.type === "table" ? CardRoutes.row("table", { name: x.name }) : null }));
     } else if (src.from === "runs") {
       const r = (await call(db, "run.list", src.rest ? { state: src.rest } : {}, ctx)) as any;
-      list = (r.runs ?? []).map((x: any, i: number) => ({ n: i + 1, text: x.label ?? `run ${x.id}`, meta: [x.state, x.machine].filter(Boolean).join(" · "), href: "/fleet/jobs" }));
+      list = (r.runs ?? []).map((x: any, i: number) => ({ n: i + 1, text: x.label ?? `run ${x.id}`, meta: [x.state, x.machine].filter(Boolean).join(" · "), href: CardRoutes.row("run", { item: x.items?.[0] ?? null, id: x.id }) }));
     } else {
       const r = (await call(db, "mine", { k: 10 }, ctx)) as any;
-      list = (r.entries ?? []).map((x: any, i: number) => ({ n: i + 1, text: x.title, meta: x.ask ?? "", href: x.id ? `/work/item/${x.id}` : null }));
+      list = (r.entries ?? []).map((x: any, i: number) => ({ n: i + 1, text: x.title, meta: x.ask ?? "", href: x.id ? CardRoutes.row("item", { id: x.id }) : null }));
     }
     const n = c.rows ?? 5;
     if (count) return { ...base, count: list.length, headline: String(list.length) };

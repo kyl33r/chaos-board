@@ -1,7 +1,7 @@
 // Views from the CLI (docs/views.md). `chaos link` prints a URL and `chaos view` pushes the same URL to open tabs
 // over the live stream (deeplink.ts). One function applies it, for a pasted link and a push alike:
 //   ?p= and ?f=      project scope and filter (filterbar.js reads them on load; a push sets them in place)
-//   ?item=N          scroll to and highlight that item's row
+//   ?item=N          scroll to and highlight that item's row (or ?item=<key>: the row with that data-key)
 //   ?d=N             open ledger row D<N> (the Approvals Ledger lane)
 //   ?media=SHA       open that attachment in the lightbox
 //   ?jump=Label      the jump palette's best match for Label on this page (public/jump.js), scrolled to
@@ -41,7 +41,8 @@
     });
   }
   const root = () => document.getElementById(`page-${typeof currentPage === "function" ? currentPage() : "board"}`) ?? document;
-  const itemEl = (id) => root().querySelector(`[data-id="${id}"]:not(.grow), #g-${id}, [data-key="${id}"], [data-key="item:${id}"]`);
+  /** An item's row on the page: by item id (a number), or by a row's own key (a schedule, a workspace: a string). */
+  const itemEl = (id) => (typeof id === "number" ? root().querySelector(`[data-id="${id}"]:not(.grow), #g-${id}, [data-key="${id}"], [data-key="item:${id}"]`) : root().querySelector(`[data-key="${CSS.escape(id)}"]`));
   const jumpTarget = (q) => {
     // The page's own targets only: the page part of --target already chose the page, and a loose match must not navigate away.
     const all = (globalThis.Jump?.targets?.() ?? []).filter((x) => x.group !== "Go to page");
@@ -125,7 +126,7 @@
   function fromUrl() {
     const q = new URLSearchParams(location.search), lane = location.hash.slice(1);
     const v = {
-      item: q.has("item") ? Number(q.get("item")) : null, decision: null, media: q.get("media"), jump: q.get("jump"),
+      item: !q.has("item") ? null : /^\d+$/.test(q.get("item")) ? Number(q.get("item")) : q.get("item"), decision: null, media: q.get("media"), jump: q.get("jump"),
       lane: ["decide", "review", "ledger", "grants"].includes(lane) ? lane : null,
     };
     if (v.item != null || v.media || v.jump || v.lane) setTimeout(() => focus(v), 300); // ?d= is the Ledger lane's own

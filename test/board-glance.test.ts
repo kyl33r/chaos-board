@@ -252,11 +252,13 @@ describe("levels: a page is a view and its params", () => {
     expect(R.crumbs({ view: "move", params: { id: 7 } }, { move: "3. Freeze it" }).map((c: any) => c.label)).toEqual(["Focus", "Your moves", "3. Freeze it"]);
     expect(R.crumbs(item, { item: "3. Wire the login form" }).map((c: any) => c.label)).toEqual(["Board", "Launch", "3. Wire the login form"]);
     expect([R.nested({ view: "board", params: {} }), R.nested(item)]).toEqual([false, true]);
-    for (const c of Object.keys(R.CARDS)) {
-      expect(R.parse(R.href(c, {}))).toEqual({ view: c, params: {} }); // each card's own view: /work/board/<card>
-      expect([R.isCard({ view: c }), R.up({ view: c, params: {} })]).toEqual([true, { view: "board", params: {} }]);
-    }
+    // A card opens its subpage (public/card-routes.js): /work/board/<card> is no level of the Board.
+    expect(R.parse("/work/board/compute")).toBeNull();
     expect(R.parse("/work/board/nonsense")).toBeNull();
-    expect(R.crumbs({ view: "running", params: {} }).map((c: any) => c.label)).toEqual(["Board", "Running now"]);
+    // A machine's cleanup page sits under that machine on Resources.
+    const cleanup = { view: "cleanup", params: { machine: "build-1" } };
+    expect(R.parse(R.href(cleanup.view, cleanup.params))).toEqual(cleanup);
+    expect(R.crumbs(cleanup).map((c: any) => [c.label, R.href(c.view, c.params)])).toEqual([["Resources", "/fleet/resources"], ["build-1", "/fleet/resources?m=build-1"], ["Cleanup", "/work/compute/build-1/cleanup"]]);
+    expect([R.isGlancePage(cleanup), R.isGlancePage(item)]).toEqual([true, false]);
   });
 });

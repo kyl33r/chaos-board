@@ -1,6 +1,6 @@
 // A small stand-in DOM for running the page's own scripts in a vm context (test/card-views.test.ts): elements, text
 // nodes, attributes, classes, simple selectors (".a", "tag", "tag.a", ".a .b"), and a fake clock for the page's
-// timers. Enough for the glance, the card views, the Board's grid and public/morph.js; nothing a test could mistake
+// timers. Enough for the glance, the cleanup page, the Board's grid and public/morph.js; nothing a test could mistake
 // for a browser's layout or styles.
 export class Node_ {
   parentNode: El | null = null;

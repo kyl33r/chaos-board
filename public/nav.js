@@ -31,6 +31,14 @@ const PRODUCT_NAME = document.querySelector("title").textContent;
 function currentPage() { return page; }
 
 function showPage(name, push) {
+  // The Board's levels (a table, an item, a machine's cleanup page) are read once, as the page loads (app.js ROUTE):
+  // going to another level of the Board is a load of it, so the Board never shows the level it left. The Board tab
+  // from a level opens the overview; back and forward between levels load the level they land on.
+  if (name === "board") {
+    const keep = new URLSearchParams([...new URLSearchParams(location.search)].filter(([k]) => k === "f" || k === "p"));
+    const want = push ? { view: "board", params: {} } : Route.parse(location.pathname, location.search) ?? { view: "board", params: {} };
+    if (JSON.stringify(want) !== JSON.stringify(ROUTE)) { if (push) location.assign(`/work/board${keep.toString() ? `?${keep}` : ""}`); else location.reload(); return; }
+  }
   if (name === page) return;
   const prev = page;
   if (prev && Pages[prev]?.unmount) Pages[prev].unmount();

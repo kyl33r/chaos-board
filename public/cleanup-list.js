@@ -1,6 +1,6 @@
 // What the last cleanup scan listed under Ready to clean (storage-autoclean.ts), as one table with a checkbox per row,
 // every row ticked until unticked. One Apply cleans what is ticked (storage apply). The Resources page and each machine's
-// cleanup page (public/cardviews.js) draw the same table and keep the same ticks.
+// cleanup page (public/cleanup-page.js) draw the same table and keep the same ticks.
 (() => {
   const GiB = 2 ** 30;
   const size = (b) => (b == null ? "–" : b >= GiB ? `${(b / GiB).toFixed(1)}G` : `${Math.max(1, Math.round(b / 2 ** 20))}M`);

@@ -51,7 +51,7 @@ key: `id`, `data-key`, `data-widget`, `data-card`, `data-table`, `gs-id`) is kep
 text are written; a read that changed nothing writes nothing. So the scroll inside a card, the focus, a hover, an open
 popover's anchor, a text selection and an `<details>` the person opened survive the live stream's pushes (on a busy
 board the compute source changes every second or two). A kept node runs the handlers of its latest build (`h()` binds
-one dispatcher per event type). The glance, the card views, the Board's grid cards, the board controls, the Panes
+one dispatcher per event type). The glance, the cleanup page, the Board's grid cards, the board controls, the Panes
 table and the project row patch this way. The project index (`GET /api/projects`, every 30 s) redraws the pages only
 when it changed.
 

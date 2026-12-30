@@ -73,7 +73,7 @@
     const action = w.rec === "close" ? btn("panes.close", "Close workspace", () => act("close", { targets: w.id }, `Close workspace "${w.title}" (${w.tabs.length} tabs)`))
       : w.rec === "merge" && w.into ? btn("panes.merge", `Merge into ${w.into.title}`, () => act("merge", { workspaces: w.id, into: w.into.id }, `Merge "${w.title}" into "${w.into.title}"`))
       : null;
-    const row = h("tr", { class: `pws p-${w.rec}`, onclick: toggle },
+    const row = h("tr", { class: `pws p-${w.rec}`, "data-key": `ws:${w.id}`, onclick: toggle }, // ?item=ws:<id> (public/view.js)
       h("td", { class: "ptoggle" }, shown ? "▾" : "▸"), h("td", { class: "n muted" }, `${w.tabs.length}`),
       h("td", { class: "ptitle", title: w.title }, h("b", {}, w.title), w.project ? h("span", { class: "muted" }, ` ${w.project}`) : null),
       h("td", {}), h("td", { class: "n" }, ago(w.last_activity)), h("td", {}),

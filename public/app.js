@@ -562,7 +562,7 @@ function render(s) {
   if (ITEM_PAGE && drawerFor !== ITEM_PAGE && typeof renderDrawer === "function") loadItemPage();
   if (sortKey() === "tokens" && !TOKENS) loadTokens();
   renderFilterBar();
-  document.documentElement.dataset.scope = SCOPE ? "table" : Route.isCard(ROUTE) ? "card" : "";
+  document.documentElement.dataset.scope = SCOPE ? "table" : Route.isGlancePage(ROUTE) ? "card" : "";
   const focusTables = SCOPE ? [...s.focus, ...s.parked, s.inbox].filter((t) => t.name === SCOPE) : s.focus;
   // ?view=needs: the Full list of Next 3 (public/next.js), its filters in the URL; the tables stay hidden.
   if (viewKey() === "needs") NextView.table(document.getElementById("focus"));

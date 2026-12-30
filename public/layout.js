@@ -152,22 +152,26 @@
       return generic(card);
     } catch (e) { return h("section", { class: "gw gw-empty" }, h("span", {}, `${card.title}: couldn't draw (${e.message})`)); }
   }
-  /** A generic card, in the glance's own frame (Glance.widget). */
+  /**
+   * A generic card, in the glance's own frame (Glance.widget). It opens the page the one mapping gives it (its link, else
+   * where its source reads from: public/card-routes.js); a card with no route is not drawn.
+   */
   function generic(c) {
     const G = globalThis.Glance;
-    const id = `card-${c.kind}`;
+    const id = `card-${c.kind}`, href = globalThis.CardRoutes?.card(c);
+    if (!href) return null;
     if (c.kind === "query") {
       const d = S.data[c.key];
-      return G.widget({ id, title: c.title, href: c.link || "#", headline: d ? d.headline : "reading…", sub: d?.error ?? null, more: d?.more ?? 0, empty: d?.error ? `can't read: ${d.error}` : d ? "nothing matches" : "reading…",
+      return G.widget({ id, title: c.title, href, headline: d ? d.headline : "reading…", sub: d?.error ?? null, more: d?.more ?? 0, empty: d?.error ? `can't read: ${d.error}` : d ? "nothing matches" : "reading…",
         rows: (d?.rows ?? []).map((r) => G.row({ n: r.n, text: r.text, href: r.href ?? null, meta: [r.meta] })) });
     }
     if (c.kind === "metric") {
       const d = S.data[c.key];
-      return G.widget({ id, title: c.title, href: c.link || "#", empty: "reading…", body: d ? h("div", { class: "glmetric", title: c.source }, d.error ? h("span", { class: "muted" }, "can't read") : d.headline) : null });
+      return G.widget({ id, title: c.title, href, empty: "reading…", body: d ? h("div", { class: "glmetric", title: c.source }, d.error ? h("span", { class: "muted" }, "can't read") : d.headline) : null });
     }
-    if (c.kind === "note") return G.widget({ id, title: c.title, href: c.link || "#", empty: "an empty note", body: c.text ? h("div", { class: "glnote markdown" }, globalThis.Markdown ? Markdown.render(c.text) : c.text) : null });
-    if (c.kind === "link") return G.widget({ id, title: c.title, href: c.link, empty: "", body: h("div", { class: "gllink" }, c.text ? h("span", { class: "muted" }, c.text) : null, h("a", { "data-op": "focus", class: "chip", href: c.link }, "Open ↗")) });
-    if (c.kind === "canvas") return G.widget({ id, title: c.title, href: c.link, headline: c.link, body: h("iframe", { class: "glcanvas", src: c.link, title: c.title, loading: "lazy", sandbox: "allow-same-origin allow-scripts" }) });
+    if (c.kind === "note") return G.widget({ id, title: c.title, href, empty: "an empty note", body: c.text ? h("div", { class: "glnote markdown" }, globalThis.Markdown ? Markdown.render(c.text) : c.text) : null });
+    if (c.kind === "link") return G.widget({ id, title: c.title, href, empty: "", body: h("div", { class: "gllink" }, c.text ? h("span", { class: "muted" }, c.text) : null, h("a", { "data-op": "focus", class: "chip", href }, "Open ↗")) });
+    if (c.kind === "canvas") return G.widget({ id, title: c.title, href, headline: href, body: h("iframe", { class: "glcanvas", src: c.link, title: c.title, loading: "lazy", sandbox: "allow-same-origin allow-scripts" }) });
     return null;
   }
   function item(p, bp, body) {

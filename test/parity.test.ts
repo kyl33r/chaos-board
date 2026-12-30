@@ -18,7 +18,7 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/media": ["media.list"], // media.js: the attachments and their links (media.ts handle)
   "/api/storage/find": ["storage.find"], // compute.js: where each Scan now run stands (storage-autoclean.ts handle)
   "/api/storage/recovery": ["storage.recovery"],
-  "/api/storage/cleanup": ["storage.autoclean"], // cardviews.js: one machine's cleanup page (storage-autoclean.ts handle) // compute.js: Cleanup history, the recovery cards (storage-recovery.ts handle)
+  "/api/storage/cleanup": ["storage.autoclean"], // cleanup-page.js: one machine's cleanup page (storage-autoclean.ts handle) // compute.js: Cleanup history, the recovery cards (storage-recovery.ts handle)
   "/api/op": [], // dispatches straight into the registry (checked op by op below)
   "/api/detail": ["show", "denials.show", "panes"], // an item, a denied call (?denial=) or a pane (?pane=)
   "/api/focus": ["open"],
@@ -49,7 +49,7 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/next": ["next"],
   "/api/moves": ["ask.list"], // moves.js: Your moves (moves.ts handle); /api/moves/<id> is ask.show, /api/moves/<id>/act the owner's page actions (move-actions.ts, human only)
   "/api/owner/session": [], // the owner's browser session (owner-session.ts): human only
-  "/api/storage/owner": [], // cardviews.js: the owner's own cleanup clicks (clean-path, caches) under an owner session: human only
+  "/api/storage/owner": [], // cleanup-page.js: the owner's own cleanup clicks (clean-path, caches) under an owner session: human only
   "/api/projects": ["projects"],
   "/api/schedules": ["schedules"],
   "/api/goals": ["goals"],
