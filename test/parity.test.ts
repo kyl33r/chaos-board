@@ -13,6 +13,7 @@ const ui = ["public", "public/pages"].flatMap((d) => readdirSync(`${root}/${d}`)
 /** Each HTTP endpoint the UI uses, and the registry op(s) that do the same thing from the CLI. */
 const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/state": ["focus", "tag.list"],
+  "/api/cards/data": ["card.data"], // what the Board's query and metric cards show (cards.ts)
   "/api/layouts": ["layout.show", "layout.save"], // the Board's layouts (layouts.ts): GET every breakpoint, PUT the autosave
   "/api/media": ["media.list"], // media.js: the attachments and their links (media.ts handle)
   "/api/op": [], // dispatches straight into the registry (checked op by op below)
