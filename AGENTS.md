@@ -12,7 +12,7 @@ grouped by tags, with the Claude Code panes working on them. It has these pages:
 
 | Page | Shows |
 | --- | --- |
-| Board | Tables (kinds of work: e.g. Work, Backlog, Personal, Parked) with items in priority order, tags, panes. |
+| Board | The master page. On top, every other page as one widget (compute per machine, your moves, running now, goals, spend, schedules, review, health; docs/board-glance.md); then the tables (kinds of work: e.g. Work, Backlog, Personal, Parked) with numbered items in priority order, each with its machine chip and status badges, tags, panes. |
 | Compute | Hosts, runners, jobs and the processes loading each host. |
 | Stats | Token usage per item, table and pane; reloads; item and PR throughput. |
 | Secrets | Which secrets exist and where they live. Metadata only, never values. |
@@ -28,9 +28,9 @@ schema and one write path per command. Don't edit the database, and don't regist
 
 - **Table**: a kind of work (Work, Backlog, Personal, Parked). Unparked tables are ranked. Inbox
   catches imported items for the owner to triage. Group related work with tags, not tables.
-- **Item**: `id`, `title`, `table`, `position` (inside its table; that order is the priority),
-  `kind`, `status`, `needs_you`, `pinned`, `owner` (a pane), `link`, `note` (the brief), `tags`
-  and an optional `key` (a stable idempotency key such as `pr:repo!123`).
+- **Item**: `id`, `title`, `table`, `position` (inside its table; that order is the priority, and the number
+  the Board shows beside it), `kind`, `status`, `needs_you`, `pinned`, `owner` (a pane), `link`, `note` (the brief),
+  `tags`, an optional `machine` (where it runs; derived from its runs and pane when unset) and an optional `key` (a stable idempotency key such as `pr:repo!123`).
 - **Tag**: 1-24 chars, `a-z 0-9` with single `- _ .` between them. Anything else is refused,
   including invisible, bidi, emoji and look-alike characters. Tags have a colour and a pill priority.
 - **Pane**: a Claude Code pane by title, tagged to a table and to topic tags.
@@ -211,9 +211,9 @@ or endpoint the registry doesn't have, or when this file's op list is stale (`ch
 | `chaos find <words> [--kind --all --limit]` | read | Items whose title holds every word (case ignored): id, kind, table and title, one line each; open items first. find launch gate [--kind goal] [--all]. |
 | `chaos show <id> [--short --ids]` | read | Everything known about one item: fields, MR state, tracker and needs.d rows, owner pane status/context, history. --short: one line per item; --ids: the ids, comma-separated. |
 | `chaos history [id] [--table --limit]` | read | Who changed what: events for an item or a table (newest last), with actor and reason. |
-| `chaos item add <table> <title> [--note --link --owner --kind --needs-you --owner-runs --ask --key --pinned --reason]` | write | Add an item to a table. With key, upserts: an existing item with that key gets the given fields updated and is never moved or duplicated. |
+| `chaos item add <table> <title> [--note --link --owner --kind --needs-you --owner-runs --ask --machine --key --pinned --reason]` | write | Add an item to a table. With key, upserts: an existing item with that key gets the given fields updated and is never moved or duplicated. |
 | `chaos item report <id> <text> [--link --reason --attach --caption]` | write | Append a report to an item's log: what you did, or what blocks you (newest first in the drawer and in show). Call it on your own item whenever you finish or get blocked. Append-only. |
-| `chaos item update [id] [--key --title --note --link --owner --kind --needs-you --owner-runs --ask --reason]` | write | Edit an item's title, note, link, owner pane, kind or needs-you flag (by id or key). |
+| `chaos item update [id] [--key --title --note --link --owner --kind --needs-you --owner-runs --ask --machine --reason]` | write | Edit an item's title, note, link, owner pane, kind, machine or needs-you flag (by id or key). |
 | `chaos item move <id> [table] [--position --before --reason]` | write | Move an item to another table and/or position (top, bottom, or 1-based N; default bottom). |
 | `chaos item reorder <id> <to> [--reason]` | write | Change an item's priority inside its table: up, down, top, bottom or a 1-based position. |
 | `chaos item pin <id> [--on --reason]` | write | Pin (on=true) or unpin an item; pinned items sit at the top of their table. |

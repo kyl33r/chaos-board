@@ -59,6 +59,7 @@ import * as followPage from "./follow";
 import * as movesPage from "./moves";
 import { goalLinksOf } from "./views";
 import { admit, canonical, exitOf } from "./perms";
+import { chipsFor } from "./machine-chip";
 import { CONFIG, PRODUCT } from "./config";
 
 const BoardSearch = (globalThis as any).BoardSearch as { run: (s: unknown, index: unknown, q: string) => any[]; itemFilter: (q: string) => (i: any, t: any) => boolean; sortItems: (items: any[], key: string, desc: boolean, tokens?: Record<number, number>) => any[] };
@@ -85,6 +86,7 @@ export interface ItemOut {
   note: string;
   tags: string[];
   key: string | null;
+  machine: string | null; // set with --machine; null when the board derives it (the Board row's chip: machine-chip.ts)
   updated_at: number;
 }
 
@@ -106,7 +108,7 @@ export function itemOut(db: Database, i: Item, names = tableNames(db), position?
     id: i.id, title: i.title, table: names.get(i.table_id) ?? "?", position: position === undefined ? positionOf(db, i) : position,
     kind: i.kind, status: i.status, needs_you: !!i.needs_you && i.status === "open", pinned: !!i.pinned, owner: i.owner_pane, link: i.link,
     priority: i.priority == null ? null : `P${i.priority}`, run_state: i.run_state ?? "unowned", closed_owner: (i as any).closed_owner || null,
-    ask: askFor(i), revision: i.rev ?? 1, owner_runs: !!i.owner_runs, approval: approvalOf(db, i), claimed_by: i.claimed_by ?? null, goals: goalLinksOf(db, i.id), note: i.meta, tags: (i as Item & { tags?: string[] }).tags ?? tagsOf(db, i.id), key: i.key, updated_at: i.updated_at,
+    ask: askFor(i), revision: i.rev ?? 1, owner_runs: !!i.owner_runs, approval: approvalOf(db, i), claimed_by: i.claimed_by ?? null, goals: goalLinksOf(db, i.id), note: i.meta, tags: (i as Item & { tags?: string[] }).tags ?? tagsOf(db, i.id), key: i.key, machine: i.machine || null, updated_at: i.updated_at,
   };
 }
 
@@ -126,6 +128,18 @@ export function itemTokens(db: Database): Record<number, number> {
   }
 }
 
+/** The last reorder of each item in the last day, from the event log (who moved it, why, from which number to which). */
+export function recentMoves(db: Database, now = Math.floor(Date.now() / 1000)): Map<number, { from: number; to: number; at: number; actor: string; reason: string }> {
+  const out = new Map<number, { from: number; to: number; at: number; actor: string; reason: string }>();
+  const rows = db.query<{ item_id: number; what: string; at: number; actor: string; reason: string }, [number]>(
+    "SELECT item_id, what, at, actor, reason FROM events WHERE what LIKE 'reordered in %' AND at > ? ORDER BY id").all(now - 86_400);
+  for (const r of rows) {
+    const m = /: (\d+) → (\d+)$/.exec(r.what);
+    if (m) out.set(r.item_id, { from: Number(m[1]), to: Number(m[2]), at: r.at, actor: r.actor, reason: r.reason });
+  }
+  return out;
+}
+
 /** Board state plus each item's jump labels (the /api/state shape, also what search runs on). */
 export function boardState(db: Database) {
   const s = state(db);
@@ -133,8 +147,14 @@ export function boardState(db: Database) {
   (s as any).paneCounts = Object.fromEntries(["moving", "waiting", "denied", "idle", "paused", "exited", "limited"].map((k) => [k, [...paneStates.values()].filter((v) => v.includes(k)).length]));
   const procs = procsPage.countsByItem();
   const runs = runsPage.countsByItem(db);
-  for (const t of [...s.focus, ...s.parked, s.inbox])
-    for (const i of t.items as (Item & { jump?: string | null; open?: string | null })[]) {
+  const tables = [...s.focus, ...s.parked, s.inbox];
+  const chips = chipsFor(db, tables.flatMap((t) => t.items));
+  const moved = recentMoves(db);
+  for (const t of tables)
+    for (const [k, i] of (t.items as (Item & { jump?: string | null; open?: string | null })[]).entries()) {
+      (i as any).n = k + 1; // its number: the place in its table's explicit order (pinned, then position), as `chaos focus` counts it
+      (i as any).moved = moved.get(i.id) ?? null;
+      (i as any).machine_chip = chips.get(i.id) ?? null;
       (i as any).procs = procs[i.id] ?? 0;
       (i as any).runs = runs[i.id] ?? 0;
       const j = resolveItem(db, i);
@@ -239,13 +259,24 @@ const ITEM_FIELDS = {
   needs_you: bool("true if the owner must act (needs-you items can only be marked done by the owner or the master)"),
   owner_runs: bool("only the owner can run it (a keychain password, an interactive login, sudo): the row offers Copy command and Open terminal instead of LGTM"),
   ask: str('the exact action you will take once the owner approves, e.g. "merge eval !123 at sha 1a2b3c4d" (editing it voids an approval)'),
+  machine: str('the machine it runs on, e.g. "mini" (the Board shows it as the row\'s machine chip; "-" clears it, then the board derives it from its runs and its pane)'),
 };
+
+/** --machine: a host name as the run record and the Resources page spell machines; "-" or "" clears it. */
+function machineIn(v: unknown): string | undefined {
+  if (v === undefined) return undefined;
+  const m = String(v).trim();
+  if (m === "-" || m === "") return "";
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(m)) throw new BoardError(`--machine "${m.slice(0, 40)}" isn't a machine name`, "invalid", "a host name such as mini or build-1 (letters, digits, . _ -), or - to clear it");
+  return m;
+}
 
 function fieldsIn(a: any) {
   return {
     title: a.title, meta: a.note, link: a.link, owner_pane: a.owner, kind: a.kind, ask: a.ask,
     needs_you: a.needs_you === undefined ? undefined : a.needs_you ? 1 : 0,
     owner_runs: a.owner_runs === undefined ? undefined : a.owner_runs ? 1 : 0,
+    machine: machineIn(a.machine),
   };
 }
 
@@ -399,7 +430,7 @@ export const COMMANDS: Command[] = [
     },
   },
   {
-    name: "item.update", tool: "item_update", summary: "Edit an item's title, note, link, owner pane, kind or needs-you flag (by id or key).",
+    name: "item.update", tool: "item_update", summary: "Edit an item's title, note, link, owner pane, kind, machine or needs-you flag (by id or key).",
     props: { id: P.id, key: str("item key instead of id"), ...ITEM_FIELDS, reason: P.reason }, positional: ["id"], write: true,
     run: (db, a, ctx) => {
       const i = resolveId(db, a);

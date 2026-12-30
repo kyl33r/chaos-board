@@ -43,6 +43,7 @@ export interface Item {
   ask?: string;
   rev?: number;
   owner_runs?: number;
+  machine?: string; // where it runs, when someone said so ('' = derive it: machine-chip.ts)
 }
 
 export interface Pane {
@@ -234,6 +235,9 @@ export function open(path = DB_PATH): Database {
   db.exec("CREATE INDEX IF NOT EXISTS item_events_item ON item_events (item_id, at)");
   db.exec("CREATE TRIGGER IF NOT EXISTS item_events_no_update BEFORE UPDATE ON item_events BEGIN SELECT RAISE(ABORT, 'item_events is append-only'); END");
   db.exec("CREATE TRIGGER IF NOT EXISTS item_events_no_delete BEFORE DELETE ON item_events BEGIN SELECT RAISE(ABORT, 'item_events is append-only'); END");
+  // The machine an item runs on, when its owner or an agent says so (machine-chip.ts derives it otherwise). The view
+  // lists the table's columns as they were when it was made, so it is made again with the new one.
+  if (!itemCols.has("machine")) db.exec("ALTER TABLE items ADD COLUMN machine TEXT NOT NULL DEFAULT ''; DROP VIEW IF EXISTS live_items");
   // What every view shows: items not archived or trashed. Views read live_items, never items.
   // One-time: a single parent goal per item (parent_id, contributes) became goal_links.
   if (itemCols.has("parent_id")) db.transaction(() => {
@@ -364,9 +368,10 @@ export interface ItemFields {
   meta?: string;
   ask?: string;
   owner_runs?: number;
+  machine?: string;
 }
 
-const EDITABLE = ["title", "kind", "link", "owner_pane", "needs_you", "meta", "ask", "owner_runs"] as const;
+const EDITABLE = ["title", "kind", "link", "owner_pane", "needs_you", "meta", "ask", "owner_runs", "machine"] as const;
 
 export const TAG_RULE = "tag names are 1–24 chars: a–z, 0–9, - _ . (one separator between letters or digits)";
 const TAG_RE = /^[a-z0-9]+(?:[-_.][a-z0-9]+)*$/;
@@ -623,8 +628,8 @@ export const ops = {
     const kind = f.kind ?? (f.needs_you ? "needs-you" : "task");
     const pos = db.query<{ p: number }, [number]>("SELECT COALESCE(MAX(pos), 0) + 1 AS p FROM items WHERE table_id = ?").get(t.id)!.p;
     const r = db.run(
-      "INSERT INTO items (table_id, title, kind, link, owner_pane, needs_you, pinned, source, key, meta, pos, ask, owner_runs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      [t.id, title, kind, f.link ?? "", f.owner_pane ?? "", f.needs_you ?? 0, f.pinned ?? 0, f.source ?? "manual", f.key ?? null, f.meta ?? "", pos, f.ask ?? "", f.owner_runs ?? 0],
+      "INSERT INTO items (table_id, title, kind, link, owner_pane, needs_you, pinned, source, key, meta, pos, ask, owner_runs, machine) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      [t.id, title, kind, f.link ?? "", f.owner_pane ?? "", f.needs_you ?? 0, f.pinned ?? 0, f.source ?? "manual", f.key ?? null, f.meta ?? "", pos, f.ask ?? "", f.owner_runs ?? 0, f.machine ?? ""],
     );
     const id = Number(r.lastInsertRowid);
     logEvent(db, ctx, { item: id, table: t.id }, `added to ${t.name}${f.source && f.source !== "manual" ? ` (${f.source})` : ""}`);
