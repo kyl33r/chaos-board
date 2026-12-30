@@ -299,7 +299,7 @@
   }
   /** What a card's view reads: the data, the folded facts and the helpers the cards use. */
   function ctx(ms) {
-    return { D, C, ms, render, tick, widget, row, popover, machinePopover, sparkline, copy, age, tok, usd, inScope, pref, setPref, viewHref, runHref, machineKey: () => machineKey(ms),
+    return { D, C, ms, render, tick, widget, row, popover, machinePopover, sparkline, copy, age, tok, usd, inScope, viewHref, runHref, machineKey: () => machineKey(ms),
       movesData, runningData: () => runningData(ms), healthData, burnOf, identities, schedulesAll, schedulesToggle };
   }
 

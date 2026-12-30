@@ -267,7 +267,7 @@
     const node = h("div", { class: "cvcleanupwrap" });
     const draw = (v) => node.replaceChildren(cleanupFrame(x, machine, v));
     if (got) draw(got.v); else node.append(frame({ title: `Cleanup · ${machine}`, body: empty("reading the last scan…") }));
-    if (!got || Date.now() - got.at > 15_000) fetch(`/api/storage/cleanup?machine=${encodeURIComponent(machine)}`).then((r) => r.json()).then((v) => { cleanupData.set(machine, { at: Date.now(), v }); draw(v); }).catch(() => {});
+    if (!got || Date.now() - got.at > 15_000) fetch(`/api/storage/cleanup?machine=${encodeURIComponent(machine)}`).then((r) => r.json()).then((v) => { cleanupData.set(machine, { at: Date.now(), v }); if (node.isConnected) draw(v); else x.render?.(); }).catch(() => {}); // a newer draw replaced this node: draw again with the answer
     return node;
   }
   /** Apply now runs in the background on the server (storage.find): read its run until it ends, then say what it did. */
@@ -330,4 +330,6 @@
 
   const VIEWS = { compute, moves, running, goals: goalsView, spend, schedules, review, health, cleanup };
   globalThis.CardViews = { frame, gauge, render: (view, x) => (VIEWS[view] ?? (() => frame({ title: view, body: empty("no such view") })))(x) };
+  // glance.js draws before this file loads, so a card's own URL would show the overview until some data changed: draw now.
+  if (globalThis.Route?.isCard(Route.parse(location.pathname, location.search))) globalThis.Glance?.render();
 })();

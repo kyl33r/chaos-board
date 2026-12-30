@@ -1,0 +1,1 @@
+**Card views open again.** `/work/board/<card>` and a machine's cleanup page had shown the overview instead of their view: the views' helper list still named a setting reader that was removed, so drawing them failed. A card's own URL is now also drawn as soon as the page loads, not only after the next data change.
