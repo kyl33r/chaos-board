@@ -141,9 +141,27 @@ export function parseCards(out: string): Map<number, Facts> {
   return got;
 }
 
+/**
+ * The longest script sent to a machine as one command. A remote command reaches the host's shell as a single argument,
+ * and Linux refuses any single argument over 128 KB (MAX_ARG_STRLEN) before the script runs: say so, never fail silently.
+ */
+export const SCRIPT_MAX = 96 * 1024;
+/** Split items into runs whose script (build(items)) stays under SCRIPT_MAX; each run keeps its first index. */
+export function scriptChunks<T>(items: T[], build: (xs: T[]) => string): { start: number; items: T[] }[] {
+  const out: { start: number; items: T[] }[] = [];
+  let cur: T[] = [], start = 0;
+  for (const [i, x] of items.entries()) {
+    if (cur.length && build([...cur, x]).length > SCRIPT_MAX) { out.push({ start, items: cur }); cur = []; start = i; }
+    cur.push(x);
+  }
+  if (cur.length) out.push({ start, items: cur });
+  return out;
+}
+
 /** How a command reaches a machine: a shell here, or compute.host_probe for a host in compute.host_ssh. */
 export function argvOn(host: string, script: string): string[] {
   if (host.toLowerCase() === here().toLowerCase()) return ["/bin/sh", "-c", script];
+  if (script.length > SCRIPT_MAX) throw new BoardError(`the command for ${host} is ${Math.round(script.length / 1024)} KB, over the ${SCRIPT_MAX / 1024} KB one ssh call carries`, "conflict", "split it");
   const t = Object.entries(CONFIG.hostSsh ?? {}).find(([k]) => k.toLowerCase() === host.toLowerCase())?.[1];
   if (!t || !CONFIG.hostProbe?.length) throw new BoardError(`no way to reach ${host}`, "not_found", "this machine, or a host in compute.host_ssh with compute.host_probe set");
   return hostArgv(CONFIG.hostProbe, t, script);
@@ -174,14 +192,20 @@ export async function writeCards(db: Database, host: string, request: number | n
     if (dir === abs || dir.startsWith(`${abs}/`)) { for (const x of ts) missing.set(x.path, `the backups folder ${dir} is inside ${t.path}: set storage.backup_dir elsewhere`); return { cards, missing }; }
   }
   let budget = requestCap(db);
-  let out: string | null;
-  try { out = (await reach(argvOn(host, cardScript(ts, Math.min(budget, 5 * MB))), Number(getSetting(db, "storage.scan_timeout_s") ?? 180) * 1000, run)).out; }
-  catch (e) { for (const t of ts) missing.set(t.path, (e as Error).message); return { cards, missing }; }
-  const facts = parseCards(out ?? "");
+  // One read per chunk of targets: a remote command is one argument, and Linux refuses one over 128 KB.
+  const facts = new Map<number, Facts>();
+  let out: string | null = "";
+  for (const chunk of scriptChunks(ts, (xs) => cardScript(xs, Math.min(budget, 5 * MB)))) {
+    let o: string | null;
+    try { o = (await reach(argvOn(host, cardScript(chunk.items, Math.min(budget, 5 * MB))), Number(getSetting(db, "storage.scan_timeout_s") ?? 180) * 1000, run)).out; }
+    catch (e) { for (const t of chunk.items) missing.set(t.path, (e as Error).message); continue; }
+    if (o == null) out = null;
+    for (const [i, f] of parseCards(o ?? "")) facts.set(chunk.start + i, f);
+  }
   try { mkdirSync(join(dir, `r${request ?? 0}`), { recursive: true }); } catch (e) { for (const t of ts) missing.set(t.path, `couldn't make the backups folder ${dir}: ${(e as Error).message}`); return { cards, missing }; }
   for (const [i, t] of ts.entries()) {
     const f = facts.get(i);
-    if (!f) { missing.set(t.path, out == null ? `${host} didn't answer the recovery card's read` : "the recovery card's read didn't finish"); continue; }
+    if (!f) { if (!missing.has(t.path)) missing.set(t.path, out == null ? `${host} didn't answer the recovery card's read` : "the recovery card's read didn't finish"); continue; }
     // Not on disk (fleetq still lists it, or a worktree folder already went): a manifest card from the plan, and the
     // cleanup goes on; only a read that never answered keeps a path.
     // Unique work is never deleted through a cleanup: only a worktree's card carries it (a bundle and a patch), and the
@@ -301,7 +325,7 @@ function payload(db: Database, c: Card): { bundle: string | null; patch: string 
   return { bundle: j.bundle ?? null, patch: j.patch ?? null, copy: j.copy ?? null };
 }
 /** Larger payloads than this are written next to the backup for the owner to copy over, not sent inline. */
-export const INLINE_MAX = 256 * 1024;
+export const INLINE_MAX = SCRIPT_MAX - 4096;
 
 /** A fresh folder for what comes back: the path itself when it is free, else <path>.restored-<card>; never over anything. */
 const freshDest = (c: Card) => `d=${shp(c.path)}; [ -e "$d" ] && d="$d.restored-${c.id}"; [ -e "$d" ] && d="$d-$(date +%s)"; `;

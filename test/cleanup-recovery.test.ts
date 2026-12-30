@@ -10,7 +10,7 @@ import { randomBytes } from "node:crypto";
 import { closeDb, open, type Ctx } from "../store";
 import { call, errorOut } from "../api";
 import * as ledger from "../decisions";
-import { backupDir, cardScript, cards, parseCards, prune, writeCards, type Target } from "../storage-recovery";
+import { SCRIPT_MAX, argvOn, backupDir, cardScript, cards, parseCards, prune, writeCards, type Target } from "../storage-recovery";
 import { AUTO, autocleanLine, autocleanView, cleanupPage, dueWhy, findView, handle as findApi, keep, pass, scanMachine, startFind } from "../storage-autoclean";
 import { OWNER_WORD } from "../storage-clean";
 import { cachesCommand, clear as clearCaches } from "../storage-caches";
@@ -471,6 +471,27 @@ describe("cleanup from the page", () => {
     expect(existsSync(w)).toBe(false);
     expect(cards(db, { path: w })[0]).toMatchObject({ recover: "bundle", outcome: "removed (forced; branch kept)" });
     expect(ledger.all(db).filter((x) => x.kind === "cleanup").at(-1)!.evidence).toContain(`owner session S${s.id}`);
+  });
+});
+
+describe("long target lists on a remote machine", () => {
+  test("hundreds of paths are read in chunks under the one-argument limit, and every one gets its card", async () => {
+    const ts: Target[] = Array.from({ length: 300 }, (_, i) => ({ kind: "fleetq-workspace" as const, path: `/srv/u/om-work/fleetq/state/jobs/${i}-0db2-4ad3-8011-0f077a870bce.rerun-1`, label: `fleetq job ${i}`, by: null, why: "idle 9 d", recipe: "nothing to restore: a finished job's folder" }));
+    expect(cardScript(ts, 1024).length).toBeGreaterThan(SCRIPT_MAX); // one call would be refused by the host's shell
+    const sizes: number[] = [];
+    const run = async (argv: string[]) => {
+      const sc = argv.at(-1) ?? "";
+      sizes.push(sc.length);
+      return [...sc.matchAll(/echo "#card (\d+)"/g)].map(([, i]) => [`#card ${i}`, "files 1", "bytes 4", "#endcard"].join("\n")).join("\n") + "\n#end";
+    };
+    const w = await writeCards(db, "box", 990, ts, run);
+    expect(sizes.length).toBeGreaterThan(1);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(SCRIPT_MAX);
+    expect(w.missing.size).toBe(0);
+    expect(new Set(cards(db, { request: 990, limit: 1000 }).map((c) => c.path)).size).toBe(300);
+  });
+  test("a remote command over the limit is refused by name, not sent to fail silently", () => {
+    expect(() => argvOn("box", "x".repeat(SCRIPT_MAX + 1))).toThrow(/over the 96 KB one ssh call carries/);
   });
 });
 
