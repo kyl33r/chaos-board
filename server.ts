@@ -24,10 +24,23 @@ function buildId(): string {
   let newest = 0;
   const walk = (d: string) => { for (const e of readdirSync(d, { withFileTypes: true })) e.isDirectory() ? walk(`${d}/${e.name}`) : (newest = Math.max(newest, statSync(`${d}/${e.name}`).mtimeMs)); };
   walk(PUBLIC);
-  return Math.floor(newest).toString(36);
+  return Math.floor(newest);
 }
-const BUILD = buildId();
+const BUILD_MS = buildId();
+const BUILD = BUILD_MS.toString(36);
 const NO_CACHE = { "cache-control": "no-cache" };
+/**
+ * A file under public/: a URL that carries this build (?v=, index.html adds it) is the same bytes for as long as the
+ * build lives, so the browser keeps it and asks again only on a new build; a file edited since the server started, or
+ * a URL without the build, is checked each time and answered 304 while its size and mtime are unchanged.
+ */
+function staticFile(f: ReturnType<typeof Bun.file>, url: URL, req: Request): Response {
+  const etag = `"${f.size.toString(36)}-${Math.floor(f.lastModified).toString(36)}"`;
+  const pinned = url.searchParams.get("v") === BUILD && f.lastModified <= BUILD_MS;
+  const headers = { etag, "cache-control": pinned ? "public, max-age=31536000, immutable" : "no-cache" };
+  if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
+  return new Response(f, { headers });
+}
 
 /** The page URLs (public/nav.js PAGE_META), and the old ones that redirect to them. */
 export const PAGE_URLS = ["/", "/approvals", "/work/goals", "/work/board", "/work/schedules", "/fleet", "/fleet/resources", "/fleet/jobs", "/fleet/spend", "/system/secrets", "/system/settings", "/game/map"];
@@ -186,7 +199,7 @@ export function serve(port: number) {
           .replace("</head>", `<meta name="build" content="${BUILD}">\n<meta name="ui-token" content="${uiToken()}">\n</head>`);
         return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", ...NO_CACHE } });
       }
-      return new Response(f, { headers: NO_CACHE });
+      return staticFile(f, url, req);
     },
   });
   console.log(`${PRODUCT.name} on http://${CONFIG.bind}:${server.port}`);
