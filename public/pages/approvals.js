@@ -31,6 +31,7 @@
   async function load() {
     const p = new URLSearchParams({ sort: st.sort || "created", desc: st.desc ? "1" : "0" });
     try { const j = await (await fetch(`/api/needs?${p}`)).json(); rows = j.needs ?? []; focusInfo = j.focus ?? null; cleanAll = j.clean_all ?? null; } catch { rows = []; }
+    await Moves.load(); // each row that is one of Your moves links to its move page
     renderChoice();
     renderTop();
     if (nextEl) NextView.cards(nextEl);
@@ -327,7 +328,8 @@
       : null;
     return [h("div", { class: `nline k-${v.ask_kind}${v.focus ? " infocus" : ""}${isOpen ? " open" : ""}`, "data-key": key, "data-n": n },
       h("input", { "data-op": "ui:quick-reply", type: "checkbox", "aria-label": `Select ${r.title}`, checked: picked.has(key), onchange: (e) => { e.target.checked ? picked.add(key) : picked.delete(key); renderChoice(); } }),
-      h("span", { class: "nrank", title: typeof pos === "number" ? `number ${pos + 1} in this list's order` : "" }, typeof pos === "number" ? `${pos + 1}.` : ""),
+      h("span", { class: "nrank", title: typeof pos === "number" ? `number ${pos + 1} in this list's order` : "" }, typeof pos === "number" ? `${pos + 1}.` : "",
+        (() => { const m = r.id != null ? Moves.forItem(r.id) : null; return m ? h("a", { class: "nmove", "data-op": "ask.show", href: `/work/move/${m.ids[0]}`, title: `your move #${m.n}: open its page` }, ` move #${m.n}`) : null; })()),
       h("button", { class: "nid", "data-op": "show", type: "button", title: ref ? "open its details" : srcOf(r), onclick: () => (ref ? openDetails(ref) : toggle()) }, r.id !== null ? `#${r.id}` : srcOf(r)),
       v.stale ? h("span", { class: "nage nstale", title: `stale: nothing has happened on it for ${v.idle_d} days (asked ${new Date(r.created_at * 1000).toLocaleString()}). Still live? Close it, or report why it waits` }, `${v.idle_d}d`)
         : h("span", { class: "nage", title: new Date(r.created_at * 1000).toLocaleString() }, ago(r.created_at)),

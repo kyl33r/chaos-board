@@ -27,15 +27,19 @@ export const WHERES = ["chat", "terminal", "board"] as const;
 export const COSTS = ["free", "paid", "irreversible", "credential"] as const;
 export type Where = (typeof WHERES)[number];
 export type Cost = (typeof COSTS)[number];
-const COST_WORD: Record<Cost, string> = { free: "$0", paid: "paid", irreversible: "irreversible", credential: "credential" };
+export const COST_WORD: Record<Cost, string> = { free: "$0", paid: "paid", irreversible: "irreversible", credential: "credential" };
 const COST_RANK: Record<Cost, number> = { free: 0, paid: 1, credential: 2, irreversible: 3 };
-const WHERE_WORD: Record<Where, string> = { chat: "say it here", terminal: "terminal", board: "board" };
+export const WHERE_WORD: Record<Where, string> = { chat: "say it here", terminal: "terminal", board: "board" };
 
 export interface Ask {
   id: number; title: string; text: string; where_: Where; op: string; op_args: string; unblocks: string; unblocks_n: number;
   links: string; goal_id: number | null; step_id: number | null; closes_step: number; cost: Cost; cap: string; detector: string;
   fold: string; after_id: number | null; rank: number; source: string; source_key: string | null; by: string; created_at: number;
   status: "open" | "done" | "dropped"; closed_at: number | null; closed_by: string | null; closed_why: string | null;
+  /** WHY, in plain words: what this decision is and what happens after the owner makes it (who acts, what runs, what it costs). */
+  why: string;
+  /** Docs and launch packs it cites (paths), as JSON; more are found in its text and why. */
+  docs: string;
 }
 
 export function ensure(db: Database) {
@@ -49,14 +53,17 @@ export function ensure(db: Database) {
     CREATE TABLE IF NOT EXISTS ask_events (id INTEGER PRIMARY KEY, ask_id INTEGER NOT NULL, at INTEGER NOT NULL, actor TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}');
     CREATE TRIGGER IF NOT EXISTS ask_events_no_update BEFORE UPDATE ON ask_events BEGIN SELECT RAISE(ABORT, 'the ask ledger is append-only'); END;
     CREATE TRIGGER IF NOT EXISTS ask_events_no_delete BEFORE DELETE ON ask_events BEGIN SELECT RAISE(ABORT, 'the ask ledger is append-only'); END;`);
+  const cols = new Set(db.query<{ name: string }, []>("PRAGMA table_info(asks)").all().map((c) => c.name));
+  if (!cols.has("why")) db.exec("ALTER TABLE asks ADD COLUMN why TEXT NOT NULL DEFAULT ''");
+  if (!cols.has("docs")) db.exec("ALTER TABLE asks ADD COLUMN docs TEXT NOT NULL DEFAULT '[]'");
 }
-const ready = (db: Database) => { if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ask_events'").get()) ensure(db); };
+const ready = (db: Database) => { if (!db.query("SELECT 1 FROM pragma_table_info('asks') WHERE name = 'docs'").get()) ensure(db); };
 
 const nowS = () => Math.floor(Date.now() / 1000);
 function ledger(db: Database, id: number, actor: string, kind: string, data: Record<string, unknown> = {}, at = nowS()) {
   db.run("INSERT INTO ask_events (ask_id, at, actor, kind, data) VALUES (?, ?, ?, ?, ?)", [id, at, actor, kind, JSON.stringify(data)]);
 }
-const by = (actor: string) => (actor === "cli:owner" || actor === "cli" || actor === "ui" ? "owner" : actor === "board:moves" ? "board" : actor.replace(/^(?:cli|mcp):/, ""));
+export const by = (actor: string) => (actor === "cli:owner" || actor === "cli" || actor === "ui" ? "owner" : actor === "board:moves" ? "board" : actor.replace(/^(?:cli|mcp):/, ""));
 
 // ---- validating ----
 
@@ -69,6 +76,16 @@ function text(v: unknown, name: string, max: number, required = false): string {
   if (redact(s) !== s) bad(`${name} looks like it holds a secret value`, "never put a secret on the board; name it instead (chaos secrets list)");
   return s;
 }
+/** WHY: plain words over a few lines (line breaks kept), no secrets. */
+function longText(v: unknown, name: string, max: number): string {
+  const s = String(v ?? "").replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+  if (s.length > max) bad(`${name} is ${s.length} chars; at most ${max}`, `shorten ${name}`);
+  if (/[\u0000-\u0009\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060\ufeff]/.test(s)) bad(`${name} has control or invisible characters`, `retype ${name} as plain text`);
+  if (redact(s) !== s) bad(`${name} looks like it holds a secret value`, "never put a secret on the board; name it instead (chaos secrets list)");
+  return s;
+}
+const docList = (v: unknown) => [...new Set((Array.isArray(v) ? v : v == null || v === "" ? [] : String(v).split(",")).map((x) => text(x, "--doc", 300)).filter(Boolean))];
+
 function ids(db: Database, v: unknown): number[] {
   const xs = (Array.isArray(v) ? v : v == null ? [] : String(v).split(",")).map((x) => String(x).trim().replace(/^#/, "")).filter(Boolean);
   return [...new Set(xs.map((x) => {
@@ -126,6 +143,7 @@ export interface AddIn {
   goal?: unknown; step?: unknown; closes_step?: unknown; cost?: unknown; cap?: unknown; done_when?: unknown; fold?: unknown; after?: unknown; at?: unknown;
   /** The board item this ask is (a needs-you item): the ask takes its place in the owner queue, filed or not yet. */
   item?: unknown;
+  why?: unknown; doc?: unknown;
 }
 /** A title's "3/12 " order prefix: the order is the ask's rank now, so the label drops it. */
 export const unprefixed = (t: string) => t.replace(/^\s*\d+\s*\/\s*\d+\s*[:.)-]?\s+/, "");
@@ -165,14 +183,15 @@ export function add(db: Database, ctx: Ctx, a: AddIn, filed?: { source: string; 
   const count = a.count == null ? links.length + (step != null && !links.includes(step) ? 1 : 0) : Math.max(0, Math.floor(Number(a.count)) || 0);
   const fold = a.fold == null ? foldOf(title, t) : String(a.fold).trim().toLowerCase() === "none" ? "" : text(a.fold, "--fold", 40).toLowerCase();
   const created_at = filed?.created_at ?? (own ? own.created_at : nowS());
+  const why = longText(a.why, "--why", 4000), docs = JSON.stringify(docList(a.doc));
   // The item's ask exists already (the board filed it from the queue, or an agent filed it): this fills it in, in place.
   const was = key ? db.query<Ask, [string]>("SELECT * FROM asks WHERE source_key = ?").get(key) : null;
   if (was && !filed) {
     if (was.status !== "open") throw new BoardError(`ask ${was.id} for #${own!.id} is ${was.status}`, "conflict", `${B} ask show ${was.id}`);
     const from = placeOf(db, was.id);
     db.run(`UPDATE asks SET title = ?, text = ?, where_ = ?, op = ?, op_args = ?, unblocks = ?, unblocks_n = ?, links = ?, goal_id = ?, step_id = ?, closes_step = ?,
-        cost = ?, cap = ?, detector = ?, fold = ?, after_id = ? WHERE id = ?`,
-      [title, t, where, op, args, unblocks, count, JSON.stringify(links), goalId, step, a.closes_step ? 1 : 0, cost, cap, detector, fold, after, was.id]);
+        cost = ?, cap = ?, detector = ?, fold = ?, after_id = ?, why = CASE WHEN ? = '' THEN why ELSE ? END, docs = CASE WHEN ? = '[]' THEN docs ELSE ? END WHERE id = ?`,
+      [title, t, where, op, args, unblocks, count, JSON.stringify(links), goalId, step, a.closes_step ? 1 : 0, cost, cap, detector, fold, after, why, why, docs, docs, was.id]);
     if (a.at != null) db.run("UPDATE asks SET rank = ? WHERE id = ?", [rankFor(db, count, Number(a.at), was.id), was.id]);
     const place = placeOf(db, was.id);
     ledger(db, was.id, ctx.actor, "edited", { text: t, where, cost, cap, detector, ...(place !== from ? { from, place } : { place }) });
@@ -180,10 +199,10 @@ export function add(db: Database, ctx: Ctx, a: AddIn, filed?: { source: string; 
     return { id: was.id, place, updated: true };
   }
   const rank = rankFor(db, count, a.at == null ? null : Number(a.at));
-  const id = Number(db.run(`INSERT INTO asks (title, text, where_, op, op_args, unblocks, unblocks_n, links, goal_id, step_id, closes_step, cost, cap, detector, fold, after_id, rank, source, source_key, by, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  const id = Number(db.run(`INSERT INTO asks (title, text, where_, op, op_args, unblocks, unblocks_n, links, goal_id, step_id, closes_step, cost, cap, detector, fold, after_id, rank, source, source_key, by, created_at, why, docs)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [title, t, where, op, args, unblocks, count, JSON.stringify(links), goalId, step, a.closes_step ? 1 : 0, cost, cap, detector, fold, after, rank,
-      filed?.source ?? "agent", key, by(ctx.actor), created_at]).lastInsertRowid);
+      filed?.source ?? "agent", key, by(ctx.actor), created_at, why, docs]).lastInsertRowid);
   const place = placeOf(db, id);
   ledger(db, id, ctx.actor, filed ? "filed" : "added", { text: t, where, cost, cap, detector, place, unblocks_n: count, ...(goalId ? { goal: goalId } : {}), ...(step ? { step } : {}) });
   if (!filed) logEvent(db, ctx, {}, `ask ${id} filed at #${place}: ${title}`);
@@ -193,7 +212,7 @@ export function add(db: Database, ctx: Ctx, a: AddIn, filed?: { source: string; 
 /** An open ask's place (1-based) among the open asks, before folding. */
 const placeOf = (db: Database, id: number) => openAsks(db).findIndex((a) => a.id === id) + 1;
 
-function get(db: Database, id: number): Ask {
+export function get(db: Database, id: number): Ask {
   ready(db);
   const a = db.query<Ask, [number]>("SELECT * FROM asks WHERE id = ?").get(id);
   if (!a) throw new BoardError(`no ask ${id}`, "not_found", `${B} ask list --all lists them`);
@@ -232,6 +251,47 @@ export function drop(db: Database, ctx: Ctx, id: number, why = "") {
   close(db, ctx, a, "dropped", text(why, "--why", 300));
   logEvent(db, ctx, {}, `ask ${id} dropped: ${a.title}`);
   return { id, changed: true, status: "dropped" };
+}
+
+/**
+ * Edit an open ask: its why (in plain words), docs, text, title, where, unblocks, links, cost and cap, detector, goal step
+ * or dependency. Only the fields given change; each change is one ledger row naming the fields. Agents may edit (they
+ * file and explain); its place changes only through ask move.
+ */
+export function edit(db: Database, ctx: Ctx, id: number, a: AddIn & { closes_step?: unknown }) {
+  const cur = get(db, id);
+  if (cur.status !== "open") throw new BoardError(`ask ${id} is ${cur.status}`, "conflict", `${B} ask show ${id}`);
+  const set: Record<string, unknown> = {};
+  if (a.why != null) set.why = longText(a.why, "--why", 4000);
+  if (a.doc != null) set.docs = JSON.stringify(docList(a.doc));
+  if (a.text != null) set.text = text(a.text, "the text", 500, true);
+  if (a.title != null) set.title = unprefixed(text(a.title, "--title", 200)) || cur.title;
+  if (a.where != null) { if (!WHERES.includes(String(a.where) as Where)) bad(`--where is one of ${WHERES.join(", ")}`, "--where terminal"); set.where_ = String(a.where); }
+  if (a.op != null) set.op = text(a.op, "--op", 60);
+  if (a.args != null) set.op_args = typeof a.args === "string" ? a.args : JSON.stringify(a.args);
+  if (a.unblocks != null) set.unblocks = text(a.unblocks, "--unblocks", 300);
+  if (a.count != null) set.unblocks_n = Math.max(0, Math.floor(Number(a.count)) || 0);
+  if (a.link != null) set.links = JSON.stringify(ids(db, a.link));
+  if (a.cost != null) { if (!COSTS.includes(String(a.cost) as Cost)) bad(`--cost is one of ${COSTS.join(", ")}`, "--cost paid --cap '$10'"); set.cost = String(a.cost); }
+  if (a.cap != null) set.cap = text(a.cap, "--cap", 40);
+  if ((set.cost ?? cur.cost) === "paid" && !(set.cap ?? cur.cap)) bad("a paid ask names its cap", "--cap '$10'");
+  if (a.done_when != null) set.detector = parseDetector(a.done_when);
+  if (a.closes_step != null) set.closes_step = a.closes_step ? 1 : 0;
+  if (a.goal != null) { const g = Number(String(a.goal).replace(/^#/, "")); if (item(db, g).kind !== "goal") bad(`#${g} is not a goal`, `${B} goals lists them`); set.goal_id = g; }
+  if (a.step != null) {
+    const st = Number(String(a.step).replace(/^#/, "")); item(db, st);
+    const gs = db.query<{ goal_id: number }, [number]>("SELECT goal_id FROM goal_links WHERE item_id = ? ORDER BY created_at").all(st).map((r) => r.goal_id);
+    if (!gs.length) bad(`#${st} is not a step of any goal`, `${B} goal link <goal> ${st} makes it one`);
+    set.step_id = st; if (!gs.includes(Number(set.goal_id ?? cur.goal_id))) set.goal_id = gs[0];
+  }
+  if (a.after != null) { const x = Number(String(a.after).replace(/^#/, "")); if (!db.query("SELECT 1 FROM asks WHERE id = ?").get(x)) throw new BoardError(`no ask ${x}`, "not_found", `${B} ask list --all`); set.after_id = x; }
+  const keys = Object.keys(set).filter((k) => String(set[k]) !== String((cur as any)[k]));
+  if (!keys.length) return { id, changed: false, fields: [] };
+  db.run(`UPDATE asks SET ${keys.map((k) => `${k} = ?`).join(", ")} WHERE id = ?`, [...keys.map((k) => set[k] as any), id]);
+  const named = keys.map((k) => (k === "where_" ? "where" : k === "op_args" ? "args" : k === "unblocks_n" ? "count" : k === "step_id" ? "step" : k === "goal_id" ? "goal" : k === "after_id" ? "after" : k));
+  ledger(db, id, ctx.actor, "edited", { fields: named, ...Object.fromEntries(keys.filter((k) => k !== "why").map((k) => [k, set[k]])), ...(set.why != null ? { why: String(set.why).slice(0, 120) } : {}) });
+  logEvent(db, ctx, {}, `ask ${id} edited (${named.join(", ")}): ${cur.title}`);
+  return { id, changed: true, fields: named };
 }
 
 /** Move an open ask to place `to` among the open asks; the others keep their order. */
@@ -358,7 +418,7 @@ export function list(db: Database, o: { goal?: number | null; now?: number } = {
 }
 
 /** The open asks as numbered rows (no filing, no detectors): list's body, and how ask move reads a number. */
-function numbered(db: Database, o: { goal?: number | null; now?: number } = {}): { moves: MoveRow[]; total: number; done_today: number } {
+export function numbered(db: Database, o: { goal?: number | null; now?: number } = {}): { moves: MoveRow[]; total: number; done_today: number } {
   ready(db);
   const now = o.now ?? nowS();
   const asks = openAsks(db);
@@ -439,6 +499,8 @@ export const COMMANDS: Command[] = [
     props: {
       text: { type: "string", description: "the exact text to type or button to press, one line" },
       item: { type: "integer", description: "the needs-you item this ask is: fills in the ask the board filed for it (or files it), never a second one" },
+      why: { type: "string", description: "what this decision is and what happens after it, in plain words" },
+      doc: { type: "array", items: { type: "string" }, description: "docs it rests on: paths, comma-separated" },
       title: { type: "string", description: "a short label (default: the text)" },
       where: { type: "string", description: "chat (say it to the master here), terminal, or board (a board button)", enum: [...WHERES] },
       op: { type: "string", description: "with --where board: the board op its button runs (chaos ops lists them)" },
@@ -461,6 +523,33 @@ export const COMMANDS: Command[] = [
     run: (db, a, ctx) => { const r = add(db, ctx, a); return { ...r, compact: `ask ${r.id} ${r.updated ? "filled in" : "filed"} at place ${r.place}\nlist: ${B} ask list` }; },
   },
   {
+    name: "ask.edit", tool: "ask_edit", write: true,
+    summary: `Edit an open move: --why (plain words: what this decision is, and what happens after the owner makes it: who acts next, what runs, what it costs), --doc (docs and launch packs it rests on), or any field ask add takes. Only the fields given change; each edit is ledgered. Agents fill WHY when they file. e.g. ${B} ask edit 7 --why "Grants the master's gh login for 7 days, so the fleetq PRs can merge; nothing runs until a merge word."`,
+    props: {
+      id: { type: "integer", description: "the ask id" },
+      why: { type: "string", description: "what this decision is and what happens after it, in plain words (line breaks kept)" },
+      doc: { type: "array", items: { type: "string" }, description: "docs it rests on: paths, comma-separated (replaces the list)" },
+      text: { type: "string", description: "the exact text to type or button to press" },
+      title: { type: "string", description: "a short label" },
+      where: { type: "string", description: "chat, terminal or board", enum: [...WHERES] },
+      op: { type: "string", description: "the board op its button runs" },
+      args: { type: "object", description: "the op's arguments, JSON" },
+      unblocks: { type: "string", description: "what it unblocks, in words" },
+      count: { type: "integer", description: "how many things it unblocks" },
+      link: { type: "array", items: { type: "string" }, description: "item ids it unblocks (replaces the list)" },
+      goal: { type: "integer", description: "the goal it moves" },
+      step: { type: "integer", description: "the goal step it unblocks" },
+      closes_step: { type: "boolean", description: "finishing the move finishes that step" },
+      cost: { type: "string", description: "free, paid, irreversible or credential", enum: [...COSTS] },
+      cap: { type: "string", description: "the spend cap of a paid move" },
+      done_when: { type: "string", description: "its done-detector (as ask add)" },
+      after: { type: "integer", description: "the ask it waits on" },
+      reason,
+    },
+    required: ["id"], positional: ["id"],
+    run: (db, a, ctx) => edit(db, ctx, a.id, a),
+  },
+  {
     name: "ask.list", tool: "ask_list",
     summary: "Your moves: every open move only the owner can make, numbered in their stored order (a fold of same-action asks counts once), each with its exact text, where, cost, what it unblocks, its goal step and \"after #n\". Files the owner queues' rows (Decide, ledger rows pending the owner, approval requests) and closes asks whose done-detector fired first. --goal keeps one goal's moves (their numbers kept); --all adds the closed ones.",
     props: { goal: { type: "integer", description: "only the moves of this goal" }, all: { type: "boolean", description: "also the closed asks (done and dropped)" } },
@@ -471,12 +560,6 @@ export const COMMANDS: Command[] = [
         .map((x) => ({ id: x.id, title: x.title, status: x.status, closed_at: x.closed_at, closed_by: x.closed_by, why: x.closed_why }));
       return { ...r, closed, compact: `${listText(r)}\n\nClosed:\n${closed.map((x) => `  ask ${x.id} ${x.status} by ${x.closed_by}: ${x.title}${x.why ? ` (${x.why})` : ""}`).join("\n") || "  none"}` };
     },
-  },
-  {
-    name: "ask.show", tool: "ask_show",
-    summary: "One ask: its record and its ledger (filed, placed, moved, closed: by whom and why).",
-    props: { id: { type: "integer", description: "the ask id (ask list prints it)" } }, required: ["id"], positional: ["id"],
-    run: (db, a) => show(db, a.id),
   },
   {
     name: "ask.done", tool: "ask_done", write: true,

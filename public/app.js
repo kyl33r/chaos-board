@@ -543,7 +543,7 @@ function render(s) {
   else if (viewKey() === "columns" && GROUP === "tag") document.getElementById("focus").replaceChildren(...tagColumns(focusTables));
   else if (!SCOPE && viewKey() === "list") document.getElementById("focus").replaceChildren(h("div", { class: "tcards" }, ...focusTables.map((t) => tableOverviewCard(t, s.focus.indexOf(t) + 1, false)), tableOverviewCard(s.inbox, 0, true)));
   else document.getElementById("focus").replaceChildren(...focusTables.map((t) => tableCard(t, s.focus.indexOf(t) + 1, t === s.inbox)));
-  if (!ITEM_PAGE) renderCrumbs();
+  if (!ITEM_PAGE && ROUTE.view !== "move") renderCrumbs(); // a move page (public/pages/move.js) draws its own trail
   document.getElementById("parked").replaceChildren(...s.parked.map((t) =>
     dropZone(h("div", { class: "ptable", "data-parked": t.name, title: t.items.map((i) => i.title).join("\n") },
       h("a", { "data-op": "focus", class: "tname", href: Route.href("board.table", { table: t.name }), title: `open ${t.name}` }, t.name),

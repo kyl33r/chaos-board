@@ -1,0 +1,140 @@
+// A move's page (/work/move/<id>, docs/your-moves.md "The move page"): everything about one of Your moves, top to
+// bottom: the exact line (Copy, its board button, Done, Drop, its number), WHY in plain words, the cost, what it
+// unblocks (the goal step as step N of M, the items and agents waiting), the evidence (each PR and MR live, the ledger
+// rows with recommended and chosen, the docs it cites read inline, the attachments), its done-detector now, and its
+// history. The server answers it all (GET /api/moves/<id>, the same as `chaos ask show <id> --live`); this file draws.
+(() => {
+  let root = null, data = null, id = null;
+  const day = (t) => new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const copy = (line) => navigator.clipboard?.writeText(line).then(() => toast("copied"), () => toast("couldn't copy", "err"));
+  const STATE_CLASS = { open: "s-open", draft: "s-draft", merged: "s-merged", closed: "s-closed", unknown: "s-unknown" };
+
+  // The board's own record first (fast), then again with each PR and MR read live from its forge (gh, glab: seconds).
+  async function load() {
+    id = Number((/^\/work\/move\/(\d+)/.exec(location.pathname) ?? [])[1]);
+    for (const live of [false, true]) {
+      try {
+        const r = await fetch(`/api/moves/${id}${live ? "" : "?live=0"}`);
+        const j = await r.json();
+        data = r.ok ? { ...j, live } : { error: j.error?.message ?? "couldn't read this move" };
+      } catch { if (!data) data = { error: "couldn't read this move" }; }
+      render();
+      if (data?.error || !root) return;
+    }
+  }
+
+  const sect = (title, ...body) => h("section", { class: "mvp-sect" }, h("h3", {}, title), ...body.flat().filter(Boolean));
+  const itemLink = (i) => h("a", { "data-op": "show", href: `/work/item/${i.id}`, title: "open the item's page" }, `#${i.id} ${i.title}`);
+  const ledgerLink = (d, label) => h("a", { "data-op": "decisions", href: `/approvals?d=${d}#ledger`, title: "open this ledger row" }, label ?? `D${d}`);
+
+  // The breadcrumb: Focus › Your moves › 3. Title. The shell's crumb bar shows it when the page has one (it reads the
+  // route there too); else it sits on the page.
+  function crumbs(d) {
+    const trail = Route.crumbs({ view: "move", params: { id } }, { move: d.n ? `${d.n}. ${d.title}` : d.title });
+    const bar = document.getElementById("crumbs");
+    const parts = trail.flatMap((c, k) => [
+      k ? h("span", { class: "crsep", "aria-hidden": "true" }, "›") : null,
+      k === trail.length - 1 ? h("span", { class: "crhere", "aria-current": "page" }, c.label) : h("a", { "data-op": "goals", href: Route.href(c.view, c.params) }, c.label),
+    ].filter(Boolean));
+    if (bar && !bar.closest("main")) { bar.hidden = false; bar.replaceChildren(...parts); return null; }
+    return h("nav", { class: "crumbs mvp-crumbs", "aria-label": "Breadcrumb" }, ...trail.flatMap((c, k) => [
+      k ? h("span", { class: "crsep", "aria-hidden": "true" }, "›") : null,
+      k === trail.length - 1 ? h("span", { class: "crhere", "aria-current": "page" }, c.label) : h("a", { "data-op": "goals", href: Route.href(c.view, c.params) }, c.label),
+    ].filter(Boolean)));
+  }
+
+  // (1) The line: what to type or press, and the owner's buttons.
+  function line(d) {
+    const act = async (name, args, done) => { const r = await op(name, args, { refresh: false }); if (r.ok) { toast(done); load(); } };
+    const open = d.status === "open";
+    const place = h("input", { type: "number", min: "1", value: String(d.n ?? 1), class: "mvp-to", "data-op": "ask.move", "aria-label": "move it to number" });
+    return h("section", { class: "mvp-sect mvp-line" },
+      h("div", { class: "mvp-where muted small" }, d.where === "board" ? "press on the board" : d.where === "terminal" ? "type in a terminal of your own" : "say it to the master, here in chat"),
+      d.fold ? h("ol", { class: "mvp-fold", type: "a" }, ...d.fold.members.map((m) => h("li", {}, h("a", { "data-op": "goals", href: `/work/move/${m.id}` }, m.title), " ", h("code", {}, m.text), " ",
+        h("button", { type: "button", "data-op": "ui:copy-text", onclick: () => copy(m.text) }, "Copy")))) : null,
+      h("div", { class: "mvp-cmd" }, h("code", { class: "mvp-text" }, d.text),
+        h("button", { type: "button", class: "primary", "data-op": "ui:copy-text", title: "copy the line", onclick: () => copy(d.text) }, "Copy"),
+        d.op ? h("button", { type: "button", "data-op": d.op, title: `runs ${d.op}`, onclick: () => act(d.op, d.op_args ?? {}, "done") }, "Do it")
+          : d.where === "board" && d.unblocks.items[0] ? h("a", { class: "btn", "data-op": "show", href: `/work/item/${d.unblocks.items[0].id}` }, "Decide on its item") : null),
+      open ? h("div", { class: "mvp-owner" },
+        h("button", { type: "button", "data-op": "ask.done", title: "mark it done (its detector usually does)", onclick: () => act("ask.done", { id }, "marked done") }, "Done"),
+        h("button", { type: "button", "data-op": "ask.drop", title: "it no longer stands", onclick: () => act("ask.drop", { id }, "dropped") }, "Drop"),
+        h("span", { class: "muted small" }, "number"), place,
+        h("button", { type: "button", "data-op": "ask.move", title: "move it to that number; the others keep their order", onclick: () => act("ask.move", { id, to: Number(place.value) }, "moved") }, "Move"))
+        : h("p", { class: "muted" }, `This move is ${d.status}.`));
+  }
+
+  // (2) WHY, in plain words.
+  const why = (d) => sect("Why", d.why ? h("div", { class: "mvp-why md" }, ...Markdown.render(d.why))
+    : h("p", { class: "muted" }, "No explanation yet. The agent that filed it fills it in: ", h("code", {}, `chaos ask edit ${id} --why "…"`)));
+
+  // (3) Cost.
+  const cost = (d) => sect("Cost and risk", h("p", {}, h("span", { class: `mvcost c-${d.cost.cost}` }, d.cost.cost === "paid" && d.cost.cap ? `paid ≤ ${d.cost.cap}` : d.cost.word), " ", d.cost.note));
+
+  // (4) What it unblocks.
+  function unblocks(d) {
+    const u = d.unblocks, g = u.goal;
+    return sect("What it unblocks",
+      u.text ? h("p", {}, u.text, u.count > 1 ? h("span", { class: "muted" }, ` (${u.count} things)`) : null) : null,
+      g ? h("p", { class: "mvp-goal" }, g.step ? [h("a", { "data-op": "goals", href: `/work/goals#g-${g.id}-s${g.step.id}` }, h("b", {}, `Step ${g.step.n} of ${g.step.of}`), `: ${g.step.title}`), h("span", { class: "muted" }, ` (${g.step.state})`), " of "] : "Goal ",
+        h("a", { "data-op": "goals", href: `/work/goals#g-${g.id}` }, g.title), g.order ? h("span", { class: "muted" }, ` · ${g.order.text}`) : null) : null,
+      u.items.length ? h("ul", { class: "mvp-list" }, ...u.items.map((i) => h("li", {}, itemLink(i), h("span", { class: "muted small" }, ` · ${i.status}${i.pane ? ` · ${i.pane}` : ""}`)))) : null,
+      u.agents.length ? [h("h4", {}, "Waiting on it"), h("ul", { class: "mvp-list" }, ...u.agents.map((a) => h("li", {}, h("b", {}, a.pane), h("span", { class: "muted small" }, ` ${a.via}`))))] : null,
+      u.after_id ? h("p", {}, "Do ", h("a", { "data-op": "goals", href: `/work/move/${u.after_id}` }, u.after ? `move #${u.after}` : "the move it waits on"), " first.") : null,
+      !u.text && !g && !u.items.length ? h("p", { class: "muted" }, "Nothing linked.") : null);
+  }
+
+  // (5) Evidence.
+  function evidence(d) {
+    const e = d.evidence;
+    const refRow = (r) => h("tr", {},
+      h("td", {}, r.url ? h("a", { "data-op": "open", href: r.url, target: "_blank", rel: "noreferrer" }, r.ref) : r.ref),
+      h("td", {}, h("span", { class: `mvp-state ${STATE_CLASS[r.state]}` }, r.state)),
+      h("td", {}, r.checks ? `${r.checks.pass} pass${r.checks.fail ? ` · ${r.checks.fail} fail` : ""}${r.checks.pending ? ` · ${r.checks.pending} running` : ""}` : "–"),
+      h("td", {}, r.review ?? "–"),
+      h("td", {}, r.gated == null ? h("span", { class: "muted" }, "–") : r.gated ? h("span", { class: "mvp-gate", title: "a path only the owner's own word merges" }, "owner's word") : "agents may merge"),
+      h("td", {}, r.merged_by ? ledgerLink(r.merged_by) : r.why ? h("span", { class: "muted small" }, r.why) : r.title ? h("span", { class: "small" }, r.title) : ""));
+    const docs = e.docs.map((x) => h("details", { class: "mvp-doc", open: e.docs.length === 1 && x.content && x.bytes < 20000 },
+      h("summary", {}, h("b", {}, x.cited), h("span", { class: "muted small" }, x.content != null ? ` · ${Math.round(x.bytes / 1024)} KB` : !x.found ? " · not found in the doc folders" : !x.allowed ? " · outside the doc folders (moves.doc_dirs)" : " · too large to show")),
+      x.content != null ? h("div", { class: "md" }, ...Markdown.render(x.content)) : null));
+    const media = [...e.media.items.map((x) => Media.thumbs("item", x, 6)), ...e.media.decisions.map((x) => Media.thumbs("decision", x, 6))];
+    return sect("Evidence",
+      e.refs.length ? [h("h4", {}, "Pull and merge requests"), h("table", { class: "mvp-table" },
+        h("thead", {}, h("tr", {}, ...["", "state", "checks", "review", "merge word", ""].map((t) => h("th", {}, t)))), h("tbody", {}, ...e.refs.map(refRow)))] : null,
+      e.ledger.length ? [h("h4", {}, "Ledger"), h("ul", { class: "mvp-list mvp-ledger" }, ...e.ledger.map((r) => h("li", {},
+        ledgerLink(r.id), ` ${r.kind} · ${r.status} · ${r.by} · ${day(r.at)}: `, h("b", {}, r.title),
+        h("div", { class: "mvp-rc small" }, h("span", { class: "muted" }, "recommended "), r.recommended || "–", h("span", { class: "muted" }, " · chosen "), r.chosen || "–", r.why ? h("span", { class: "muted" }, ` · ${r.why}`) : null))))] : null,
+      docs.length ? [h("h4", {}, "Docs"), ...docs] : null,
+      [h("h4", {}, "Attachments"), h("div", { class: "mvp-media" }, ...media)],
+      !e.refs.length && !e.ledger.length && !docs.length ? h("p", { class: "muted" }, "No PR, ledger row or doc named yet.") : null);
+  }
+
+  // (6) The done-detector, now.
+  const detector = (d) => sect("Done when", h("p", {}, h("code", {}, d.detector.spec), " ", h("span", { class: `mvp-det d-${d.detector.state}` }, d.detector.text)));
+
+  // (7) History.
+  function history(d) {
+    const what = (e) => e.kind === "moved" ? `moved #${e.from} → #${e.to}` : e.kind === "edited" ? `edited ${(e.fields ?? []).join(", ") || "its record"}${e.place && e.from ? `, #${e.from} → #${e.place}` : ""}`
+      : e.kind === "added" || e.kind === "filed" ? `${e.kind} at #${e.place}${e.unblocks_n ? `, unblocks ${e.unblocks_n}` : ""}` : `${e.kind}${e.why ? `: ${e.why}` : ""}`;
+    return sect("History", h("ol", { class: "mvp-hist" }, ...d.history.map((e) => h("li", {}, h("span", { class: "muted" }, day(e.at)), ` ${e.by}: ${what(e)}`))));
+  }
+
+  function render() {
+    if (!root) return;
+    if (!data) { root.replaceChildren(h("p", { class: "muted pad" }, "Loading…")); return; }
+    if (data.error) { root.replaceChildren(h("section", { class: "mvp" }, crumbs({ title: `move ${id}` }), h("p", { class: "muted pad" }, data.error))); return; }
+    const d = data;
+    document.title = `${d.n ? `${d.n}. ` : ""}${d.title} · ${document.title.split(" · ").pop()}`;
+    root.replaceChildren(h("article", { class: "mvp" },
+      crumbs(d),
+      h("header", { class: "mvp-head" }, h("h2", {}, d.n ? h("span", { class: "mvp-n" }, `${d.n}.`) : null, ` ${d.title}`),
+        h("span", { class: "muted small" }, d.n ? `move ${d.n} of ${d.of}` : d.status, ` · filed by ${d.by} · ${day(d.created_at)}`, d.live ? "" : " · reading the PRs live…")),
+      line(d), why(d), cost(d), unblocks(d), evidence(d), detector(d), history(d)));
+  }
+
+  (globalThis.Pages ??= {}).move = {
+    mount(el) { root = el; data = null; render(); load(); },
+    reload: () => load(),
+    unmount() { root = null; },
+  };
+})();

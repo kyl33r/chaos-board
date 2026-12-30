@@ -37,7 +37,7 @@ function showPage(name, push) {
   if (prev && prev !== "settings") lastPage = prev;
   page = name;
   for (const el of document.querySelectorAll("main.page")) el.hidden = el.id !== `page-${name}`;
-  NavBar.mark(name);
+  NavBar.mark(name === "move" ? "goals" : name);
   if (push) {
     // The shared filter and the project scope travel with you between pages (?f=…&p=…).
     const keep = new URLSearchParams([...new URLSearchParams(location.search)].filter(([k]) => k === "f" || k === "p"));
@@ -277,7 +277,7 @@ document.querySelector("header").addEventListener("click", (e) => {
   showPage(a.dataset.page, true);
 });
 /** The page a URL shows: a sidebar page, a canvas page (/map/<view>, public/pages/canvas.js), else the board. */
-const routeOf = (path) => ROUTES[path] ?? (/^\/map\/[a-z][a-z-]*$/.test(path) ? "canvas" : "board");
+const routeOf = (path) => ROUTES[path] ?? (/^\/map\/[a-z][a-z-]*$/.test(path) ? "canvas" : /^\/work\/move\/\d+\/?$/.test(path) ? "move" : "board");
 addEventListener("popstate", () => showPage(routeOf(location.pathname), false));
 document.addEventListener("keydown", (e) => {
   if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
@@ -291,6 +291,7 @@ document.addEventListener("keydown", (e) => {
   if (n && PAGE_META[n] && Pages[n]?.enabled?.() !== false) { e.preventDefault(); e.stopImmediatePropagation(); showPage(n, true); }
 }, true);
 NavBar.render();
+// A move (/work/move/<id>, public/pages/move.js) is a page under Focus: the sidebar marks Goals.
 showPage(routeOf(location.pathname), false);
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;

@@ -39,7 +39,7 @@ describe("the ask record", () => {
     await expect(run("ask.move", { id: second, to: 1 })).rejects.toThrow(/owner's call/);
     expect(await run("ask.move", { id: second, to: 1, reason: 'owner: "ship first"' })).toMatchObject({ from: 2, to: 1, changed: true });
     expect((await moves())[0]).toMatchObject({ n: 1, ids: [second], after: 2 });
-    const { events } = await run("ask.show", { id: second });
+    const { history: events } = await run("ask.show", { id: second });
     expect(events.map((e: any) => e.kind)).toEqual(["added", "moved"]);
     expect(events[1]).toMatchObject({ from: 2, to: 1, by: "worker" });
     await dropAll();
@@ -137,7 +137,7 @@ describe("the owner queues file themselves", () => {
     const ms = await moves();
     expect(ms.length).toBe(2);
     expect(ms[0]).toMatchObject({ n: 1, text: "chaos approve 7", title: "batch step 3", cost: "credential", detector: "approval:7" });
-    expect((await run("ask.show", { id: r.id })).events.map((e: any) => e.kind)).toEqual(["filed", "edited"]);
+    expect((await run("ask.show", { id: r.id })).history.map((e: any) => e.kind)).toEqual(["filed", "edited"]);
     await dropAll();
   });
 });
@@ -170,5 +170,60 @@ describe("goals: numbered steps, progress along them, and the moves that advance
     const v = ((await run("goals", {})).goals as any[]).find((x) => x.id === g);
     expect(v.order).toMatchObject({ done: 1, total: 2, current: { n: 2 } });
     expect(v.steps[0]).toMatchObject({ state: "done", evidence: "your move: say \"go\" (said go)" });
+  });
+});
+
+describe("the move page", () => {
+  test("refs: a repo word names the refs after it until another one; a bare #N that is an item stays an item", async () => {
+    const { refsOf } = await import("../move-detail");
+    const words = new Set(["app", "web"]);
+    expect(refsOf("merge app !123 #31 #32, web #45 #46; read #47 and #48", words).map((r) => r.ref))
+      .toEqual(["app!123", "app#31", "app#32", "web#45", "web#46", "web#47", "web#48"]);
+    expect(refsOf("see #12 and other #99", words, (n) => n === 12).map((r) => r.ref)).toEqual(["#99"]);
+  });
+
+  test("ask edit fills WHY and docs (agents may), one ledger row naming the fields; a secret is refused", async () => {
+    const id = (await run("ask.add", { text: "say \"go\"" })).id;
+    expect(await run("ask.edit", { id, why: "What it is.\n\nWhat happens after.", doc: ["notes.md"] })).toMatchObject({ changed: true, fields: ["why", "docs"] });
+    await expect(run("ask.edit", { id, why: "token sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789" })).rejects.toThrow(/secret/);
+    const d = await run("ask.show", { id });
+    expect(d.why).toBe("What it is.\n\nWhat happens after.");
+    expect(d.history.at(-1)).toMatchObject({ kind: "edited", fields: ["why", "docs"], by: "worker" });
+    await dropAll();
+  });
+
+  test("the page: the goal step as step N of M, the items waiting, the ledger rows naming them, docs read inline, live PRs and the gate, the detector now", async () => {
+    const { moveDetail } = await import("../move-detail");
+    const { setSetting } = await import("../settings");
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    const docs = `${dir}/docs`; mkdirSync(docs, { recursive: true });
+    writeFileSync(`${docs}/pack.md`, "# Launch pack\n\nThe plan.");
+    setSetting(db, owner, "moves.doc_dirs", [docs]);
+    setSetting(db, owner, "forge.repos", { app: "github:acme/app" });
+    setSetting(db, owner, "forge.gate_commands", { app: "gatecheck {n}" });
+    const g = (await run("goal.add", { title: "Page goal", step: ["one", "two", "three"], reason: "t" })).goal;
+    const step = ((await run("goals", {})).goals as any[]).find((x) => x.id === g).steps[1].id;
+    const id = (await run("ask.add", { text: "merge app !123 and app #77", step, done_when: "merged:app#77", why: "See pack.md before you say it.", doc: ["/etc/hosts"] })).id;
+    await run("decide", { title: "reviewed the change", project: "p", kind: "audit", chosen: "ok", recommended: "ok", basis: "default", link: String(step) }, owner);
+    const calls: string[][] = [];
+    const fake = async (argv: string[]) => {
+      calls.push(argv);
+      if (argv[0] === "gatecheck") return { code: argv[1] === "77" ? 3 : 0, out: "", err: "" };
+      return { code: 0, err: "", out: JSON.stringify({ url: "https://example.test/pr/77", title: "the change", state: "OPEN", isDraft: argv[3] === "77", reviewDecision: "APPROVED", statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }] }) };
+    };
+    const d = await moveDetail(db, id, { live: true, run: fake as any });
+    expect(d).toMatchObject({ n: 1, why: "See pack.md before you say it.", cost: { cost: "free" } });
+    expect(d.unblocks.goal).toMatchObject({ id: g, step: { id: step, n: 2, of: 3, title: "two" } });
+    expect(d.unblocks.items.map((i: any) => i.id)).toEqual([step]);
+    expect(d.evidence.ledger.map((r: any) => r.title)).toContain("reviewed the change");
+    expect(d.evidence.refs.map((r: any) => [r.ref, r.state, r.gated, r.review])).toEqual([["app!123", "open", false, "approved"], ["app#77", "draft", true, "approved"]]);
+    const pack = d.evidence.docs.find((x: any) => x.cited.endsWith("pack.md"));
+    expect(pack).toMatchObject({ found: true, allowed: true });
+    expect(pack.content).toContain("The plan.");
+    expect(d.evidence.docs.find((x: any) => x.cited === "/etc/hosts")).toMatchObject({ allowed: false, content: null });
+    expect(d.detector).toMatchObject({ state: "waiting", text: "waiting: app#77 draft" });
+    expect(calls.some((c) => c[0] === "gh" && c.includes("acme/app"))).toBe(true);
+    await expect(moveDetail(db, 99999)).rejects.toThrow(/no ask/);
+    await dropAll();
   });
 });

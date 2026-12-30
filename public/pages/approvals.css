@@ -68,3 +68,4 @@
 .nresolved { display: inline-flex; align-items: center; gap: 0.25rem; flex: none; }
 .nresolved .chip { font-size: 0.6875rem; }
 .nline .nrank { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 1.6rem; text-align: right; }
+.nline .nmove { color: var(--accent); text-decoration: none; font-size: 0.75rem; white-space: nowrap; }

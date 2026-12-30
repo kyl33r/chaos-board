@@ -70,3 +70,25 @@ Each row: its number, its cost badge, the title, the exact text, Copy, its board
 the item it came from), what it unblocks, the goal step it moves (a link to that step), "after #n", who filed it and
 when, and Done and Drop. The strip shows eight and folds the rest; a goal's strip shows its three, with the same
 numbers.
+
+## The move page
+
+Every move has its own page, `/work/move/<id>`, with the breadcrumb Focus › Your moves › 3. Title. A move's row on Focus
+(and on any page that draws the strip), and an Approvals row that is a move, open it. `chaos ask show <id> [--live]` and
+`GET /api/moves/<id>` answer the same. Top to bottom:
+
+1. **The line**: the exact text, Copy, its board button when it has one, Done, Drop, and a box to renumber it.
+2. **Why**: plain words on what the decision is and what happens after it (who acts next, what runs, what it costs).
+   The agent that files a move writes it: `chaos ask edit <id> --why "…" [--doc <path>]`.
+3. **Cost and risk**: the badge, the cap, and what irreversible or credential means here.
+4. **What it unblocks**: the goal step as "step N of M", the items and the agents waiting on it, "do move #n first".
+5. **Evidence**: each PR or MR it names, read live from its forge (`forge.repos`: a repo word → `github:<owner/repo>`
+   or `gitlab:[<host>:]<group/project>`): state (open, draft, merged), checks, reviews, and whether it needs the
+   owner's own merge word (`forge.gate_commands`: a command per repo word, `{n}` its number, exit 3 gated). Then the
+   ledger rows that name what it unblocks (recommended beside chosen), the docs it cites, read inline from
+   `moves.doc_dirs` (else the brief roots; a file outside them is named, not read), and the attachments.
+6. **Done when**: the detector and how it stands now ("waiting: app!123 draft").
+7. **History**: filed, edited, moved, closed, by whom.
+
+A repo word before a ref names the refs after it ("app !123 #31, web #4" is two of app and one of web); a bare `!N`
+belongs to the one GitLab repo in `forge.repos` when there is exactly one.

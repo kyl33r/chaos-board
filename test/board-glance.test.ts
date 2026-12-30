@@ -248,7 +248,8 @@ describe("levels: a page is a view and its params", () => {
     expect(R.up(item)).toEqual({ view: "board.table", params: { table: "Launch" } });
     expect(R.up(R.up(item))).toEqual({ view: "board", params: {} });
     expect(R.up({ view: "board", params: {} })).toBeNull();
-    expect(R.up({ view: "move", params: { id: 7 } })).toEqual({ view: "board", params: {} });
+    expect(R.up({ view: "move", params: { id: 7 } })).toEqual({ view: "focus.moves", params: {} }); // Focus › Your moves › the move
+    expect(R.crumbs({ view: "move", params: { id: 7 } }, { move: "3. Freeze it" }).map((c: any) => c.label)).toEqual(["Focus", "Your moves", "3. Freeze it"]);
     expect(R.crumbs(item, { item: "3. Wire the login form" }).map((c: any) => c.label)).toEqual(["Board", "Launch", "3. Wire the login form"]);
     expect([R.nested({ view: "board", params: {} }), R.nested(item)]).toEqual([false, true]);
     for (const c of Object.keys(R.CARDS)) {
