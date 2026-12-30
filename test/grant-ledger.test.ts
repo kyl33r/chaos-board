@@ -29,7 +29,8 @@ afterAll(() => { Object.assign(gl.probe, realProbe); oa.terminal.check = realChe
 
 const OWNER: Ctx = { actor: "cli:owner", role: "owner" };
 const AGENT: Ctx = { actor: "cli:alpha", role: "agent" };
-const PAGE: Ctx = { actor: "ui", role: "owner", browser: true };
+const PAGE: Ctx = { actor: "ui", role: "owner", browser: true, session: "owner-page:1" }; // the page with the owner's session (http-gate.ts)
+const PAGE_TOKEN_ONLY: Ctx = { actor: "ui", role: "owner", browser: true }; // the page token alone: any process here can send it
 const soon = () => new Date((Math.floor(Date.now() / 1000) + 3 * 86400) * 1000).toISOString().slice(0, 10);
 type Probe = { tty: boolean; chain: string[]; env?: Record<string, string> };
 const TERMINAL: Probe = { tty: true, chain: ["-/bin/zsh", "/usr/bin/login", "/Applications/Terminal.app/Contents/MacOS/Terminal"] };
@@ -58,6 +59,12 @@ test("the caller's class: a real terminal is the owner; Claude, Codex, a pty wra
   expect(cls({ ...TERMINAL, env: { CLAUDECODE: "1" } })).toBe("agent-self-grant/claude"); // the environment gives it away when the ancestors don't
   expect(cls(TERMINAL, { ...OWNER, granted: "allow ops *" })).toBe("agent-self-grant/shell"); // an agent running as the owner by a rule
   expect(cls(TERMINAL, PAGE)).toBe("owner-page/browser");
+  // The page is the owner only with what proves it: the session the server checked, or a passkey signature.
+  expect(cls(TERMINAL, PAGE_TOKEN_ONLY)).toBe("agent-self-grant/browser");
+  expect(cls(TERMINAL, { actor: "ui", role: "owner" })).toBe("agent-self-grant/browser");
+  expect(cls(TERMINAL, { ...PAGE, session: "owner-page:x" })).toBe("agent-self-grant/browser");
+  expect(cls(TERMINAL, { actor: "passkey:owner", role: "owner", browser: true })).toBe("owner-page/browser");
+  expect(cls(TERMINAL, { actor: "http:unknown", role: "agent", session: null })).toBe("agent-self-grant/http");
   as(PTY_PLAIN);
   expect(gl.callerOf(db, OWNER).pane).toBe("alpha"); // the pane comes from the environment even when the ctx says owner
   expect(gl.callerOf(db, { ...AGENT, token: 7 } as Ctx).agent_token).toBe("T7");
@@ -192,7 +199,10 @@ test("the review surface: agent self-grants newest first, a count since the owne
   const mine = new Set([v.rows[0].id, v.rows[1].id]);
   expect(gl.selfGrantView(db).rows.filter((r) => mine.has(r.id)).map((r) => r.state)).toEqual(["revoked", "revoked"]);
   await expect(call(db, "grants.revoke", { id: String(v.rows[0].id) }, PAGE)).rejects.toThrow("already revoked");
-  // The owner's mark, from the page, resets the count and is its own row.
+  // The page token alone (an agent's curl can send it) records a mark that doesn't reset the count.
+  expect(((await call(db, "grants.reviewed", {}, PAGE_TOKEN_ONLY)) as any).counts).toBe(false);
+  expect(gl.selfGrantView(db).since_review).toBeGreaterThan(0);
+  // The owner's mark, from the page with the owner's session, resets the count and is its own row.
   const done = (await call(db, "grants.reviewed", {}, PAGE)) as any;
   expect(done.counts).toBe(true);
   expect(gl.selfGrantView(db).since_review).toBe(0);

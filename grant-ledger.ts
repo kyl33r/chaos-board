@@ -3,7 +3,8 @@
 // transaction as the change, or the change fails. Agents may grant themselves permissions; what they can't do is
 // grant one without a row. Each row says what changed (the command, its scope, end, cap and holder), who typed it
 // (the pane, the agent token or "no token", the harness found in the process's ancestors, whether it had a tty)
-// and its class: `owner-terminal` (a real terminal with no agent ancestor), `owner-page` (the board page) or
+// and its class: `owner-terminal` (a real terminal with no agent ancestor), `owner-page` (the board page with the
+// owner's session, or a passkey) or
 // `agent-self-grant` (anything else). Revokes and expiries are rows too. The rows are append-only and
 // hash-chained with the rest of the ledger; no setting, command or grant turns them off. The same OS user runs the
 // owner's shell and the agents, so this is an audit trail the owner reviews, not a wall.
@@ -16,7 +17,7 @@ import { localDay, nowS } from "./clock";
 import { PRODUCT } from "./config";
 
 const B = PRODUCT.cli;
-export type Harness = "claude" | "codex" | "pty-wrapper" | "shell" | "browser" | "board";
+export type Harness = "claude" | "codex" | "pty-wrapper" | "shell" | "browser" | "http" | "board";
 export type GrantClass = ledger.Audit["class"];
 export type GrantEvent = ledger.Audit["event"];
 export const SELF: GrantClass = "agent-self-grant";
@@ -58,6 +59,9 @@ function envPane(db: Database, env: Record<string, string | undefined>): string 
 const actorPane = (actor: string) => { const p = /^(?:cli|mcp):(.+)$/.exec(actor)?.[1] ?? null; return p === "owner" || p === "unknown" ? null : p; };
 const tokenOf = (ctx: Ctx) => { const t = (ctx as Ctx & { token?: unknown }).token; return typeof t === "number" || (typeof t === "string" && t) ? `T${t}` : "no token"; };
 
+/** A page ctx that carries its proof: an owner session the server checked, or the passkey channel. */
+export const provenPage = (ctx: Ctx) => ctx.role === "owner" && !ctx.granted && (/^owner-page:\d+$/.test(ctx.session ?? "") || ctx.actor === "passkey:owner");
+
 /**
  * Who is making this change. `owner-terminal` only with a tty, no Claude or Codex process among the ancestors (nor
  * their environment markers), no pty wrapper, and no rule standing in for the owner; the board page is
@@ -65,7 +69,11 @@ const tokenOf = (ctx: Ctx) => { const t = (ctx as Ctx & { token?: unknown }).tok
  */
 export function callerOf(db: Database, ctx: Ctx): Caller {
   const agent_token = tokenOf(ctx);
-  if (ctx.browser || ctx.actor === "ui") return { actor: ctx.actor, pane: null, agent_token, harness: "browser", wrapper: null, tty: false, class: "owner-page" };
+  // The page counts as the owner only with what proves it: the owner's session (owner-session.ts) or a passkey
+  // signature (passkey.ts). The page token alone is in the page, which any process here can read: an agent's grant.
+  if (ctx.actor.startsWith("http:")) return { actor: ctx.actor, pane: null, agent_token, harness: "http", wrapper: null, tty: false, class: SELF };
+  if (ctx.browser || ctx.actor === "ui" || ctx.actor.startsWith("ui:"))
+    return { actor: ctx.actor, pane: null, agent_token, harness: "browser", wrapper: null, tty: false, class: provenPage(ctx) ? "owner-page" : SELF };
   const env = probe.env(), chain = probe.chain(), tty = probe.tty();
   let harness: Harness = "shell";
   for (const c of chain) { const a = AGENTS.find(([re]) => re.test(c)); if (a) { harness = a[1]; break; } }
