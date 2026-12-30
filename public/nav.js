@@ -45,7 +45,8 @@ function showPage(name, push) {
   }
   document.title = `${name === "board" ? "" : (PAGE_META[name]?.label ?? name) + " · "}${PRODUCT_NAME}`;
   const el = document.getElementById(`page-${name}`);
-  globalThis.Filter?.renderBar(); // the bar greys what doesn't apply on this page
+  globalThis.Filter?.renderBar(); // the bar and the scope row show only the filters this page takes
+  globalThis.Projects?.render();
   if (name !== "board" && Pages[name]?.mount) Pages[name].mount(el);
 }
 

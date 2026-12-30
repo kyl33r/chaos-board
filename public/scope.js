@@ -30,11 +30,13 @@
     Filter.setScope(now.length === 1 && now[0] === id ? [] : [id]);
   }
 
+  /** Does this page take the project scope (filter/core.js PAGES)? The row shows only where it does. */
+  const takes = () => typeof currentPage === "function" && !!currentPage() && ChaosFilterCore.pageFields(currentPage()).includes("project");
   function render() {
     const row = document.getElementById("scoperow");
     if (!row) return;
-    row.hidden = !list.length;
-    if (!list.length) return row.replaceChildren();
+    row.hidden = !list.length || !takes();
+    if (row.hidden) return row.replaceChildren();
     const sel = Filter.scope();
     const known = new Set(list.map((p) => p.id));
     const tip = (p) => [`${p.title}: ${p.needs} need you${p.blocking ? `, ${p.blocking} blocking` : ""}`, `${p.agents} agents moving · ${p.runs} runs`, p.next ? `next: ${p.next.title}` : "nothing waits on you"].join("\n");
@@ -75,12 +77,12 @@
       else if (e.key !== "Escape") toast(`no project for ${e.key}`);
       return render();
     }
-    if (list.length && Keymap.action(e) === "scope.pick") { e.preventDefault(); e.stopImmediatePropagation(); startPick(); }
+    if (list.length && takes() && Keymap.action(e) === "scope.pick") { e.preventDefault(); e.stopImmediatePropagation(); startPick(); }
   }, true);
   /** The picker the P key starts: the next key picks (0 all, 1-9, a first letter); nothing while there are no projects. */
-  function startPick() { if (!list.length) return false; picking = true; render(); return true; }
+  function startPick() { if (!list.length || !takes()) return false; picking = true; render(); return true; }
 
-  globalThis.Projects = Object.freeze({ scope: () => Filter.scope(), pick: (ids) => Filter.setScope(ids), badge, badgeFor: (facts) => badge(of(facts)), of, inScope, startPick, picking: () => picking, color, title, list: () => list, reload: load });
+  globalThis.Projects = Object.freeze({ scope: () => Filter.scope(), pick: (ids) => Filter.setScope(ids), badge, badgeFor: (facts) => badge(of(facts)), of, inScope, startPick, picking: () => picking, color, title, list: () => list, reload: load, render });
   Filter.subscribe("*scope", render);
   load();
   setInterval(load, POLL_MS);

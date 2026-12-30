@@ -147,6 +147,29 @@ its built-in place.
 `public/nav.js` the sidebar. `test/nav-order.test.ts` tests the order. `test/page-globals.test.ts` runs every
 page script in one shared scope, so a script that would fail to load is caught.
 
+## The filter bar (the owner, 2026-12-30)
+
+The filter bar under the header shows only the filters the page takes, and a page that takes none (Fleet, Jobs,
+Secrets, Settings, Map, a move, a map page) has no bar at all, so no row of greyed controls. The project scope row
+follows the same rule. A filter set on another page stays set and applies again there; **clear all** clears every
+page's.
+
+A page declares what it takes once, in `filter/core.js`: `PAGES` lists the page's adapters (the rows it filters),
+and each adapter lists its fields (`search`, `is`, `tags`, `pane`, `pstate`, `since`, `risk`, `project`).
+`public/filterbar.js` draws exactly those fields and has no per-page code; `test/filter.test.ts` fails when a page in
+`public/pages/` has no entry. The bar starts hidden in the page and is drawn when the router knows the page, before
+the first paint, so it never appears or changes shape after it.
+
+| Page | Takes |
+|---|---|
+| Board | text, status, tags, pane state, pane, time |
+| Goals | text, status, tags, pane state, pane, time |
+| Approvals | text, status, tags, pane state, pane, time, risk |
+| Spend | status, tags, pane state, pane, time |
+| Resources | tags, pane state, pane, time |
+| Schedules | text, pane, time |
+| Jobs | the project scope only |
+
 ## Page state (the owner, 2026-12-30)
 
 Everything the owner arranges on a page by hand lives in the settings table, goes into the page the server serves,
@@ -165,7 +188,8 @@ that opens a new page and a new window alike: nothing paints the built-in order 
 | Spend's grouping | `page.spend.by` |
 | The machine Resources shows | `page.resources.machine` (the URL's `?m=` wins) |
 
-**The seam.** The server writes every setting, and the Board's cards and layouts (docs/board-layouts.md), into
+**The seam.** The server writes every setting, the Board's cards and layouts (docs/board-layouts.md) and game mode's
+HUD (its state and theme) into
 `<script id="page-seed" type="application/json">` at the top of the page (`seedJson` in `server.ts`, `<` escaped),
 and drops the body's `no-game` class when game mode is on. `public/uistate.js` reads it before any other script and
 is the one store, `PageState`:

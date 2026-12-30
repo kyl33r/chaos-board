@@ -346,18 +346,18 @@ try {
     await evaluate(`showPage('${pg}', true); 1`);
     await until(async () => (await evaluate(`location.pathname === '${pg === "board" ? "/board" : `/${pg}`}' || (${pg === "board"} && location.pathname === '/')`)));
     await sleep(200);
-    await check(`${pg}: every filter is still set (URL and bar)`, `new URL(location.href).searchParams.get('f') === ${JSON.stringify(want)} && document.getElementById('filter-input').value === ${JSON.stringify(want)} && document.querySelectorAll('#filterrow .tf-chip').length === 1 && document.querySelector('#filterrow .fchip.st-queued').classList.contains('on')`);
+    await check(`${pg}: every filter is still set (URL, and each control the page shows)`, `new URL(location.href).searchParams.get('f') === ${JSON.stringify(want)} && (!document.getElementById('filter-input') || document.getElementById('filter-input').value === ${JSON.stringify(want)}) && (!document.querySelector('#filterrow .tf-chip, #filterrow select[aria-label="Add a tag"]') || document.querySelectorAll('#filterrow .tf-chip').length === 1) && (!document.querySelector('#filterrow .fstatus') || document.querySelector('#filterrow .fchip.st-queued').classList.contains('on'))`);
   }
   await evaluate("showPage('secrets', true); 1");
   await sleep(200);
-  await check("Secrets: the bar says filters don't apply here, everything greyed but kept", "/filters don't apply here/.test(document.querySelector('#filterrow .fna').textContent) && document.querySelectorAll('#filterrow .na').length >= 6");
+  await check("Secrets: no filter applies, so there is no bar (the filter stays set in the URL)", "document.getElementById('filterrow').hidden && getComputedStyle(document.getElementById('filterrow')).display === 'none' && !!new URL(location.href).searchParams.get('f')");
   await evaluate("op('settings.set', { key: 'compute.host_ssh', value: JSON.stringify({ alpha: 'alpha.example' }) }, { quiet: true, refresh: false }).then(() => op('secrets.need', { name: 'DEMO_KEY', host: 'alpha', path: '~/svc/demo.env' }, { quiet: true, refresh: false })).then(() => { showPage('board', true); showPage('secrets', true); }); 1");
   await until(async () => (await evaluate("!!document.querySelector('.secrets .central tr[data-name=DEMO_KEY]')")), 5000).catch(() => {});
   await check("Secrets: Central lists where each goes and how it stands, with copy-the-command buttons", "(() => { const r = document.querySelector('.secrets .central tr[data-name=DEMO_KEY]'); return !!r && /alpha/.test(r.textContent) && /never pushed/.test(r.textContent) && /not set/.test(r.textContent) && [...r.querySelectorAll('button')].map((b) => b.title).join('|') === 'Copy: chaos secrets set DEMO_KEY|Copy: chaos secrets push DEMO_KEY|Copy: chaos secrets verify DEMO_KEY'; })()");
   await check("Secrets: the page has no field that could take a value", "!document.querySelector('.secrets input[type=password], .secrets textarea, .secrets .central input')");
   await evaluate("showPage('compute', true); 1");
   await sleep(200);
-  await check("Compute: status, risk and text say they don't apply; tags, pane, pane state and time do", "/doesn't apply here: text, status, risk/.test(document.querySelector('#filterrow .fna').textContent) && !document.querySelector('#filterrow .fgroup:not(.fstatus)').classList.contains('na')");
+  await check("Compute: only tags, pane, pane state and time show; no text box, status or risk", "!document.getElementById('filter-input') && !document.querySelector('#filterrow .fstatus') && !!document.querySelector('#filterrow .fgroup') && [...document.querySelectorAll('#filterrow select[aria-label]')].map((s) => s.getAttribute('aria-label')).join() === 'Add a tag,Pane state,Pane,Time'");
   await evaluate("showPage('board', true); 1");
   await sleep(200);
   await evaluate("[...document.querySelectorAll('#filterrow button')].find((b) => b.textContent === 'clear all').click(); 1");

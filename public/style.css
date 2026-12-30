@@ -443,8 +443,7 @@ button.spill.handoff { cursor: pointer; background: none; color: var(--accent); 
 #filterrow .fchip.on { border-color: currentColor; background: var(--select); }
 #filterrow .fchip.st-running, #filterrow .fchip.st-done { color: var(--ok); } #filterrow .fchip.st-needs { color: var(--warn); }
 #filterrow .fchip.st-blocked { color: var(--err, var(--bad)); } #filterrow .fchip.st-queued { color: var(--accent); } #filterrow .fchip.st-unowned { color: var(--muted); }
-#filterrow .na, #filterrow .na select, #filterrow input.na { opacity: 0.45; }
-#filterrow .fna { font-size: 0.75rem; }
+#filterrow[hidden] { display: none; }
 
 /* pills never push a row wider than the screen (long PR states shorten with an ellipsis) */
 .item .spill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }

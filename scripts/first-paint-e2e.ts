@@ -2,8 +2,8 @@
 // Real-browser check that the first paint is final (docs/layout.md, "Page state"): every full page load draws the
 // saved page order, layout, theme and game mode at once, and nothing redraws them once settings arrive. A script
 // injected before the page's own records each distinct shell state (the tabs in order, top bar or sidebar, folded
-// sections, theme, game mode, the height of the shell above the page (header, filter bar, game HUD), the Board drawn
-// as a grid or as rows); a flicker is a second state for one load.
+// sections, theme, game mode, the filter controls the page shows, the height of the shell above the page, the Board
+// drawn as a grid or as rows); a flicker is a second state for one load.
 // Usage: bun scripts/first-paint-e2e.ts [browser-binary]       a throwaway board: saves an order, reorders, reloads
 //        bun scripts/first-paint-e2e.ts --url http://host:port  read-only: loads the pages of a running board
 // FIRST_PAINT_SHOTS=<dir> saves a screenshot of each first paint.
@@ -65,8 +65,10 @@ const RECORDER = `(() => {
     const tabs = [...document.querySelectorAll('#topnav a[data-page], #sidebar a[data-page]:not([hidden])')].map((a) => a.dataset.page);
     if (!tabs.length) return null;
     const board = document.querySelector('#page-board:not([hidden])') ? (document.querySelector('#glance .grid-stack') ? 'grid' : document.querySelector('#focus > *') ? 'rows' : '') : '-';
+    const row = document.getElementById('filterrow');
+    const filters = !row || row.hidden ? [] : [row.querySelector('#filter-input') && 'search', row.querySelector('.fstatus') && 'is', row.querySelector('.fgroup:not(.fstatus)') && 'tags', ...[...row.querySelectorAll('select[aria-label]:not([aria-label="Add a tag"])')].map((s) => s.getAttribute('aria-label'))].filter(Boolean);
     const shell = Math.round(document.getElementById('top')?.getBoundingClientRect().height ?? 0); // the header, filter bar and HUD above the page
-    return JSON.stringify({ tabs, shell, nav: document.body.classList.contains('nav-top') ? 'top' : 'sidebar',
+    return JSON.stringify({ tabs, filters, shell, nav: document.body.classList.contains('nav-top') ? 'top' : 'sidebar',
       folded: [...document.querySelectorAll('#sidebar .sbsec.folded')].map((s) => s.dataset.section),
       theme: document.documentElement.dataset.theme ?? 'system', game: !document.body.classList.contains('no-game'), board });
   };
@@ -113,6 +115,17 @@ try {
     for (const p of PAGES) { final(`top bar ${p}`, await load(p), wantTop(TOP)); await shot(`top${p.replace(/\//g, "_")}`); }
     const boardFirst = (await load("/work/board")).find((s) => s.board && s.board !== "-");
     check("the Board's first drawing is the card grid, not the page's own rows", boardFirst?.board === "grid", boardFirst);
+
+    // The filter bar shows only what the page takes, from the first paint; a page that takes none has no bar.
+    const filtersOf = async (p: string) => (await load(p, 1500))[0]?.filters;
+    check("Settings takes no filter: no bar", sameList(await filtersOf("/system/settings"), []), await filtersOf("/system/settings"));
+    check("Secrets takes no filter: no bar", sameList(await filtersOf("/system/secrets"), []), await filtersOf("/system/secrets"));
+    const board = await filtersOf("/work/board");
+    check("the Board takes text, status, tags, pane state, pane and time, and nothing else", sameList(board, ["search", "is", "tags", "Pane state", "Pane", "Time"]), board);
+    const res = await filtersOf("/fleet/resources");
+    check("Resources takes tags, pane state, pane and time: no text box, no status, no risk", sameList(res, ["tags", "Pane state", "Pane", "Time"]), res);
+    const appr = await filtersOf("/approvals");
+    check("Approvals takes risk too", appr?.includes("Risk") && appr.includes("search"), appr);
 
     // Reorder on the page (Alt-Shift-→ moves the current tab right), then follow tabs and reload: the new order holds.
     await load("/work/goals");

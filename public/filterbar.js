@@ -110,7 +110,6 @@
   const PSTATES = ["moving", "waiting", "denied", "idle", "paused", "exited", "limited"];
   const TIMES = [["", "any time"], ["1h", "last 1 h"], ["24h", "last 24 h"], ["7d", "last 7 days"], ["30d", "last 30 days"]];
   const RISKS = [["", "any risk"], ["any", "high risk"], ["none", "no risk"], ["push", "push"], ["merge", "merge"], ["delete", "delete"], ["credentials", "credentials"], ["publish", "publish"]];
-  const LABEL = { search: "text", is: "status", tags: "tags", pane: "pane", pstate: "pane state", since: "time", risk: "risk", project: "project" };
   const board = () => (typeof S !== "undefined" ? S : null);
 
   function statusCounts() {
@@ -136,49 +135,54 @@
     });
   }
 
-  function sel(field, label, options, value, onchange, na) {
-    return h("label", { class: `fsel${na ? " na" : ""}`, title: na ? `${LABEL[field]} doesn't apply here` : label },
+  function sel(label, options, value, onchange) {
+    return h("label", { class: "fsel", title: label },
       h("select", { "data-op": "ui:filter", "aria-label": label, onchange: (e) => onchange(e.target.value) },
         ...options.map(([v, t]) => h("option", { value: v, ...(v === value ? { selected: true } : {}) }, t))));
   }
 
+  /**
+   * The bar shows only the filters the page takes: the fields of the adapters filter/core.js PAGES lists for it (a page
+   * declares its filters there and nothing here). A page that takes none has no bar. Filters set on another page stay
+   * set, unseen, and apply again there. Drawn once the router (nav.js) knows the page, so the first paint is final.
+   */
   function renderBar() {
     const bar = document.getElementById("filterrow");
-    if (!bar) return;
+    const p = typeof currentPage === "function" ? currentPage() : null;
+    if (!bar || !p) return;
     if (bar.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return queueCounts(); // don't rebuild under the cursor
-    const applies = new Set(C.pageFields(page()));
-    const na = (f) => !applies.has(f);
+    const applies = new Set(C.pageFields(p));
+    const takes = (f) => applies.has(f);
+    bar.hidden = !C.FIELDS.some((f) => f !== "project" && takes(f)); // the scope row says where projects apply
+    if (bar.hidden) return bar.replaceChildren();
     const B = board();
     const known = (B?.tags ?? []).map((t) => t.name).filter((n) => !state.tags.includes(n));
     const panes = [...new Set([...(B?.focus ?? []), ...(B?.parked ?? []), B?.inbox].filter(Boolean).flatMap((t) => (t.panes ?? []).map((p) => p.name)).concat((B?.untagged ?? []).map((p) => p.name)))].sort();
     const counts = statusCounts();
     const pc = B?.paneCounts ?? {};
-    const off = C.FIELDS.filter((f) => f !== "project" && na(f)); // the scope row says where projects apply
     const active = bare(state) !== "";
     bar.classList.toggle("empty", !active);
     bar.replaceChildren(...[
-      h("input", { "data-op": "ui:filter", id: "filter-input", class: na("search") ? "na" : "", value: bare(state), placeholder: "filter: words · tag:a,b · is:needs · pane:x · project:x · since:24h", "aria-label": "Filter (shared by every page)",
+      takes("search") && h("input", { "data-op": "ui:filter", id: "filter-input", value: bare(state), placeholder: "filter: words · tag:a,b · is:needs · pane:x · project:x · since:24h", "aria-label": "Filter (shared by every page)",
         onkeydown: (e) => { if (e.key === "Enter") { e.target.blur(); setFilter(e.target.value); } else if (e.key === "Escape") { e.target.value = bare(state); e.target.blur(); } } }),
-      h("span", { class: `fgroup${na("tags") ? " na" : ""}`, title: na("tags") ? "tags don't apply here" : "tags" },
+      takes("tags") && h("span", { class: "fgroup", title: "tags" },
         ...state.tags.map((t) => h("button", { "data-op": "ui:filter", class: "tag tf-chip", title: `remove #${t}`, onclick: () => setFilter({ tags: state.tags.filter((x) => x !== t) }) }, `#${t} ✕`)),
         ...state.notTags.map((t) => h("button", { "data-op": "ui:filter", class: "tag not tf-chip", title: `stop excluding #${t}`, onclick: () => setFilter({ notTags: state.notTags.filter((x) => x !== t) }) }, `-#${t} ✕`)),
         h("select", { "data-op": "ui:filter", "aria-label": "Add a tag", onchange: (e) => e.target.value && setFilter({ tags: [...state.tags, e.target.value] }) },
           h("option", { value: "" }, "+ tag"), ...known.map((n) => h("option", { value: n }, `#${n}`))),
         state.tags.length > 1 ? h("button", { "data-op": "ui:filter", class: "big tf-mode", title: "match all of the tags, or any of them", onclick: () => setFilter({ tagMode: state.tagMode === "all" ? "any" : "all" }) }, state.tagMode === "all" ? "all of" : "any of") : null),
-      h("span", { class: `fgroup fstatus${na("is") ? " na" : ""}`, role: "group", "aria-label": "Status" },
+      takes("is") && h("span", { class: "fgroup fstatus", role: "group", "aria-label": "Status" },
         ...STATUS.map(([k, ic]) => {
           const on = state.is.includes(k);
-          return h("button", { "data-op": "ui:filter", "data-status": k, class: `fchip st-${k}${on ? " on" : ""}`, "aria-pressed": String(on), title: `is:${k}${na("is") ? " (doesn't apply here)" : ""}`,
+          return h("button", { "data-op": "ui:filter", "data-status": k, class: `fchip st-${k}${on ? " on" : ""}`, "aria-pressed": String(on), title: `is:${k}`,
             onclick: () => setFilter({ is: on ? state.is.filter((x) => x !== k) : [...state.is, k] }) },
             h("span", { "aria-hidden": "true" }, ic), ` ${k === "needs" ? "needs you" : k} `, h("b", {}, counts ? String(counts[k]) : ""));
         })),
-      sel("pstate", "Pane state", [["", "pane state ▾"], ...PSTATES.map((p) => [p, `${p}${pc[p] ? ` (${pc[p]})` : ""}`])], state.pstate[0] ?? "", (v) => setFilter({ pstate: v ? [v] : [] }), na("pstate")),
-      sel("pane", "Pane", [["", "pane ▾"], ...panes.map((p) => [p, p]), ...(state.pane && !panes.includes(state.pane) ? [[state.pane, state.pane]] : [])], state.pane, (v) => setFilter({ pane: v }), na("pane")),
-      sel("since", "Time", TIMES, state.since, (v) => setFilter({ since: v }), na("since")),
-      sel("risk", "Risk", RISKS, state.risk, (v) => setFilter({ risk: v }), na("risk")),
-      active ? h("button", { "data-op": "ui:filter", class: "big fclear", title: "clear every filter", onclick: () => setFilter("") }, "clear all") : null,
-      off.length === C.FIELDS.length - 1 ? h("span", { class: "muted fna" }, applies.has("project") ? "only the project scope applies here (the filters stay set for the other pages)" : "filters don't apply here (they stay set for the other pages)")
-        : off.length ? h("span", { class: "muted fna" }, `doesn't apply here: ${off.map((f) => LABEL[f]).join(", ")}`) : null,
+      takes("pstate") && sel("Pane state", [["", "pane state ▾"], ...PSTATES.map((x) => [x, `${x}${pc[x] ? ` (${pc[x]})` : ""}`])], state.pstate[0] ?? "", (v) => setFilter({ pstate: v ? [v] : [] })),
+      takes("pane") && sel("Pane", [["", "pane ▾"], ...panes.map((x) => [x, x]), ...(state.pane && !panes.includes(state.pane) ? [[state.pane, state.pane]] : [])], state.pane, (v) => setFilter({ pane: v })),
+      takes("since") && sel("Time", TIMES, state.since, (v) => setFilter({ since: v })),
+      takes("risk") && sel("Risk", RISKS, state.risk, (v) => setFilter({ risk: v })),
+      active ? h("button", { "data-op": "ui:filter", class: "big fclear", title: "clear every filter, on every page", onclick: () => setFilter("") }, "clear all") : null,
     ].filter(Boolean));
   }
 

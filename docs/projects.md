@@ -31,7 +31,8 @@ The scope lives in the URL as `?p=atlas,beacon`, beside the filter's `?f=`, and 
 choice.
 
 Every page's filter adapter (`filter/core.js`) applies the `project` field. Jobs and the Approvals Ledger lane
-keep their own filters, and the scope narrows them too.
+keep their own filters, and the scope narrows them too. A page with no adapter (Fleet, Secrets, Settings, Map, a
+move, a map page) has no scope row.
 
 ## Colour
 
