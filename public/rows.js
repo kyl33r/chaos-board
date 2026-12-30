@@ -97,7 +97,7 @@
         : action === "open" ? (j.did ?? []).join("; ") || "opened"
         : action === "done" ? "done" : action === "dismiss" ? "dismissed" : action === "restore" ? "restored" : action === "decline" ? "declined" : "ok")}`, queued ? "queued" : "ok");
       return j;
-    } catch { toast("offline: the board isn't answering", "err"); return null; }
+    } catch { toast((await boardReachable()) ? "the connection dropped (the board restarted?): check, then try again" : "offline: the board isn't answering", "err"); return null; }
   }
 
   /**

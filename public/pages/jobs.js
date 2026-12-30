@@ -79,7 +79,7 @@
   }
 
   async function poll() {
-    try { const r = await fetch("/api/jobs"); if (r.ok) { data = await r.json(); render(); } } catch (e) { if (root) toast(`jobs: ${e.message}`); }
+    try { const r = await fetch("/api/jobs"); if (r.ok) { data = await r.json(); render(); } } catch (e) { if (root) readFailed("jobs", e); }
   }
   (globalThis.Pages ??= {}).jobs = {
     mount(el) { root = el; render(); poll(); timer = setInterval(poll, POLL_MS); unsubscribe = Filter.subscribe("jobs", render); },

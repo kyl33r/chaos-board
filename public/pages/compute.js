@@ -542,7 +542,7 @@
       const s = await r.json();
       if (root) render(s);
     } catch (e) {
-      if (root) toast(`compute: ${e.message}`);
+      if (root) readFailed("compute", e);
     }
   }
 

@@ -145,6 +145,42 @@ function toast(msg, kind = "", undo = null) {
   setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 250); }, undo ? 9000 : kind === "err" ? 6000 : 3500);
 }
 
+/**
+ * Is the board's server really unreachable? One failed fetch is not proof: a restart (chaos update) or a dropped
+ * connection fails a request while the board is back a second later. Ask /api/health (2 s each) over about 6 s and
+ * resolve false only when none answered; concurrent callers share one check. When it answers after a failure and the
+ * server's boot (its start time) changed, every view reloads, so the page resyncs instead of showing old rows.
+ */
+let reachCheck = null, bootSeen = null;
+function boardReachable() {
+  return (reachCheck ??= (async () => {
+    for (const wait of [0, 1000, 2000, 3000]) {
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      try {
+        const r = await fetch("/api/health", { cache: "no-store", signal: AbortSignal.timeout(2000) });
+        if (!r.ok) continue;
+        const boot = (await r.json()).started_at ?? null;
+        if (bootSeen != null && boot !== bootSeen) setTimeout(() => reloadViews(true), 0);
+        bootSeen = boot;
+        return true;
+      } catch {}
+    }
+    const c = document.getElementById("clock");
+    c.textContent = "○ offline"; c.title = "The board can't reach its server; it retries on its own.";
+    return false;
+  })().finally(() => { reachCheck = null; }));
+}
+/** A fetch that failed on the network (no answer at all), not an answer that was an error. */
+const netError = (e) => e instanceof TypeError || e?.name === "AbortError" || e?.name === "TimeoutError";
+/**
+ * A page's background read failed: an error answer is said once (what: why); a network failure says nothing unless the
+ * board is really unreachable, which the clock then shows (the next poll retries either way).
+ */
+function readFailed(what, e) {
+  if (netError(e)) boardReachable();
+  else toast(`${what}: ${e?.message ?? e}`);
+}
+
 /** This page's token (gate.ts): marks requests from the board page in a browser. Refreshed on demand. */
 let UI_TOKEN = document.querySelector('meta[name="ui-token"]')?.content ?? "";
 
@@ -173,7 +209,7 @@ async function op(name, args, o = {}) {
     j = await r.json().catch(() => ({}));
     ok = r.ok;
     if (r.gone) j = { error: RELOAD };
-  } catch { j = { error: "offline" }; }
+  } catch { j = { error: (await boardReachable()) ? "the connection dropped (the board restarted?): check, then try again" : "offline: the board isn't answering" }; }
   if (!ok && !o.quiet) toast(j.error ?? "failed");
   if (o.refresh !== false) await refresh(true);
   return ok ? { ok, result: j.result } : { ok, error: j.error ?? "failed", code: j.code };
@@ -582,10 +618,11 @@ function reloadViews(force) {
   const p = typeof currentPage === "function" ? currentPage() : "board";
   if (p !== "board" && (force || !typing())) Pages[p]?.reload?.();
 }
-async function refresh(force) {
+async function refresh(force, again = false) {
   if (!force && (dragging || typing())) return;
   try {
     const r = await fetch("/api/state"); // a snapshot with an ETag: the same answer again is a 304 (server.ts)
+    if (!r.ok) throw new Error(`the board answered ${r.status}`);
     const tag = r.headers.get("etag");
     if (tag && tag === lastTag && !force) return;
     const s = await r.json();
@@ -594,7 +631,13 @@ async function refresh(force) {
     if (s.build && mine && s.build !== mine) return location.reload(); // the server has newer code
     const key = JSON.stringify(s);
     if (key !== last || force) { last = key; render(s); }
-  } catch { const c = document.getElementById("clock"); c.textContent = "○ offline"; c.title = "The board can't reach its server; it retries on its own."; }
+  } catch (e) {
+    // Offline only when the board is really unreachable (boardReachable says so on the clock); after a dropped
+    // connection, read once more. An error answer is not offline: the clock says what it was.
+    if (netError(e)) { if ((await boardReachable()) && !again) refresh(true, true); return; }
+    const c = document.getElementById("clock");
+    c.textContent = "⚠ board error"; c.title = `The board answered, with an error: ${e?.message ?? e}. It retries on the next change.`;
+  }
 }
 
 dropZone(document.getElementById("untagged"), null, (pane) => op("pane.tag", { pane, table: null }));

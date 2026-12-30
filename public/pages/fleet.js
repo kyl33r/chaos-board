@@ -52,7 +52,7 @@
   }
 
   async function poll() {
-    try { const r = await fetch("/api/fleet"); if (r.ok) { data = await r.json(); render(); } } catch (e) { if (root) toast(`fleet: ${e.message}`); }
+    try { const r = await fetch("/api/fleet"); if (r.ok) { data = await r.json(); render(); } } catch (e) { if (root) readFailed("fleet", e); }
   }
   (globalThis.Pages ??= {}).fleet = {
     // Two sections: the agents (this file) and the panes audit under them (panes-audit.js).

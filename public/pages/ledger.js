@@ -21,7 +21,7 @@
   const shared = { data: null, subs: new Set(), timer: null };
   async function loadShared() {
     try { const r = await fetch("/api/decisions"); if (r.ok) { shared.data = await r.json(); for (const f of shared.subs) f(); } }
-    catch (e) { toast(`ledger: ${e.message}`); }
+    catch (e) { readFailed("ledger", e); }
   }
   function subscribe(fn) {
     shared.subs.add(fn);
