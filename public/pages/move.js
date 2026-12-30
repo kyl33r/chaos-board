@@ -12,6 +12,7 @@
   // The board's own record first (fast), then again with each PR and MR read live from its forge (gh, glab: seconds).
   async function load() {
     id = Number((/^\/work\/move\/(\d+)/.exec(location.pathname) ?? [])[1]);
+    await Moves.load(); // the owner session (Approve counts only with it) and the numbers
     for (const live of [false, true]) {
       try {
         const r = await fetch(`/api/moves/${id}${live ? "" : "?live=0"}`);
@@ -44,25 +45,51 @@
   }
 
   // (1) The line: what to type or press, and the owner's buttons.
+  // (1) The line and every action on it: the primary one by type (Approve, Approve with a cap, Open in terminal), then Reject,
+  // Hold and Ask why (Moves.act: the owner's page session only), then Copy, Done, Drop and renumber.
   function line(d) {
-    const act = async (name, args, done) => { const r = await op(name, args, { refresh: false }); if (r.ok) { toast(done); load(); } };
-    const open = d.status === "open";
+    const run = async (name, args, done) => { const r = await op(name, args, { refresh: false }); if (r.ok) { toast(done); load(); } };
+    const own = async (action, body) => { if ((await Moves.act(id, action, body)).ok) load(); };
+    const open = d.status === "open", owner = Moves.isOwner();
+    const NO = "your owner session starts in your terminal: chaos owner login";
+    const dis = owner ? {} : { disabled: "", title: NO };
     const place = h("input", { type: "number", min: "1", value: String(d.n ?? 1), class: "mvp-to", "data-op": "ask.move", "aria-label": "move it to number" });
+    const why = h("input", { type: "text", class: "mvp-why-in", placeholder: "reason or question (optional for Reject and Hold)", "data-op": "ui:move-act", "aria-label": "reason or question" });
+    const capIn = d.type === "paid" ? h("input", { type: "number", min: "0", step: "0.01", class: "mvp-cap", value: String((/\d+(?:\.\d+)?/.exec(d.cost.cap ?? "") ?? [""])[0]), "data-op": "ui:move-act", "aria-label": "cap in dollars", title: "lower it if you like; above the move's own cap needs a second confirm" }) : null;
+    const primary = d.state === "approved" ? h("span", { class: "mvp-state s-approved" }, `Approved · waiting for the agent (${d.state_why})`)
+      : d.type === "terminal" ? h("a", { class: "btn primary", "data-op": "ask.show", href: "#terminal", title: "its lines as a script for your own terminal" }, "Open in terminal")
+      : d.type === "paid" ? h("span", { class: "mvp-capbox" }, "cap $", capIn, h("button", { type: "button", class: "primary", "data-op": "ui:move-act", ...dis, onclick: () => own("approve", { cap: Number(capIn.value) }) }, "Approve with cap"))
+      : h("button", { type: "button", class: "primary", "data-op": "ui:move-act", ...dis, title: owner ? "approve: the filing agent hears it, checks it (chaos approval check --move) and acts" : NO, onclick: () => own("approve") }, "Approve");
     return h("section", { class: "mvp-sect mvp-line" },
-      h("div", { class: "mvp-where muted small" }, d.where === "board" ? "press on the board" : d.where === "terminal" ? "type in a terminal of your own" : "say it to the master, here in chat"),
+      h("div", { class: "mvp-where muted small" }, d.where === "board" ? "press on the board" : d.where === "terminal" ? "type in a terminal of your own" : "say it to the master, here in chat",
+        d.type === "terminal" ? " · terminal only: publishing, logins, secrets and lines you type yourself are never approved from the page" : ""),
       d.fold ? h("ol", { class: "mvp-fold", type: "a" }, ...d.fold.members.map((m) => h("li", {}, h("a", { "data-op": "goals", href: `/work/move/${m.id}` }, m.title), " ", h("code", {}, m.text), " ",
         h("button", { type: "button", "data-op": "ui:copy-text", onclick: () => copy(m.text) }, "Copy")))) : null,
       h("div", { class: "mvp-cmd" }, h("code", { class: "mvp-text" }, d.text),
-        h("button", { type: "button", class: "primary", "data-op": "ui:copy-text", title: "copy the line", onclick: () => copy(d.text) }, "Copy"),
-        d.op ? h("button", { type: "button", "data-op": d.op, title: `runs ${d.op}`, onclick: () => act(d.op, d.op_args ?? {}, "done") }, "Do it")
+        h("button", { type: "button", "data-op": "ui:copy-text", title: "copy the line", onclick: () => copy(d.text) }, "Copy"),
+        d.op ? h("button", { type: "button", "data-op": d.op, title: `runs ${d.op}`, onclick: () => run(d.op, d.op_args ?? {}, "done") }, "Do it")
           : d.where === "board" && d.unblocks.items[0] ? h("a", { class: "btn", "data-op": "show", href: `/work/item/${d.unblocks.items[0].id}` }, "Decide on its item") : null),
-      open ? h("div", { class: "mvp-owner" },
-        h("button", { type: "button", "data-op": "ask.done", title: "mark it done (its detector usually does)", onclick: () => act("ask.done", { id }, "marked done") }, "Done"),
-        h("button", { type: "button", "data-op": "ask.drop", title: "it no longer stands", onclick: () => act("ask.drop", { id }, "dropped") }, "Drop"),
-        h("span", { class: "muted small" }, "number"), place,
-        h("button", { type: "button", "data-op": "ask.move", title: "move it to that number; the others keep their order", onclick: () => act("ask.move", { id, to: Number(place.value) }, "moved") }, "Move"))
+      open ? [
+        h("div", { class: "mvp-acts" }, primary,
+          d.type === "terminal" ? null : h("button", { type: "button", "data-op": "ui:move-act", ...dis, onclick: () => own("reject", { reason: why.value }) }, "Reject"),
+          d.type === "terminal" ? null : h("button", { type: "button", "data-op": "ui:move-act", ...dis, onclick: () => own("hold", { reason: why.value }) }, "Hold"),
+          h("button", { type: "button", "data-op": "ui:move-act", ...dis, onclick: () => (why.value.trim() ? own("ask", { question: why.value }) : toast("type the question first", "err")) }, "Ask why"),
+          why),
+        owner ? null : h("p", { class: "mvp-nosession small" }, "Approve, Reject, Hold and Ask count only from your owner session. In your terminal: ", h("code", {}, "chaos owner login")),
+        d.state && d.state !== "approved" ? h("p", { class: `mvp-state s-${d.state}` }, `${Moves.STATE_WORD[d.state] ?? d.state}${d.state_why ? `: ${d.state_why}` : ""}`) : null,
+        h("div", { class: "mvp-owner muted small" },
+          h("button", { type: "button", "data-op": "ask.done", title: "mark it done (its detector usually does)", onclick: () => run("ask.done", { id }, "marked done") }, "Done"),
+          h("button", { type: "button", "data-op": "ask.drop", title: "it no longer stands", onclick: () => run("ask.drop", { id }, "dropped") }, "Drop"),
+          h("span", {}, "number"), place,
+          h("button", { type: "button", "data-op": "ask.move", title: "move it to that number; the others keep their order", onclick: () => run("ask.move", { id, to: Number(place.value) }, "moved") }, "Move"))]
         : h("p", { class: "muted" }, `This move is ${d.status}.`));
   }
+
+  // The terminal script (a terminal move's lines, for the owner to read and run) and the owner's questions with the answers.
+  const terminal = (d) => d.type !== "terminal" ? null : h("section", { class: "mvp-sect", id: "terminal" }, h("h3", {}, "Open in terminal"),
+    h("p", { class: "muted small" }, "Run these yourself, in a terminal of your own; the board never runs them for you."),
+    h("pre", { class: "mvp-script" }, d.script), h("button", { type: "button", "data-op": "ui:copy-text", onclick: () => copy(d.script) }, "Copy script"));
+  const qa = (d) => !d.qa?.length ? null : sect("Questions", h("ol", { class: "mvp-hist" }, ...d.qa.map((x) => h("li", {}, h("b", {}, x.kind === "question" ? "You asked: " : `${x.by} answered: `), x.text, h("span", { class: "muted small" }, ` · ${day(x.at)}`)))));
 
   // (2) WHY, in plain words.
   const why = (d) => sect("Why", d.why ? h("div", { class: "mvp-why md" }, ...Markdown.render(d.why))
@@ -129,7 +156,7 @@
       crumbs(d),
       h("header", { class: "mvp-head" }, h("h2", {}, d.n ? h("span", { class: "mvp-n" }, `${d.n}.`) : null, ` ${d.title}`),
         h("span", { class: "muted small" }, d.n ? `move ${d.n} of ${d.of}` : d.status, ` · filed by ${d.by} · ${day(d.created_at)}`, d.live ? "" : " · reading the PRs live…")),
-      line(d), why(d), cost(d), unblocks(d), evidence(d), detector(d), history(d)));
+      line(d), terminal(d), qa(d), why(d), cost(d), unblocks(d), evidence(d), detector(d), history(d)));
   }
 
   (globalThis.Pages ??= {}).move = {

@@ -40,6 +40,7 @@ export interface Ask {
   why: string;
   /** Docs and launch packs it cites (paths), as JSON; more are found in its text and why. */
   docs: string;
+  state: string; state_why: string; approval_id: number | null;
 }
 
 export function ensure(db: Database) {
@@ -56,8 +57,24 @@ export function ensure(db: Database) {
   const cols = new Set(db.query<{ name: string }, []>("PRAGMA table_info(asks)").all().map((c) => c.name));
   if (!cols.has("why")) db.exec("ALTER TABLE asks ADD COLUMN why TEXT NOT NULL DEFAULT ''");
   if (!cols.has("docs")) db.exec("ALTER TABLE asks ADD COLUMN docs TEXT NOT NULL DEFAULT '[]'");
+  // The owner's answer on the page (move-actions.ts): approved (waiting for the agent), held, rejected, or a question asked.
+  if (!cols.has("state")) db.exec("ALTER TABLE asks ADD COLUMN state TEXT NOT NULL DEFAULT ''");
+  if (!cols.has("state_why")) db.exec("ALTER TABLE asks ADD COLUMN state_why TEXT NOT NULL DEFAULT ''");
+  if (!cols.has("approval_id")) db.exec("ALTER TABLE asks ADD COLUMN approval_id INTEGER");
 }
-const ready = (db: Database) => { if (!db.query("SELECT 1 FROM pragma_table_info('asks') WHERE name = 'docs'").get()) ensure(db); };
+const ready = (db: Database) => { if (!db.query("SELECT 1 FROM pragma_table_info('asks') WHERE name = 'approval_id'").get()) ensure(db); };
+
+/**
+ * What the owner can do with a move on the page (move-actions.ts): approve (an agent acts on his word: a merge, a ship, a
+ * go), approve with a cap (a paid run), or terminal (publishing, logins, secrets, credentials and every line typed at the
+ * owner's own terminal: never approved from the page, shown as a script to run).
+ */
+export type MoveType = "approve" | "paid" | "terminal";
+const TERMINAL_ONLY = /\b(publish|login|log in|logout|secrets?|token|password|passkey|keychain|identity grant|settings set|perms?|grant)\b/i;
+export function moveType(a: Pick<Ask, "cost" | "where_" | "text" | "title">): MoveType {
+  if (a.cost === "credential" || a.where_ === "terminal" || TERMINAL_ONLY.test(`${a.text} ${a.title}`)) return "terminal";
+  return a.cost === "paid" ? "paid" : "approve";
+}
 
 const nowS = () => Math.floor(Date.now() / 1000);
 function ledger(db: Database, id: number, actor: string, kind: string, data: Record<string, unknown> = {}, at = nowS()) {
@@ -409,6 +426,8 @@ export interface MoveRow {
   closes_step: boolean; cost: Cost; cost_word: string; cap: string; detector: string; after: number | null; by: string; source: string; age_s: number;
   /** A fold: the asks it holds, each with its own text, in order. */
   fold: string; members: { id: number; title: string; text: string; detector: string; age_s: number }[];
+  /** What the owner can do with it (moveType), and what he did: approved (waiting for the agent), held, rejected, asked. */
+  type: MoveType; state: string; state_why: string; approval_id: number | null;
 }
 
 /** The open moves, numbered 1..N in their stored order, folds counted once; with a goal, only that goal's (numbers kept). */
@@ -451,6 +470,7 @@ export function numbered(db: Database, o: { goal?: number | null; now?: number }
       step: a.step_id, step_n: a.goal_id != null && a.step_id != null ? stepN.get(`${a.goal_id}:${a.step_id}`) ?? null : null, closes_step: !!a.closes_step,
       cost: a.cost, cost_word: COST_WORD[a.cost] ?? a.cost, cap: a.cap, detector: a.detector, after: null, by: by(a.by), source: a.source,
       age_s: member.age_s, fold: a.fold, members: [member],
+      type: moveType(a), state: a.state ?? "", state_why: a.state_why ?? "", approval_id: a.approval_id ?? null,
     };
     if (a.fold) (folds.get(a.fold) ?? folds.set(a.fold, []).get(a.fold)!).push({ row, goal: a.goal_id, at: a.created_at });
     rows.push(row); rowOf.set(a.id, row);

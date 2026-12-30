@@ -27,11 +27,11 @@ import * as gl from "./grant-ledger";
 const DAY_S = 86_400;
 export const DEFAULT_S = DAY_S, MAX_S = 7 * DAY_S, MAX_USES = 5;
 /** Who may write an approval row: the owner at a terminal (until a passkey is enrolled), or a passkey on the owner's phone. */
-export const OWNER_CHANNELS = ["cli:owner", "passkey:owner"] as const;
+export const OWNER_CHANNELS = ["cli:owner", "passkey:owner", "page:owner"] as const;
 
 // ---- the action grammar ----
 
-export type Kind = "merge" | "merge-train" | "go" | "hold" | "release" | "paid-run" | "apply";
+export type Kind = "merge" | "merge-train" | "go" | "hold" | "release" | "paid-run" | "apply" | "move";
 export interface Action { kind: Kind; what: string; binding: Record<string, string | number> }
 
 const SHA = "([0-9a-f]{7,40})";
@@ -44,9 +44,12 @@ const GRAMMAR: { kind: Kind; re: RegExp; build: (m: RegExpExecArray) => Action["
   { kind: "release", re: new RegExp(`^release (v?\\d+\\.\\d+\\.\\d+[\\w.-]*) at ${SHA}$`, "i"), build: (m) => ({ version: m[1], sha: m[2].toLowerCase() }), text: (b) => `release ${b.version} at ${b.sha}` },
   { kind: "paid-run", re: /^paid run (.+?) via (.+?) cap \$(\d+(?:\.\d{1,2})?)$/i, build: (m) => ({ run: m[1], route: m[2], cap_usd: Number(m[3]) }), text: (b) => `paid run ${b.run} via ${b.route} cap $${b.cap_usd}` },
   { kind: "apply", re: /^apply request #?(\d+)$/i, build: (m) => ({ request: Number(m[1]) }), text: (b) => `apply request ${b.request}` },
+  // One of Your moves (moves.ts, move-actions.ts), approved on the page: bound to the digest of its exact text, the heads of
+  // the PRs and MRs it names, and the cap the owner set.
+  { kind: "move", re: /^move (\d+) at ([0-9a-f]{12,64})(?: cap \$(\d+(?:\.\d{1,2})?))?$/i, build: (m) => ({ move: Number(m[1]), digest: m[2].toLowerCase(), ...(m[3] ? { cap_usd: Number(m[3]) } : {}) }), text: (b) => `move ${b.move} at ${b.digest}${b.cap_usd != null ? ` cap $${b.cap_usd}` : ""}` },
 ];
 const NEVER = /^(?:npm |bun |pnpm )?(publish|login|logout|settings?|secrets?|perms?|permissions?|grants?|approve|approval|identity)\b/i;
-export const GRAMMAR_HELP = 'one of: "merge <ref> at <sha>", "merge train <name> at <digest>", "go #<item>", "hold #<item>", "release <version> at <sha>", "paid run <what> via <billing route> cap $<n>", "apply request <id>"';
+export const GRAMMAR_HELP = 'one of: "merge <ref> at <sha>", "merge train <name> at <digest>", "go #<item>", "hold #<item>", "release <version> at <sha>", "paid run <what> via <billing route> cap $<n>", "apply request <id>", "move <ask> at <digest>"';
 
 /** --sha and --cap-usd, when given apart from the text: added to it, or checked against what it already says. */
 function compose(text: string, extra: { sha?: unknown; cap_usd?: unknown }): string {
@@ -204,7 +207,7 @@ function recordIn(db: Database, ctx: Ctx, by: (typeof OWNER_CHANNELS)[number], o
   db.run("UPDATE owner_approvals SET ledger_id = ? WHERE id = ?", [row.id, id]);
   if (o.request != null) db.run("UPDATE approval_requests SET state = 'approved', approval_id = ?, decided_at = ?, decided_by = ? WHERE id = ?", [id, now, by, o.request]);
   logEvent(db, { ...ctx, actor: by }, {}, `owner approval A${id}: ${base.what} for ${base.pane}`);
-  gl.record(db, by === "passkey:owner" ? { ...ctx, actor: by, browser: true } : ctx, { event: "grant", source: "approval", ref: id, command: `approve "${base.what}" --for ${base.pane}${o.request != null ? ` (request ${o.request})` : ""}`,
+  gl.record(db, by === "passkey:owner" || by === "page:owner" ? { ...ctx, actor: by, browser: true } : ctx, { event: "grant", source: "approval", ref: id, command: `approve "${base.what}" --for ${base.pane}${o.request != null ? ` (request ${o.request})` : ""}`,
     scope: `${base.uses} use${base.uses === 1 ? "" : "s"} of "${base.what}"`, until: base.until, holder: base.pane }, now);
   return get(db, id);
 }
@@ -267,6 +270,11 @@ export function whyNot(db: Database, a: Approval, now = nowS(), o: { spent?: boo
   const chain = verifyJournal(db);
   if (!chain.ok) return `the permission journal's chain is broken (${chain.why}): no approval counts until it's checked`;
   if (a.by === "passkey:owner") return (require("./passkey") as typeof import("./passkey")).proofWhyNot(db, a);
+  // The page's owner channel: the session it names began at a terminal login and was live when the approval was made.
+  if (a.by === "page:owner") {
+    const sid = Number(/^session:(\d+)$/.exec(a.proof ?? "")?.[1]);
+    if (!sid || !(require("./owner-session") as typeof import("./owner-session")).sessionWasLive(db, sid, a.at)) return `A${a.id} names no live owner session: ignored`;
+  }
   return null;
 }
 
@@ -340,9 +348,17 @@ export const COMMANDS: Command[] = [
       pane: { type: "string", description: "your pane (default: yours)" }, what: { type: "string", description: "the exact action" },
       sha: { type: "string", description: "the commit you are about to merge or release" }, cap_usd: { type: "string", description: "the cap of the paid run" },
       use: { type: "boolean", description: "consume one use now (the pane, when it acts)" },
+      move: { type: "integer", description: "one of Your moves the owner approved on the page: checks it as it is now (text, heads, cap)" },
     },
-    required: ["what"], positional: ["what"],
-    run: (db, a, ctx) => {
+    positional: ["what"],
+    run: async (db, a, ctx) => {
+      if (a.move != null) {
+        const mv = await (require("./move-actions") as typeof import("./move-actions")).checkMove(db, ctx, a.move, a);
+        if (!mv.ok) throw new BoardError(`not approved: ${mv.why}`, "forbidden", `the owner approves move ${a.move} on its page (/work/move/${a.move})`);
+        const x = mv.approval!;
+        return { ...mv, compact: mv.used ? `approved by the owner on the page: A${x.id} used for move ${a.move}; ledger D${mv.ledger}. Do it now, then report and cite A${x.id}.` : `approved by the owner on the page: A${x.id} covers move ${a.move} as it is now. Add --use when you act.` };
+      }
+      if (a.what == null || a.what === "") throw new BoardError("approval check needs the action, or --move <ask>", "invalid", 'chaos approval check "merge <ref> at <sha>" | chaos approval check --move 12 --use');
       const out = check(db, ctx, a);
       if (!out.ok) throw new BoardError(`not approved: ${out.why}`, "forbidden", `ask the owner: chaos approval request "${parseAction(a.what, a).what}"`);
       const x = out.approval!;

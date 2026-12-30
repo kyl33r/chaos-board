@@ -32,7 +32,7 @@ export const CLASSES: Klass[] = [
   { id: "A7", kind: "gate", label: "deleting data or replacing it in bulk", commands: ["item purge", "table delete", "tag delete", "import json", "focus close", "focus reopen", "storage clean", "resources storage apply", "decide import", "media rm", "media clean"] },
   {
     id: "secret", kind: "secret", label: "secrets, permissions, settings, the board's OS service, backups: always an exact allow rule",
-    commands: ["secrets", "secret", "perms", "settings", "service", "backup", "plugin grant", "resources storage grant", "resources memory grant", "resources cpu grant", "resources gpu grant", "identity grant", "identity add", "identity login", "identity retire", "identity import", "decide grant", "grants reviewed", "decide ok", "decide question", "decide reverse", "decide link", "approve", "approval decline", "approval enroll", "approval passkey"],
+    commands: ["secrets", "secret", "perms", "settings", "service", "backup", "plugin grant", "resources storage grant", "resources memory grant", "resources cpu grant", "resources gpu grant", "identity grant", "identity add", "identity login", "identity retire", "identity import", "decide grant", "grants reviewed", "owner", "decide ok", "decide question", "decide reverse", "decide link", "approve", "approval decline", "approval enroll", "approval passkey"],
   },
 ];
 

@@ -39,3 +39,16 @@
 .mvp .mvcost.c-free { color: var(--ok, #2e9b57); border-color: var(--ok, #2e9b57); }
 .mvp .mvcost.c-paid { color: var(--warn, #8a5a00); border-color: var(--warn, #8a5a00); }
 .mvp .mvcost.c-irreversible, .mvp .mvcost.c-credential { color: var(--err, #b3261e); border-color: var(--err, #b3261e); }
+.mvp-acts { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-top: 0.6rem; }
+.mvp-why-in { flex: 1 1 16rem; min-width: 0; }
+.mvp-capbox { display: inline-flex; gap: 0.3rem; align-items: center; }
+.mvp-cap { width: 6rem; }
+.mvp-state { margin: 0.4rem 0 0; font-weight: 600; }
+.mvp-state.s-approved { color: var(--ok, #2e9b57); }
+.mvp-state.s-held, .mvp-state.s-asked, .mvp-state.s-answered { color: var(--warn, #8a5a00); }
+.mvp-state.s-rejected { color: var(--err, #b3261e); }
+.mvp-nosession { color: var(--warn, #8a5a00); margin: 0.4rem 0 0; }
+.mvp-script { white-space: pre-wrap; overflow-wrap: anywhere; padding: 0.5rem 0.7rem; border: 1px solid var(--border); border-radius: 6px; font-size: 0.85rem; }
+.mvp-acts button, .mvp-acts .btn { border: 1px solid var(--border); border-radius: 6px; padding: 0.3rem 0.75rem; background: var(--surface); color: var(--text); text-decoration: none; cursor: pointer; }
+.mvp-acts .primary { background: var(--accent, #2f6fed); border-color: var(--accent, #2f6fed); color: #fff; font-weight: 600; }
+.mvp-acts button[disabled] { opacity: 0.55; cursor: not-allowed; }

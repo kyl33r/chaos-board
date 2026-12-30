@@ -92,3 +92,32 @@ Every move has its own page, `/work/move/<id>`, with the breadcrumb Focus › Yo
 
 A repo word before a ref names the refs after it ("app !123 #31, web #4" is two of app and one of web); a bare `!N`
 belongs to the one GitLab repo in `forge.repos` when there is exactly one.
+
+## Acting on a move
+
+A whole move row opens its page. Each move has one primary action, by its type:
+
+| Type | Moves | Primary action |
+| --- | --- | --- |
+| approve | an agent acts on your word: a merge, a ship, a go | **Approve** |
+| paid | a paid run | **Approve with cap**: the move's cap, editable down; above it needs a second confirm |
+| terminal | publishing, logins, secrets, credentials, any line you type yourself | **Open in terminal**: its lines as a script; never approved from the page |
+
+Reject and Hold (with an optional reason) and Ask why (a question) sit beside it on the page and in the row's ⋯ menu,
+with Copy, Done and Drop.
+
+**Only your owner session counts.** `chaos owner login`, typed in a terminal of your own (the terminal check owner
+approvals use), prints a one-time link (10 minutes); opening it sets an HttpOnly, SameSite=Strict cookie for this board.
+Every action also sends that session's CSRF token. A request without both (an agent on localhost, a script, the page
+token alone) is refused, and the refusal is a ledger row. `chaos owner sessions` lists the sessions; `chaos owner logout
+[id]` ends one, or all.
+
+**An approval is an owner approval** (`chaos approval list`), channel `page:owner`, its proof the session: the action is
+`move <ask> at <digest> [cap $N]`, the digest binding the move's exact text, the head of every PR or MR it names (read
+live) and the cap. One use, for one pane (the agent that filed the move, else the pane that owns its item, else the
+master), for a day. It is a ledger row and a grant-ledger row of class owner-page. The pane hears about it and, before it
+acts, runs `chaos approval check --move <ask> --use`, which works the digest out again: an edited move, a PR that moved
+or a different cap no longer counts. The move reads "approved · waiting for agent" until its detector closes it.
+
+Reject and Hold write a ledger row with your reason and tell the pane. Ask why sends the question to the pane, which
+answers with `chaos ask answer <ask> "<answer>"`; the page shows both.

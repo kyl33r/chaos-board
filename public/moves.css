@@ -29,3 +29,18 @@
 .moves .mvrest > summary { cursor: pointer; color: var(--accent); font-size: 0.85rem; margin-top: 0.3rem; }
 @media (max-width: 640px) { .moves .mvrow { grid-template-columns: 1.4rem minmax(0, 1fr); } .moves .mvacts { grid-column: 2; justify-content: flex-start; } }
 .moves .mvmore { display: inline-block; color: var(--accent); text-decoration: none; font-size: 0.85rem; margin-top: 0.3rem; }
+.moves .mvrow { cursor: pointer; }
+.moves .mvstate { font-size: 0.75rem; border-radius: 999px; padding: 0 0.5rem; border: 1px solid var(--border); white-space: nowrap; }
+.moves .mvstate.s-approved { color: var(--ok, #2e9b57); border-color: var(--ok, #2e9b57); }
+.moves .mvstate.s-held, .moves .mvstate.s-asked { color: var(--warn, #8a5a00); border-color: var(--warn, #8a5a00); }
+.moves .mvstate.s-rejected { color: var(--err, #b3261e); border-color: var(--err, #b3261e); }
+.moves .mvcapbox { display: inline-flex; gap: 0.25rem; align-items: center; }
+.moves .mvcap { width: 5rem; }
+.moves .mvmenu { position: relative; }
+.moves .mvmenu > summary { list-style: none; cursor: pointer; padding: 0 0.45rem; border: 1px solid var(--border); border-radius: 6px; }
+.moves .mvmenu > summary::-webkit-details-marker { display: none; }
+.moves .mvmenubox { position: absolute; right: 0; z-index: 5; display: flex; flex-direction: column; gap: 0.2rem; padding: 0.35rem; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,0.12); min-width: 8rem; }
+.moves .mvnosession { color: var(--warn, #8a5a00); }
+.moves .mvacts .primary, .moves .mvacts .btn { border: 1px solid var(--border); border-radius: 6px; padding: 0.15rem 0.6rem; text-decoration: none; color: var(--text); background: var(--surface); }
+.moves .mvacts .primary { background: var(--accent, #2f6fed); border-color: var(--accent, #2f6fed); color: #fff; font-weight: 600; }
+.moves .mvacts button[disabled] { opacity: 0.55; cursor: not-allowed; }

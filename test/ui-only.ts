@@ -25,6 +25,7 @@ export const UI_ONLY: Record<string, string> = {
   "ui:denial-select": "ticks denied rows for bulk review (display only)",
   "ui:nav": "folds a sidebar section, widens or narrows the sidebar, or opens it on a narrow window (display only); the pages themselves carry their op",
   "ui:pick": "ticks what a cleanup request includes, or edits its reason or idle days, before Request cleanup; the CLI passes them as flags: storage clean request --candidates, --caches, --older-than, --reason",
+  "ui:move-act": "the owner approves, approves with a cap, rejects, holds or asks about a move (POST /api/moves/<id>/act): only from the owner's browser session, which a terminal login starts (owner-session.ts); no op, so no agent, CLI or MCP path (docs/your-moves.md)",
   "ui:view": "switches which detail tables a page shows (display only, kept in the URL); the CLI prints every section: chaos compute, chaos storage",
 };
 

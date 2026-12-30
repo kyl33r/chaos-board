@@ -9,7 +9,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { BoardError } from "./store";
-import { get, numbered, show, COST_WORD, WHERE_WORD, type Ask } from "./moves";
+import { get, numbered, show, moveType, COST_WORD, WHERE_WORD, type Ask } from "./moves";
 import { mergedRefs } from "./resolved";
 import { all as ledgerRows } from "./decisions";
 import { getSetting } from "./settings";
@@ -29,6 +29,8 @@ export interface Live {
   gated: boolean | null;
   /** The ledger's merge row that names it, when one does. */
   merged_by: number | null;
+  /** Its head commit, read live (an approval binds to it). */
+  head: string | null;
 }
 
 // ---- refs ----
@@ -73,11 +75,11 @@ async function cached<T>(key: string, f: () => Promise<T>): Promise<T> {
 }
 
 /** A request's live state through gh or glab (their own logins; read-only). */
-async function view(run: Runner, f: NonNullable<ReturnType<typeof forgeOf>>, n: number): Promise<Pick<Live, "url" | "title" | "state" | "why" | "checks" | "review">> {
+async function view(run: Runner, f: NonNullable<ReturnType<typeof forgeOf>>, n: number): Promise<Pick<Live, "url" | "title" | "state" | "why" | "checks" | "review" | "head">> {
   const json = async (argv: string[]) => { const r = await run(argv); if (r.code) throw new Error(r.err.trim().split("\n").filter(Boolean).slice(0, 2).join(" ") || `${argv[0]} exited ${r.code}`); return JSON.parse(r.out); };
   const tally = (xs: ("pass" | "fail" | "pending")[]) => ({ pass: xs.filter((x) => x === "pass").length, fail: xs.filter((x) => x === "fail").length, pending: xs.filter((x) => x === "pending").length });
   if (f.provider === "github") {
-    const v = await json(["gh", "pr", "view", String(n), "--repo", f.path, "--json", "url,title,state,isDraft,reviewDecision,statusCheckRollup"]);
+    const v = await json(["gh", "pr", "view", String(n), "--repo", f.path, "--json", "url,title,state,isDraft,reviewDecision,statusCheckRollup,headRefOid"]);
     const checks = (v.statusCheckRollup ?? []).map((c: any) => {
       const s = String(c.state ?? "").toUpperCase(), st = String(c.status ?? "").toUpperCase(), k = String(c.conclusion ?? "").toUpperCase();
       if (s) return s === "SUCCESS" ? "pass" : s === "PENDING" || s === "EXPECTED" ? "pending" : "fail";
@@ -85,7 +87,7 @@ async function view(run: Runner, f: NonNullable<ReturnType<typeof forgeOf>>, n: 
     });
     const state = v.state === "MERGED" ? "merged" : v.state === "CLOSED" ? "closed" : v.isDraft ? "draft" : "open";
     const rd = String(v.reviewDecision ?? "");
-    return { url: v.url, title: v.title, state, why: null, checks: tally(checks), review: rd === "APPROVED" ? "approved" : rd === "CHANGES_REQUESTED" ? "changes requested" : rd === "REVIEW_REQUIRED" ? "review required" : null };
+    return { url: v.url, title: v.title, state, why: null, checks: tally(checks), review: rd === "APPROVED" ? "approved" : rd === "CHANGES_REQUESTED" ? "changes requested" : rd === "REVIEW_REQUIRED" ? "review required" : null, head: v.headRefOid ? String(v.headRefOid).toLowerCase() : null };
   }
   const p = `projects/${encodeURIComponent(f.path)}`, api = (...rest: string[]) => ["glab", "api", ...(f.host ? ["--hostname", f.host] : []), ...rest];
   const v = await json(api(`${p}/merge_requests/${n}`));
@@ -94,7 +96,7 @@ async function view(run: Runner, f: NonNullable<ReturnType<typeof forgeOf>>, n: 
   const pipe = String(v.head_pipeline?.status ?? "");
   const checks = pipe ? tally([pipe === "success" ? "pass" : pipe === "failed" || pipe === "canceled" ? "fail" : "pending"]) : null;
   const state = v.state === "merged" ? "merged" : v.state === "opened" ? (v.draft || v.work_in_progress ? "draft" : "open") : "closed";
-  return { url: v.web_url, title: v.title, state, why: null, checks, review };
+  return { url: v.web_url, title: v.title, state, why: null, checks, review, head: v.sha ? String(v.sha).toLowerCase() : null };
 }
 
 /** Does it need the owner's own merge word? The repo's gate command answers: exit 3 gated, 0 not, anything else unknown. */
@@ -163,7 +165,13 @@ function detectorNow(db: Database, a: Ask, live: Map<string, Live>): { state: "w
 
 // ---- the page ----
 
-export async function moveDetail(db: Database, id: number, o: { live?: boolean; run?: Runner } = {}) {
+/** A terminal move as a script to copy: its lines split at "then" or ";" (the owner reads it before running it). */
+export function scriptOf(a: Pick<Ask, "text" | "title" | "id">): string {
+  const parts = a.text.split(/\s*(?:;|,?\s+then\s+|\s+\(or:\s*)\s*/i).map((x) => x.replace(/\)\s*$/, "").trim()).filter(Boolean);
+  return [`# move: ${a.title}`, "# read each line, then run it in a terminal of your own", ...parts.map((p) => (/^(chaos|om|om-\w+|git|gh|glab|bun|npm|npx|ssh|fleetq)\b/.test(p) ? p : `# ${p}`))].join("\n");
+}
+
+export async function moveDetail(db: Database, id: number, o: { live?: boolean; run?: Runner; fresh?: boolean } = {}) {
   const a = get(db, id);
   const run = o.run ?? realRunner;
   const rows = numbered(db).moves, row = rows.find((r) => r.ids.includes(id)) ?? null;
@@ -192,14 +200,15 @@ export async function moveDetail(db: Database, id: number, o: { live?: boolean; 
   // A bare !N names a merge request: when exactly one repo in forge.repos lives on GitLab, it is that repo's.
   const gitlabs = Object.entries(getSetting<Record<string, string>>(db, "forge.repos") ?? {}).filter(([, v]) => String(v).startsWith("gitlab:")).map(([k]) => k.toLowerCase());
   const refs = refsOf(said, repoWords, isItem).map((r) => (!r.repo && r.sigil === "!" && gitlabs.length === 1 ? { ...r, repo: gitlabs[0], ref: `${gitlabs[0]}!${r.n}` } : r))
-    .filter((r, i, all) => all.findIndex((x) => x.ref === r.ref) === i);
+    .filter((r, i, all) => all.findIndex((x) => x.ref === r.ref) === i)
+    .filter((r, _i, all) => r.repo || !all.some((x) => x.repo && x.sigil === r.sigil && x.n === r.n)); // a bare #N that a repo's #N names already
   const merged = new Map(mergedRefs(db, refs.map((r) => r.ref).join(",")).map((x) => [x.ref, x.row]));
   const live = new Map<string, Live>();
   await Promise.all(refs.map(async (r) => {
     const f = forgeOf(db, r.repo);
-    const base: Live = { ref: r.ref, repo: r.repo, n: r.n, where: f ? `${f.provider}:${f.path}` : null, url: null, title: null, state: "unknown", why: f ? null : r.repo ? `no forge.repos entry for ${r.repo}` : "no repo named", checks: null, review: null, gated: null, merged_by: merged.get(r.ref) ?? null };
+    const base: Live = { ref: r.ref, repo: r.repo, n: r.n, where: f ? `${f.provider}:${f.path}` : null, url: null, title: null, state: "unknown", why: f ? null : r.repo ? `no forge.repos entry for ${r.repo}` : "no repo named", checks: null, review: null, gated: null, merged_by: merged.get(r.ref) ?? null, head: null };
     if (f && o.live) {
-      try { Object.assign(base, await cached(`view:${base.where}:${r.n}`, () => view(run, f, r.n))); } catch (e) { base.why = `couldn't read it: ${String((e as Error).message).slice(0, 160)}`; }
+      try { Object.assign(base, o.fresh ? await view(run, f, r.n) : await cached(`view:${base.where}:${r.n}`, () => view(run, f, r.n))); } catch (e) { base.why = `couldn't read it: ${String((e as Error).message).slice(0, 160)}`; }
       if (base.state === "open" || base.state === "draft") base.gated = await cached(`gate:${r.repo}:${r.n}`, () => gate(db, run, r.repo, r.n));
     }
     if (base.state === "unknown" && base.merged_by != null) base.state = "merged";
@@ -216,8 +225,10 @@ export async function moveDetail(db: Database, id: number, o: { live?: boolean; 
   const tilde = (p: string | null) => (p && p.startsWith(`${homedir()}/`) ? `~${p.slice(homedir().length)}` : p);
   const docs = cited.map((c) => readDoc(db, c)).map((d) => ({ ...d, cited: tilde(d.path) ?? d.cited, path: tilde(d.path) })).filter((d, i, all) => !d.path || all.findIndex((x) => x.path === d.path) === i); // one per file
   const { events } = show(db, id);
+  const qa = events.filter((e: any) => e.kind === "question" || e.kind === "answer").map((e: any) => ({ kind: e.kind, at: e.at, by: e.by, text: e.text }));
   return {
     id, n: row?.n ?? null, of: rows.length, status: a.status,
+    type: moveType(a), state: a.state ?? "", state_why: a.state_why ?? "", approval_id: a.approval_id ?? null, qa, script: scriptOf(a),
     title: a.title, text: a.text, where: a.where_, where_word: WHERE_WORD[a.where_] ?? a.where_, op: a.op, op_args: JSON.parse(a.op_args || "{}"),
     fold: row && row.members.length ? { title: row.title, members: row.members } : null,
     why: a.why || null,

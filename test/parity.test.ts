@@ -43,7 +43,8 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/events": ["events"],
   "/api/needs": ["needs"],
   "/api/next": ["next"],
-  "/api/moves": ["ask.list"], // moves.js: Your moves (moves.ts handle)
+  "/api/moves": ["ask.list"], // moves.js: Your moves (moves.ts handle); /api/moves/<id> is ask.show, /api/moves/<id>/act the owner's page actions (move-actions.ts, human only)
+  "/api/owner/session": [], // the owner's browser session (owner-session.ts): human only
   "/api/projects": ["projects"],
   "/api/schedules": ["schedules"],
   "/api/goals": ["goals"],

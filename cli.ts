@@ -305,6 +305,28 @@ async function approveCommand(argv: string[]) {
   } catch (e) { failPlain(e); }
 }
 
+/** chaos owner login | sessions | logout [id]: the owner's browser session (owner-session.ts). A built-in, not a registry op. */
+async function ownerCommand(argv: string[]) {
+  const os = await import("./owner-session");
+  const db = open();
+  try {
+    const { ctx, done } = admit(db, await actorFor(db, "cli", { tty: TTY }), `owner ${argv.slice(1).join(" ")}`.trim());
+    try {
+      const sub = argv[1];
+      if (sub === "login") {
+        const r = os.mintLogin(db, ctx);
+        done(0);
+        if (process.platform === "darwin" && !argv.includes("--no-open")) Bun.spawn(["open", r.url], { stdout: "ignore", stderr: "ignore" });
+        return say(`Open this once, in your own browser, within 10 minutes (it starts your owner session on this board):\n  ${r.url}`);
+      }
+      if (sub === "sessions") { done(0); return say(os.list(db).map((x) => `S${x.id}  ${x.live ? "live" : x.revoked_at ? "ended" : "expired"}  started ${new Date(x.created_at * 1000).toISOString().slice(0, 16).replace("T", " ")}  ${x.via.slice(0, 60)}`).join("\n") || "no sessions"); }
+      if (sub === "logout") { const id = argv[2] ? Number(String(argv[2]).replace(/^s/i, "")) : undefined; const r = os.logout(db, ctx, id); done(0); return say(`${r.ended} session${r.ended === 1 ? "" : "s"} ended`); }
+      done(2);
+      return failPlain(new BoardError("owner login | sessions | logout [id]", "invalid", `${B} owner login`));
+    } catch (e) { done(exitOf(e)); throw e; }
+  } catch (e) { failPlain(e); }
+}
+
 /** The board's tailnet name (tailscale status), for the one-time serve line; null when Tailscale isn't there. */
 function tailnetName(): string | null {
   try {
@@ -688,6 +710,9 @@ const BUILTIN: Record<string, string> = {
   mcp: `${B} mcp [print]\n      The MCP server on stdio; print shows the line that registers it.`,
   "approval enroll": `${B} approval enroll [code]\n      The owner, in a terminal of their own: confirm the first passkey (the code your phone shows after Enroll this phone).`,
   "approval passkey": `${B} approval passkey revoke <id>\n      The owner, at a terminal: revoke a passkey. Approvals stay phone-only.`,
+  "owner login": `${B} owner login [--no-open]\n      The owner, in a terminal of their own: a one-time link that starts your owner session in the browser, so Approve, Reject and Hold on a move count as you (docs/your-moves.md).`,
+  "owner sessions": `${B} owner sessions\n      Your browser sessions on this board, live and ended.`,
+  "owner logout": `${B} owner logout [id]\n      End one owner session, or every one.`,
   approve: `${B} approve <request> | ${B} approve --what "<action>" --for <pane> [--until 12h] [--uses N]\n      The owner, in a terminal of their own: approve one exact action for one pane (single use, 24 h). docs/owner-approvals.md`,
 };
 
@@ -731,6 +756,7 @@ async function main(argv: string[]) {
   if (argv[0] === "secrets" && ["run", "allow", "disallow"].includes(argv[1] ?? "")) return secretsCommand(argv);
   if (argv[0] === "identity" && (argv[1] === "run" || argv[1] === "login")) return identityCommand(argv);
   if (argv[0] === "approve" && !argv.includes("--help") && !argv.includes("-h")) return approveCommand(argv);
+  if (argv[0] === "owner" && ["login", "sessions", "logout"].includes(argv[1] ?? "") && !argv.includes("--help")) return ownerCommand(argv);
   if (argv[0] === "approval" && (argv[1] === "enroll" || argv[1] === "passkey") && !argv.includes("--help")) return passkeyCommand(argv);
   if (argv[0] === "perms") return permsCommand(argv);
   if (argv[0] === "ops") return opsCommand(argv);
