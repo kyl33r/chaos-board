@@ -239,7 +239,7 @@
   // Auto-clean (storage-autoclean.ts) deletes the safe classes by itself; this page is what it left: Needs you (never
   // auto-deleted), Ready to clean (ticked; one Apply cleans them), Recently cleaned (each with its recovery card's restore line).
   const cleanupData = new Map(); // machine → { at, v }
-  let cleanupDry = false, ownerHint = false; // the page's dry-run switch; the "run chaos owner login once" line
+  let cleanupDry = false, ownerHint = false, dropIgnored = false; // dry run; the "run chaos owner login once" line; "drop ignored files"
   /**
    * What only the owner may do (remove a worktree with unique work, clear caches no grant covers): sent with this browser's
    * owner session (owner-session.ts: its cookie and CSRF token). With none, the page says to run `chaos owner login` once.
@@ -248,7 +248,7 @@
     let s = null;
     try { s = await (await fetch("/api/owner/session", { cache: "no-store" })).json(); } catch {}
     if (!s?.owner) { ownerHint = true; x.render?.(); return; }
-    const r = await fetch("/api/storage/owner", { method: "POST", headers: { "content-type": "application/json", "x-chaos-csrf": s.csrf }, body: JSON.stringify({ ...body, machine, apply: !cleanupDry }) });
+    const r = await fetch("/api/storage/owner", { method: "POST", headers: { "content-type": "application/json", "x-chaos-csrf": s.csrf }, body: JSON.stringify({ ...body, machine, apply: !cleanupDry, ...(dropIgnored ? { drop_ignored: true } : {}) }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { if (j.code === "owner_login") { ownerHint = true; x.render?.(); } else toast(j.error ?? "failed", "err"); return; }
     toast(String(j.result?.compact ?? "done").split("\n")[0]);
@@ -319,7 +319,8 @@
           v.scan?.cleaned ? h("span", {}, ` Last run: ${v.scan.cleaned.line}.`) : null),
         ownerHint ? h("div", { class: "cvhint", role: "status" }, "That one is yours to do: run ", h("code", {}, "chaos owner login"), " once in a terminal of your own; its link opens the board as you, then press it again. ", copyLine("chaos owner login", "Copy"),
           " ", h("button", { type: "button", "data-op": "ui:display", onclick: () => { ownerHint = false; x.render?.(); } }, "Dismiss")) : null,
-        section(`Needs you (${v.needs.length})`, v.needs.length ? table(v.needs, needsActs) : empty("nothing needs you")),
+        section(`Needs you (${v.needs.length})`, ...(v.needs.length ? [h("label", { class: "muted small", title: "Clean with recovery bundle also removes a worktree's ignored files (build output, .env files): the card names them but never copies them" },
+          h("input", { type: "checkbox", "data-op": "ui:display", checked: dropIgnored, onchange: (e) => { dropIgnored = e.target.checked; } }), " drop ignored files"), table(v.needs, needsActs)] : [empty("nothing needs you")])),
         section(`Ready to clean (${v.ready.length})`, v.ready.length ? CleanupList.table(machine, v.ready, () => x.render?.(), 1000) : empty(v.scan ? "nothing: the last scan found nothing safe to clean" : "not scanned yet: Scan now")),
         section(`Recently cleaned (${v.recent.length})`, v.recent.length ? h("table", { class: "cvtable cvcleanup" }, h("tbody", {}, ...v.recent.map((c) => h("tr", { title: c.recipe },
           h("td", { class: "mono" }, c.label), h("td", { class: "muted" }, c.kind), h("td", { class: "n" }, gb(c.bytes)), h("td", { class: "muted" }, x.age ? `${x.age(Math.floor(Date.now() / 1000) - c.at)} ago` : ""), h("td", {}, c.outcome), h("td", {}, btn("Restore", "brings it back into a fresh folder (never over anything), or says how it regenerates", () => cleanOp(x, machine, "storage.restore", { ref: c.restore.replace(/^chaos storage restore /, "").replace(/ --apply$/, ""), ...(cleanupDry ? {} : { apply: true }) }), "storage.restore")))))) : empty("nothing in the last 30 days")),

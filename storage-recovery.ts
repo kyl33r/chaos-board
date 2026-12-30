@@ -35,7 +35,7 @@ export interface Target {
   common_dir?: string; // a worktree's repository
   bytes?: number | null; // the plan's size, kept when the host has nothing to say about the path
 }
-export interface GitFacts { branch: string; head: string; upstream: string; unpushed: number | null; dirty: number; common_dir: string; remote: string }
+export interface GitFacts { branch: string; head: string; upstream: string; unpushed: number | null; dirty: number; common_dir: string; remote: string; untracked?: number; ignored?: number; ignored_names?: string[] }
 export interface Card {
   id: number; request: number | null; host: string; kind: CardKind; path: string; label: string; bytes: number | null; files: number | null; newest: number | null;
   made_by: string; why: string; recover: Recover; recipe: string; git: GitFacts | null; lock: { file: string; sha256: string } | null;
@@ -101,7 +101,11 @@ export function cardScript(ts: Target[], copyCap: number): string {
       (t.kind === "worktree"
         ? 'if [ "${n:-0}" -gt 0 ] 2>/dev/null; then t=$(mktemp); r=HEAD; [ -n "$b" ] && [ "$b" != HEAD ] && r="$b"; ' +
           'if git -C "$p" bundle create "$t" "$r" --not --remotes >/dev/null 2>&1; then printf "bundle\\t%s\\n" "$(base64 < "$t" | tr -d "\\n")"; fi; rm -f "$t"; fi; ' +
-          'if [ "${d:-0}" -gt 0 ] 2>/dev/null; then printf "patch\\t%s\\n" "$(git -C "$p" diff HEAD --binary 2>/dev/null | gzip -c | base64 | tr -d "\\n")"; fi; '
+          'if [ "${d:-0}" -gt 0 ] 2>/dev/null; then printf "patch\\t%s\\n" "$(git -C "$p" diff HEAD --binary 2>/dev/null | gzip -c | base64 | tr -d "\\n")"; fi; ' +
+          // Untracked files (a patch of tracked changes misses them): a tar; ignored ones: counted and named, never copied.
+          'ut=$(git -C "$p" ls-files -o --exclude-standard 2>/dev/null | wc -l | tr -d " "); ig=$(git -C "$p" ls-files -o -i --exclude-standard --directory 2>/dev/null | wc -l | tr -d " "); ' +
+          'printf "extra\\t%s\\t%s\\t%s\\n" "$ut" "$ig" "$(git -C "$p" ls-files -o -i --exclude-standard --directory 2>/dev/null | head -20 | tr "\\n" "|")"; ' +
+          'if [ "${ut:-0}" -gt 0 ] 2>/dev/null; then printf "untracked\\t%s\\n" "$(cd "$p" && git ls-files -o --exclude-standard -z 2>/dev/null | tar --null -czf - -T - 2>/dev/null | base64 | tr -d "\\n")"; fi; '
         : "") +
       'fi; ' +
       'for l in bun.lock bun.lockb package-lock.json pnpm-lock.yaml yarn.lock Cargo.lock go.sum uv.lock poetry.lock; do if [ -f "$p/$l" ]; then ' +
@@ -116,7 +120,7 @@ export function cardScript(ts: Target[], copyCap: number): string {
   return head + ts.map(one).join("; ") + '; echo "#end"';
 }
 
-export interface Facts { gone: boolean; files: number | null; newest: number | null; bytes: number | null; git: GitFacts | null; bundle: string | null; patch: string | null; copy: string | null; lock: { file: string; sha256: string } | null }
+export interface Facts { gone: boolean; files: number | null; newest: number | null; bytes: number | null; git: GitFacts | null; bundle: string | null; patch: string | null; untracked: string | null; copy: string | null; lock: { file: string; sha256: string } | null }
 /** The script's output → facts per target index; a block the host never finished is missing. */
 export function parseCards(out: string): Map<number, Facts> {
   const got = new Map<number, Facts>();
@@ -124,7 +128,7 @@ export function parseCards(out: string): Map<number, Facts> {
     const lines = block.split("\n");
     const i = Number(lines[0]);
     if (!lines.includes("#endcard") || !Number.isInteger(i)) continue;
-    const f: Facts = { gone: lines.includes("gone"), files: null, newest: null, bytes: null, git: null, bundle: null, patch: null, copy: null, lock: null };
+    const f: Facts = { gone: lines.includes("gone"), files: null, newest: null, bytes: null, git: null, bundle: null, patch: null, untracked: null, copy: null, lock: null };
     const n = (s: string | undefined) => (s && /^\d+$/.test(s.trim()) ? Number(s.trim()) : null);
     for (const l of lines) {
       if (l.startsWith("files ")) f.files = n(l.slice(6));
@@ -133,6 +137,8 @@ export function parseCards(out: string): Map<number, Facts> {
       else if (l.startsWith("git\t")) { const g = l.split("\t"); f.git = { branch: g[1] ?? "", head: g[2] ?? "", upstream: g[3] ?? "", unpushed: n(g[4]), dirty: n(g[5]) ?? 0, common_dir: g[6] ?? "", remote: g[7] ?? "" }; }
       else if (l.startsWith("bundle\t")) f.bundle = l.slice(7) || null;
       else if (l.startsWith("patch\t")) f.patch = l.slice(6) || null;
+      else if (l.startsWith("untracked\t")) f.untracked = l.slice(10) || null;
+      else if (l.startsWith("extra\t") && f.git) { const [, ut, ig, names] = l.split("\t"); f.git.untracked = n(ut) ?? 0; f.git.ignored = n(ig) ?? 0; f.git.ignored_names = (names ?? "").split("|").filter(Boolean); }
       else if (l.startsWith("copy\t")) f.copy = l.slice(5) || null;
       else if (l.startsWith("lock\t")) { const [, file, sha] = l.split("\t"); if (file) f.lock = { file, sha256: sha ?? "" }; }
     }
@@ -224,8 +230,10 @@ export async function writeCards(db: Database, host: string, request: number | n
     };
     const bundle = t.kind === "worktree" ? take(f.bundle, `bundle of ${f.git?.unpushed ?? "?"} unpushed commit${f.git?.unpushed === 1 ? "" : "s"}`) : null;
     const patch = t.kind === "worktree" ? take(f.patch, `patch of ${f.git?.dirty ?? "?"} uncommitted change${f.git?.dirty === 1 ? "" : "s"}`) : null;
+    const untracked = t.kind === "worktree" ? take(f.untracked, `tar of ${f.git?.untracked ?? "?"} untracked file${f.git?.untracked === 1 ? "" : "s"}`) : null;
+    if (f.git?.ignored) kept.push(`${f.git.ignored} ignored path${f.git.ignored === 1 ? "" : "s"}, not copied: ${(f.git.ignored_names ?? []).slice(0, 5).join(", ")}${(f.git.ignored ?? 0) > 5 ? ", …" : ""}`);
     const copy = take(f.copy, "gzip copy of its small logs");
-    const recover: Recover = bundle || patch ? "bundle" : t.kind === "fleetq-archive" ? "manifest" : copy && !t.recipe ? "copy" : t.recipe || f.lock || t.kind === "worktree" ? "recipe" : copy ? "copy" : "manifest";
+    const recover: Recover = bundle || patch || untracked ? "bundle" : t.kind === "fleetq-archive" ? "manifest" : copy && !t.recipe ? "copy" : t.recipe || f.lock || t.kind === "worktree" ? "recipe" : copy ? "copy" : "manifest";
     const recipe = t.kind === "worktree" && f.git ? (t.recipe ?? `git --git-dir=${f.git.common_dir} worktree add ${t.path} ${f.git.branch && f.git.branch !== "HEAD" ? f.git.branch : f.git.head}`) : recipeOf(t, f);
     const madeBy = [t.by, f.git?.branch && f.git.branch !== "HEAD" ? `branch ${f.git.branch}` : null, f.git?.head ? `HEAD ${f.git.head.slice(0, 12)}` : null,
       f.git ? (f.git.unpushed === 0 ? `pushed${f.git.upstream ? ` (${f.git.upstream})` : ""}` : f.git.unpushed == null ? "push state unknown" : `${f.git.unpushed} unpushed`) : null].filter(Boolean).join(" · ");
@@ -233,7 +241,7 @@ export async function writeCards(db: Database, host: string, request: number | n
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [request, host.toLowerCase(), t.kind, t.path, t.label, f.bytes, f.files, f.newest, madeBy, t.why, recover, recipe,
       f.git ? JSON.stringify({ ...f.git, common_dir: f.git.common_dir || t.common_dir || "" }) : null, f.lock ? JSON.stringify(f.lock) : null, JSON.stringify(kept), now]).lastInsertRowid);
     const rel = `r${request ?? 0}/c${id}.json.gz`;
-    const body = gzipSync(JSON.stringify({ card: cardOf(db.query("SELECT * FROM cleanup_cards WHERE id = ?").get(id)), bundle, patch, copy }));
+    const body = gzipSync(JSON.stringify({ card: cardOf(db.query("SELECT * FROM cleanup_cards WHERE id = ?").get(id)), bundle, patch, untracked, copy }));
     try {
       writeFileSync(join(dir, rel), body);
       db.run("UPDATE cleanup_cards SET backup = ?, backup_bytes = ? WHERE id = ?", [rel, body.length, id]);
@@ -254,16 +262,18 @@ export function noteOutcomes(db: Database, outcomes: { id: number; outcome: stri
  * Keep the backups folder inside its caps: cards older than storage.backup_keep_d go (row and file); then, over
  * storage.backup_cap_mb, the oldest files go first, and their rows keep the manifest with why the file was dropped.
  */
+/** A card that is the only copy of work (a bundle of unpushed commits, a patch, untracked files of a path that is gone): never pruned, whatever the caps say. */
+const ONLY_COPY = "recover = 'bundle' AND outcome LIKE 'removed%'";
 export function prune(db: Database, now = Math.floor(Date.now() / 1000)): { removed: number; dropped: number } {
   ensureCards(db);
   const dir = backupDir(db);
   const rm = (rel: string | null) => { if (rel) try { rmSync(join(dir, rel), { force: true }); } catch {} };
-  const old = db.query<{ id: number; backup: string | null }, [number]>("SELECT id, backup FROM cleanup_cards WHERE at < ?").all(now - keepDays(db) * 86_400);
+  const old = db.query<{ id: number; backup: string | null }, [number]>(`SELECT id, backup FROM cleanup_cards WHERE at < ? AND NOT (${ONLY_COPY})`).all(now - keepDays(db) * 86_400);
   for (const c of old) { rm(c.backup); db.run("DELETE FROM cleanup_cards WHERE id = ?", [c.id]); }
   let total = db.query<{ n: number }, []>("SELECT COALESCE(SUM(backup_bytes), 0) AS n FROM cleanup_cards WHERE backup IS NOT NULL").get()!.n;
   const cap = capBytes(db);
   let dropped = 0;
-  if (total > cap) for (const c of db.query<{ id: number; backup: string; backup_bytes: number }, []>("SELECT id, backup, backup_bytes FROM cleanup_cards WHERE backup IS NOT NULL ORDER BY at, id").all()) {
+  if (total > cap) for (const c of db.query<{ id: number; backup: string; backup_bytes: number }, []>(`SELECT id, backup, backup_bytes FROM cleanup_cards WHERE backup IS NOT NULL AND NOT (${ONLY_COPY}) ORDER BY at, id`).all()) {
     if (total <= cap) break;
     rm(c.backup);
     db.run("UPDATE cleanup_cards SET backup = NULL, dropped = ? WHERE id = ?", [`backup file dropped ${localStamp(now * 1000)}: over storage.backup_cap_mb`, c.id]);
@@ -317,12 +327,12 @@ export function history(db: Database, limit = 100) {
 // ---- restoring ----
 
 /** The backup file's payloads, when it is still there. */
-function payload(db: Database, c: Card): { bundle: string | null; patch: string | null; copy: string | null } | null {
+export function payload(db: Database, c: Card): { bundle: string | null; patch: string | null; untracked: string | null; copy: string | null } | null {
   if (!c.backup) return null;
   const f = join(backupDir(db), c.backup);
   if (!existsSync(f)) return null;
   const j = JSON.parse(gunzipSync(readFileSync(f)).toString());
-  return { bundle: j.bundle ?? null, patch: j.patch ?? null, copy: j.copy ?? null };
+  return { bundle: j.bundle ?? null, patch: j.patch ?? null, untracked: j.untracked ?? null, copy: j.copy ?? null };
 }
 /** Larger payloads than this are written next to the backup for the owner to copy over, not sent inline. */
 export const INLINE_MAX = SCRIPT_MAX - 4096;
@@ -332,7 +342,7 @@ const freshDest = (c: Card) => `d=${shp(c.path)}; [ -e "$d" ] && d="$d.restored-
 const decode = (b64: string, file: string) => `printf '%s' '${b64}' > "${file}.b64"; (base64 -d < "${file}.b64" 2>/dev/null || base64 -D -i "${file}.b64") > "${file}"; rm -f "${file}.b64"; `;
 
 /** The host script that brings one card back, or null when only the recipe can (it is printed instead). */
-export function restoreScript(c: Card, p: { bundle: string | null; patch: string | null; copy: string | null }): string | null {
+export function restoreScript(c: Card, p: { bundle: string | null; patch: string | null; untracked?: string | null; copy: string | null }): string | null {
   if (c.kind === "worktree" && c.git?.common_dir) {
     const g = c.git, gd = `git --git-dir=${shq(g.common_dir)}`;
     const branch = g.branch && g.branch !== "HEAD" ? g.branch : "";
@@ -342,6 +352,7 @@ export function restoreScript(c: Card, p: { bundle: string | null; patch: string
       `if [ -n ${shq(branch)} ] && [ "$(${gd} rev-parse -q --verify ${shq(`refs/heads/${branch}`)} 2>/dev/null)" = ${shq(g.head)} ] && ${gd} worktree add -q "$d" ${shq(branch)} 2>/dev/null; then :; ` +
       `elif ${gd} worktree add -q ${branch ? `-b ${shq(`${branch}-restored-${c.id}`)} ` : "--detach "}"$d" ${shq(g.head)} 2>/dev/null; then :; else echo "fail commit ${g.head.slice(0, 12)} isn't in the repository: fetch it, then ${c.recipe}"; exit 0; fi; ` +
       (p.patch ? `${decode(p.patch, "$T/p.gz")}gunzip -c "$T/p.gz" | git -C "$d" apply --binary - || { echo "partial $d (the patch didn't apply: it is in $T/p.gz)"; exit 0; }; ` : "") +
+      (p.untracked ? `${decode(p.untracked, "$T/u.tgz")}tar xzf "$T/u.tgz" -C "$d" || { echo "partial $d (the untracked files didn't unpack: they are in $T/u.tgz)"; exit 0; }; ` : "") +
       'rm -rf "$T"; echo "ok $d"';
   }
   if (p.copy) return `${freshDest(c)}T=$(mktemp -d); ${decode(p.copy, "$T/c.tgz")}mkdir -p "$d" && tar xzf "$T/c.tgz" -C "$d" && rm -rf "$T" && echo "ok $d" || echo "fail couldn't unpack into $d"`;
@@ -365,14 +376,14 @@ export async function restore(db: Database, ctx: Ctx, ref: string, o: { apply?: 
   const results: { card: number; path: string; action: string }[] = [];
   const local = join(backupDir(db), "restore");
   for (const c of found) {
-    const p = payload(db, c) ?? { bundle: null, patch: null, copy: null };
+    const p = payload(db, c) ?? { bundle: null, patch: null, untracked: null, copy: null };
     const script = restoreScript(c, p);
     if (!script) { results.push({ card: c.id, path: c.path, action: c.recipe ? `regenerate: ${c.recipe}` : "manifest only: nothing to restore" }); continue; }
     if (script.length > INLINE_MAX) {
       // Too big to send in one command: unpack next to the backups and say how to move it over.
       const d = join(local, `card-${c.id}`);
       mkdirSync(d, { recursive: true });
-      for (const [k, v] of Object.entries(p)) if (v) writeFileSync(join(d, k === "bundle" ? "unpushed.bundle" : k === "patch" ? "changes.patch.gz" : "logs.tgz"), Buffer.from(v, "base64"));
+      for (const [k, v] of Object.entries(p)) if (v) writeFileSync(join(d, ({ bundle: "unpushed.bundle", patch: "changes.patch.gz", untracked: "untracked.tgz", copy: "logs.tgz" } as Record<string, string>)[k] ?? `${k}.bin`), Buffer.from(v, "base64"));
       results.push({ card: c.id, path: c.path, action: `too big to send inline: unpacked in ${d}; copy it to ${c.host}, then ${c.recipe}` });
       continue;
     }

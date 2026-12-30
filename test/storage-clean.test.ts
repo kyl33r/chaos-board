@@ -128,7 +128,8 @@ describe("request and apply", () => {
 describe("caches and the page", () => {
   test("known caches are measured now, ticked into a request, and cleared by the owner's apply with the tool's own command, in the machine's home only", async () => {
     const home = `${root}/home`;
-    const run = (argv: string[], t: number) => exec(["env", `HOME=${home}`, ...argv], t); // the machine's home, for this test
+    // The machine's home, for this test; its process list says nothing runs (a cache waits while its tool runs).
+    const run = (argv: string[], t: number) => ((argv.at(-1) ?? "").includes("ps -Ao") ? Promise.resolve("1 init\n#end\n") : exec(["env", `HOME=${home}`, ...argv], t));
     mkdirSync(`${home}/.npm/_npx/pkg`, { recursive: true });
     writeFileSync(`${home}/.npm/_npx/pkg/big.bin`, Buffer.alloc(200_000));
     {

@@ -263,6 +263,7 @@ export function cleanupView(db: Database, host: string, now = Math.floor(Date.no
     if (!res?.removed && !(res?.freed > 0) && (refused.length || res?.stopped)) return { ...v, state: "refused", why: [res?.stopped, ...refused].filter(Boolean).join("; ").slice(0, 200) };
     return { ...v, state: "applied", freed: res?.freed ?? null, removed: res?.removed ?? null };
   }
+  if (row.state === "applying") return { ...v, state: "applying" };
   if (row.state !== "pending") return { ...v, state: row.state === "superseded" ? "superseded" : "refused", why: row.state === "superseded" ? null : row.state };
   if (r.expired) return { ...v, state: "expired" };
   if (runList(db, { state: "running", machine: h }).some((x) => x.label.includes(`(request ${r.id}`))) return { ...v, state: "applying" };
@@ -301,7 +302,7 @@ function autoRefusal(db: Database, r: CleanRequest, manual = false): string | nu
   if (r.plan.some((c) => c.action === "remove")) return "a git worktree: never auto-cleaned";
   for (const c of r.fleetq?.clean ?? []) { const no = fqUnsafe(db, c); if (no) return `fleetq ${c.name}: ${no}`; }
   for (const x of r.scratch.filter((y) => y.action === "remove")) if ((x.age_d ?? 0) < a.other) return `${x.path}: idle ${x.age_d ?? "?"} d, under ${a.other} d`;
-  for (const x of r.archives.filter((y) => y.action === "purge")) if (x.pinned || x.age_d < a.other) return `fleetq archive ${x.name}: ${x.pinned ? "pinned" : `${x.age_d} d old, under ${a.other} d`}`;
+  for (const x of r.archives.filter((y) => y.action === "purge")) if (x.pinned || x.current || x.holds_work || x.age_d < a.other) return `fleetq archive ${x.name}: ${x.pinned ? "pinned" : x.current ? "the lane's current archive" : x.holds_work ? "holds work" : `${x.age_d} d old, under ${a.other} d`}`;
   return null;
 }
 export const applyLine = (id: number) => `chaos storage clean --request ${id} --apply`;
@@ -382,7 +383,8 @@ export async function request(db: Database, ctx: Ctx, host: string, a: { candida
     if (missing.length) throw new BoardError(`fleetq has no archive ${missing.slice(0, 3).join(", ")} on ${host}`, "not_found", "fleetq archives --host <machine>");
   }
   for (const g of audit.gone) plan.push({ path: g, display: g, kind: "worktree", branch: "", dirty: 0, untracked: 0, unpushed: null, last_commit_at: null, common_dir: "", size: null, age_d: null, in_use: [], owner: null, action: "keep", why: ["not there (or not a repository)"], recreate: null });
-  db.run("UPDATE resource_requests SET state = 'superseded' WHERE kind = 'storage' AND verb = 'clean' AND host = ? AND state = 'pending'", [host.toLowerCase()]);
+  // A request for the owner replaces the machine's open one; auto-clean's and Apply's internal requests never touch it.
+  if (ctx.actor !== AUTO_ACTOR && ctx.actor !== APPLY_ACTOR) db.run("UPDATE resource_requests SET state = 'superseded' WHERE kind = 'storage' AND verb = 'clean' AND host = ? AND state = 'pending'", [host.toLowerCase()]);
   const id = Number(db.run("INSERT INTO resource_requests (kind, host, by, reason, plan, at, expires_at) VALUES ('storage', ?, ?, ?, ?, ?, ?)",
     [host.toLowerCase(), ctx.actor, reason, JSON.stringify({ worktrees: plan, fleetq, caches, scratch: scratchRows, archives: archiveRows, min_age_d: a.minAgeD ?? null }), now, now + REQUEST_TTL_S]).lastInsertRowid);
   const r = out(db.query<any, [number]>("SELECT * FROM resource_requests WHERE id = ?").get(id), now);
@@ -447,12 +449,22 @@ const ownerAtTerminal = (ctx: Ctx) => ctx.role === "owner" && !ctx.granted && !c
 const BATCH = 5;
 
 interface FqRow { c: fq.FqCandidate; action: string; freed: number | null }
+/**
+ * Apply a request, claimed first: pending → applying in one statement, so two applies of the same request never run at
+ * once (the second is told it is applying). A refusal or a failure before the end puts it back to pending.
+ */
 export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec, now = Math.floor(Date.now() / 1000), o: { fleetq?: FqRead; fleetqRun?: Exec } = {}) {
   ensure(db);
+  const claimed = db.run("UPDATE resource_requests SET state = 'applying' WHERE id = ? AND kind = 'storage' AND verb = 'clean' AND state = 'pending'", [id]).changes > 0;
+  if (!claimed) return applyClaimed(db, ctx, id, run, now, o, false); // says exactly why not: no such request, applying, applied…
+  try { return await applyClaimed(db, ctx, id, run, now, o, true); }
+  finally { db.run("UPDATE resource_requests SET state = 'pending' WHERE id = ? AND state = 'applying'", [id]); }
+}
+async function applyClaimed(db: Database, ctx: Ctx, id: number, run: Exec, now: number, o: { fleetq?: FqRead; fleetqRun?: Exec }, claimed: boolean) {
   const owner = ownerAtTerminal(ctx);
   const row = db.query<any, [number]>("SELECT * FROM resource_requests WHERE id = ? AND kind = 'storage' AND verb = 'clean'").get(id);
   if (!row) throw new BoardError(`no clean request ${id}`, "not_found", "chaos needs lists the pending ones");
-  if (row.state !== "pending") throw new BoardError(`clean request ${id} is ${row.state}`, "conflict", "audit again: chaos storage candidates");
+  if (row.state !== (claimed ? "applying" : "pending")) throw new BoardError(`clean request ${id} is ${row.state}`, "conflict", row.state === "applying" ? "another apply runs it now" : "audit again: chaos storage candidates");
   const r = out(row, now);
   if (r.expired) throw new BoardError(`clean request ${id} expired`, "conflict", `audit it again under a new id: ${refileLine(id)}`);
   let under: grants.CleanGrant | null = null;
@@ -580,7 +592,7 @@ export async function apply(db: Database, ctx: Ctx, id: number, run: Exec = exec
     const fqRun = o.fleetqRun ?? fq.run;
     const live = await scratch.readArchives(fqRun, r.host);
     const have = new Map(live.rows.map((x) => [x.name, x]));
-    const go3 = arWant.filter((x) => { const l = have.get(x.name); const why = !live.ok ? `fleetq didn't answer: ${live.error}` : !l ? "gone" : l.pinned ? "pinned since the plan" : ""; if (why) arRows.push({ name: x.name, archive: x.archive, action: `skipped: ${why}`, bytes: x.bytes }); return !why; });
+    const go3 = arWant.filter((x) => { const l = have.get(x.name); const why = !live.ok ? `fleetq didn't answer: ${live.error}` : !l ? "gone" : l.pinned ? "pinned since the plan" : l.current ? "the lane's current archive now: the only copy of its work" : (l as { holds_work?: boolean }).holds_work ? "fleetq says it holds work" : ""; if (why) arRows.push({ name: x.name, archive: x.archive, action: `skipped: ${why}`, bytes: x.bytes }); return !why; });
     const arPath = (x: scratch.ArchiveRow) => x.archive || `fleetq archive ${x.name}`;
     const arNoCard = await card(go3.map((x) => ({ kind: "fleetq-archive", path: arPath(x), label: `fleetq archive ${x.name}`, by: x.owner || null, why: x.why, recipe: null, bytes: x.bytes })));
     for (const x of go3.filter((y) => arNoCard.has(arPath(y)))) { arRows.push({ name: x.name, archive: x.archive, action: `skipped: no recovery card (${arNoCard.get(arPath(x))})`, bytes: x.bytes }); go3.splice(go3.indexOf(x), 1); }

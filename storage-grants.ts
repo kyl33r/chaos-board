@@ -109,13 +109,14 @@ export function liveCleanGrant(db: Database, host: string, now = nowS(), who?: {
 }
 
 /** The cache classes live grants let the board clear on this machine: its own grants and those for "all", each checked like a cleanup grant. */
-export function liveCacheKinds(db: Database, host: string, now = nowS()): Set<string> {
+export function liveCacheKinds(db: Database, host: string, now = nowS(), who?: { pane: string | null; agent_token: string }): Set<string> {
   ensureGrants(db);
   const out = new Set<string>();
   const rows = db.query<any, [string]>("SELECT * FROM storage_clean_grants WHERE host IN (?, 'all') AND revoked_at IS NULL").all(host.toLowerCase()).map(rowOf);
   if (!rows.length || !verifyJournal(db).ok) return out;
   for (const g of rows) {
     if (effectiveUntil(db, "resources.storage", g.at, g.until) <= now || g.digest !== scopeDigest(g.host, g.kinds, g.older_than_d, g.ages)) continue;
+    if (who && !gl.holderCovers(g.holder, null, who)) continue; // a grant covers only its holder
     const j = db.query<{ actor: string; command: string }, [number]>("SELECT actor, command FROM perm_journal WHERE id = ?").get(g.journal);
     if (!j || j.actor !== "cli:owner" || j.command !== redact(grantLine(g))) continue;
     for (const k of g.kinds) if (isCacheKind(k)) out.add(k);

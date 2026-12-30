@@ -27,7 +27,7 @@ const old = (p: string) => { const t = Date.now() / 1000 - 30 * 86_400; for (con
 const day = (d: number) => { const x = new Date(Date.now() + d * 86_400_000), p = (n: number) => String(n).padStart(2, "0"); return `${x.getFullYear()}-${p(x.getMonth() + 1)}-${p(x.getDate())}`; };
 
 const ARCHIVES = JSON.stringify({ archives: [
-  { name: "lane/a@20261101T000000Z", workspace: "lane/a", host: here, archive: "lane/a-20261101T000000Z.tar.zst", bytes: 3e9, created_ms: Date.now() - 40 * 86_400_000, current: true, pinned: false, owner: "pane=x" },
+  { name: "lane/a@20261101T000000Z", workspace: "lane/a", host: here, archive: "lane/a-20261101T000000Z.tar.zst", bytes: 3e9, created_ms: Date.now() - 40 * 86_400_000, current: false, pinned: false, owner: "pane=x" },
   { name: "lane/b@20261227T000000Z", workspace: "lane/b", host: here, archive: "lane/b-20261227T000000Z.tar.zst", bytes: 1e9, created_ms: Date.now() - 86_400_000, current: true, pinned: false, owner: "pane=y" },
 ] });
 const purged: string[][] = [];

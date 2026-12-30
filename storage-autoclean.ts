@@ -85,6 +85,18 @@ export function dueWhy(db: Database, host: string, now = nowS(), o: { needsDisk?
   return null;
 }
 
+// ---- rows found holding unique work: kept out of Ready to clean, with why ----
+const heldKey = (h: string) => `storage:held:${h.toLowerCase()}`;
+const heldOf = (host: string): Record<string, string> => cacheGet<Record<string, string>>(heldKey(host), 30 * 86_400) ?? {};
+/** From an apply's rows: what its recovery card read refused for unique work (unpushed commits, changes), by row id. */
+function noteHeld(host: string, out: { fleetq_rows: any[]; scratch_rows: any[] }) {
+  const why = (a: string) => /no recovery card \((holds [^)]*|a repository whose commits[^)]*)\)/.exec(a)?.[1] ?? null;
+  const add: Record<string, string> = {};
+  for (const r of out.fleetq_rows) { const w = why(r.action); if (w) add[`fq:${r.name}`] = w; }
+  for (const r of out.scratch_rows) { const w = why(r.action); if (w) add[`sc:${r.path}`] = w; }
+  if (Object.keys(add).length) cachePut(heldKey(host), { ...heldOf(host), ...add });
+}
+
 // ---- the owner's keeps: a Needs-you row he looked at and keeps ----
 
 function ensureKeeps(db: Database) { db.exec("CREATE TABLE IF NOT EXISTS cleanup_keeps (host TEXT NOT NULL, path TEXT NOT NULL, by TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (host, path))"); }
@@ -114,7 +126,7 @@ export async function scanMachine(db: Database, host: string, trigger: string, r
     const fqAll = r.fleetq?.managed ? r.fleetq.candidates : [];
     const fqGo = fqAll.filter((c) => !clean.fqUnsafe(db, c));
     const scGo = (r.scratch ?? []).filter((x) => x.action === "remove" && (x.age_d ?? 0) >= a.other);
-    const arGo = (r.archives ?? []).filter((x) => !x.pinned && x.age_d >= a.other);
+    const arGo = (r.archives ?? []).filter((x) => x.action === "purge" && x.age_d >= a.other); // never a current archive or one holding work
     const granted = grants.liveCacheKinds(db, host);
     const cacheGo = r.caches.filter((c) => { const k = boardCaches.classOf(c.path)?.kind; return !!k && granted.has(k) && c.bytes >= boardCaches.MIN_BYTES; });
     const note: ScanNote = { ...base, ok: true };
@@ -133,6 +145,7 @@ export async function scanMachine(db: Database, host: string, trigger: string, r
         reason: `auto-clean (${trigger})`, fleetq: o.fleetq, fleetqRun: o.fleetqRun }, run);
       try {
         const out = await clean.apply(db, AUTO, req.request.id, run, undefined, { fleetq: o.fleetq, fleetqRun: o.fleetqRun });
+        noteHeld(host, out);
         note.cleaned = { request: req.request.id, line: out.headline, bytes: 0 };
         for (const x of [...out.fleetq_rows.filter((y: any) => y.action === "deleted" || y.action.startsWith("archived")).map((y: any) => y.name), ...out.scratch_rows.filter((y: any) => y.action === "removed").map((y: any) => y.path), ...out.archive_rows.filter((y: any) => y.action.startsWith("purged")).map((y: any) => y.name)]) done.add(x);
       } catch (e) { note.cleaned = { request: req.request.id, line: `not cleaned: ${(e as Error).message}`, bytes: 0 }; }
@@ -152,15 +165,19 @@ export async function scanMachine(db: Database, host: string, trigger: string, r
       else if (c.kind === "worktree" && c.action === "remove" && (c.age_d ?? 0) >= minWt) add({ cls: "git worktree, clean and pushed", label: c.display, path: c.path, bytes: c.size, age_d: c.age_d, why: `${c.why.join("; ")}; worktrees are never auto-cleaned`, clean: cleanPathLine(host, c.path) }, "needs");
     }
     // Ready to clean: the safe classes at their age, each with the id one Apply names (the page ticks them all by default).
-    for (const c of fqGo) if (!done.has(c.name)) add({ id: `fq:${c.name}`, cls: `fleetq ${c.kind}`, label: `fleetq ${c.kind} ${c.name}`, path: c.path, bytes: c.size_bytes, age_d: c.age_d, why: c.why, clean: null }, "ready");
+    // A row an Apply (or auto-clean) found holding unique work stays under Needs you with why, not Ready to clean.
+    const held = heldOf(host);
+    const readyOrHeld = (x: Omit<Row, "section" | "terminal">) => (held[x.id!] ? add({ ...x, id: undefined, cls: `${x.cls} with unique work`, why: held[x.id!] }, "needs") : add(x, "ready"));
+    for (const c of fqGo) if (!done.has(c.name)) readyOrHeld({ id: `fq:${c.name}`, cls: `fleetq ${c.kind}`, label: `fleetq ${c.kind} ${c.name}`, path: c.path, bytes: c.size_bytes, age_d: c.age_d, why: c.why, clean: null });
     for (const c of fqAll) {
       if (c.in_use || c.pinned || c.state !== "live" || c.kind === "archive" || c.kind === "job" || c.kind === "cache") continue;
       const no = clean.fqUnsafe(db, c);
       if (no && c.age_d >= a.other) add({ cls: `fleetq ${c.kind}`, label: `fleetq ${c.kind} ${c.name}`, path: c.path, bytes: c.size_bytes, age_d: c.age_d, why: `${no}; idle ${c.age_d} d`, clean: `fleetq clean --host ${host} ${c.name}` }, "needs");
     }
-    for (const x of scGo) if (!done.has(x.path)) add({ id: `sc:${x.path}`, cls: "CI scratch", label: x.path, path: x.path, bytes: x.bytes, age_d: x.age_d, why: x.why.join("; "), clean: null }, "ready");
+    for (const x of scGo) if (!done.has(x.path)) readyOrHeld({ id: `sc:${x.path}`, cls: "CI scratch", label: x.path, path: x.path, bytes: x.bytes, age_d: x.age_d, why: x.why.join("; "), clean: null });
     for (const x of r.scratch ?? []) if (x.action !== "remove" && x.git && (x.git.dirty || x.git.untracked || x.git.unpushed)) add({ cls: "CI scratch with unique work", label: x.path, path: x.path, bytes: x.bytes, age_d: x.age_d, why: x.why.join("; "), clean: null }, "needs");
     for (const x of arGo) if (!done.has(x.name)) add({ id: `ar:${x.name}`, cls: "fleetq archive", label: `fleetq archive ${x.name}`, path: x.archive || x.name, bytes: x.bytes, age_d: x.age_d, why: x.why, clean: null }, "ready");
+    for (const x of r.archives ?? []) if ((x.current || x.holds_work) && x.age_d >= a.other) add({ cls: "fleetq archive holding work", label: `fleetq archive ${x.name}`, path: x.archive || x.name, bytes: x.bytes, age_d: x.age_d, why: x.why, clean: null }, "needs");
     const cacheRows = new Map<string, Row>();
     for (const c of r.caches) {
       if (done.has(c.path) || c.bytes < boardCaches.MIN_BYTES) continue;
@@ -187,7 +204,7 @@ export async function scanMachine(db: Database, host: string, trigger: string, r
   } catch (e) {
     const prev = lastScanNote(host);
     const note: ScanNote = { ...(prev ?? base), at: t0, took_s: nowS() - t0, trigger, ok: false, error: (e as Error).message ?? String(e), cleaned: null };
-    cachePut(noteKey(host), note);
+    if (!o.dryRun) cachePut(noteKey(host), note); // a dry run never replaces the last real scan, failed or not
     return note;
   }
 }
@@ -203,8 +220,12 @@ export function pass(db: Database, o: { run?: Exec; now?: number; needsDisk?: (h
   const due = machines().map((h) => [h, dueWhy(db, h, o.now, o)] as const).filter(([h, why]) => why && !running.has(h.toLowerCase()));
   return Promise.all(due.map(async ([h, why]) => {
     running.add(h.toLowerCase());
+    // A Scan now pressed while this runs finds this run (GET /api/storage/find) instead of waiting for one that never starts.
+    const f: FindRun = { host: h, state: "running", started: Date.now(), finished: null, error: null, note: null };
+    finds.set(h.toLowerCase(), f);
     try {
       const n = await scanMachine(db, h, why!, o.run, { fleetq: o.fleetq, fleetqRun: o.fleetqRun });
+      Object.assign(f, { note: n, state: n.ok ? "done" : "failed", error: n.error, finished: Date.now() });
       if (!n.ok && !failing.has(h)) { failing.add(h); log(`auto-clean: scan of ${h} failing: ${n.error} (retried every ${hours(db)} h)`); }
       if (n.ok && failing.delete(h)) log(`auto-clean: scan of ${h} recovered`);
       return n;
@@ -231,7 +252,7 @@ export function findView() { return { runs: [...finds.values()] }; }
 export function startFind(db: Database, hosts: string[], run: Exec = exec, o: { dryRun?: boolean } = {}) {
   for (const host of hosts) {
     const k = host.toLowerCase();
-    if (finds.get(k)?.state === "running" || running.has(k)) continue;
+    if (finds.get(k)?.state === "running") continue; // already scanning (the page's or the schedule's run): watch that one
     const f: FindRun = { host, state: "running", started: Date.now(), finished: null, error: null, note: null };
     finds.set(k, f);
     running.add(k);
@@ -269,6 +290,7 @@ export async function applyListed(db: Database, host: string, ids: string[] | nu
       reason: "Apply on the cleanup page", fleetq: o.fleetq, fleetqRun: o.fleetqRun }, run);
     request = req.request.id;
     const out = await clean.apply(db, APPLY, req.request.id, run, undefined, { fleetq: o.fleetq, fleetqRun: o.fleetqRun });
+    noteHeld(host, out);
     lines.push(out.headline);
     cleaned.push(...out.fleetq_rows.filter((y: any) => y.action === "deleted" || y.action.startsWith("archived")).map((y: any) => `fq:${y.name}`),
       ...out.scratch_rows.filter((y: any) => y.action === "removed").map((y: any) => `sc:${y.path}`), ...out.archive_rows.filter((y: any) => y.action.startsWith("purged")).map((y: any) => `ar:${y.name}`));
@@ -281,8 +303,8 @@ export async function applyListed(db: Database, host: string, ids: string[] | nu
     cleaned.push(...c.rows.filter((x) => x.action === "cleared").map((x) => `cache:${x.kind}`));
   }
   // The list loses what went; the rest stays listed until the next scan.
-  const gone = new Set(cleaned);
-  const left: ScanNote = { ...n, rows: n.rows.filter((r) => !r.id || !gone.has(r.id)), cleaned: { request, line: lines.join("; ") || `nothing cleaned on ${host}`, bytes: 0 } };
+  const gone = new Set(cleaned), held = heldOf(host);
+  const left: ScanNote = { ...n, rows: n.rows.filter((r) => !r.id || !gone.has(r.id)).map((r) => (r.id && held[r.id] ? { ...r, id: undefined, section: "needs" as const, cls: `${r.cls} with unique work`, why: held[r.id] } : r)), cleaned: { request, line: lines.join("; ") || `nothing cleaned on ${host}`, bytes: 0 } };
   cachePut(noteKey(host), left);
   return { line: left.cleaned!.line, request, cleaned };
 }
@@ -337,7 +359,7 @@ export function cleanupPage(db: Database, host: string, now = nowS()) {
 // ---- the owner's one path: a worktree with unique work, removed with its recovery bundle ----
 
 /** Remove one git worktree the owner names, whatever it holds: its card (bundle of unpushed commits, patch of changes) first, then git worktree remove --force. The owner only, at a terminal. */
-export async function cleanPath(db: Database, ctx: Ctx, host: string, path: string, o: { apply?: boolean; ownerSession?: number } = {}, run: Exec = exec) {
+export async function cleanPath(db: Database, ctx: Ctx, host: string, path: string, o: { apply?: boolean; ownerSession?: number; dropIgnored?: boolean } = {}, run: Exec = exec) {
   if (o.ownerSession == null && !(ctx.role === "owner" && !ctx.granted && !ctx.browser && ctx.actor === "cli:owner")) throw new BoardError("only the owner, at a terminal, removes a path with unique work", "forbidden", `the owner types: ${cleanPathLine(host, path)}`);
   const c = (await clean.candidates(db, host, { only: [path], minAgeD: 0, fleetq: false }, run)).candidates[0];
   if (!c) throw new BoardError(`${path} on ${host} isn't a git repository`, "not_found", "chaos storage autoclean lists what needs you");
@@ -348,7 +370,16 @@ export async function cleanPath(db: Database, ctx: Ctx, host: string, path: stri
   const id = w.cards.get(c.path);
   if (id == null) throw new BoardError(`no recovery card for ${path}: ${w.missing.get(c.path)}`, "conflict", "nothing was removed");
   const card = recovery.cards(db, { path: c.path })[0];
-  if (card.kept.some((k) => k.includes("too big to keep"))) { recovery.noteOutcomes(db, [{ id, outcome: "kept: its bundle or patch was too big to keep" }]); throw new BoardError(`${path}: its bundle or patch is over storage.backup_request_mb`, "conflict", "push or commit what it holds first; nothing was removed"); }
+  // The card must hold every piece of work the worktree has, or nothing is removed.
+  const g = card.git, p = recovery.payload(db, card) ?? { bundle: null, patch: null, untracked: null, copy: null };
+  const gap = !g ? "its git facts couldn't be read"
+    : g.unpushed == null ? "its commits on no remote couldn't be counted"
+    : g.unpushed > 0 && !p.bundle ? `${g.unpushed} unpushed commit${g.unpushed === 1 ? "" : "s"} with no bundle on the card`
+    : g.dirty > 0 && !p.patch ? `${g.dirty} uncommitted change${g.dirty === 1 ? "" : "s"} with no patch on the card`
+    : (g.untracked ?? 0) > 0 && !p.untracked ? `${g.untracked} untracked file${g.untracked === 1 ? "" : "s"} with no copy on the card`
+    : (g.ignored ?? 0) > 0 && !o.dropIgnored ? `${g.ignored} ignored path${g.ignored === 1 ? "" : "s"} the card doesn't copy (${(g.ignored_names ?? []).slice(0, 5).join(", ")}): tick "drop ignored files" (--drop-ignored) to remove them too`
+    : null;
+  if (gap) { recovery.noteOutcomes(db, [{ id, outcome: `kept: ${gap}` }]); throw new BoardError(`${path} stays: ${gap}`, "conflict", "push or commit what it holds, or keep it; nothing was removed"); }
   const out = (await reach(recovery.argvOn(host, `git --git-dir='${c.common_dir}' worktree remove --force '${c.path}' && echo ok`), 120_000, run)).out ?? "";
   const ok = out.trim().endsWith("ok");
   recovery.noteOutcomes(db, [{ id, outcome: ok ? "removed (forced; branch kept)" : "not removed" }]);
@@ -406,10 +437,10 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "storage.clean-path", tool: "storage_clean_path", write: true, noTx: true, positional: ["machine", "path"],
-    summary: "Remove one git worktree the owner names, even with unpushed commits or changes: its recovery card (a bundle of the unpushed commits, a patch of the changes) is written first, then git worktree remove --force; the branch stays. The owner only, at a terminal. Without --apply: what it holds.",
-    props: { machine: { type: "string", description: "the machine" }, path: { type: "string", description: "the worktree's folder" }, apply: { type: "boolean", description: "remove it now" } },
+    summary: "Remove one git worktree the owner names, even with unpushed commits or changes: its recovery card (a bundle of the unpushed commits, a patch of the changes, a tar of its untracked files) is written first, and it stays unless the card holds all of that (ignored files only with --drop-ignored); then git worktree remove --force; the branch stays. The owner only, at a terminal or the page with an owner session. Without --apply: what it holds.",
+    props: { machine: { type: "string", description: "the machine" }, path: { type: "string", description: "the worktree's folder" }, apply: { type: "boolean", description: "remove it now" }, drop_ignored: { type: "boolean", description: "also remove its ignored files (build output, .env files…), which the card names but doesn't copy" } },
     required: ["machine", "path"],
-    run: (db, a, ctx) => cleanPath(db, ctx, String(a.machine), String(a.path), { apply: a.apply === true }),
+    run: (db, a, ctx) => cleanPath(db, ctx, String(a.machine), String(a.path), { apply: a.apply === true, dropIgnored: a.drop_ignored === true }),
   },
   {
     name: "storage.caches", tool: "storage_caches", write: true, noTx: true, positional: ["machine"],
@@ -438,10 +469,10 @@ export async function handle(db: Database, url: URL, req?: Request): Promise<Res
   if (url.pathname === "/api/storage/owner" && req?.method === "POST") {
     const p = ownerPage(db, req);
     if (!p.ok) return Response.json({ ok: false, error: `only the owner does this from the page: ${p.why}`, code: "owner_login", fix: "chaos owner login" }, { status: 403 });
-    const a = (await req.json().catch(() => ({}))) as { action?: string; machine?: string; path?: string; kinds?: string[]; apply?: boolean };
+    const a = (await req.json().catch(() => ({}))) as { action?: string; machine?: string; path?: string; kinds?: string[]; apply?: boolean; drop_ignored?: boolean };
     const ctx: Ctx = { actor: "ui:owner", role: "owner", browser: true };
     try {
-      if (a.action === "clean-path" && a.machine && a.path) return Response.json({ ok: true, result: await cleanPath(db, ctx, a.machine, a.path, { apply: a.apply !== false, ownerSession: p.session }) });
+      if (a.action === "clean-path" && a.machine && a.path) return Response.json({ ok: true, result: await cleanPath(db, ctx, a.machine, a.path, { apply: a.apply !== false, ownerSession: p.session, dropIgnored: a.drop_ignored === true }) });
       if (a.action === "caches" && a.machine) return Response.json({ ok: true, result: await boardCaches.cachesCommand(db, ctx, a.machine, { kinds: a.kinds, apply: a.apply !== false }, exec, { ownerSession: p.session }) });
       return Response.json({ ok: false, error: "action is clean-path (machine, path) or caches (machine, kinds)", code: "invalid" }, { status: 400 });
     } catch (e) {

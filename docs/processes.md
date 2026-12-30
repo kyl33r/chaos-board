@@ -253,6 +253,16 @@ never listed there. `storage.autoclean` (off by default; `storage.autoclean_off`
 scan also clean the ready rows by itself. A machine whose scan fails is retried at its next time, with one log line
 when it starts failing and one when it recovers; `storage.autoscan_h = 0` stops the scan and the views say so.
 
+**What a cleanup never loses.** A lane's current fleetq archive, or one fleetq says holds work, is never purged by
+any path (Apply, auto-clean, a grant, the owner's request): it is listed under Needs you. Clean with recovery bundle
+removes a worktree only when its card holds every piece of its work: a bundle of its unpushed commits, a patch of its
+changes and a tar of its untracked files; it stays when commits on no remote can't be counted, and its ignored files
+(named on the card, never copied) go only with "drop ignored files" (`--drop-ignored`). A cache waits when fleetq
+can't answer, when a fleetq job runs on the machine, when its tool runs there outside fleetq, or when the machine's
+processes can't be read. A card that is the only copy of work is never pruned. Auto-clean's and Apply's internal
+requests never replace the owner's pending one, and a request is claimed while it applies, so two applies never run
+it at once.
+
 **The cleanup page** of each machine, `/work/compute/<machine>/cleanup` (linked from the Resources bar and the
 Health card), shows free disk against its floor and how long until full at the current pace, then, by criticality:
 **Needs you** (worktrees and clones holding unpushed commits or changes, clean old worktrees, idle fleetq lanes,

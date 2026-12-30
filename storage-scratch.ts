@@ -102,22 +102,26 @@ export function removeScript(rows: ScratchRow[]): string {
 
 // ---- fleetq archives ----
 
-export interface ArchiveRow { name: string; workspace: string; host: string; archive: string; bytes: number; created_ms: number; age_d: number; current: boolean; pinned: boolean; owner: string; action: "purge" | "keep"; why: string }
+export interface ArchiveRow { name: string; workspace: string; host: string; archive: string; bytes: number; created_ms: number; age_d: number; current: boolean; pinned: boolean; owner: string; holds_work?: boolean; action: "purge" | "keep"; why: string }
 
 export async function readArchives(run: Exec, host: string): Promise<{ ok: boolean; error: string | null; rows: Omit<ArchiveRow, "action" | "why" | "age_d">[] }> {
   const out = await run(["fleetq", "archives", "--json", "--host", host], 120_000);
   try {
     const j = out ? JSON.parse(out) : null;
     if (!j || j.ok === false) return { ok: false, error: j?.error?.message ?? "fleetq archives didn't answer", rows: [] };
-    return { ok: true, error: null, rows: (j.archives ?? []).map((a: any) => ({ name: String(a.name), workspace: String(a.workspace ?? ""), host: String(a.host ?? host), archive: String(a.archive ?? ""), bytes: Number(a.bytes) || 0, created_ms: Number(a.created_ms) || 0, current: !!a.current, pinned: !!a.pinned, owner: String(a.owner ?? "") })) };
+    return { ok: true, error: null, rows: (j.archives ?? []).map((a: any) => ({ name: String(a.name), workspace: String(a.workspace ?? ""), host: String(a.host ?? host), archive: String(a.archive ?? ""), bytes: Number(a.bytes) || 0, created_ms: Number(a.created_ms) || 0, current: !!a.current, pinned: !!a.pinned, owner: String(a.owner ?? ""),
+      // An archive fleetq says holds work (uncommitted, untracked, unpushed): its only copy.
+      holds_work: !!(a.holds_work || a.dirty || a.untracked || a.unpushed || a.uncommitted) })) };
   } catch { return { ok: false, error: "fleetq archives' answer wasn't JSON", rows: [] }; }
 }
 
 export function archiveCandidates(rows: Omit<ArchiveRow, "action" | "why" | "age_d">[], host: string, olderThanD: number, nowMs = Date.now()): ArchiveRow[] {
   return rows.filter((r) => r.host.toLowerCase() === host.toLowerCase()).map((r) => {
     const age_d = Math.floor((nowMs - r.created_ms) / (DAY_S * 1000));
-    const why = r.pinned ? "pinned" : age_d < olderThanD ? `archived ${age_d} d ago (under ${olderThanD} d)` : "";
-    return { ...r, age_d, action: why ? "keep" as const : "purge" as const, why: why || `archived ${age_d} d ago${r.current ? "; its workspace can't be restored after this" : "; an older archive"}` };
+    // A current archive is the lane's only copy: its HEAD and its uncommitted and untracked work. Never purged, by any path.
+    const why = r.pinned ? "pinned" : r.current ? "the lane's current archive: its HEAD and uncommitted work, the only copy (fleetq restore needs it)"
+      : r.holds_work ? "fleetq says it holds work" : age_d < olderThanD ? `archived ${age_d} d ago (under ${olderThanD} d)` : "";
+    return { ...r, age_d, action: why ? "keep" as const : "purge" as const, why: why || `archived ${age_d} d ago; an older archive` };
   }).sort((a, b) => b.bytes - a.bytes);
 }
 
