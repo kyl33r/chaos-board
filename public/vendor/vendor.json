@@ -1,0 +1,15 @@
+{
+  "_": "Third-party files served as they were published (no CDN at runtime: the board works offline). Their hashes and the tarball's integrity are in test/vendor.test.ts, which checks them; to upgrade, replace the files from the npm tarball and update both.",
+  "gridstack": {
+    "version": "14.1.1",
+    "license": "MIT",
+    "license_file": "gridstack.LICENSE",
+    "homepage": "https://gridstackjs.com/",
+    "tarball": "https://registry.npmjs.org/gridstack/-/gridstack-14.1.1.tgz",
+    "files": {
+      "gridstack-all.js": { "from": "dist/gridstack-all.js", "bytes": 99019 },
+      "gridstack.min.css": { "from": "dist/gridstack.min.css", "bytes": 6138 },
+      "gridstack.LICENSE": { "from": "LICENSE", "bytes": 1135 }
+    }
+  }
+}
