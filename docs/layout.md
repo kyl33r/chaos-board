@@ -188,8 +188,8 @@ that opens a new page and a new window alike: nothing paints the built-in order 
 | Spend's grouping | `page.spend.by` |
 | The machine Resources shows | `page.resources.machine` (the URL's `?m=` wins) |
 
-**The seam.** The server writes every setting, the Board's cards and layouts (docs/board-layouts.md) and game mode's
-HUD (its state and theme) into
+**The seam.** The server writes every setting, the Board's cards and layouts (docs/board-layouts.md), the project
+scope row's projects and game mode's HUD (its state and theme) into
 `<script id="page-seed" type="application/json">` at the top of the page (`seedJson` in `server.ts`, `<` escaped),
 and drops the body's `no-game` class when game mode is on. `public/uistate.js` reads it before any other script and
 is the one store, `PageState`:

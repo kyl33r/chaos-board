@@ -29,6 +29,7 @@ describe("the served page", () => {
     await run(board.env, ["settings", "set", "ui.nav_order", JSON.stringify(order)]);
     await run(board.env, ["settings", "set", "board.default_filter", "</script><script>alert(1)</script>"]);
     await run(board.env, ["game", "on"]);
+    await run(board.env, ["item", "add", "Work", "Alpha", "--kind", "goal", "--key", "domain:alpha"]);
     const base = await serve();
     const res = await fetch(`${base}/work/goals`);
     expect(res.headers.get("cache-control")).toBe("no-cache");
@@ -43,6 +44,8 @@ describe("the served page", () => {
     expect(seed.settings.find((s: any) => s.key === "page.sidebar.folded")).toMatchObject({ value: [], kind: "string[]", default: [] });
     expect(seed.layouts.user).toBe("owner");
     expect(seed.layouts.cards.length).toBeGreaterThan(0);
+    expect(seed.projects.projects.map((p: any) => p.id)).toEqual(["alpha"]); // the scope row draws with the page
+    expect(seed.game.state.on).toBe(true);
     expect(html.indexOf('id="page-seed"')).toBeLessThan(html.indexOf("<script src="));
     expect(html).toContain("<body>"); // game mode on: the Map tab shows from the first paint
 

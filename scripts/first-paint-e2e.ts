@@ -30,12 +30,13 @@ const cli = (args: string[]) => {
   try { return JSON.parse(r.stdout.toString()); } catch { return null; }
 };
 
-// The saved shell a throwaway board starts with: the top bar in reverse order, a theme, game mode on (Map shows), and
-// a Board card moved (the grid draws it, not the page's own rows).
+// The saved shell a throwaway board starts with: the top bar in reverse order, a theme, game mode on (Map shows), a
+// project (the scope row shows), and a Board card moved (the grid draws it, not the page's own rows).
 const TOP = ["stats", "jobs", "compute", "fleet", "schedules", "board", "goals", "approvals", "secrets", "map"];
 let server: ReturnType<typeof Bun.spawn> | null = null;
 if (!LIVE) {
   cli(["item", "add", "Work", "First item"]);
+  cli(["item", "add", "Work", "Alpha", "--kind", "goal", "--key", "domain:alpha"]); // a project: the scope row shows
   cli(["settings", "set", "onboarding.done", "true"]);
   cli(["settings", "set", "ui.nav_order", JSON.stringify({ top: TOP })]);
   cli(["settings", "set", "ui.theme", "dark"]);

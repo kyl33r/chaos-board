@@ -55,12 +55,13 @@
     );
   }
 
+  /** Take a GET /api/projects answer. */
+  function use(j) {
+    list = j.projects ?? [];
+    Filter.projectsLoaded(j.index ?? { items: {}, panes: {}, names: {} });
+  }
   async function load() {
-    try {
-      const j = await (await fetch("/api/projects")).json();
-      list = j.projects ?? [];
-      Filter.projectsLoaded(j.index ?? { items: {}, panes: {}, names: {} });
-    } catch {}
+    try { use(await (await fetch("/api/projects")).json()); } catch {}
     render();
   }
 
@@ -84,6 +85,8 @@
 
   globalThis.Projects = Object.freeze({ scope: () => Filter.scope(), pick: (ids) => Filter.setScope(ids), badge, badgeFor: (facts) => badge(of(facts)), of, inScope, startPick, picking: () => picking, color, title, list: () => list, reload: load, render });
   Filter.subscribe("*scope", render);
-  load();
+  // The served page carries the first answer (server.ts), so the row is drawn with the page (nav.js renders it once it
+  // knows the page) instead of pushing it down later.
+  if (globalThis.PageState?.seed.projects) use(PageState.seed.projects); else load();
   setInterval(load, POLL_MS);
 })();
