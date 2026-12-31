@@ -73,6 +73,7 @@ export const SCHEMA: Record<string, Spec> = {
   "compute.host_probe": { kind: "command?", default: null, group: "integrations", help: "command that reaches a host (ssh target appended); null = no remote probes", legacy: "hostProbe" },
   "secrets.primary": { kind: "string", default: "", group: "integrations", help: "the machine whose Keychain holds the central secrets and pushes them to the other hosts (empty: this machine). Moving it: chaos secrets set each one there, then change this" },
   "compute.host_ssh": { kind: "record", default: {}, group: "integrations", help: "fleetq host name → ssh target", legacy: "hostSsh" },
+  "machines.session_host": { kind: "record", default: {}, group: "integrations", help: "machine (a compute.host_ssh name) → the session host a moved pane runs under there (tmux; docs/pane-move.md lists the others); unlisted = tmux" },
   "compute.machine_aliases": { kind: "record", default: {}, group: "integrations", help: "other name → machine, for names the Resources page can't fold on its own (an ssh alias, a fleetq name): every alias of one machine shows as one card" },
   "compute.services": { kind: "lines", default: [], group: "integrations", help: "first-class services the Resources page names on each machine: [{label, pattern}], pattern matched against command lines; a label ending @m1,m2 is expected on those machines (down when missing)" },
   "compute.probe_ttl_s": { kind: "int", default: 60, min: 15, max: 3600, group: "integrations", help: "seconds a remote probe result is reused" },

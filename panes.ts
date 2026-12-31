@@ -66,6 +66,7 @@ export async function panesView(db: Database, includeExited = false) {
   ).all(includeExited ? 0 : exitedCutoff(db), includeExited ? 1 : 0);
   const pf = paneFacts(db);
   const tagsBy = new Map([...(s.tagPanes ?? []), ...s.untagged].map((p: any) => [p.name, p.tags ?? []]));
+  const pm = await import("./pane-move");
   return Promise.all(all.map(async (p) => {
     const se = sessionFor(db, p.surface);
     const facts = se?.sessionId ? await contextOf(se.sessionId) : null;
@@ -79,10 +80,16 @@ export async function panesView(db: Database, includeExited = false) {
       since: se ? Math.floor(se.statusAt / 1000) : null,
       context: ctx?.tokens ?? null, context_at: ctx?.at ?? null,
       states: p.pstates ? p.pstates.split(",") : [], denied: p.denied,
+      moved: movedInfo(pm.openMove(db, p.name)),
     };
   }));
 }
 
+
+/** A pane's move, for its Panes row: where it runs now (or is going), and how to reach it there. */
+function movedInfo(m: import("./pane-move").Move | null) {
+  return m ? { machine: m.machine, status: m.status, step: m.step, rc_url: m.rc_url || null, attach: `chaos move attach ${m.pane}` } : null;
+}
 
 export const COMMANDS: Command[] = [
   {
@@ -105,5 +112,6 @@ export const COMMANDS: Command[] = [
 
 export async function handle(db: Database, url: URL): Promise<Response | null> {
   if (url.pathname !== "/api/panes") return null;
-  return Response.json({ panes: await panesView(db) }); // unfiltered: the page applies the shared filter
+  const { machines } = await import("./session-hosts");
+  return Response.json({ panes: await panesView(db), machines: Object.keys(machines()) }); // unfiltered: the page applies the shared filter
 }

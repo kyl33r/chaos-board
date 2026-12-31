@@ -29,6 +29,8 @@ export const DEFAULTS = {
   localNames: ["local", "localhost", "127.0.0.1", "::1", "this mac", "this machine"],
   /** Host names that reach this machine's loopback: a media capture stays on them (media.ts). */
   loopbackHosts: ["localhost", "127.0.0.1", "[::1]", "::1"],
+  /** Prepended to PATH for commands a pane move runs on another machine (a non-login ssh shell misses these). */
+  remotePath: "$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin",
   /** The table a fresh board starts with. */
   firstTable: "Work",
 } as const;

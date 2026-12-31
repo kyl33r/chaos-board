@@ -101,6 +101,8 @@ export async function syncPanes(db: Database) {
   const live = await livePanes();
   if (!live) return { panes: -1 };
   const now = Math.floor(Date.now() / 1000);
+  // A pane moved to another machine (pane-move.ts) runs nowhere here: its state comes from that machine.
+  const moved = new Set((await import("./pane-move")).movedNames(db));
   const up = db.query(
     `INSERT INTO panes (name, workspace, surface, state, seen_at, session_id, session_name, pid, status_at, socket) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(name) DO UPDATE SET workspace = excluded.workspace, surface = excluded.surface, state = excluded.state, seen_at = excluded.seen_at,
@@ -112,7 +114,8 @@ export async function syncPanes(db: Database) {
       for (const old of db.query<{ name: string; table_id: number | null }, [string, string]>("SELECT name, table_id FROM panes WHERE surface = ? AND name != ?").all(p.surface, p.name)) mergePane(db, old.name, p.name, old.table_id);
       up.run(p.name, p.workspace, p.surface, p.state, now, p.session.sessionId, p.session.name, p.session.pid, p.session.statusAt, p.session.socket);
     }
-    db.run("UPDATE panes SET state = 'gone' WHERE seen_at < ? AND state != 'gone'", [now]);
+    const gone = db.query("UPDATE panes SET state = 'gone' WHERE name = ? AND seen_at < ? AND state != 'gone'");
+    for (const r of db.query<{ name: string }, [number]>("SELECT name FROM panes WHERE seen_at < ? AND state != 'gone'").all(now)) if (!moved.has(r.name)) gone.run(r.name, now);
     // A resumed session: an older, gone row with the session a live pane runs now merges into it.
     for (const p of live) for (const old of db.query<{ name: string; table_id: number | null }, [string, string]>("SELECT name, table_id FROM panes WHERE session_id = ? AND name != ? AND state = 'gone'").all(p.session.sessionId, p.name)) mergePane(db, old.name, p.name, old.table_id);
     // An exited pane whose surface is gone from cmux leaves the lists at once; one whose surface still
@@ -124,6 +127,7 @@ export async function syncPanes(db: Database) {
     migrateMaster(db, live);
   })();
   await (await import("./submit")).deliverQueued(db).catch(() => {}); // the board's queue: deliver to panes now idle
+  await (await import("./pane-move")).tick(db).catch(() => {}); // moves waiting on their pane, and moved panes' states
   return { panes: live.length };
 }
 

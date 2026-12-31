@@ -444,6 +444,18 @@ async function passkeyCommand(argv: string[]) {
   } catch (e) { failPlain(e); }
 }
 
+/** chaos move attach <pane>: this terminal joins a moved pane's session on its machine (pane-move.ts); it runs the attach, nothing else. */
+async function moveAttachCommand(argv: string[]) {
+  const pane = argv[2];
+  if (!pane || argv.length > 3) return failPlain(new BoardError("which pane?", "invalid", `${B} move attach <pane>`));
+  const db = open();
+  let cmd: string[];
+  try { cmd = (await import("./pane-move")).attachArgv(db, pane); } catch (e) { return failPlain(e); }
+  if (!process.stdin.isTTY) return say((await import("./pane-move")).shellLine(cmd)); // no terminal: print it to run in one
+  const child = Bun.spawn(cmd, { stdio: ["inherit", "inherit", "inherit"] });
+  process.exitCode = (await child.exited) ?? 1;
+}
+
 async function identityCommand(argv: string[]) {
   const dash = argv.indexOf("--");
   const head = dash < 0 ? argv.slice(2) : argv.slice(2, dash), rest = dash < 0 ? [] : argv.slice(dash + 1);
@@ -776,6 +788,7 @@ const BUILTIN: Record<string, string> = {
   "owner sessions": `${B} owner sessions\n      Your browser sessions on this board, live and ended.`,
   "owner logout": `${B} owner logout [id]\n      End one owner session, or every one.`,
   "token mint": `${B} token mint <pane> [--master] [--file | --out <new file> | -- <command…>]\n      Issue a pane its agent token. --file writes the pane's own 0600 file, picked up without a restart. The owner, at a terminal, may also see it once (--master for the master's); the master mints agent tokens only into a file or a command's env. docs/owner-approvals.md`,
+  "move attach": `${B} move attach <pane>\n      Join a moved pane's session on its machine from this terminal (the same command the pane's cmux tab runs). docs/pane-move.md`,
   approve: `${B} approve <request> | ${B} approve --what "<action>" --for <pane> [--until 12h] [--uses N]\n      The owner, in a terminal of their own: approve one exact action for one pane (single use, 24 h). docs/owner-approvals.md`,
 };
 
@@ -862,6 +875,7 @@ async function main(argv: string[]) {
   if (argv[0] === "approval" && (argv[1] === "enroll" || argv[1] === "passkey") && !argv.includes("--help")) return passkeyCommand(argv);
   if (argv[0] === "token" && argv[1] === "mint" && !argv.slice(0, argv.includes("--") ? argv.indexOf("--") : undefined).some((x) => x === "--help" || x === "-h")) return tokenMintCommand(argv);
   if (argv[0] === "grant" && argv[1] && !GRANT_SUBS.has(argv[1])) return grantCommand(argv);
+  if (argv[0] === "move" && argv[1] === "attach") return moveAttachCommand(argv);
   if (argv[0] === "perms") return permsCommand(argv);
   if (argv[0] === "ops") return opsCommand(argv);
   if (argv[0] === "service") return serviceCommand(argv);

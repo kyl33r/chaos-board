@@ -16,6 +16,8 @@ export const deps = {
   paste: (surface: string, text: string) => pasteTo(surface, text),
   enter: (surface: string) => cmux.run(["cmux", "send-key", "--surface", surface, "enter"]),
   focus: (surface: string) => focusSurface(surface),
+  /** A pane moved to another machine: paste-and-Enter through its session host (pane-move.ts), or null when it's here. */
+  remote: (db: Database, pane: string): ((text: string) => Promise<boolean>) | null => (require("./pane-move") as typeof import("./pane-move")).remoteSender(db, pane),
 };
 
 export interface Target { pane: string; session_id: string | null }
@@ -32,6 +34,8 @@ export function replyCheck(db: Database, t: Target): { ok: true; surface: string
   const p = db.query<{ surface: string; session_id: string | null; pid: number | null; state: string }, [string]>(
     "SELECT surface, session_id, pid, state FROM panes WHERE name = ? AND state != 'gone'").get(t.pane);
   if (!p) return { ok: false, why: `${t.pane} is not live` };
+  const mid = (require("./pane-move") as typeof import("./pane-move")).midMove(db, t.pane);
+  if (mid) return { ok: false, why: `${t.pane} is moving to ${mid.machine} (${mid.step}): send it once the move is done` };
   if (t.session_id && p.session_id !== t.session_id) return { ok: false, why: `the session this is about has ended; ${t.pane} now runs another session` };
   const status = (p.pid ? deps.status(p.pid) : null) ?? p.state;
   if (status === "waiting") return { ok: false, lock: true, why: `${t.pane} is waiting on you: answer it there` };
@@ -82,8 +86,12 @@ export async function deliverQueued(db: Database) {
     }
     const status = (p.pid ? deps.status(p.pid) : null) ?? p.state;
     if (status !== "idle") continue; // not at its prompt yet (busy, or waiting on the owner)
-    if (!(await deps.paste(p.surface, q.text))) continue; // a draft: try again next tick
-    if (!(await deps.enter(p.surface))) continue;
+    const remote = deps.remote(db, p.name);
+    if (remote) { if (!(await remote(q.text))) continue; }
+    else {
+      if (!(await deps.paste(p.surface, q.text))) continue; // a draft: try again next tick
+      if (!(await deps.enter(p.surface))) continue;
+    }
     db.run("UPDATE queued_submissions SET delivered_at = unixepoch() WHERE id = ?", [q.id]);
     logEvent(db, SYS, {}, `queued submission delivered to ${p.name} (${q.source}): ${q.text.replace(/\s+/g, " ").slice(0, 200)}`);
   }
@@ -100,6 +108,12 @@ export async function submitReply(db: Database, ctx: Ctx, t: Target, text: strin
   if (clean.length > 4000) throw new BoardError("a quick reply is at most 4000 characters", "invalid", "shorten it, or paste it by hand");
   const c = replyCheck(db, t);
   if (!c.ok) throw new BoardError(c.why, "conflict", "open the pane and answer there");
+  const remote = deps.remote(db, t.pane);
+  if (remote) {
+    if (!(await remote(clean))) throw new BoardError(`${t.pane} runs on another machine and the send there failed`, "conflict", `chaos move status ${t.pane}; chaos move attach ${t.pane}`);
+    logEvent(db, ctx, {}, `${what} submitted to ${t.pane} (on another machine): ${clean.replace(/\s+/g, " ").slice(0, 300)}`);
+    return { submitted: true, queued: c.busy ? "pane" : null, pane: t.pane, text: clean, focused: null };
+  }
   if (!(await deps.paste(c.surface, clean))) {
     if (!c.busy || !c.session) throw new BoardError(`a draft is in ${t.pane}'s composer: nothing was sent`, "conflict", "open the pane: send or clear the draft there");
     ensureQueue(db);

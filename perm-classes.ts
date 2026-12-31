@@ -18,6 +18,7 @@ export const CLASSES: Klass[] = [
       "run", "compute", "procs", "proc tag", "proc untag", "schedules", "schedule sources", "schedule requests", "schedule drop",
       "game", "focus close preview", "focus close request", "focus close notices", "focus close notify", "storage", "storage clean request", "storage clean grants", "storage clean revoke", "resources", "version next", "jobs", "cleanup", "fleet", "plugin list", "plugin grants", "plugin revoke",
       "service status", "train show", "train list", "spawn list", "follow list", "follow poll",
+      "move status", "move ready", // a pane move's state, and the moving pane's own "stopped at a clean point" (pane-move.ts)
       "decide", "decide supersede", "decide start", "decide finish", "decide list", "decide kind", "decide review", "decisions", "decision", "grants", "grant list", "grant show", "grant explain", "grant kinds", "grant can",
       "layout", "card",
       "canvas", // the canvas service: drawing a view, a node's details, your own pins and selection (canvas.ts)
@@ -28,7 +29,7 @@ export const CLASSES: Klass[] = [
   { id: "A4", kind: "gate", label: "config of shared systems: schedules (crontab, launchd), onboarding", commands: ["schedule add", "schedule rm", "schedule apply", "schedule label", "schedule source add", "schedule source rm", "onboarding", "resources memory apply", "resources cpu apply", "resources gpu apply", "identity run"] },
   { id: "A1", kind: "gate", label: "merges: a merge train runs under the owner's approval for its exact list", commands: ["train run"] },
   { id: "spawn", kind: "gate", label: "starting agent sessions: chaos spawn needs an exact allow rule", commands: ["spawn"] },
-  { id: "A5", kind: "gate", label: "acting on sessions and panes that aren't the caller's", commands: ["act", "panes close", "panes merge"] },
+  { id: "A5", kind: "gate", label: "acting on sessions and panes that aren't the caller's", commands: ["act", "panes close", "panes merge", "move", "move cancel"] },
   { id: "A7", kind: "gate", label: "deleting data or replacing it in bulk", commands: ["item purge", "table delete", "tag delete", "import json", "focus close", "focus reopen", "storage clean", "resources storage apply", "decide import", "media rm", "media clean"] },
   {
     id: "secret", kind: "secret", label: "secrets, permissions, settings, the board's OS service, backups: always an exact allow rule",
