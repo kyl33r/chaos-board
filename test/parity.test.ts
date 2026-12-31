@@ -24,6 +24,7 @@ const ENDPOINT_OPS: Record<string, string[]> = {
   "/api/focus": ["open"],
   "/api/panes": ["panes"],
   "/api/compute": ["compute"],
+  "/api/connection": ["health.connection"], // connection.js: the Resources graph; glance.js: the Health rows (conn-health.ts handle)
   "/api/procs": ["procs"],
   "/api/runs": ["run.list"],
   "/api/jobs": ["jobs"],

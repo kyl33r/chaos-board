@@ -149,6 +149,8 @@ export function serve(port: number) {
     startPoller(db); // processes per machine, every procs.poll_s (docs/processes.md)
     // The cleanup scan on its own (storage-autoclean.ts): each machine every storage.autoscan_h, sooner when its disk is low.
     import("./storage-autoclean").then((m) => m.startAutoClean(db)).catch((e) => console.error("auto-clean", e));
+    // The connection probe (conn-health.ts): each machine every health.conn_probe_s, this machine's network with it.
+    import("./conn-health").then((m) => m.startProbe(db)).catch((e) => console.error("connection probe", e));
   }
 
   const server = Bun.serve({

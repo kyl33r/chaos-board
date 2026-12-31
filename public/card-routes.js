@@ -32,6 +32,7 @@
     pane: (r) => `/fleet?item=${enc(`ws:${r.id}`)}#panes`,
     table: (r) => `/work/board/t/${enc(r.name)}`,
     problem: (r) => r.href ?? "/system/secrets", // a Health row names the page that fixes it (glance-core.js health)
+    connection: (r) => `/fleet/resources?m=${enc(r.machine)}#connection`, // a machine's connection graph (conn-health.ts)
   };
   /** Where a db-row card's source reads from (cards.ts sources), for a card with no link of its own. */
   function source(src) {

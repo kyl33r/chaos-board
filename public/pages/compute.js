@@ -568,7 +568,7 @@
     const shownJobs = new Set(Filter.view("compute", raw.hosts.flatMap((x) => x.jobs)).visible);
     const s = { ...raw, hosts: raw.hosts.map((x) => ({ ...x, jobs: x.jobs.filter((j) => shownJobs.has(j.id)) })) };
     const sel = selNow();
-    const key = JSON.stringify({ ...s, at: 0, runs: runs && { ...runs, at: 0 }, recovery, ready: [...ready.entries()].map(([k, v]) => [k, CleanupList.TIERS.map((t) => (v[t.tier] ?? []).length), CleanupList.summary(k, v).n]), sel, v: viewNow() });
+    const key = JSON.stringify({ ...s, at: 0, runs: runs && { ...runs, at: 0 }, recovery, ready: [...ready.entries()].map(([k, v]) => [k, CleanupList.TIERS.map((t) => (v[t.tier] ?? []).length), CleanupList.summary(k, v).n]), sel, v: viewNow(), conn: globalThis.ConnHealth?.version() });
     if (key === lastKey) return;
     lastKey = key;
     machines = Machines.merge(s, runs);
@@ -583,6 +583,7 @@
       controlBar(machines, shown, sel),
       shown.length > 1 ? overview(shown) : null,
       ...shown.map(card),
+      globalThis.ConnHealth?.section(shown, shown.length === machines.length) ?? null, // connection health (public/connection.js)
       runs ? runsSection(shown) : null,
       historySection(shown)].filter(Boolean));
     if (fk) root.querySelector(`[data-fk="${CSS.escape(fk)}"]`)?.focus();
@@ -605,6 +606,7 @@
       // Each machine's rows by tier, for the bar's Apply and the lists under it.
       await Promise.all((s.autoclean?.machines ?? []).map(async (m) => { try { const v = await (await fetch(`/api/storage/cleanup?machine=${encodeURIComponent(m.host)}`)).json(); ready.set(m.host, v); } catch { /* keep the last */ } }));
       if (root) render(s);
+      globalThis.ConnHealth?.load(); // its own 30 s pace; a new answer redraws through onChange
       if (root && !resumed) { resumed = true; resumeFind(); }
     } catch (e) {
       if (root) readFailed("compute", e);
@@ -615,6 +617,7 @@
   globalThis.Jump?.register("compute", () => [
     ...machines.map((m) => ({ label: m.name, group: "Machine", badge: m.names.join(", ") || undefined, anchor: () => { setSel(m.key); document.getElementById(`host-${m.key}`)?.scrollIntoView({ block: "start" }); } })),
     { label: "Cleanup: Scan now", anchor: () => document.getElementById("cleanup-find")?.focus(), group: "Section" },
+    { label: "Connection", anchor: "connection", group: "Section" },
     { label: "Runs", anchor: "runs", group: "Section" },
     { label: "Cleanup history", anchor: "cleanup-history", group: "Section" },
     { label: "Processes by item", anchor: () => Procs.open(), group: "Section" },
@@ -632,12 +635,14 @@
       el.replaceChildren(live, root);
       if (location.hash === "#cleanup") setTimeout(() => document.getElementById("cleanup-find")?.focus(), 600);
       Procs.mount(el);
+      globalThis.ConnHealth?.onChange(rerender);
       poll();
       timer = setInterval(poll, POLL_MS);
       unsubscribe = Filter.subscribe("compute", rerender);
     },
     unmount() {
       unsubscribe?.();
+      globalThis.ConnHealth?.onChange(null);
       Procs.unmount();
       clearInterval(timer);
       timer = null;

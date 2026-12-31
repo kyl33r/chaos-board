@@ -239,6 +239,8 @@
     if (failed.length) rows.push({ state: "red", text: `${failed.length} run${failed.length === 1 ? "" : "s"} failed today: ${failed.slice(0, 2).map((r) => `#${r.id}`).join(", ")}`, href: "/fleet/jobs" });
     // Cleanup per machine (storage-autoclean.ts): the trivial items the last scan listed, ticked and waiting for Apply.
     for (const m of o.autoclean?.machines ?? []) { const t = m.last?.tiers?.trivial; if (t?.n) rows.push({ state: "amber", text: `trivial cleanup on ${m.host}: ${t.n} item${t.n === 1 ? "" : "s"}, ${gb(t.bytes)} (Apply on its cleanup page)`, href: `/work/compute/${encodeURIComponent(m.host)}/cleanup` }); }
+    // Connection per machine (conn-health.ts): down now (red), or its drops in the window (amber); the row opens its graph.
+    for (const c of o.connection ?? []) if (c.line) rows.push({ state: c.line.state, text: c.line.text, href: globalThis.CardRoutes?.row("connection", c) ?? c.href });
     if (o.service === "by hand") rows.push({ state: "amber", text: "board runs by hand, not as a service (chaos service install)", href: "/system/settings" });
     rows.sort((a, b) => STATES.indexOf(b.state) - STATES.indexOf(a.state));
     return { rows, state: worst(rows.map((r) => r.state)) };

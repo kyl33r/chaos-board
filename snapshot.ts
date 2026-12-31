@@ -210,6 +210,7 @@ export const OVERVIEW_SOURCES: Record<string, { url: string; ttlMs: number; slow
   grants: { url: "/api/grants", ttlMs: 300_000 },
   secrets: { url: "/api/secrets", ttlMs: 300_000 },
   health: { url: "/api/health", ttlMs: 60_000 },
+  connection: { url: "/api/connection?summary=1", ttlMs: 30_000 }, // the connection probe's drops per machine (conn-health.ts)
   spend: { url: "/api/stats?by=item&since=24h", ttlMs: 300_000, slow: true }, // reads new transcript lines first
   spend7: { url: "/api/stats?by=item&since=7d", ttlMs: 300_000, slow: true },
 };

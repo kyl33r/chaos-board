@@ -9,12 +9,13 @@
 //   health    the Compute page's host probe (load, top processes): on demand, cached PROBE_TTL_MS.
 //   fleetq    `fleetq --json` (queues, jobs): on each Compute page poll, and with every process pass.
 //   schedule  the Schedules read (crontab, launchd): on demand, cached compute.probe_ttl_s.
+//   connection the connection probe (conn-health.ts): every health.conn_probe_s, whether or not a page is open.
 // An on-demand read has a next time only while a page that asks for it is open.
 import type { Database } from "bun:sqlite";
 import { hostname } from "node:os";
 import { currentDb } from "./config";
 
-export const KINDS = ["process", "health", "fleetq", "schedule"] as const;
+export const KINDS = ["process", "health", "fleetq", "schedule", "connection"] as const;
 export type Kind = (typeof KINDS)[number];
 
 export interface Probe {
@@ -70,7 +71,7 @@ export function view(db: Database, now = Date.now()): Probe[] {
   const open = now - page < PAGE_MS;
   const nextProcess = Math.min(...rows.filter((r) => r.kind === "process" && r.next_at != null).map((r) => r.next_at!));
   return rows.map((r) => {
-    if (r.kind === "process") return r;
+    if (r.kind === "process" || r.kind === "connection") return r; // a loop of its own: its next time is its own
     const viaPage = open && r.cadence_s && (r.kind === "health" || r.kind === "fleetq") ? r.at + r.cadence_s * 1000 : null; // what the Compute page asks for
     const viaPoller = r.kind === "fleetq" && Number.isFinite(nextProcess) ? nextProcess : null;
     const next = [viaPage, viaPoller].filter((x): x is number => x != null);

@@ -578,6 +578,7 @@ health  12:41:02 · 19 s ago · error: ssh probe failed · retry in 41 s (every 
 | health | the Compute page's host probe (load, top processes) | on demand: each Compute page poll for this machine, and every 60 s per remote host (cached) |
 | fleetq | `fleetq --json queues` and `jobs` | each Compute page poll, and with every process pass. fleetq runs on one machine; the others show that read. |
 | schedule | the Schedules read (crontab, launchd) | on demand, cached `compute.probe_ttl_s` |
+| connection | the connection probe: one short ssh and a tailscale ping per machine, and this machine's own network (docs/connection-health.md) | its own loop, every `health.conn_probe_s` (30 s), page or no page; 0 records it as off, and why |
 
 An on-demand read has a next time only while a page that asks for it is open; otherwise it says "next when
 asked". Opening the Compute page after an idle spell starts a process read at once, so the page opens on

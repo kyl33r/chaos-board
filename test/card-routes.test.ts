@@ -27,7 +27,7 @@ describe("the card mapping", () => {
     const sample: Record<string, Record<string, unknown>> = {
       machine: { key: "build-1" }, cleanup: { machine: "build-1" }, move: { id: 7 }, item: { id: 21 }, run: { item: 44 }, goal: { id: 11 },
       step: { goal: 11, id: 30 }, "goal-review": { goal: 11 }, spend: { id: 48 }, schedule: { key: "launchd:nightly tiles" }, ledger: { id: 474 },
-      pane: { id: "workspace:3" }, table: { name: "Launch / ops" }, problem: { href: "/fleet/resources?res=identities" },
+      pane: { id: "workspace:3" }, table: { name: "Launch / ops" }, problem: { href: "/fleet/resources?res=identities" }, connection: { machine: "build-1" },
     };
     expect(CardRoutes.ROWS.slice().sort()).toEqual(Object.keys(sample).sort());
     for (const [kind, r] of Object.entries(sample)) expect(served(CardRoutes.row(kind, r)), `${kind} → ${CardRoutes.row(kind, r)}`).toBe(true);

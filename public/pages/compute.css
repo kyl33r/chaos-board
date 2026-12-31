@@ -162,3 +162,18 @@
 #page-compute .cstaterow.s-applied .cstate { color: var(--ok); }
 #page-compute .cstaterow.s-refused .cstate, #page-compute .cstaterow.s-expired .cstate { color: var(--err); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Connection health (public/connection.js): the server-drawn graph, its legend and the drops table. */
+#page-compute .conn-machine { margin: 8px 0 14px; }
+#page-compute .conn-machine h3 { margin: 6px 0 4px; font-size: 14px; }
+#page-compute .conn-graph { width: 100%; max-width: 980px; overflow: hidden; }
+#page-compute .conn-graph svg { display: block; width: 100%; height: auto; }
+#page-compute .conn-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 2px 0 6px; }
+#page-compute .conn-legend .lg::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 4px; vertical-align: -1px; border-radius: 2px; }
+#page-compute .conn-legend .lg.up::before { background: var(--ok); }
+#page-compute .conn-legend .lg.down::before { background: var(--err); }
+#page-compute .conn-legend .lg.partial::before { background: var(--warn); }
+#page-compute .conn-legend .lg.asleep::before { background: repeating-linear-gradient(45deg, var(--muted) 0 2px, transparent 2px 5px); opacity: .6; }
+#page-compute .conn-legend .lg.relay::before { background: var(--warn); opacity: .3; }
+#page-compute .conn-periods tr.conn-asleep td { color: var(--muted); }
+#page-compute .conn .chead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }

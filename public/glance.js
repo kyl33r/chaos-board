@@ -27,6 +27,7 @@
     grants: { url: "/api/grants", every: 300_000 },
     secrets: { url: "/api/secrets", every: 300_000 },
     health: { url: "/api/health", every: 60_000 },
+    connection: { url: "/api/connection?summary=1", every: 30_000 },
     spend: { url: "/api/stats?by=item&since=24h", every: 300_000 },
     spend7: { url: "/api/stats?by=item&since=7d", every: 300_000 },
   };
@@ -222,7 +223,7 @@
       rows: shown.map((x, k) => row({ n: k + 1, state: x.state, text: x.text, href: x.href, op: "decisions", meta: x.meta })) });
   }
   function healthData() {
-    return C.health({ identities: identities(), grants: D.grants?.grants, secrets: D.secrets?.secrets, active: D.active?.rows, stale_h: D.active?.stale_h, failed: D.failed?.runs, midnight: midnight(), service: D.health?.service, autoclean: D.compute?.autoclean });
+    return C.health({ identities: identities(), grants: D.grants?.grants, secrets: D.secrets?.secrets, active: D.active?.rows, stale_h: D.active?.stale_h, failed: D.failed?.runs, midnight: midnight(), service: D.health?.service, autoclean: D.compute?.autoclean, connection: D.connection?.machines });
   }
   function healthTile() {
     const hh = healthData();

@@ -19,6 +19,7 @@ export const CLASSES: Klass[] = [
       "game", "focus close preview", "focus close request", "focus close notices", "focus close notify", "storage", "storage clean request", "storage clean grants", "storage clean revoke", "resources", "version next", "jobs", "cleanup", "fleet", "plugin list", "plugin grants", "plugin revoke",
       "service status", "train show", "train list", "spawn list", "follow list", "follow poll",
       "move status", "move ready", // a pane move's state, and the moving pane's own "stopped at a clean point" (pane-move.ts)
+      "health connection", // each machine's connection health, read-only (conn-health.ts)
       "decide", "decide supersede", "decide start", "decide finish", "decide list", "decide kind", "decide review", "decisions", "decision", "grants", "grant list", "grant show", "grant explain", "grant kinds", "grant can",
       "layout", "card",
       "canvas", // the canvas service: drawing a view, a node's details, your own pins and selection (canvas.ts)
