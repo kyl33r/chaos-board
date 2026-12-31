@@ -742,13 +742,36 @@ async function refreshPanes() {
     h("tr", {}, ...["", "Pane", "States", "Since", "Table", "Tags", "Context", ""].map((t) => h("th", {}, t))),
     ...rows.map((p) => h("tr", {},
       h("td", {}, h("span", { class: `dot ${p.state}` })),
-      h("td", { class: "pn", title: `${p.name} · ${p.workspace}` }, p.name),
+      h("td", { class: "pn", title: `${p.name} · ${p.workspace}` }, p.name, movedBadge(p.moved)),
       h("td", {}, pstateIcons(p.states, p.denied)),
       h("td", { class: "muted num" }, ago2(p.since)),
       h("td", { class: "muted" }, p.table ?? "–"),
       h("td", {}, h("span", { class: "tags" }, p.tags.map((t) => tagLink(t)))),
       h("td", { class: `num${p.context > 400000 ? " hot" : ""}`, title: p.context_at ? `as of ${new Date(p.context_at * 1000).toLocaleTimeString()}` : "" }, fmtK(p.context)),
-      h("td", {}, h("button", { "data-op": "open", class: "big open", onclick: () => jump({ pane: p.name }) }, "Open")))))]);
+      h("td", {}, h("button", { "data-op": "open", class: "big open", onclick: () => jump({ pane: p.name }) }, "Open"),
+        p.moved || !(j.machines ?? []).length ? null : h("button", { "data-op": "move", class: "small", title: "Move this pane's session to another machine: a dry run first, then you confirm", onclick: () => movePane(p.name, j.machines) }, "Move to…")))))]);
+}
+
+/** "on <machine>" for a moved pane (Remote Control link when it has one), or the step of a move under way. */
+function movedBadge(m) {
+  if (!m) return null;
+  if (m.status !== "moved") return h("span", { class: "muted small", title: `chaos move status` }, ` → ${m.machine} (${m.step})`);
+  return h("span", { class: "small" }, ` on ${m.machine} `,
+    m.rc_url ? h("a", { "data-op": "move.status", href: m.rc_url, target: "_blank", rel: "noopener", title: `Remote Control: open this session on claude.ai (needs ${m.machine} awake and your account logged in there). From a terminal: ${m.attach}` }, "Remote") : h("span", { class: "muted", title: m.attach }, m.attach));
+}
+
+/** Move to…: pick a machine, see the dry run, confirm; the board then sends the pane its move brief and finishes the move once it says ready. */
+async function movePane(pane, machines) {
+  const to = machines.length === 1 ? machines[0] : prompt(`Move ${pane} to which machine?\n\n${machines.join(", ")}`, machines[0]);
+  if (!to) return;
+  const pre = await op("move", { pane, to: to.trim(), dry_run: true }, { refresh: false });
+  if (!pre.ok) return;
+  if (!pre.result.ok_to_move) return alert(pre.result.compact);
+  if (!confirm(`${pre.result.compact}\n\nMove ${pane} to ${to}?`)) return;
+  const out = await op("move", { pane, to: to.trim() }, { refresh: false });
+  if (out.ok) toast(out.result.compact.split("\n")[0]);
+  panesLast = "";
+  refreshPanes();
 }
 refreshPanes();
 setInterval(refreshPanes, 15_000);
