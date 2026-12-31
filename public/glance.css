@@ -254,3 +254,6 @@ a.gwtext:hover { text-decoration: underline; }
 .cselall { display: inline-flex; align-items: center; gap: 4px; }
 .cselrow { margin: 4px 0; }
 .cconfirm ul { margin: 6px 0; padding-left: 18px; }
+.ctier tr.cgroup td { border-top: 1px solid var(--border); }
+.ctier tr.cgchild td:nth-child(2) { padding-left: 1.6em; }
+.cgtoggle { padding: 0 4px; min-width: 1.8em; font-size: 1.1em; line-height: 1.2; }

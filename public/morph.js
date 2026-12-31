@@ -29,6 +29,7 @@
     // control the person is in: a text box keeps what they typed. An iframe keeps its page (same src: untouched above).
     if ((a.nodeName === "INPUT" || a.nodeName === "OPTION") && a !== document.activeElement) {
       if (a.checked !== b.checked) a.checked = b.checked;
+      if (!!a.indeterminate !== !!b.indeterminate) a.indeterminate = !!b.indeterminate; // a group's mixed tick (public/cleanup-list.js)
       if (a.selected !== b.selected) a.selected = b.selected;
       if (a.nodeName === "INPUT" && a.type !== "checkbox" && a.type !== "radio" && a.value !== b.value) a.value = b.value;
     }

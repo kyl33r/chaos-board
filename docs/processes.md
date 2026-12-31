@@ -243,7 +243,12 @@ found by **danger tier**, from one table (`storage-tiers.ts`):
 | Dangerous | a worktree with unpushed commits, uncommitted changes or untracked files; a clone or CI folder with unique work; a lane's current archive; a large folder nobody knows | unticked | a worktree: the owner's session, its recovery card shown first; the rest: never the board |
 
 Each row says its size, why it is (or isn't) safe and what Restore brings back. Every tier has Select all, so does
-each machine, and the Resources page has one across machines. Trivial waits after `storage.autoclean_job_d` (2) or
+each machine, and the Resources page has one across machines. Rows under one parent folder fold into one group row per tier
+(`public/cleanup-list.js` `groups()`): the deepest folder that holds rows in 3 or more of its subfolders, never one
+fewer than 3 levels deep, with its count, total size and kinds, largest first. Its tick is tri-state over the
+children it can clean, ▸ opens it to show each child with its own tick and reason, and the open state and ticks stay
+through a refresh. Each tier groups on its own, so a row with unique work stays in Dangerous, never inside a ticked
+group, and Apply sends exactly the ticked children. Trivial waits after `storage.autoclean_job_d` (2) or
 `storage.autoclean_age_d` (7) idle days, caches over 256 MB; nothing is listed while a job uses it or it is pinned.
 The git audit gets `storage.autoscan_timeout_s` (900 s) in the background; when it doesn't finish, the rest of the
 scan still lists and the git rows are the last scan's, said so on the page.
