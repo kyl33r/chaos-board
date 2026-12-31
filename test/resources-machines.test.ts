@@ -86,7 +86,7 @@ async function renderPage(search: string, stored: string | null = null, c = comp
   const only: (string[] | null)[] = [];
   const settings: Record<string, unknown> = { "page.resources.machine": stored ?? "" }; // PageState's values (public/uistate.js)
   const location = { search, href: `http://board.test/fleet/resources${search}`, hash: "" };
-  const body = { "/api/compute": c, "/api/runs": runs(), "/api/procs": procs(), "/api/storage/cleanup": (c as any).__ready ?? { ready: [] } } as Record<string, unknown>;
+  const body = { "/api/compute": c, "/api/runs": runs(), "/api/procs": procs(), "/api/storage/cleanup": (c as any).__ready ?? { trivial: [], careful: [], dangerous: [], kept: [] } } as Record<string, unknown>;
   const ctx: any = vm.createContext({
     h: (t: string, a: Record<string, any> = {}, ...k: any[]) => el(t, a ?? {}, k), location, URL, URLSearchParams, JSON, Math, Date, Number, String, Object, Array, Set, Map, Promise, console,
     history: { state: null, replaceState: (_s: unknown, _t: string, u: URL) => { location.search = u.search; location.href = String(u); } },
@@ -191,11 +191,11 @@ test("the bar: Scan now is a secondary button with what is at stake (the scan ru
 test("the bar says what auto-clean did on each machine and links its cleanup page; no request step shows", async () => {
   const c = compute();
   const now = Math.floor(Date.now() / 1000);
-  (c as any).autoclean = { on: true, every_h: 6, machines: [{ host: "build-1", scanning: false, age_s: 7200, next_at: now + 4 * 3600, last: { ok: true, needs: 3, next: 2, cleaned: { line: "cleaned 31.0 GB on build-1: 214 fleetq workspaces cleaned" } }, auto: { on: true, job_d: 2, age_d: 7, caches: [] } }] };
+  (c as any).autoclean = { on: true, every_h: 6, machines: [{ host: "build-1", scanning: false, age_s: 7200, next_at: now + 4 * 3600, last: { ok: true, tiers: { trivial: { n: 4, bytes: 0 }, careful: { n: 1, bytes: 0 }, dangerous: { n: 3, bytes: 0 } }, cleaned: { line: "cleaned 31.0 GB on build-1: 214 fleetq workspaces cleaned" } }, auto: { on: true, job_d: 2, age_d: 7, caches: [] } }] };
   const { page } = await renderPage("", null, c);
   const rows = all(page, cls("cstaterow"));
   expect(rows.map((r) => [r.attrs["data-machine"], r.attrs["data-state"]])).toEqual([["build-1", "idle"]]);
-  expect(text(rows[0])).toMatch(/^build-1 · cleaned 31.0 GB · 3 need you · 2.0h ago · next scan in 4.0h Cleanup page$/);
+  expect(text(rows[0])).toMatch(/^build-1 · cleaned 31.0 GB · 4 trivial, 1 careful, 3 dangerous · 2.0h ago · next scan in 4.0h Cleanup page$/);
   expect(all(rows[0], (n) => n.tag === "a")[0].attrs.href).toBe("/work/compute/ci-build-1/cleanup"); // the name the storage reads know it by
   expect(text(page)).not.toContain("request #12");
   const one = await renderPage("?m=nas");
@@ -222,23 +222,36 @@ test("the three bar actions say what they do: labels, tooltips, the last measure
   finish({ ok: false });
 });
 
-test("Ready to clean: the rows the last scan listed, every one ticked; Apply in the bar cleans what stays ticked, with no new scan", async () => {
+test("cleanup by danger tier: trivial ticked on load, careful and dangerous not; Select all per tier, per machine and across machines; Apply sends exactly what is ticked", async () => {
   const G = 2 ** 30;
   const c: any = compute();
-  c.autoclean = { on: true, every_h: 6, machines: [{ host: "ci-build-1", scanning: false, age_s: 600, next_at: null, last: { ok: true, needs: 0, ready: 2, cleaned: null }, auto: { on: false, why: "storage.autoclean is off", line: "" } }] };
-  c.__ready = { ready: [
-    { id: "fq:jobs/a", section: "ready", cls: "fleetq job", label: "fleetq job jobs/a", path: "/w/jobs/a", bytes: 2 * G, age_d: 4, why: "idle 4 d, not pinned, not in use" },
-    { id: "fq:jobs/b", section: "ready", cls: "fleetq job", label: "fleetq job jobs/b", path: "/w/jobs/b", bytes: G, age_d: 5, why: "idle 5 d, not pinned, not in use" }] };
+  const t = (n: number, bytes = 0) => ({ n, bytes });
+  c.autoclean = { on: true, every_h: 6, machines: [{ host: "ci-build-1", scanning: false, age_s: 600, next_at: null, last: { ok: true, tiers: { trivial: t(2), careful: t(1), dangerous: t(2) }, cleaned: null }, auto: { on: false, why: "storage.autoclean is off", line: "" } }] };
+  const row = (id: string | undefined, section: string, kind: string, how: string, label: string, bytes: number) => ({ id, section, kind, how, cls: kind, label, path: `/w/${label}`, bytes, age_d: 4, why: "idle 4 d", safe: `${kind} safe`, restore: `${kind} restore` });
+  c.__ready = { trivial: [row("fq:jobs/a", "trivial", "fq-job", "apply", "jobs-a", 2 * G), row("cache:caches:bun", "trivial", "cache", "apply", "bun", G)],
+    careful: [row("wt:/w/wt-pushed", "careful", "worktree-pushed", "apply", "wt-pushed", 4 * G)],
+    dangerous: [row("own:/w/wt-work", "dangerous", "worktree-work", "owner", "wt-work", 8 * G), row(undefined, "dangerous", "clone-work", "terminal", "clone", 16 * G)], kept: [] };
   const calls: unknown[] = [];
   const { page } = await renderPage("?m=build-1", null, c, async (...a) => { calls.push(a.slice(0, 2)); return { ok: true, result: {} }; });
   const btn = () => all(page, (n) => n.attrs.id === "cleanup-apply")[0];
+  const box = (label: string) => all(page, (n) => n.tag === "input" && n.attrs["aria-label"] === label)[0];
+  // Trivial first, each tier its own section; the trivial rows ticked, the rest not; a terminal-only row can't be ticked.
+  expect(all(page, cls("ctiersect")).map((n) => n.attrs["data-tier"])).toEqual(["trivial", "careful", "dangerous"]);
   expect(text(btn())).toBe("Apply (2, 3.0G)");
-  expect(btn().attrs.class).toBe("primary");
-  const box = all(page, (n) => n.tag === "input" && n.attrs["aria-label"] === "clean fleetq job jobs/b")[0];
-  expect(box.attrs.checked).toBe(true);
-  box.attrs.onchange({ target: { checked: false } });
-  expect(text(btn())).toBe("Apply (1, 2.0G)");
+  expect(["clean jobs-a", "clean bun", "clean wt-pushed", "clean wt-work", "clean clone"].map((l) => box(l).attrs.checked)).toEqual([true, true, false, false, false]);
+  expect(box("clean clone").attrs.disabled).toBe("");
+  // Each row says why it is safe and what Restore brings back.
+  expect(text(all(page, (n) => n.tag === "tr" && n.attrs["data-id"] === "wt:/w/wt-pushed")[0])).toContain("worktree-pushed restore");
+  box("Select all careful").attrs.onchange({ target: { checked: true } });
+  expect(text(btn())).toBe("Apply (3, 7.0G)");
+  box("clean jobs-a").attrs.onchange({ target: { checked: false } });
+  expect(text(btn())).toBe("Apply (2, 5.0G)");
+  box("Select all on build-1").attrs.onchange({ target: { checked: false } });
+  expect(text(btn())).toBe("Apply (0, 0)");
+  box("Select all on build-1").attrs.onchange({ target: { checked: true } });
+  expect(text(btn())).toBe("Apply (4, 15.0G)"); // every row it can tick; the clone stays the terminal's
+  box("clean wt-work").attrs.onchange({ target: { checked: false } });
   await btn().attrs.onclick();
-  expect(calls).toEqual([["storage.apply", { machine: "ci-build-1", items: ["fq:jobs/a"] }]]);
+  expect(calls).toEqual([["storage.apply", { machine: "ci-build-1", items: ["fq:jobs/a", "cache:caches:bun", "wt:/w/wt-pushed"] }]]);
 });
 

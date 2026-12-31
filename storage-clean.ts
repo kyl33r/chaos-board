@@ -75,10 +75,13 @@ export function auditScript(o: { roots?: string[]; depth?: number; only?: string
     'last=$(git -C "$d" log -1 --format=%ct 2>/dev/null); ' +
     'common=$(cd "$d" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P); ' +
     'size=""; [ "$k" = worktree ] && size=$(nice -n 19 du -sk "$d" 2>/dev/null | cut -f1); ' +
-    'printf "repo\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n" "$d" "$k" "$b" "$dirty" "$untr" "$ahead" "$last" "$common" "$size"; done; echo "#end"';
+    // node_modules (a directory, not a link) and the lock file that reinstalls it: the trivial "node_modules of an idle worktree".
+    'lock=""; for f in bun.lock bun.lockb package-lock.json pnpm-lock.yaml yarn.lock; do [ -f "$d/$f" ] && { lock=$f; break; }; done; ' +
+    'nm=""; [ -n "$lock" ] && [ -d "$d/node_modules" ] && [ ! -L "$d/node_modules" ] && nm=$(nice -n 19 du -sk "$d/node_modules" 2>/dev/null | cut -f1); ' +
+    'printf "repo\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n" "$d" "$k" "$b" "$dirty" "$untr" "$ahead" "$last" "$common" "$size" "$nm" "$lock"; done; echo "#end"';
 }
 
-export interface Fact { path: string; kind: "worktree" | "clone"; branch: string; dirty: number; untracked: number; unpushed: number | null; last_commit_at: number | null; common_dir: string; size: number | null; gone?: boolean }
+export interface Fact { path: string; kind: "worktree" | "clone"; branch: string; dirty: number; untracked: number; unpushed: number | null; last_commit_at: number | null; common_dir: string; size: number | null; gone?: boolean; node_modules?: number | null; lock?: string | null }
 export interface Audit { home: string | null; repos: Fact[]; cwd: { pid: number; path: string }[] }
 
 export function parseAudit(out: string): Audit {
@@ -96,7 +99,8 @@ export function parseAudit(out: string): Audit {
     if (f[0] === "gone") repos.push({ path: f[1], kind: "worktree", branch: "", dirty: 0, untracked: 0, unpushed: null, last_commit_at: null, common_dir: "", size: null, gone: true });
     if (f[0] !== "repo" || f.length < 10) continue;
     const n = (s: string) => (/^\d+$/.test(s) ? Number(s) : null);
-    repos.push({ path: f[1], kind: f[2] === "worktree" ? "worktree" : "clone", branch: f[3], dirty: n(f[4]) ?? 0, untracked: n(f[5]) ?? 0, unpushed: n(f[6]), last_commit_at: n(f[7]), common_dir: f[8], size: n(f[9]) == null ? null : n(f[9])! * 1024 });
+    repos.push({ path: f[1], kind: f[2] === "worktree" ? "worktree" : "clone", branch: f[3], dirty: n(f[4]) ?? 0, untracked: n(f[5]) ?? 0, unpushed: n(f[6]), last_commit_at: n(f[7]), common_dir: f[8], size: n(f[9]) == null ? null : n(f[9])! * 1024,
+      node_modules: n(f[10] ?? "") == null ? null : n(f[10])! * 1024, lock: f[11] || null });
   }
   return { home, repos, cwd };
 }
@@ -146,14 +150,22 @@ export async function sizeCaches(db: Database, host: string, only?: string[], ru
   if (out == null || !/^#end$/m.test(out)) return null;
   return parseScan(out).caches.map((c) => ({ path: c.path, bytes: c.bytes, what: c.hint!.what, cmd: forHost(c.hint!.cmd, host) }));
 }
-export async function candidates(db: Database, host: string, o: { roots?: string[]; minAgeD?: number; only?: string[]; fleetq?: FqRead | false; sizeCaches?: boolean } = {}, run: Exec = exec) {
+/**
+ * The git audit, the caches and fleetq's workspaces of a machine. The git audit gives up after storage.scan_timeout_s
+ * (o.timeoutS for the background scan); then it throws, or with o.partial the rest still answers, `audit_error` says why.
+ */
+export async function candidates(db: Database, host: string, o: { roots?: string[]; minAgeD?: number; only?: string[]; fleetq?: FqRead | false; sizeCaches?: boolean; timeoutS?: number; partial?: boolean } = {}, run: Exec = exec) {
   const roots = o.roots?.length ? o.roots : (getSetting(db, "storage.candidate_roots") as string[]) ?? ["~"];
   const minAgeD = o.minAgeD ?? Number(getSetting(db, "storage.candidate_min_age_d") ?? 7);
   const { argv } = argvFor(host, auditScript({ roots, depth: Number(getSetting(db, "storage.candidate_depth") ?? 4), only: o.only }));
   const sized = o.sizeCaches ? sizeCaches(db, host, undefined, run) : Promise.resolve(null); // alongside the audit
-  const { out } = await reach(argv, Number(getSetting(db, "storage.scan_timeout_s") ?? 180) * 1000, run);
-  if (out == null || !/^#end$/m.test(out)) throw new BoardError(`the audit of ${host} didn't finish`, "conflict", "try fewer --roots, or raise storage.scan_timeout_s");
-  const a = parseAudit(out);
+  const timeoutS = o.timeoutS ?? Number(getSetting(db, "storage.scan_timeout_s") ?? 180);
+  const { out } = await reach(argv, timeoutS * 1000, run);
+  const finished = out != null && /^#end$/m.test(out);
+  // A machine that doesn't answer at all fails the scan; one that answers but whose audit ran out of time is partial.
+  if (!finished && (!o.partial || !(await reach(argvFor(host, 'echo "#up"').argv, 20_000, run)).out?.includes("#up"))) throw new BoardError(`the audit of ${host} didn't finish`, "conflict", "try fewer --roots, or raise storage.scan_timeout_s");
+  const audit_error = finished ? null : `the git audit of ${host} didn't finish in ${timeoutS} s (${o.timeoutS ? "storage.autoscan_timeout_s" : "storage.scan_timeout_s"})`;
+  const a = finished ? parseAudit(out!) : { home: null, repos: [], cwd: [] };
   const list = classify(a, host, minAgeD);
   // Known caches (requestable: the owner clears them) measured now when asked, else from the last folder scan.
   const live = await sized;
@@ -167,7 +179,7 @@ export async function candidates(db: Database, host: string, o: { roots?: string
   if (fr?.ok) cachePut("storage:fleetq", fr);
   const fleetq = { ...fsum, candidates: fc, reclaim: fc.filter((c) => c.action === "clean").reduce((s, c) => s + (c.size_bytes ?? 0), 0),
     refs_note: "fleetq checks refs at clean time: it refuses a cache whose refs or stash hold unpushed work, and anything pinned or in use" };
-  return { host, roots, min_age_d: minAgeD, candidates: list, gone: a.repos.filter((r) => r.gone).map((r) => r.path), caches, caches_measured: live != null, reclaim_upper: list.filter((c) => c.action === "remove").reduce((s, c) => s + (c.size ?? 0), 0), fleetq };
+  return { host, roots, min_age_d: minAgeD, candidates: list, gone: a.repos.filter((r) => r.gone).map((r) => r.path), caches, caches_measured: live != null, reclaim_upper: list.filter((c) => c.action === "remove").reduce((s, c) => s + (c.size ?? 0), 0), fleetq, audit_error };
 }
 
 function candidatesText(r: Awaited<ReturnType<typeof candidates>>): string {
@@ -299,7 +311,7 @@ function autoRefusal(db: Database, r: CleanRequest, manual = false): string | nu
   const off = manual ? null : autocleanOff(db, r.host); // Apply is the owner's click; the setting only governs the schedule
   if (off) return off;
   const a = autoAges(db);
-  if (r.plan.some((c) => c.action === "remove")) return "a git worktree: never auto-cleaned";
+  if (!manual && r.plan.some((c) => c.action === "remove")) return "a git worktree: never auto-cleaned"; // Apply may: each checked again below
   for (const c of r.fleetq?.clean ?? []) { const no = fqUnsafe(db, c); if (no) return `fleetq ${c.name}: ${no}`; }
   for (const x of r.scratch.filter((y) => y.action === "remove")) if ((x.age_d ?? 0) < a.other) return `${x.path}: idle ${x.age_d ?? "?"} d, under ${a.other} d`;
   for (const x of r.archives.filter((y) => y.action === "purge")) if (x.pinned || x.current || x.holds_work || x.age_d < a.other) return `fleetq archive ${x.name}: ${x.pinned ? "pinned" : x.current ? "the lane's current archive" : x.holds_work ? "holds work" : `${x.age_d} d old, under ${a.other} d`}`;
@@ -717,9 +729,9 @@ export const COMMANDS: Command[] = [
 ];
 
 /** storage candidates for one machine, its scratch and archives when asked, with the audit's size kept for the page. */
-export async function audit(db: Database, host: string, a: { roots?: unknown; min_age?: unknown; caches?: unknown; scratch?: unknown; archives?: unknown }, run: Exec = exec, f: { fleetq?: FqRead; fleetqRun?: Exec } = {}) {
+export async function audit(db: Database, host: string, a: { roots?: unknown; min_age?: unknown; caches?: unknown; scratch?: unknown; archives?: unknown }, run: Exec = exec, f: { fleetq?: FqRead; fleetqRun?: Exec; timeoutS?: number; partial?: boolean } = {}) {
   const minAgeD = (a.min_age as number | undefined) ?? Number(getSetting(db, "storage.candidate_min_age_d") ?? 7);
-  const r = await candidates(db, host, { roots: a.roots ? list(a.roots) : undefined, minAgeD: a.min_age as number | undefined, sizeCaches: a.caches === true, fleetq: f.fleetq }, run);
+  const r = await candidates(db, host, { roots: a.roots ? list(a.roots) : undefined, minAgeD: a.min_age as number | undefined, sizeCaches: a.caches === true, fleetq: f.fleetq, timeoutS: f.timeoutS, partial: f.partial }, run);
   const roots = (getSetting(db, "storage.scratch_roots") as string[] | null) ?? [];
   const sc = a.scratch ? await scratch.auditScratch(run, (x) => argvFor(host, x).argv, roots, minAgeD) : null;
   const ar = a.archives ? await scratch.readArchives(f.fleetqRun ?? fq.run, host) : null;

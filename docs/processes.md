@@ -233,25 +233,33 @@ caches, per-app `~/Library/Caches` folders, Codex runtime downloads; they show u
 **The cleanup scan and Apply** (`storage-autoclean.ts`). Every `storage.autoscan_h` hours (default 6) per machine,
 and sooner when the machine's main disk is under its floor (any state but ok) or fleetq's NEEDS-DISK notice is there
 (never sooner than `storage.autoscan_gap_m`, 30 minutes, after the last scan), the board scans every machine at once
-(`storage candidates` with the known caches, CI scratch and fleetq's archives, `du` niced) and lists what is safe to
-clean under **Ready to clean**:
+(`storage candidates` with the known caches, CI scratch and fleetq's archives, `du` niced) and lists every item it
+found by **danger tier**, from one table (`storage-tiers.ts`):
 
-| Class | Listed after | Never |
-|---|---|---|
-| fleetq job folder of a finished job | `storage.autoclean_job_d` idle days (2) | a workspace a job uses, anything pinned |
-| fleetq repo cache, fleetq archive, CI scratch | `storage.autoclean_age_d` idle days (7) | a folder holding unpushed commits or uncommitted changes (its card read refuses it) |
-| board-run caches (see "Caches the board clears"), by the tool's own command | over 256 MB | while a fleetq job runs on the machine |
+| Tier | Items | On the page | Who cleans it |
+|---|---|---|---|
+| Trivial | board-run tool caches, finished fleetq job folders, CI scratch build output, `node_modules` of an idle repository (one with a lock file, nothing running in it) | ticked on load | Apply |
+| Careful | fleetq repository caches and idle lanes, older fleetq archives, clean and pushed worktrees, stale CI scratch clones whose commits are on a remote; caches that need a choice | unticked | Apply (caches that need a choice: a terminal) |
+| Dangerous | a worktree with unpushed commits, uncommitted changes or untracked files; a clone or CI folder with unique work; a lane's current archive; a large folder nobody knows | unticked | a worktree: the owner's session, its recovery card shown first; the rest: never the board |
 
-**Apply** cleans what is listed, on the owner's word ("just one apply button manually is enough to clean listed
-items"): every row starts ticked, untick what should stay, press Apply (on the Resources bar for the selected machines,
-or on a machine's cleanup page; `chaos storage apply <machine> [--items id,…] [--dry-run]`). There is no new scan:
-Apply freezes the ticked rows into an internal clean request and applies it at once, so each row is checked again (in
-use, pinned, used since, changed, unique work: such a row stays and says why) and a recovery card is written before
-each delete. Each Apply is one ledger row (basis: that word) and one notification ("cleaned 31 GB on mini: 214 fleetq
-workspaces cleaned"); what went leaves the list until the next scan. A git worktree, a clone and a fleetq lane are
-never listed there. `storage.autoclean` (off by default; `storage.autoclean_off` lists machines it skips) makes each
-scan also clean the ready rows by itself. A machine whose scan fails is retried at its next time, with one log line
-when it starts failing and one when it recovers; `storage.autoscan_h = 0` stops the scan and the views say so.
+Each row says its size, why it is (or isn't) safe and what Restore brings back. Every tier has Select all, so does
+each machine, and the Resources page has one across machines. Trivial waits after `storage.autoclean_job_d` (2) or
+`storage.autoclean_age_d` (7) idle days, caches over 256 MB; nothing is listed while a job uses it or it is pinned.
+The git audit gets `storage.autoscan_timeout_s` (900 s) in the background; when it doesn't finish, the rest of the
+scan still lists and the git rows are the last scan's, said so on the page.
+
+**Apply** cleans exactly what is ticked, on the owner's word ("just one apply button manually is enough to clean
+listed items"), on the Resources bar for the selected machines or on a machine's cleanup page (`chaos storage apply
+<machine> [--items id,…] [--dry-run]`; with no items, the trivial rows). There is no new scan: Apply freezes the
+ticked trivial and careful rows into an internal clean request and applies it at once, so each row is checked again
+(in use, pinned, used since, changed, unique work: such a row stays and says why) and a recovery card is written
+before each delete; a pushed worktree goes with `git worktree remove`, never forced. Ticked dangerous worktrees go
+only through the owner's session: the page shows what each one's recovery card will hold (its unpushed commits, its
+changes, its untracked files; ignored files only with "drop ignored files") and removes them on the owner's yes. Each
+Apply is one ledger row (basis: that word) and one notification; what went leaves the list until the next scan.
+`storage.autoclean` (off by default; `storage.autoclean_off` lists machines it skips) makes each scan also clean
+the safe classes by itself. A machine whose scan fails is retried at its next time, with one log line when it starts
+failing and one when it recovers; `storage.autoscan_h = 0` stops the scan and the views say so.
 
 **What a cleanup never loses.** A lane's current fleetq archive, or one fleetq says holds work, is never purged by
 any path (Apply, auto-clean, a grant, the owner's request): it is listed under Needs you. Clean with recovery bundle

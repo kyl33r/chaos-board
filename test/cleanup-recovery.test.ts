@@ -313,12 +313,12 @@ describe("auto-clean", () => {
     expect(row).toMatchObject({ basis: "owner", actor: AUTO.actor, title: n.cleaned!.line });
     expect(`owner:"${row.basis_ref}"`).toBe(OWNER_WORD);
     expect(db.query<{ title: string; needs_you: number }, [string]>("SELECT title, needs_you FROM items WHERE key = ?").get(`auto:storage-clean:${n.cleaned!.request}`)).toEqual({ title: n.cleaned!.line, needs_you: 0 });
-    // The cleanup page: by criticality, then what went, each with Restore.
+    // The cleanup page: by danger tier, then what went, each with Restore.
     const page = cleanupPage(db, "box");
-    expect(page.needs.map((x) => x.label)).toEqual(["fleetq cache cache/c-unpushed", "fleetq lane lane/l-idle"]);
-    expect(page.needs[0]).toMatchObject({ cls: "fleetq cache with unique work", why: "holds 2 unpushed commits" }); // its card read refused it: out of Ready to clean
-    expect(page.needs[1].why).toContain("your call");
-    expect(page.ready).toEqual([]); // what was due went; the young job folder isn't listed until it is due
+    expect(page.dangerous.map((x) => x.label)).toEqual(["fleetq cache cache/c-unpushed", "fleetq lane lane/l-idle"]);
+    expect(page.dangerous[0]).toMatchObject({ kind: "fq-work", how: "terminal", cls: "fleetq cache with unique work", why: "holds 2 unpushed commits" }); // its card read refused it: dangerous now
+    expect(page.dangerous[1].why).toContain("your call");
+    expect([...page.trivial, ...page.careful]).toEqual([]); // what was due went; the young job folder isn't listed until it is due
     expect(page.recent.map((x) => [x.label, x.outcome])).toContainEqual(["fleetq job jobs/j-old", "deleted"]);
     expect(page.recent.find((x) => x.label === "fleetq job jobs/j-old")!.restore).toBe("chaos storage restore /srv/u/fq/jobs/j-old --apply");
     expect(cards(db, { path: "/srv/u/fq/cache/c-unpushed" })).toEqual([]);
@@ -326,7 +326,7 @@ describe("auto-clean", () => {
     await call(db, "settings.set", { key: "storage.autoclean", value: "false" }, OWNER);
     // Keep moves a Needs-you row out of the way.
     keep(db, OWNER, "box", "/srv/u/fq/lane/l-idle");
-    expect(cleanupPage(db, "box")).toMatchObject({ needs: [{ label: "fleetq cache cache/c-unpushed" }], kept: [{ label: "fleetq lane lane/l-idle" }] });
+    expect(cleanupPage(db, "box")).toMatchObject({ dangerous: [{ label: "fleetq cache cache/c-unpushed" }], kept: [{ label: "fleetq lane lane/l-idle" }] });
   });
 
   test("board-run caches: a grant names the classes; nothing runs while a fleetq job runs; a card first, then the tool's own command, and what each class freed", async () => {
@@ -394,7 +394,7 @@ describe("auto-clean", () => {
     await call(db, "settings.set", { key: "storage.autoclean_off", value: "[]" }, OWNER);
     expect(events.filter((e) => e.startsWith("delete "))).toEqual([]);
     expect(n.cleaned).toBeNull();
-    expect(n.rows.find((x) => x.label === "fleetq job jobs/j-old2")).toMatchObject({ section: "ready", id: "fq:jobs/j-old2" });
+    expect(n.rows.find((x) => x.label === "fleetq job jobs/j-old2")).toMatchObject({ section: "trivial", kind: "fq-job", how: "apply", id: "fq:jobs/j-old2" });
   });
 
   test("an unpushed worktree is never auto-cleaned; the owner's clean-path removes it only after its card holds the bundle and the patch", async () => {
@@ -404,7 +404,7 @@ describe("auto-clean", () => {
     await call(db, "settings.set", { key: "storage.candidate_roots", value: JSON.stringify([`${root}/wt`]) }, OWNER);
     const n = await scanMachine(db, here, "test");
     expect(existsSync(w)).toBe(true);
-    expect(n.rows.find((x) => x.path === w)).toMatchObject({ section: "needs", cls: "git worktree with unique work", clean: `chaos storage clean-path ${here} ${w} --apply` });
+    expect(n.rows.find((x) => x.path === w)).toMatchObject({ section: "dangerous", kind: "worktree-work", how: "owner", id: `own:${w}`, cls: "git worktree with unique work", clean: `chaos storage clean-path ${here} ${w} --apply` });
     expect((await refusal(call(db, "storage.clean-path", { machine: here, path: w, apply: true }, agent))).message).toBe("only the owner, at a terminal, removes a path with unique work");
     const out = (await call(db, "storage.clean-path", { machine: here, path: w, apply: true }, OWNER)) as any;
     expect(out.removed).toBe(true);
@@ -524,7 +524,7 @@ describe("Apply cleans what the scan listed", () => {
     events.length = 0;
     const n = await scanMachine(db, "box", "test", run, { fleetq: async () => READ, fleetqRun });
     expect(events.filter((e) => e.startsWith("delete "))).toEqual([]);
-    expect(n.rows.filter((r) => r.section === "ready").map((r) => r.id).sort()).toEqual(["fq:jobs/a", "fq:jobs/b", "fq:jobs/c"]);
+    expect(n.rows.filter((r) => r.how === "apply").map((r) => r.id).sort()).toEqual(["fq:jobs/a", "fq:jobs/b", "fq:jobs/c"]);
   });
   test("Apply cleans only the ticked items, with no new scan; each is checked again, a card first; a job started since is left alone", async () => {
     events.length = 0;
@@ -534,7 +534,7 @@ describe("Apply cleans what the scan listed", () => {
     expect(events.filter((e) => e.startsWith("delete "))).toEqual(["delete jobs/a"]); // jobs/b unticked, jobs/c in use now
     expect(events.indexOf("card /srv/u/fq/jobs/a")).toBeLessThan(events.indexOf("delete jobs/a"));
     expect(out.cleaned).toEqual(["fq:jobs/a"]);
-    expect(lastScanNote("box")!.rows.filter((r) => r.section === "ready").map((r) => r.id).sort()).toEqual(["fq:jobs/b", "fq:jobs/c"]);
+    expect(lastScanNote("box")!.rows.filter((r) => r.how === "apply").map((r) => r.id).sort()).toEqual(["fq:jobs/b", "fq:jobs/c"]);
     const row = ledger.all(db).filter((x) => x.kind === "cleanup").at(-1)!;
     expect(row).toMatchObject({ basis: "owner", actor: "board:apply" });
     expect(`owner:"${row.basis_ref}"`).toBe(APPLY_WORD);
@@ -545,7 +545,7 @@ describe("Apply cleans what the scan listed", () => {
     const d = await applyListed(db, "box", null, run, { dryRun: true });
     expect(d.line).toBe("dry run: Apply would clean 2 fleetq workspaces on box");
     expect(events).toEqual([]);
-    expect((await refusal(applyListed(db, "box", ["fq:not-listed"], run))).message).toBe("nothing ticked to clean on box");
+    expect((await refusal(applyListed(db, "box", ["fq:not-listed"], run))).message).toBe("Apply can't clean fq:not-listed on box: not listed, or not Apply's to clean");
   });
 });
 
@@ -573,7 +573,7 @@ describe("what a cleanup must never lose", () => {
     const purged: string[] = [];
     const READ = { installed: true, ok: true, error: null, at: t, hosts: [{ host: "box", ok: true }], workspaces: [] };
     const n = await scanMachine(db, "box", "test", answer, { fleetq: async () => READ as any, fleetqRun: fqRunWith(rows, purged) });
-    expect(n.rows.filter((r) => r.section === "ready").map((r) => r.id)).toEqual([]);
+    expect(n.rows.filter((r) => r.how === "apply").map((r) => r.id)).toEqual([]);
     expect(n.rows.filter((r) => r.cls === "fleetq archive holding work").map((r) => r.label)).toEqual(["fleetq archive lane/cur@1", "fleetq archive lane/old@1"]);
     const { request, apply } = await import("../storage-clean");
     const req = await request(db, OWNER, "box", { candidates: [], archiveNames: ["lane/cur@1"], archivesOlderThanD: 7, reason: "try", fleetqRun: fqRunWith(rows, purged) }, answer);
@@ -665,3 +665,103 @@ describe("what a cleanup must never lose", () => {
   });
 });
 
+
+describe("danger tiers: one table sorts every cleanup item", () => {
+  const D = 86_400_000, t = Date.now(), ago = (d: number) => Math.floor((t - d * D) / 1000);
+  const repo = (path: string, kind: string, branch: string, dirty: number, untr: number, ahead: number, ageD: number, nmKb = "", lock = "") => ["repo", path, kind, branch, dirty, untr, ahead, ago(ageD), "/srv/u/repo/.git", 1000, nmKb, lock].join("\t");
+  const REPOS = [repo("/srv/u/wt/pushed", "worktree", "feat", 0, 0, 0, 30, "200000", "bun.lock"), repo("/srv/u/wt/work", "worktree", "w", 2, 0, 3, 30), repo("/srv/u/clone", "clone", "main", 0, 0, 5, 30),
+    repo("/srv/u/wt/busy", "worktree", "b", 0, 0, 0, 30, "300000", "package-lock.json")];
+  let cwd = "p77\nn/srv/u/wt/busy";
+  let auditDone = true;
+  const events: string[] = [];
+  const run = async (argv: string[]) => {
+    const sc = argv.at(-1) ?? "";
+    if (argv[0] !== "fake-probe") return null;
+    if (sc.includes("#card")) return [...sc.matchAll(/p=([^;]+); echo "#card (\d+)"/g)].map(([, raw, i]) => { events.push(`card ${raw.replace(/'/g, "")}`); return [`#card ${i}`, "files 1", "bytes 8", "#endcard"].join("\n"); }).join("\n") + "\n#end";
+    if (sc.includes("#repos")) { events.push("audit"); return `#home /srv/u\n#cwd\n${cwd}\n#repos\n${REPOS.join("\n")}\n${auditDone ? "#end\n" : ""}`; }
+    if (sc.includes("worktree remove")) { const p = /worktree remove '([^']+)'/.exec(sc)![1]; events.push(`remove ${p}${sc.includes("--force") ? " --force" : ""}`); return `ok ${p}\n#end`; }
+    if (sc.includes("rm -rf") && sc.includes("node_modules")) return [...sc.matchAll(/rm -rf '([^']+)\/node_modules'/g)].map(([, p]) => { events.push(`rm ${p}/node_modules`); return `ok ${p}`; }).join("\n") + "\n#end";
+    if (sc.includes("ps -Ao")) return "1 /sbin/launchd\n#end\n";
+    if (sc.includes('echo "#up"')) return "#up\n";
+    return null;
+  };
+  const ws = (name: string, kind: string, ageD: number) => ({ host: "box", name, kind, owner: "pane=pane-q", path: `/srv/u/fq/${name}`, size_bytes: 1024 ** 3, last_used_ms: t - ageD * D, pinned: false, in_use: false, state: "live" });
+  const READ: any = { installed: true, ok: true, error: null, at: t, hosts: [{ host: "box", ok: true }], workspaces: [ws("jobs/done", "job", 9), ws("cache/c1", "cache", 9)] };
+  const fqRun = async (argv: string[]) => {
+    if (argv[1] === "archives") return JSON.stringify({ archives: [] });
+    if (argv[1] === "clean") { const names = argv.slice(argv.indexOf("box") + 1); events.push(`fleetq clean ${names.join(",")}`); return JSON.stringify({ cleaned: names.map((name) => ({ name, freed_bytes: 1024 ** 3 })), refused: [], not_found: [], freed_bytes: 0 }); }
+    return null;
+  };
+  const scan = () => scanMachine(db, "box", "test", run, { fleetq: async () => READ, fleetqRun: fqRun });
+  const tierOfLabel = (rows: any[]) => Object.fromEntries(rows.map((r) => [r.label, [r.section, r.how]]));
+
+  beforeAll(async () => { await call(db, "settings.set", { key: "storage.fleetq", value: "true" }, OWNER); });
+  afterAll(async () => { await call(db, "settings.set", { key: "storage.fleetq", value: "false" }, OWNER); });
+
+  test("the table: regenerable things are trivial, restorable ones careful, anything holding unique work dangerous and never Apply's", async () => {
+    const { CLEANUP_TIERS } = await import("../storage-tiers");
+    const by = (tier: string) => Object.values(CLEANUP_TIERS).filter((r) => r.tier === tier).map((r) => r.kind).sort();
+    expect(by("trivial")).toEqual(["cache", "fq-job", "node-modules", "scratch"]);
+    expect(by("careful")).toEqual(["archive", "cache-human", "fq-cache", "fq-lane", "scratch-clone", "worktree-pushed"]);
+    expect(by("dangerous")).toEqual(["archive-work", "clone-work", "fq-work", "scratch-work", "unknown", "worktree-work"]);
+    expect(Object.values(CLEANUP_TIERS).filter((r) => r.tier === "dangerous" && r.how === "apply")).toEqual([]);
+    for (const r of Object.values(CLEANUP_TIERS)) expect([r.safe.length > 10, r.restore.length > 10]).toEqual([true, true]);
+  });
+
+  test("a scan gives every row its tier, trivial first: finished job and idle node_modules trivial; repo cache and pushed worktree careful; unique work dangerous", async () => {
+    const n = await scan();
+    expect(tierOfLabel(n.rows)).toEqual({
+      "fleetq job jobs/done": ["trivial", "apply"], "~/wt/pushed/node_modules": ["trivial", "apply"],
+      "fleetq cache cache/c1": ["careful", "apply"], "~/wt/pushed": ["careful", "apply"],
+      "~/wt/work": ["dangerous", "owner"], "~/clone": ["dangerous", "terminal"],
+    } as any);
+    expect(n.rows.map((r) => r.section)).toEqual([...n.rows.map((r) => r.section)].sort((a, b) => ["trivial", "careful", "dangerous", "kept"].indexOf(a) - ["trivial", "careful", "dangerous", "kept"].indexOf(b)));
+    expect(n.rows.find((r) => r.label === "~/wt/busy/node_modules")).toBeUndefined(); // something runs in it: not listed
+    expect(n.rows.find((r) => r.label === "~/clone")!.id).toBeUndefined(); // the board never removes a clone: nothing to tick
+    expect(n.rows.find((r) => r.label === "~/wt/pushed")!.restore).toBe("chaos storage restore /srv/u/wt/pushed --apply adds the worktree again at its branch");
+  });
+
+  test("Apply with nothing named cleans the trivial tier only; a careful row goes only when named; a dangerous row is never Apply's", async () => {
+    events.length = 0;
+    await applyListed(db, "box", null, run, { fleetq: async () => READ, fleetqRun: fqRun });
+    expect(events.filter((e) => /^(remove|rm|fleetq clean)/.test(e))).toEqual(["fleetq clean jobs/done", "rm /srv/u/wt/pushed/node_modules"]);
+    expect(events.indexOf("card /srv/u/wt/pushed/node_modules")).toBeLessThan(events.indexOf("rm /srv/u/wt/pushed/node_modules"));
+    expect(cards(db, { path: "/srv/u/wt/pushed/node_modules" })[0]).toMatchObject({ recover: "recipe", recipe: "cd '/srv/u/wt/pushed' && bun install", outcome: "removed" });
+    expect((await refusal(applyListed(db, "box", ["own:/srv/u/wt/work"], run))).message).toBe("Apply can't clean own:/srv/u/wt/work on box: not listed, or not Apply's to clean");
+    events.length = 0;
+    await applyListed(db, "box", ["wt:/srv/u/wt/pushed", "fq:cache/c1"], run, { fleetq: async () => READ, fleetqRun: fqRun });
+    expect(events.filter((e) => /^(remove|rm|fleetq clean)/.test(e))).toEqual(["remove /srv/u/wt/pushed", "fleetq clean cache/c1"]); // never --force
+    expect(events.indexOf("card /srv/u/wt/pushed")).toBeLessThan(events.indexOf("remove /srv/u/wt/pushed"));
+  });
+
+  test("an idle node_modules is checked again: one in use since the scan stays", async () => {
+    cwd = "p77\nn/srv/u/wt/busy";
+    await scan();
+    cwd = "p88\nn/srv/u/wt/pushed/src";
+    events.length = 0;
+    const out = await applyListed(db, "box", ["nm:/srv/u/wt/pushed"], run, { fleetq: async () => READ, fleetqRun: fqRun });
+    expect(events.filter((e) => e.startsWith("rm "))).toEqual([]);
+    expect(out.line).toBe("node_modules on box: nothing removed (skipped: in use by pid 88)");
+    cwd = "p77\nn/srv/u/wt/busy";
+  });
+
+  test("a scan written before the tiers still lists, each row in its tier, until the next scan", async () => {
+    const { cachePut } = await import("../store");
+    const row = (section: string, cls: string, label: string, id?: string) => ({ section, cls, label, path: `/srv/u/${label}`, bytes: 1, age_d: 9, why: "w", id, clean: null, terminal: "t" });
+    cachePut("storage:autoscan:oldbox", { host: "oldbox", at: Math.floor(t / 1000), took_s: 1, trigger: "t", ok: true, error: null, bytes: 0, cleaned: null,
+      rows: [row("ready", "fleetq job", "j", "fq:jobs/j"), row("needs", "git worktree, clean and pushed", "wt"), row("needs", "git clone with unique work", "cl"), row("kept", "git worktree with unique work", "k")] });
+    const p = cleanupPage(db, "oldbox");
+    expect([p.trivial.map((r) => r.id), p.careful.map((r) => r.id), p.dangerous.map((r) => [r.label, r.how]), p.kept.map((r) => r.kind)]).toEqual([["fq:jobs/j"], ["wt:/srv/u/wt"], [["cl", "terminal"]], ["worktree-work"]]);
+  });
+
+  test("a git audit that doesn't finish leaves the rest of the scan listed, and the last scan's git rows, said so", async () => {
+    await scan();
+    auditDone = false;
+    const n = await scan();
+    auditDone = true;
+    expect(n.ok).toBe(true);
+    expect(n.partial).toBe("the git audit of box didn't finish in 900 s (storage.autoscan_timeout_s)");
+    expect(n.rows.find((r) => r.label === "fleetq job jobs/done")).toMatchObject({ section: "trivial" });
+    expect(n.rows.find((r) => r.label === "~/wt/work")).toMatchObject({ section: "dangerous", why: "2 tracked changes; 3 commits on no remote (the last scan's)" });
+  });
+});

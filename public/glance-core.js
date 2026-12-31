@@ -237,8 +237,8 @@
     if (stale.length) rows.push({ state: "amber", text: `${stale.length} agent${stale.length === 1 ? "" : "s"} quiet over ${o.stale_h ?? 6} h: ${stale.slice(0, 2).map((a) => a.by).join(", ")}`, href: "/approvals#ledger" });
     const failed = (o.failed ?? []).filter((r) => r.ended_at != null && r.ended_at >= (o.midnight ?? 0));
     if (failed.length) rows.push({ state: "red", text: `${failed.length} run${failed.length === 1 ? "" : "s"} failed today: ${failed.slice(0, 2).map((r) => `#${r.id}`).join(", ")}`, href: "/fleet/jobs" });
-    // Cleanup per machine (storage-autoclean.ts): what the last scan listed as ready to clean, waiting for Apply.
-    for (const m of o.autoclean?.machines ?? []) if (m.last?.ready) rows.push({ state: "amber", text: `ready to clean on ${m.host}: ${m.last.ready} item${m.last.ready === 1 ? "" : "s"}, ${gb(m.last.ready_bytes ?? 0)} (Apply on its cleanup page)`, href: `/work/compute/${encodeURIComponent(m.host)}/cleanup` });
+    // Cleanup per machine (storage-autoclean.ts): the trivial items the last scan listed, ticked and waiting for Apply.
+    for (const m of o.autoclean?.machines ?? []) { const t = m.last?.tiers?.trivial; if (t?.n) rows.push({ state: "amber", text: `trivial cleanup on ${m.host}: ${t.n} item${t.n === 1 ? "" : "s"}, ${gb(t.bytes)} (Apply on its cleanup page)`, href: `/work/compute/${encodeURIComponent(m.host)}/cleanup` }); }
     if (o.service === "by hand") rows.push({ state: "amber", text: "board runs by hand, not as a service (chaos service install)", href: "/system/settings" });
     rows.sort((a, b) => STATES.indexOf(b.state) - STATES.indexOf(a.state));
     return { rows, state: worst(rows.map((r) => r.state)) };

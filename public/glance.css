@@ -242,3 +242,15 @@ a.gwtext:hover { text-decoration: underline; }
 .cvfix { display: inline-flex; gap: 6px; align-items: center; margin-left: 8px; }
 .cvfix code { font-size: 0.85em; background: var(--bg); padding: 0 6px; border-radius: 4px; }
 @media (max-width: 700px) { .cvrun { grid-template-columns: 1.4rem minmax(0, 1fr) 3rem; } .cvrun > .cvgauge, .cvrun > .cvnocap, .cvrun > span:empty { display: none; } .cvpanels { grid-template-columns: minmax(0, 1fr); } }
+/* Cleanup by danger tier (public/cleanup-list.js): the tier's colour down its left edge, its rows' ticks in a column. */
+.ctiersect { border-left: 3px solid var(--muted); padding-left: 8px; }
+.ctiersect.t-trivial { border-left-color: var(--ok); }
+.ctiersect.t-careful { border-left-color: var(--warn); }
+.ctiersect.t-dangerous { border-left-color: var(--err); }
+.ctiersect h3 { flex-wrap: wrap; }
+.ctiersect h3 .muted, .cselall { text-transform: none; letter-spacing: 0; }
+.ctier td { vertical-align: top; }
+.ctier td:first-child { width: 1.5em; }
+.cselall { display: inline-flex; align-items: center; gap: 4px; }
+.cselrow { margin: 4px 0; }
+.cconfirm ul { margin: 6px 0; padding-left: 18px; }

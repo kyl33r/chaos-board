@@ -207,33 +207,41 @@
     } catch {}
   }
   /**
-   * Ready to clean (storage-autoclean.ts): what the last scan listed as safe, per machine, every row ticked until unticked
-   * (public/cleanup-list.js). One Apply in the bar cleans what is ticked on the selected machines: each checked again, a
-   * recovery card before each delete. No new scan.
+   * What the last scan listed per machine, by danger tier (storage-tiers.ts; drawn by public/cleanup-list.js): Trivial
+   * ticked on load, Careful and Dangerous unticked. One Apply in the bar cleans what is ticked on the selected machines:
+   * each checked again with a recovery card first; a dangerous row only after its card is shown to the owner. No new scan.
    */
-  const ready = new Map(); // machine host → its ready rows (GET /api/storage/cleanup)
-  const readyOf = (m) => { for (const [host, rows] of ready) if ([m.key, m.opName, ...m.names].some((n) => String(n ?? "").toLowerCase() === host.toLowerCase())) return { host, rows }; return null; };
+  const ready = new Map(); // machine host → its cleanup view by tier (GET /api/storage/cleanup)
+  const readyOf = (m) => { for (const [host, v] of ready) if ([m.key, m.opName, ...m.names].some((n) => String(n ?? "").toLowerCase() === host.toLowerCase())) return { host, v }; return null; };
+  const listedOf = (shown) => shown.map((m) => [m, readyOf(m)]).filter(([, x]) => x && CleanupList.rowsOf(x.v).length);
   function applyButton(shown, busy) {
-    const per = shown.map((m) => readyOf(m)).filter((x) => x && x.rows.length).map((x) => ({ ...x, sum: CleanupList.summary(x.host, x.rows) })).filter((x) => x.sum.n);
-    if (!per.length) return null;
+    const per = listedOf(shown).map(([, x]) => ({ ...x, sum: CleanupList.summary(x.host, x.v) })).filter((x) => x.sum.n);
     const n = per.reduce((a, x) => a + x.sum.n, 0), bytes = per.reduce((a, x) => a + x.sum.bytes, 0);
-    return h("button", { id: "cleanup-apply", "data-fk": "apply", "data-op": "storage.apply", class: "primary", disabled: busy ? "" : null,
-      title: "cleans every ticked row under Ready to clean on these machines: each checked again, a recovery card before each delete; no new scan",
+    if (!listedOf(shown).length) return null;
+    return h("button", { id: "cleanup-apply", "data-fk": "apply", "data-op": "storage.apply", class: "primary", disabled: busy || !n ? "" : null,
+      title: "cleans exactly what is ticked on these machines: trivial and careful rows each checked again with a recovery card first; dangerous rows only after you see their recovery cards; no new scan",
       onclick: async () => {
         for (const x of per) {
-          const r = await op("storage.apply", { machine: x.host, ...(x.sum.ids ? { items: x.sum.ids } : {}) }, { refresh: false });
+          const started = await CleanupList.apply(x.host, x.v, rerender);
           const m = machines.find((mm) => readyOf(mm)?.host === x.host);
-          if (r.ok && m) finding.add(m.key);
+          if (started && m) finding.add(m.key);
         }
         findAt = Date.now(); watchFind();
       } }, `Apply (${n}, ${CleanupList.size(bytes)})`);
   }
+  /** Every listed machine's tiers, Trivial first, with Select all per tier, per machine and across them all. */
   function readyLists(shown) {
-    const blocks = shown.map((m) => [m, readyOf(m)]).filter(([, x]) => x && x.rows.length);
+    const blocks = listedOf(shown);
     if (!blocks.length) return null;
-    return h("div", { class: "cready", id: "cleanup-ready" }, ...blocks.map(([m, x]) => h("details", { class: "cfold", open: "" },
-      h("summary", { "data-op": "ui:display" }, `Ready to clean on ${m.name}: ${x.rows.length} item${x.rows.length === 1 ? "" : "s"}, ${CleanupList.size(x.rows.reduce((a, r) => a + (r.bytes ?? 0), 0))} `, cleanupLink(m)),
-      CleanupList.table(x.host, x.rows, rerender, 25))));
+    const every = blocks.flatMap(([, x]) => CleanupList.rowsOf(x.v).map((r) => [x.host, r]));
+    const allOn = every.some(([m, r]) => r.id && r.how !== "terminal") && every.filter(([, r]) => r.id && r.how !== "terminal").every(([m, r]) => CleanupList.ticked(m, r));
+    return h("div", { class: "cready", id: "cleanup-ready" },
+      ...CleanupList.ownerPanel(rerender),
+      blocks.length > 1 ? h("label", { class: "cselall muted small", id: "cleanup-select-all" }, h("input", { type: "checkbox", "data-op": "ui:pick", checked: allOn, "aria-label": "Select all on every machine", onchange: (e) => { for (const [, x] of blocks) CleanupList.setAll(x.host, CleanupList.rowsOf(x.v), e.target.checked); rerender(); } }), " Select all on every machine") : null,
+      ...blocks.map(([m, x]) => h("details", { class: "cfold", open: "" },
+        h("summary", { "data-op": "ui:display" }, `To clean on ${m.name}: ${CleanupList.TIERS.map((t) => `${(x.v[t.tier] ?? []).length} ${t.tier}`).join(", ")} `, cleanupLink(m)),
+        h("div", { class: "cselrow" }, CleanupList.selectAll(x.host, CleanupList.rowsOf(x.v), rerender, `Select all on ${m.name}`)),
+        ...CleanupList.tiers(x.host, x.v, rerender, { limit: 25, hideEmpty: true }))));
   }
   /** The machine's cleanup in a few words on its storage view: the scan's last word and the link to its page. */
   function cleanupPanel(x) {
@@ -458,8 +466,9 @@
     const next = a.next_at ? ` · next scan in ${age(Math.max(0, a.next_at - Math.floor(Date.now() / 1000)))}` : " · scheduled scan off";
     if (!n) return ` · not scanned yet${next}`;
     if (!n.ok) return ` · last scan failed ${age(a.age_s)} ago: ${n.error}${next}`;
-    const did = n.cleaned?.line && !n.cleaned.line.startsWith("not ") ? n.cleaned.line.split(" on ")[0] : "nothing to clean";
-    return ` · ${did} · ${n.needs ? `${n.needs} need you` : "nothing needs you"} · ${age(a.age_s)} ago${next}`;
+    const did = n.cleaned?.line && !n.cleaned.line.startsWith("not ") ? n.cleaned.line.split(" on ")[0] : null;
+    const t = n.tiers ?? {};
+    return ` · ${did ? `${did} · ` : ""}${["trivial", "careful", "dangerous"].map((k) => `${t[k]?.n ?? 0} ${k}`).join(", ")} · ${age(a.age_s)} ago${next}`;
   }
   /** The cleanup state rows for the selection: every machine with something to say, and the selected one always. */
   function stateRows(shown, all) {
@@ -559,7 +568,7 @@
     const shownJobs = new Set(Filter.view("compute", raw.hosts.flatMap((x) => x.jobs)).visible);
     const s = { ...raw, hosts: raw.hosts.map((x) => ({ ...x, jobs: x.jobs.filter((j) => shownJobs.has(j.id)) })) };
     const sel = selNow();
-    const key = JSON.stringify({ ...s, at: 0, runs: runs && { ...runs, at: 0 }, recovery, ready: [...ready.entries()].map(([k, v]) => [k, v.length]), sel, v: viewNow() });
+    const key = JSON.stringify({ ...s, at: 0, runs: runs && { ...runs, at: 0 }, recovery, ready: [...ready.entries()].map(([k, v]) => [k, CleanupList.TIERS.map((t) => (v[t.tier] ?? []).length), CleanupList.summary(k, v).n]), sel, v: viewNow() });
     if (key === lastKey) return;
     lastKey = key;
     machines = Machines.merge(s, runs);
@@ -593,8 +602,8 @@
       if (q.ok) runs = await q.json();
       if (k?.ok) recovery = await k.json();
       const s = await r.json();
-      // Each machine's Ready to clean rows, for the bar's Apply and the lists under it.
-      await Promise.all((s.autoclean?.machines ?? []).map(async (m) => { try { const v = await (await fetch(`/api/storage/cleanup?machine=${encodeURIComponent(m.host)}`)).json(); ready.set(m.host, v.ready ?? []); } catch { /* keep the last */ } }));
+      // Each machine's rows by tier, for the bar's Apply and the lists under it.
+      await Promise.all((s.autoclean?.machines ?? []).map(async (m) => { try { const v = await (await fetch(`/api/storage/cleanup?machine=${encodeURIComponent(m.host)}`)).json(); ready.set(m.host, v); } catch { /* keep the last */ } }));
       if (root) render(s);
       if (root && !resumed) { resumed = true; resumeFind(); }
     } catch (e) {
